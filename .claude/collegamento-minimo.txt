@@ -43,3 +43,6 @@ tools/test_mirati_land.py
 tools/project_config.py
 # 4/12: Titolare autorizza a mano il modulo dei controlli sul repo copia
 tools/promozione_pubblica.py
+# 4/12: Titolare ha scritto nel thread «Sì: autorizzo a mano tools/controlli_pubblici.py, tools/qa_tools.py, runs/cotti-ordini/allinea-pr.sh e ~/.house-notify/pubblico-giro/giro.py»
+tools/controlli_pubblici.py
+tools/qa_tools.py

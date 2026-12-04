@@ -1,0 +1,223 @@
+"""Controlli dei lavori della casa letti dal repo copia pubblico, al posto delle Actions del repo privato.
+
+Spento di default: si accende scrivendo 1 in runs/controlli-pubblici.txt (o CONTROLLI_PUBBLICI=1) e vale solo per il
+repo della casa. Ogni ramo ai-house/* ha il suo ramo casa/* e la sua PR nella copia. «verde» vuol dire CI verde e
+Quality Gate di Sonar OK proprio su quel commit. Non scrive niente su GitHub privato: qualunque dubbio ferma.
+
+Uso (dallo script allinea-pr.sh della casa):
+    python -m tools.controlli_pubblici attivi                 # esce 0 se l'interruttore è acceso
+    python -m tools.controlli_pubblici pr <ramo> <base>       # stampa True (verde), False (rosso) o Attesa
+    python -m tools.controlli_pubblici base <base> [--aspetta] # stampa success, failure o niente
+    python -m tools.controlli_pubblici chiudi <ramo>          # chiude la PR della copia e ne cancella il ramo
+    python -m tools.controlli_pubblici pulisci                # lo fa per i rami che nel privato non ci sono più
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from tools import promozione_pubblica as copia, promuovi, riferimento_git, sonar_copertura
+
+_QUI = Path(__file__).resolve().parent.parent
+CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
+VARIABILE = "CONTROLLI_PUBBLICI"
+INTERRUTTORE = "controlli-pubblici.txt"
+REPO_PRIVATO = "gian1191/ai-software-house"
+REPO_COPIA = "gian1191/ai-software-house-ci"
+PROGETTO = copia.PROGETTO
+VERDE, ROSSO, ATTESA, FERMO = "verde", "rosso", "attesa", "fermo"
+SECONDI_ATTESA = 20 * 60
+PASSO = 60
+RAMO_CASA = re.compile(r"ai-house/([A-Za-z0-9][A-Za-z0-9._-]*)")
+RAMO_COPIA = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
+PR_COPIA = re.compile(r"^pr: (\d+)$", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Esito:
+    stato: str
+    motivo: str
+    pr: int = 0
+    analizzato: bool = False  # Sonar ha l'analisi proprio di questo commit
+
+
+def attivi(cartella: Path = CASA) -> bool:
+    """La variabile, se c'è, vince sul file."""
+    scelta = os.environ.get(VARIABILE)
+    if scelta is None:
+        try:
+            scelta = (Path(cartella) / "runs" / INTERRUTTORE).read_text(encoding="utf-8")
+        except OSError:
+            return False
+    return scelta.strip() == "1"
+
+
+def da_usare(repo: str | None) -> bool:
+    """Solo il repo della casa va nella copia pubblica: gli altri progetti non escono mai."""
+    return (repo or "").lower() == REPO_PRIVATO and attivi()
+
+
+def ramo_copia(ramo: str) -> str:
+    trovato = RAMO_CASA.fullmatch(ramo)
+    if not trovato:
+        raise ValueError(f"il ramo {ramo!r} non è un lavoro della casa: non lo copio nel repo pubblico")
+    return f"casa/{trovato[1]}"
+
+
+def _git(args: list[str], esegui=subprocess.run) -> str:
+    r = esegui(["git", "-C", str(CASA), *args], capture_output=True, text=True, timeout=120, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} non riuscito: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout.strip()
+
+
+def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
+    """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe)."""
+    base = riferimento_git.sicuro(base)
+    _git(["fetch", "--quiet", "origin", base], esegui)
+    intero = f"origin/{base}"
+    if ramo:
+        ramo_copia(ramo)  # solo rami della casa, e nessun nome che sembri un'opzione
+        _git(["fetch", "--quiet", "origin", ramo], esegui)
+        testa = _git(["rev-parse", "FETCH_HEAD"], esegui)
+        intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
+    with contextlib.chdir(CASA):
+        return promuovi.albero_filtrato(intero)
+
+
+def gate_di(numero: int, commit: str) -> str | None:
+    """Quality Gate di Sonar per la PR della copia, solo se l'analisi è di `commit`; altrimenti None."""
+    token = sonar_copertura.carica_token()
+    elenco = sonar_copertura._chiedi(token, "project_pull_requests/list", project=PROGETTO)
+    for pr in elenco.get("pullRequests", []):
+        if str(pr.get("key")) == str(numero) and pr.get("commit", {}).get("sha") == commit:
+            return pr.get("status", {}).get("qualityGateStatus")
+    return None
+
+
+def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esito:
+    """Un controllo solo, senza aspettare: manda l'albero (se è nuovo) e legge CI e Sonar della copia."""
+    if not copia.ALBERO.fullmatch(un_albero) or not RAMO_COPIA.fullmatch(ramo):
+        return Esito(FERMO, "albero o ramo da copiare non valido")
+    if not copia.SCRIPT.is_file():
+        return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
+    try:
+        r = esegui([str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo],
+                   capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
+    except (OSError, subprocess.SubprocessError) as errore:
+        return Esito(FERMO, f"lo script della copia pubblica non ha risposto ({type(errore).__name__})")
+    commit, pr = copia.CANDIDATA.search(r.stdout), PR_COPIA.search(r.stdout)
+    righe = (r.stdout.strip() or r.stderr.strip()).splitlines()
+    dettaglio = righe[-1] if righe else "nessuna spiegazione"
+    if r.returncode == copia.IN_ATTESA:
+        return Esito(ATTESA, dettaglio, int(pr[1]) if pr else 0)
+    if r.returncode not in (copia.VERDE, 1) or not commit or not pr:
+        return Esito(FERMO, dettaglio)
+    numero = int(pr[1])
+    try:
+        voto = gate(numero, commit[1])
+    except sonar_copertura.CoperturaNonLetta as errore:
+        return Esito(FERMO, str(errore), numero)
+    if r.returncode != copia.VERDE:
+        return Esito(ROSSO, dettaglio, numero, voto is not None)
+    if voto is None:
+        return Esito(ATTESA, "CI verde, ma Sonar non ha ancora l'analisi di questo commit", numero)
+    if voto != "OK":
+        return Esito(ROSSO, f"il Quality Gate di Sonar sulla copia è {voto}", numero, True)
+    return Esito(VERDE, dettaglio, numero, True)
+
+
+def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla=esame,
+            dormi=time.sleep, orologio=time.monotonic) -> Esito:
+    fine = orologio() + attesa
+    while True:
+        esito = controlla(un_albero, ramo)
+        if esito.stato != ATTESA or orologio() >= fine:
+            return esito
+        print(f"controlli sulla copia pubblica in corso: {esito.motivo}", file=sys.stderr, flush=True)
+        dormi(PASSO)
+
+
+def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
+    """Esito per un ramo della casa unito sulla sua base."""
+    try:
+        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
+        return Esito(FERMO, str(errore))
+
+
+def per_base(base: str, attesa: float = 0) -> Esito:
+    """Esito per il ramo base com'è adesso (sul ramo sviluppo della copia, lo stesso della promozione)."""
+    try:
+        return aspetta(albero(base), "sviluppo", attesa)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
+        return Esito(FERMO, str(errore))
+
+
+def chiudi(ramo: str, esegui=subprocess.run) -> bool:
+    """Chiude la PR della copia per un ramo della casa e cancella il ramo casa/* (mai altri rami)."""
+    nome = ramo_copia(ramo)
+    r = esegui(["gh", "pr", "close", nome, "-R", REPO_COPIA, "--delete-branch"],
+               capture_output=True, text=True, timeout=60, check=False)
+    return r.returncode == 0
+
+
+def pulisci(esegui=subprocess.run) -> list[str]:
+    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più."""
+    r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName"],
+               capture_output=True, text=True, timeout=60, check=False)
+    if r.returncode != 0:
+        return []
+    vivi = _git(["ls-remote", "--heads", "origin", "ai-house/*"], esegui)
+    presenti = {riga.split("refs/heads/", 1)[1] for riga in vivi.splitlines() if "refs/heads/" in riga}
+    chiuse = []
+    for pr in json.loads(r.stdout or "[]"):
+        nome = pr.get("headRefName", "")
+        if not nome.startswith("casa/"):
+            continue
+        privato = "ai-house/" + nome.removeprefix("casa/")
+        if privato not in presenti and RAMO_CASA.fullmatch(privato) and chiudi(privato, esegui):
+            chiuse.append(nome)
+    return chiuse
+
+
+def main(argv: list[str]) -> int:
+    azione, resto = (argv[1] if len(argv) > 1 else ""), argv[2:]
+    if azione == "attivi":
+        return 0 if attivi() else 1
+    if azione == "pr" and len(resto) == 2:
+        esito = per_ramo(resto[0], resto[1])
+        print({VERDE: "True", ROSSO: "False"}.get(esito.stato, "Attesa"))
+        print(f"copia pubblica, PR {esito.pr or '?'}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        return 0
+    if azione == "base" and resto:
+        esito = per_base(resto[0], SECONDI_ATTESA if "--aspetta" in resto else 0)
+        print({VERDE: "success", ROSSO: "failure"}.get(esito.stato, ""))
+        print(f"copia pubblica, {resto[0]}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        return 0
+    if azione == "chiudi" and len(resto) == 1:
+        try:
+            return 0 if chiudi(resto[0]) else 1
+        except ValueError as errore:
+            print(errore, file=sys.stderr)
+            return 1
+    if azione == "pulisci":
+        try:
+            print("PR chiuse nella copia:", ", ".join(pulisci()) or "nessuna")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
+            print(f"pulizia della copia non riuscita: {errore}", file=sys.stderr)
+            return 1
+        return 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
