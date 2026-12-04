@@ -1,0 +1,21 @@
+{
+  "ruoli": [
+    {"id":"pm","sigla":"PM","forma":"cerchio","scena":"#e6c65a","scheda":"#a67f00"},
+    {"id":"dev","sigla":"DV","forma":"quadrato","scena":"#8bb8ea","scheda":"#3b7dc4"},
+    {"id":"qa","sigla":"QA","forma":"rombo","scena":"#86cf96","scheda":"#3c8f4d"},
+    {"id":"test","sigla":"TS","forma":"cerchio","scena":"#c9a8ee","scheda":"#7a52b3"},
+    {"id":"sonar","sigla":"SN","forma":"quadrato","scena":"#5fc8d6","scheda":"#1f7f8e"},
+    {"id":"hacker","sigla":"HK","forma":"rombo","scena":"#ff8a80","scheda":"#c4403d"},
+    {"id":"squadra","sigla":"SQ","forma":"cerchio","scena":"#f0a27a","scheda":"#c4622d"},
+    {"id":"iphone","sigla":"IP","forma":"quadrato","scena":"#a7b6c6","scheda":"#53667a"},
+    {"id":"unioni","sigla":"UN","forma":"rombo","scena":"#7fe0c8","scheda":"#1f7a62"},
+    {"id":"revisore","sigla":"RV","forma":"cerchio","scena":"#c8e26b","scheda":"#5f7a12"}
+  ],
+  "riserva": [
+    {"id":"riserva-1","scena":"#e79ac4","scheda":"#b5487f"},
+    {"id":"riserva-2","scena":"#a3a9ee","scheda":"#4f58b8"},
+    {"id":"riserva-3","scena":"#c9ab86","scheda":"#8a6a43"},
+    {"id":"riserva-4","scena":"#e8b86b","scheda":"#8f5f12"}
+  ],
+  "neutro": {"scena":"#b8b2a7","scheda":"#6b655b"}
+}

@@ -1,0 +1,196 @@
+"""Controlli di qualità prima di pubblicare su main (usati da tools/session_sync.sh land).
+
+Guardano solo le righe AGGIUNTE dal diff rispetto a origin/main: i difetti già presenti non
+bloccano nessuno, quelli nuovi sì. Due gruppi:
+  - stile e tipi, come i controlli automatici della casa (ruff con le stesse regole, mypy);
+  - regole Sonar più frequenti, cercate a mano sulle righe nuove (Sonar vero gira su SonarCloud
+    dopo il push: sonar-scanner non è installato in locale).
+
+    python -m tools.land_checks [base]      # base predefinita: origin/main
+
+Una riga può essere esclusa con il commento `land-ok` (da usare solo con un buon motivo).
+Esce con 1 se c'è almeno un problema.
+"""
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from tools import controllo_utf8, fix_con_prova
+from tools.ramo_base import riferimento
+
+WAIVER = "land-ok"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "example.", "www.w3.org", "schemas.", "xmlns")
+REQUEST_SOURCES = re.compile(r"self\.path|parse_qs|query\[|query\.get|unquote\(|request\.|\.args\.get|\.form\[")
+PATH_SINKS = re.compile(r"\bopen\(|\bPath\(|os\.path\.join\(|\.read_text\(|\.read_bytes\(|send_file\(|send_from_directory\(")
+PATH_GUARDS = re.compile(r"resolve\(|is_relative_to|commonpath|safe_|check_path|normalize_path|secure_filename")
+RE_CALLS = re.compile(r"\bre\.(?:compile|match|search|sub|findall|fullmatch|split|finditer)\(\s*r?(['\"])(.*?)\1")
+NESTED_QUANTIFIER = re.compile(r"\([^()+*]*[+*][^()]*\)[+*]|\.\*\.\*|\.\+\.\+")
+SHELL_SINGLE_BRACKET = re.compile(r"(?:^|[;&|(]\s*|\b(?:if|elif|while|until)\s+|!\s+)\[ ")
+
+
+def git(*args: str) -> str:
+    command = ["git"]
+    for arg in args:
+        if not re.match(r"^[\w./:@^~=,+-]{1,300}$", arg):
+            return ""
+        command.append(arg)
+    return subprocess.run(command, capture_output=True, text=True, check=False).stdout
+
+
+def added_lines(base: str) -> dict[str, dict[int, str]]:
+    """{file: {numero riga: testo}} delle righe aggiunte o modificate rispetto a base."""
+    result: dict[str, dict[int, str]] = {}
+    current, number = None, 0
+    for line in git("diff", "-U0", "--diff-filter=AM", f"{base}...HEAD").splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else None
+            if current:
+                result.setdefault(current, {})
+        elif line.startswith("@@"):
+            match = re.search(r"\+(\d+)", line)
+            number = int(match.group(1)) if match else 0
+        elif current and line.startswith("+"):
+            result[current][number] = line[1:]
+            number += 1
+    return result
+
+
+def rule_findings(path: str, lines: dict[int, str]) -> list[tuple[str, int, str]]:
+    """Regole Sonar note sulle righe nuove di un file: [(file, riga, messaggio)]."""
+    found: list[tuple[str, int, str]] = []
+    suffix = Path(path).suffix
+    is_shell = suffix in (".sh", ".bash") or path.endswith("keep-awake")
+    for number, text in lines.items():
+        if WAIVER in text or tests_only(path):
+            continue
+        code = text.split("#", 1)[0] if suffix == ".py" else text
+        if suffix in (".py", ".js", ".sh", ".bash", ".html") and re.search(r"http:/{2}(?!" + "|".join(re.escape(h) for h in LOCAL_HOSTS) + ")[\\w.-]+", code):
+            found.append((path, number, "indirizzo http:// scritto nel codice: usa https:// (o una variabile di configurazione)"))
+        if suffix == ".py":
+            if REQUEST_SOURCES.search(code) and PATH_SINKS.search(code) and not PATH_GUARDS.search(code):
+                found.append((path, number, "percorso preso dalla richiesta e usato senza controllo: verifica che resti dentro la cartella consentita"))
+            for match in RE_CALLS.finditer(code):
+                if NESTED_QUANTIFIER.search(match.group(2)):
+                    found.append((path, number, "espressione regolare che può diventare lentissima (quantificatori annidati): semplificala"))
+        if is_shell and SHELL_SINGLE_BRACKET.search(code):
+            found.append((path, number, "in shell usa `[[ ... ]]` al posto di `[ ... ]`"))
+    return found
+
+
+SUBPROCESS_CALLS = {"run", "Popen", "call", "check_call", "check_output"}
+VALIDATION_CALLS = {"match", "fullmatch", "search"}
+
+
+def _is_subprocess_call(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in SUBPROCESS_CALLS
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess")
+
+
+def _validated_names(function: ast.AST) -> set[str]:
+    """Nomi passati a re.match/fullmatch/search o a `x.match(...)` dentro la funzione (controllati con una regex)."""
+    names: set[str] = set()
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in VALIDATION_CALLS:
+            names.update(a.id for a in node.args if isinstance(a, ast.Name))
+    return names
+
+
+def argument_findings(path: str, lines: dict[int, str]) -> list[tuple[str, int, str]]:
+    """Sonar S8705 (iniezione di argomenti): parametro di funzione messo in una lista di subprocess senza regex di controllo."""
+    if not path.endswith(".py") or tests_only(path) or not Path(path).exists():
+        return []
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError, OSError):
+        return []
+    found: list[tuple[str, int, str]] = []
+    for function in ast.walk(tree):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = {a.arg for a in function.args.args + function.args.kwonlyargs} - {"self", "cls"}
+        controllati = _validated_names(function)
+        for node in ast.walk(function):
+            if not (isinstance(node, ast.Call) and _is_subprocess_call(node) and node.args and isinstance(node.args[0], ast.List)):
+                continue
+            if node.lineno not in lines or WAIVER in lines[node.lineno]:
+                continue
+            for element in node.args[0].elts[1:]:
+                if isinstance(element, ast.Name) and element.id in params and element.id not in controllati:
+                    found.append((path, node.lineno, f"`{element.id}` arriva da fuori e finisce negli argomenti di un comando senza controllo: "
+                                  "validalo con una regex stretta prima (Sonar S8705)"))
+    return found
+
+
+def tests_only(path: str) -> bool:
+    return path.startswith("tests/")
+
+
+def is_note(message: str) -> bool:
+    """True se il messaggio dello strumento è una nota informativa (mypy «note: ...»)."""
+    return message.lstrip().startswith("note:")
+
+
+def tool_findings(files: list[str], added: dict[str, dict[int, str]]) -> list[tuple[str, int, str]]:
+    """ruff (stesse regole della casa) e mypy sui file Python toccati, tenendo solo le righe nuove."""
+    py = [f for f in files if f.endswith(".py") and Path(f).exists()]
+    if not py:
+        return []
+    found: list[tuple[str, int, str]] = []
+    commands = (
+        ([sys.executable, "-m", "ruff", "check", "--isolated", "--select", "E9,F63,F7,F82", "--output-format", "concise", *py], "stile"),
+        ([sys.executable, "-m", "mypy", "--ignore-missing-imports", "--follow-imports=silent", "--no-error-summary",
+          "--cache-dir=/dev/null", *py], "tipi"),
+    )
+    for argv, label in commands:
+        res = subprocess.run(argv, capture_output=True, text=True, check=False)
+        if "No module named" in res.stderr:
+            print(f"  (salto il controllo {label}: strumento non installato)")
+            continue
+        for line in res.stdout.splitlines():
+            match = re.match(r"(.+?):(\d+):(?:\d+:)?\s*(.*)", line)
+            if match and is_note(match.group(3)):
+                continue  # «note:» di mypy sono informazioni, non difetti: non bloccano
+            if match and match.group(1) in added and int(match.group(2)) in added[match.group(1)]:
+                if WAIVER not in added[match.group(1)][int(match.group(2))]:
+                    found.append((match.group(1), int(match.group(2)), f"{label}: {match.group(3)}"))
+    return found
+
+
+def utf8_findings(files: list[str]) -> list[tuple[str, int, str]]:
+    """File toccati con byte non UTF-8 o BOM (riga 0: il problema è del file, non di una riga)."""
+    found: list[tuple[str, int, str]] = []
+    for path in files:
+        motivo = controllo_utf8.problema_file(Path(path))
+        if motivo:
+            found.append((path, 0, f"codifica: {motivo}"))
+    return found
+
+
+def main(base: str | None = None) -> int:
+    base = base or riferimento()
+    added = added_lines(base)
+    files = sorted(added)
+    if not files:
+        print("Controlli di qualità: nessun file modificato.")
+        return 0
+    problems = tool_findings(files, added) + utf8_findings(files)
+    messaggi = git("log", "--format=%B%x00", f"{base}..HEAD").split("\x00")
+    problems += [("(commit)", 0, f"correzione senza prova in tests/: {t}") for t in fix_con_prova.controlla(messaggi, files)]
+    for path in files:
+        problems += rule_findings(path, added[path]) + argument_findings(path, added[path])
+    if not problems:
+        print(f"Controlli di qualità superati su {len(files)} file (stile, tipi, regole Sonar note).")
+        return 0
+    print("Controlli di qualità NON superati: correggi queste righe nuove, poi rilancia land.")
+    for path, number, message in sorted(problems):
+        print(f"  {path}:{number}  {message}")
+    print(f"(Se una riga è giusta così, aggiungi il commento `{WAIVER}` sulla riga.)")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:2]))

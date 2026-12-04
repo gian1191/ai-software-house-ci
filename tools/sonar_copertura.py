@@ -1,0 +1,353 @@
+"""Blocco «non deve peggiorare»: copertura dei test e sicurezza di sviluppo mai peggio di main.
+
+Legge la copertura da SonarCloud (progetto gian1191_ai-software-house) e BLOCCA, senza passare in silenzio, quando:
+  - manca SONAR_TOKEN, Sonar non risponde o non ha misurato la copertura;
+  - la copertura della PR sviluppo→main (analizzata da Sonar) è più bassa di quella di main (tolleranza zero);
+  - la PR ha segnalazioni nuove aperte o punti di sicurezza da rivedere;
+  - alla promozione: sviluppo ha anche una sola riga nuova scoperta (le elenca);
+  - al land: la copertura di sviluppo, già analizzata da Sonar nella PR, è più bassa di main, oppure un file di codice
+    toccato non ha nessun test che lo nomina (le righe nuove resterebbero scoperte);
+  - al land: misurando qui con coverage i test dei file toccati, resta scoperta anche una sola riga nuova o cambiata
+    (questo blocco non si scavalca con SONAR_CORREZIONE=1 né perché la modifica porta test).
+Con sviluppo già peggiorato al land passa solo una correzione (SONAR_CORREZIONE=1 o una modifica che porta test),
+con avviso e riga in runs/land-forzati.log; a Claude l'hook chiede conferma per SONAR_CORREZIONE=1. In main
+non entra comunque: lì il blocco della promozione si scavalca solo con --accetto-peggioramento.
+
+Uso:
+    python -m tools.sonar_copertura land [base]   # prima di pubblicare (base predefinita: origin/main)
+    python -m tools.sonar_copertura promozione    # prima di promuovere sviluppo in main
+Per le correzioni (aggiungere test a un ramo già sotto) si lancia con SONAR_CORREZIONE=1.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+from tools import copertura_righe_nuove, load_guard, riferimento_git, test_mirati
+
+BASE = "https://sonarcloud.io/api"
+PROGETTO = "gian1191_ai-software-house"
+CASA = Path(__file__).resolve().parent.parent
+METRICHE = "coverage,lines_to_cover,uncovered_lines"
+NON_ANALIZZATO = "Sonar non ha ancora analizzato il commit"
+RICHIESTE = "sonar-rianalisi.txt"  # commit di sviluppo per cui la CI è già stata rilanciata
+ESCLUSI = ("tests/", "docs/", "runs/", "work/", "riferimenti/", "skills-sorgenti/", "templates/")
+# gli stessi file che misura la CI ([tool.coverage.run] in pyproject.toml)
+MISURATI = ("tools/", "youtube_tool/")
+MISURATI_SINGOLI = ("orchestrator.py", "model_gateway.py", "start_house.py", "scripts/check_ios_simulator.py")
+# le prove misurate non devono ereditare le scelte del land in corso né il token vero di Sonar
+VARIABILI_DEL_LAND = ("RAMO_BASE", "TEST_CMD", "CHECK_CMD", "DOC_CMD", "SONAR_CORREZIONE", "SONAR_TOKEN")
+ELENCO_MASSIMO = 50
+
+
+class CoperturaNonLetta(Exception):
+    """Sonar non ha dato una copertura utilizzabile: il messaggio dice perché, in parole semplici."""
+
+
+def carica_token() -> str:
+    """SONAR_TOKEN dall'ambiente o dal .env (anche quello del checkout condiviso, se si è in un worktree)."""
+    for cartella in (CASA, CASA.parent.parent):
+        load_dotenv(cartella / ".env")
+    token = os.environ.get("SONAR_TOKEN", "").strip()
+    if not token:
+        raise CoperturaNonLetta("manca SONAR_TOKEN: senza non posso leggere la copertura di Sonar, quindi non pubblico")
+    return token
+
+
+def _chiedi(token: str, percorso: str, **parametri) -> dict:
+    try:
+        r = requests.get(f"{BASE}/{percorso}", params=parametri, auth=(token, ""), timeout=30)
+        r.raise_for_status()
+        return r.json()
+    except (requests.RequestException, ValueError) as errore:
+        raise CoperturaNonLetta(f"Sonar non risponde ({type(errore).__name__}): non posso leggere la copertura") from errore
+
+
+def copertura(token: str, **ramo) -> float:
+    """Copertura generale in percentuale (da righe coperte/da coprire, più precisa del valore con un decimale)."""
+    dati = _chiedi(token, "measures/component", component=PROGETTO, metricKeys=METRICHE, **ramo)
+    try:
+        misure = {m["metric"]: float(m["value"]) for m in dati.get("component", {}).get("measures", []) if "value" in m}
+    except (KeyError, TypeError, ValueError) as errore:
+        raise CoperturaNonLetta("Sonar ha risposto con numeri che non capisco") from errore
+    da_coprire = misure.get("lines_to_cover")
+    if not da_coprire:
+        raise CoperturaNonLetta("Sonar non ha misurato la copertura (rapporto dei test non ricevuto)")
+    return 100.0 * (da_coprire - misure.get("uncovered_lines", 0.0)) / da_coprire
+
+
+def confronto(candidata: float, di_main: float, nome: str, tolleranza: float = 0.0) -> str | None:
+    """None se la copertura regge; altrimenti il motivo del blocco."""
+    if candidata + tolleranza + 1e-9 >= di_main:
+        return None
+    return f"la copertura di {nome} ({candidata:.2f}%) è più bassa di quella di main ({di_main:.2f}%): aggiungi i test mancanti"
+
+
+def nuovi_problemi(token: str, numero: str) -> str | None:
+    """Segnalazioni aperte e punti di sicurezza da rivedere che la PR porta in più rispetto a main."""
+    segnalazioni = _chiedi(token, "issues/search", componentKeys=PROGETTO, pullRequest=numero, resolved="false", ps=1)
+    punti = _chiedi(token, "hotspots/search", projectKey=PROGETTO, pullRequest=numero, status="TO_REVIEW", ps=1)
+    try:
+        quante, da_rivedere = int(segnalazioni["total"]), int(punti["paging"]["total"])
+    except (KeyError, TypeError, ValueError) as errore:
+        raise CoperturaNonLetta("Sonar ha risposto con segnalazioni che non capisco") from errore
+    if quante == 0 and da_rivedere == 0:
+        return None
+    return f"sviluppo porta {quante} segnalazioni nuove e {da_rivedere} punti di sicurezza da rivedere su Sonar: correggili"
+
+
+def peggioramenti(token: str, numero: str, di_main: float) -> str | None:
+    """None se sviluppo non è peggio di main per copertura e sicurezza; altrimenti tutti i motivi."""
+    motivi = [confronto(copertura(token, pullRequest=numero), di_main, "sviluppo"), nuovi_problemi(token, numero)]
+    return "; ".join(m for m in motivi if m) or None
+
+
+def _elenco(voci: list[str]) -> str:
+    resto = len(voci) - ELENCO_MASSIMO
+    return ", ".join(voci[:ELENCO_MASSIMO]) + (f" e altre {resto}" if resto > 0 else "")
+
+
+def _file_della_pr(token: str, numero: str) -> list[dict]:
+    """Tutti i file della PR con la misura delle righe nuove scoperte (a pagine da 500)."""
+    trovati: list[dict] = []
+    pagina = 1
+    while True:
+        dati = _chiedi(token, "measures/component_tree", component=PROGETTO, pullRequest=numero,
+                       metricKeys="new_uncovered_lines", qualifiers="FIL", ps=500, p=pagina)
+        trovati.extend(dati["components"])
+        if pagina * 500 >= int(dati["paging"]["total"]):
+            return trovati
+        pagina += 1
+
+
+def righe_scoperte(token: str, numero: str) -> str | None:
+    """None se la PR non ha righe nuove scoperte; altrimenti quali sono (file:riga)."""
+    voci: list[str] = []
+    totale = 0
+    try:
+        for file in _file_della_pr(token, numero):
+            quante = 0
+            for misura in file.get("measures", []):
+                periodi = misura.get("periods") or [misura.get("period") or misura]
+                quante += int(float(periodi[0].get("value", 0)))
+            if not quante:
+                continue
+            totale += quante
+            righe = _chiedi(token, "sources/lines", key=file["key"], pullRequest=numero)["sources"]
+            numeri = [f"{file['path']}:{r['line']}" for r in righe if r.get("isNew") and r.get("lineHits") == 0]
+            voci.extend(numeri or [f"{file['path']} ({quante} righe)"])
+    except (KeyError, TypeError, ValueError, AttributeError) as errore:
+        raise CoperturaNonLetta("Sonar ha risposto sulle righe scoperte in modo che non capisco") from errore
+    if not totale:
+        return None
+    return f"sviluppo ha {totale} righe nuove scoperte da nessuna prova: {_elenco(voci)}. Aggiungi le prove, poi si promuove"
+
+
+def pr_sviluppo(token: str) -> tuple[str, str] | None:
+    """(numero, commit analizzato) della PR sviluppo→main che Sonar analizza, o None se non ce n'è."""
+    for pr in _chiedi(token, "project_pull_requests/list", project=PROGETTO).get("pullRequests", []):
+        if pr.get("branch") == "sviluppo" and pr.get("base") == "main":
+            return str(pr["key"]), str(pr.get("commit", {}).get("sha", ""))
+    return None
+
+
+def motivo_promozione(commit: str, token: str | None = None) -> str | None:
+    """Prima di promuovere: None se la PR sviluppo→main (sul commit dato) non peggiora copertura e sicurezza."""
+    try:
+        token = token or carica_token()
+        trovata = pr_sviluppo(token)
+        if trovata is None:
+            return "Sonar non ha la PR sviluppo→main: non posso leggere la copertura, riprovo al prossimo giro"
+        if trovata[1] != commit:
+            return f"{NON_ANALIZZATO} {commit[:8]} di sviluppo: riprovo al prossimo giro"
+        motivi = [righe_scoperte(token, trovata[0]), peggioramenti(token, trovata[0], copertura(token, branch="main"))]
+        return "; ".join(m for m in motivi if m) or None
+    except CoperturaNonLetta as errore:
+        return str(errore)
+
+
+def rianalizza(commit: str, cartella: Path, esegui=subprocess.run) -> str | None:
+    """Sviluppo spinto quando la PR verso main non c'era ancora: Sonar non lo analizzerà mai da solo (la PR in
+    conflitto non fa partire la CI). Rilancia, una volta sola per commit, la CI finita di quel commit."""
+    registro = Path(cartella) / "runs" / RICHIESTE
+    try:
+        if registro.is_file() and commit in registro.read_text(encoding="utf-8").split():
+            return None
+        r = esegui(["gh", "run", "list", "--workflow", "CI", "--branch", "sviluppo", "--event", "push", "--commit", commit,
+                    "--json", "databaseId,status"], cwd=str(cartella), capture_output=True, text=True)
+        giri = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+        if not giri or giri[0].get("status") != "completed":
+            return None
+        c = esegui(["gh", "run", "rerun", str(int(giri[0]["databaseId"]))], cwd=str(cartella), capture_output=True, text=True)
+        if c.returncode != 0:
+            return None
+        registro.parent.mkdir(parents=True, exist_ok=True)
+        with registro.open("a", encoding="utf-8") as righe:
+            righe.write(commit + "\n")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return f"rilanciata la CI di sviluppo ({commit[:8]}) perché Sonar lo analizzi"
+
+
+def senza_test(worktree: Path, base: str) -> list[str]:
+    """File di codice toccati che nessun test nomina: le loro righe nuove resterebbero scoperte."""
+    mancanti = []
+    for percorso in test_mirati.file_cambiati(worktree, base):
+        if not percorso.endswith(".py") or percorso.startswith(ESCLUSI) or not (worktree / percorso).is_file():
+            continue
+        # non test_mirati.moduli_di_test: dà None anche per i file nominati da troppe prove (orchestrator.py)
+        if not prove_dei_file(worktree, [percorso]):
+            mancanti.append(percorso)
+    return mancanti
+
+
+def e_misurato(percorso: str) -> bool:
+    return percorso.endswith(".py") and (percorso.startswith(MISURATI) or percorso in MISURATI_SINGOLI)
+
+
+def righe_da_coprire(worktree: Path, base: str) -> dict[str, set[int]]:
+    """Righe nuove o cambiate da `base` nei file di codice misurati."""
+    r = subprocess.run(["git", "diff", "-U0", "--no-renames", riferimento_git.sicuro(base), "HEAD", "--", "*.py"],
+                       cwd=worktree, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise CoperturaNonLetta(f"git non mi dà le righe cambiate rispetto a {base}: non posso misurare la copertura")
+    nuove = copertura_righe_nuove.righe_nuove(r.stdout)
+    return {nome: numeri for nome, numeri in nuove.items() if e_misurato(nome) and (worktree / nome).is_file()}
+
+
+def prove_dei_file(worktree: Path, file: list[str]) -> list[str]:
+    """Moduli di test che nominano i file, più i test cambiati: senza tetto, per non lasciare righe non misurate."""
+    testi = {t.stem: t.read_text(errors="replace") for t in sorted((worktree / "tests").glob("test_*.py"))}
+    scelti: set[str] = set()
+    for percorso in file:
+        p = Path(percorso)
+        if p.parts[0] == "tests":
+            scelti.update({p.stem} & set(testi))
+            continue
+        parola = re.compile(rf"\b{re.escape(p.stem)}\b")
+        scelti.update(nome for nome, testo in testi.items() if parola.search(testo))
+    return [f"tests.{nome}" for nome in sorted(scelti)]
+
+
+def ha_istruzioni(file: Path) -> bool:
+    """Falso per i file di soli commenti o testo di presentazione: non hanno righe da coprire."""
+    try:
+        corpo = ast.parse(file.read_text(encoding="utf-8")).body
+    except (SyntaxError, ValueError):
+        return True
+    return any(not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)) for n in corpo)
+
+
+def misura_locale(worktree: Path, moduli: list[str], esegui=subprocess.run) -> dict[str, dict[int, int]]:
+    """Lancia i test indicati sotto coverage (in coda come ogni suite) e ritorna le righe misurate."""
+    with tempfile.TemporaryDirectory() as cartella:
+        ambiente = {k: v for k, v in os.environ.items() if k not in VARIABILI_DEL_LAND}
+        ambiente["COVERAGE_FILE"] = os.path.join(cartella, "dati")
+        # il posto «suite» lo tengo io: se le prove rifacessero la coda aspetterebbero sé stesse
+        ambiente["LOAD_GUARD_OFF"] = "1"
+        rapporto = Path(cartella) / "rapporto.xml"
+        coverage = [sys.executable, "-m", "coverage"]
+        with load_guard.slot("suite", say=lambda t: print(t, flush=True), label="copertura righe nuove", lower=False):
+            prove = esegui([*coverage, "run", "-m", "unittest", *moduli], cwd=worktree, env=ambiente,
+                           capture_output=True, text=True, check=False)
+        if "No module named coverage" in prove.stderr:
+            raise CoperturaNonLetta("manca coverage: installalo con `.venv/bin/pip install coverage==7.17.5`, poi rilancia")
+        if prove.returncode != 0:
+            coda = "\n".join((prove.stdout + prove.stderr).splitlines()[-30:])
+            raise CoperturaNonLetta(f"le prove usate per misurare la copertura falliscono:\n{coda}")
+        xml = esegui([*coverage, "xml", "-o", str(rapporto)], cwd=worktree, env=ambiente,
+                     capture_output=True, text=True, check=False)
+        if "No data to report" in xml.stdout + xml.stderr:
+            return {}
+        if xml.returncode != 0 or not rapporto.is_file():
+            raise CoperturaNonLetta("coverage non ha scritto il rapporto: non posso misurare le righe nuove")
+        return copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8"))
+
+
+def motivo_righe_nuove(worktree: Path, base: str, misura=misura_locale) -> str | None:
+    """None se ogni riga nuova o cambiata è eseguita da una prova; altrimenti quali mancano."""
+    try:
+        nuove = righe_da_coprire(worktree, base)
+        if not nuove:
+            return None
+        cambiati = test_mirati.file_cambiati(worktree, base)
+        moduli = prove_dei_file(worktree, [*nuove, *(c for c in cambiati if c.startswith("tests/"))])
+        print(f"Copertura locale delle righe nuove: {len(nuove)} file, {len(moduli)} moduli di test ...", flush=True)
+        misure = misura(worktree, moduli) if moduli else {}
+    except (CoperturaNonLetta, OSError, ValueError) as errore:
+        return str(errore)
+    _, _, scoperte = copertura_righe_nuove.calcola(nuove, misure)
+    mai = [f"{n} (mai eseguito dalle prove)" for n in sorted(nuove) if n not in misure and ha_istruzioni(worktree / n)]
+    if not scoperte and not mai:
+        return None
+    return f"righe nuove o cambiate non coperte da nessuna prova: {_elenco(scoperte + mai)}. Aggiungi le prove, poi rilancia"
+
+
+def registra_passaggio(motivo: str, perche: str) -> None:
+    """Un land che passa nonostante il peggioramento si vede a schermo e resta scritto in runs/land-forzati.log."""
+    riga = f"ATTENZIONE, LAND LASCIATO PASSARE ({perche}) anche se: {motivo}"
+    print(riga)
+    radice = CASA.parent.parent if CASA.parent.name == "work" else CASA
+    (radice / "runs").mkdir(exist_ok=True)
+    with (radice / "runs" / "land-forzati.log").open("a", encoding="utf-8") as registro:
+        registro.write(riga + "\n")
+
+
+def _motivo_del_land(worktree: Path, base: str, token: str, di_main: float) -> str | None:
+    if mancanti := senza_test(worktree, base):
+        return "questi file di codice non hanno nessun test che li nomina, la copertura scenderebbe: " + ", ".join(mancanti)
+    trovata = pr_sviluppo(token)
+    return peggioramenti(token, trovata[0], di_main) if trovata else None
+
+
+def motivo_land(worktree: Path, base: str, correzione: bool = False, token: str | None = None) -> str | None:
+    """Prima di pubblicare: None se si può, altrimenti il motivo (anche Sonar muto o token mancante)."""
+    try:
+        token = token or carica_token()
+        di_main = copertura(token, branch="main")
+        print(f"Copertura Sonar di main: {di_main:.2f}% (non deve scendere).")
+        motivo = _motivo_del_land(worktree, base, token, di_main)
+        if motivo is None:
+            return None
+        if correzione:
+            registra_passaggio(motivo, "SONAR_CORREZIONE=1")
+            return None
+        # sviluppo già peggiorato: passa chi porta test, altrimenti la correzione non entrerebbe mai
+        if motivo.startswith("questi file") or not any(p.startswith("tests/") for p in test_mirati.file_cambiati(worktree, base)):
+            return motivo
+        registra_passaggio(motivo, "la modifica porta test")
+    except CoperturaNonLetta as errore:
+        return str(errore)
+    return None
+
+
+def main(argv: list[str]) -> int:
+    modo = argv[0] if argv else ""
+    if modo == "land":
+        base = argv[1] if len(argv) > 1 else "origin/main"
+        motivo = motivo_land(Path.cwd(), base, correzione=os.environ.get("SONAR_CORREZIONE") == "1")
+        motivo = motivo or motivo_righe_nuove(Path.cwd(), base)
+    elif modo == "promozione":
+        commit = subprocess.run(["git", "rev-parse", "origin/sviluppo"], capture_output=True, text=True, check=False).stdout.strip()
+        motivo = motivo_promozione(commit)
+    else:
+        print("Uso: python -m tools.sonar_copertura land [base] | promozione")
+        return 2
+    if motivo:
+        print(f"SONAR BLOCCA (non deve peggiorare): {motivo}")
+        return 1
+    print("Sonar: copertura e sicurezza non peggiorano.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

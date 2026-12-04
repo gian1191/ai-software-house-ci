@@ -1,0 +1,18 @@
+# Regole per chi lavora su questo repo (thread, sessioni, agenti)
+
+Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
+
+1. **Mai modificare file nel checkout condiviso** (`~/Ai-Software-House`): è solo la copia di riferimento di `main` (sta sul ramo `cartella-condivisa`, che segue `origin/main`), usata anche da ufficio e casa.
+2. **Ogni thread ha il suo worktree e il suo ramo**: `tools/session_sync.sh start <tema>` crea `work/<tema>` (ramo `ai/<tema>`) da `origin/main` e stampa il percorso. Lavora e fai commit solo lì.
+3. **Per pubblicare**: `tools/session_sync.sh land <tema>`. Prende un lock, fa rebase su `origin/main`, lancia i test, spinge su `main` solo in fast-forward e allinea il checkout condiviso (se è pulito). Se c'è un conflitto o i test falliscono non pubblica: risolvi nel worktree e rilancia.
+4. **Mai `push --force`** su `main`, mai commit diretti su `main`.
+5. A lavoro pubblicato: `tools/session_sync.sh finish <tema>`. Per vedere lo stato di tutti: `tools/session_sync.sh status`.
+6. Prima di finire il turno niente modifiche non committate: o commit + `land`, o lo dici esplicitamente.
+
+7. **Pulizia**: le PR che non servono vanno sempre chiuse e subito dopo si cancella il loro branch; ogni branch non più necessario (dopo unione o chiusura PR) va cancellato. Mai cancellare `main` né rami con lavoro non unito e non abbandonato: in dubbio chiedere.
+
+I rami `ai-house/*` e le cartelle `runs/` sono della casa (orchestrator): non toccarli.
+Test: `.venv/bin/python -m unittest discover -s tests`.
+
+## Carico del Mac
+Lavori pesanti (sessioni della casa, ricerche con whisper/ffmpeg, suite di test) passano da `tools/load_guard.py`: una ricerca alla volta, al massimo due sessioni di sviluppo, una suite alla volta; se il Mac è carico aspettano e lo dicono. Per una suite a mano: `.venv/bin/python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests`. `session_sync.sh land` lo fa già. Mai lanciare più suite o più ricerche in parallelo saltando la coda.

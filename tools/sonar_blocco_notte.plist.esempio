@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Toglie il blocco di Sonar quando main è tornato verde. Lo fa il Mac, non Claude. Ogni 20 minuti. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.ai-software-house.sonar-blocco-notte</string>
+  <key>ProgramArguments</key>
+  <array><string>__RADICE__/.venv/bin/python</string><string>-m</string><string>tools.sonar_blocco_notte</string></array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>WorkingDirectory</key><string>__RADICE__</string>
+  <key>StartInterval</key><integer>1200</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/ai-software-house-sonar-blocco-notte.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/ai-software-house-sonar-blocco-notte.log</string>
+</dict>
+</plist>

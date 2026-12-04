@@ -1,0 +1,7 @@
+Questo è un documento di esempio per testare il Second Brain.
+
+Contiene informazioni su come funziona l'ingest dei file.
+Il sistema calcola l'hash SHA256 del file e lo salva in raw/<hash>/.
+Poi genera una pagina wiki nel formato Markdown con link [[argomento]].
+L'index.md viene aggiornato automaticamente con un riassunto di ogni pagina.
+Il log.md registra ogni operazione con timestamp.

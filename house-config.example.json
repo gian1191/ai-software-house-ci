@@ -1,0 +1,98 @@
+{
+  "project": {
+    "name": "Pianificatore",
+    "description": "Pianificatore di progetto in un singolo file HTML, con test in Node e Playwright."
+  },
+  "workflow": {
+    "max_cycles": 3,
+    "recursion_limit": 60,
+    "apply_patches": false,
+    "protected_paths": [
+      "tests/cpm.js",
+      "tests/layout.js"
+    ]
+  },
+  "tests": {
+    "command": "npm run verifica",
+    "timeout": 600
+  },
+  "context": {
+    "max_files": 4,
+    "budget_chars": 24000
+  },
+  "models": {
+    "chain": [
+      "gemini-3.8-flash",
+      "gemini-flash",
+      "nemotron-3-ultra-550b",
+      "nemotron-3-120b",
+      "command-a-2",
+      "mistral-small-3.1-24b",
+      "gpt-oss-120b",
+      "qwen3.8-27b",
+      "nemotron-3.5-lightning",
+      "poolside-laguna-s-2.1"
+    ],
+    "vision_chain": [
+      "gemini-3.8-flash",
+      "gemini-flash",
+      "mistral-small-3.1-24b",
+      "nemotron-3-nano-omni-30b-a3b-reasoning",
+      "llama-3.2-11b-vision-instruct",
+      "gemma-4-31b-it"
+    ],
+    "router": {
+      "chain": ["nemotron-3.5-lightning", "gemini-flash"],
+      "cheap_chain": ["nemotron-3.5-lightning", "gemini-flash", "qwen3.8-27b"]
+    },
+    "roles": {
+      "Developer_Agent": {
+        "chain": [
+          "gemini-3.8-flash",
+          "gemini-flash",
+          "nemotron-3-ultra-550b",
+          "nemotron-3-120b",
+          "command-a-reasoning",
+          "glm-4.7-flash",
+          "poolside-laguna-s-2.1",
+          "dots3-note-preview",
+          "qwen3.8-27b"
+        ]
+      }
+    },
+    "anthropic": {
+      "enabled": false,
+      "model": "claude-opus-5-5",
+      "roles": [
+        "Developer_Agent"
+      ],
+      "budget_usd": 2.0
+    },
+    "claude_code": {
+      "enabled": false,
+      "model": "opus",
+      "roles": [
+        "Developer_Agent"
+      ]
+    }
+  },
+  "sonar": {
+    "project_key": "gian1191_Pianificatore",
+    "branch": "sviluppo",
+    "wait_seconds": 600
+  },
+  "mobile": {
+    "enabled": false,
+    "bundle_id": "com.example.app",
+    "deep_link": null,
+    "setup_js": null,
+    "grid_step": 50,
+    "max_steps": 8,
+    "vision": true
+  },
+  "github": {
+    "enabled": false,
+    "repo": "gian1191/Pianificatore",
+    "base_branch": "sviluppo"
+  }
+}

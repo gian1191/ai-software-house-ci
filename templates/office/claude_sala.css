@@ -1,0 +1,34 @@
+/* Tab «Claude al lavoro» della Sala controllo: si apre al posto delle sessioni della casa. */
+.room-panel.claude-aperto #tiles, .room-panel.claude-aperto #tiles-empty,
+.room-panel.claude-aperto #status-filter, .room-panel.claude-aperto #search,
+.room-panel.claude-aperto .auto { display: none; }
+.room-panel.claude-aperto .sala-filtri { display: none; }
+#claude-room .claude-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+#claude-room .claude-bar input { flex: 1 1 200px; min-width: 0; }
+#claude-room .claude-tiles {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px;
+  max-height: 460px; overflow: auto; align-items: start;
+}
+#claude-room .tile { cursor: default; }
+#traduttore { font: inherit; font-size: 12px; color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+#traduttore[aria-pressed="true"] { border-color: var(--dev); color: var(--dev); }
+.tile-thread { color: var(--dev); }
+.tile-thread:empty { display: none; }
+/* Menu, data, ricerca e pulsanti di pagina: stesso aspetto dei pulsanti Attive / Tutte. */
+.room-bar select, .sala-filtri select, .sala-filtri input[type=date], .sala-filtri button,
+#claude-room select, #claude-room input[type=search] {
+  font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  padding: 5px 9px; color-scheme: dark;
+}
+.sala-filtri button:hover:not(:disabled), .sala-filtri select:hover, .room-bar select:hover, #claude-room select:hover { border-color: var(--dev); }
+/* Righe dei filtri sotto la barra della Sala: «Mostra» e «Rilancia le sessioni non riuscite». */
+.sala-filtri { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.sala-filtri[hidden], .sala-filtri [hidden] { display: none; }
+.sala-filtri .sala-pagine { margin-left: auto; }
+.sala-pagine { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.sala-pagine button:disabled { opacity: 0.4; cursor: default; }
+
+@media (max-width: 760px) {
+  #claude-room select, #claude-room input[type=search], .room-bar select { min-height: 40px; }
+  .sala-filtri select, .sala-filtri input[type=date], #claude-room select, #claude-room input[type=search] { flex: 1 1 100%; }
+}

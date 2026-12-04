@@ -1,0 +1,32 @@
+# Regola del progetto: copertura al 100% per qualsiasi linguaggio.
+# Messa dalla Ai-Software-House alla nascita del progetto.
+name: Copertura
+
+on:
+  push:
+    branches: [main, sviluppo]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  copertura:
+    name: Copertura al 100%
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Dipendenze
+        run: |
+          pip install --only-binary :all: coverage==7.17.5
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f package.json ]; then npm install --ignore-scripts --no-audit --no-fund; fi
+      - name: Prove e copertura
+        run: python tools/copertura_totale.py

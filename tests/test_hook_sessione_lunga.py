@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Test per tools/hooks/sessione_troppo_lunga.py"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+# Aggiunge tools/hooks al path per importare il modulo
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "hooks"))
+import sessione_troppo_lunga as hook
+
+
+class TestSommaToken(unittest.TestCase):
+    def test_somma_quattro_campi(self):
+        righe = [
+            json.dumps({"message": {"usage": {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "cache_creation_input_tokens": 200,
+                "cache_read_input_tokens": 300
+            }}}),
+        ]
+        self.assertEqual(hook.somma_token(righe), 650)
+
+    def test_righe_rotte_ignorate(self):
+        righe = [
+            "non è json",
+            json.dumps({"message": {"usage": {"input_tokens": 100}}}),
+            "",
+            json.dumps({"usage": {"output_tokens": 50}}),
+        ]
+        self.assertEqual(hook.somma_token(righe), 150)
+
+    def test_senza_usage_ignorate(self):
+        righe = [
+            json.dumps({"message": {"content": "ciao"}}),
+            json.dumps({"type": "system"}),
+        ]
+        self.assertEqual(hook.somma_token(righe), 0)
+
+
+class TestDecidi(unittest.TestCase):
+    def test_sotto_soglia_passa(self):
+        self.assertIsNone(hook.decidi(1000, False))
+
+    def test_sopra_soglia_blocca(self):
+        risultato = hook.decidi(60_000_000, False)
+        self.assertIsNotNone(risultato)
+        self.assertEqual(risultato[0], "blocca")
+        self.assertIn("sessione", risultato[1].lower())
+
+    def test_eccezione_rispettata(self):
+        self.assertIsNone(hook.decidi(60_000_000, True))
+
+
+class TestEccezioneAttiva(unittest.TestCase):
+    def test_file_esiste(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_root = Path(tmp)
+            (git_root / ".claude").mkdir()
+            (git_root / ".claude" / "sessione-lunga-ok.txt").write_text("ok")
+            # Simula git rev-parse --show-toplevel
+            original_git = hook.comune.git
+            try:
+                hook.comune.git = lambda cwd, *args, **kwargs: str(git_root) if args == ("rev-parse", "--show-toplevel") else ""
+                self.assertTrue(hook.eccezione_attiva("/any/cwd"))
+            finally:
+                hook.comune.git = original_git
+
+    def test_file_mancante(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            git_root = Path(tmp)
+            (git_root / ".claude").mkdir()
+            original_git = hook.comune.git
+            try:
+                hook.comune.git = lambda cwd, *args, **kwargs: str(git_root) if args == ("rev-parse", "--show-toplevel") else ""
+                self.assertFalse(hook.eccezione_attiva("/any/cwd"))
+            finally:
+                hook.comune.git = original_git
+
+    def test_non_in_git(self):
+        original_git = hook.comune.git
+        try:
+            hook.comune.git = lambda cwd, *args, **kwargs: ""
+            self.assertFalse(hook.eccezione_attiva("/any/cwd"))
+        finally:
+            hook.comune.git = original_git
+
+
+class TestDaEvento(unittest.TestCase):
+    def crea_transcript(self, righe):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False, encoding="utf-8") as f:
+            for riga in righe:
+                f.write(json.dumps(riga) + "\n")
+            return f.name
+
+    def test_file_mancante_passa(self):
+        evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": "/inesistente.jsonl", "cwd": "/tmp"}
+        self.assertIsNone(hook.da_evento(evento))
+
+    def test_sotto_soglia_passa(self):
+        righe = [{"message": {"usage": {"input_tokens": 1000, "output_tokens": 500}}}]
+        path = self.crea_transcript(righe)
+        try:
+            evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": path, "cwd": "/tmp"}
+            self.assertIsNone(hook.da_evento(evento))
+        finally:
+            os.unlink(path)
+
+    def test_sopra_soglia_blocca(self):
+        righe = [{"message": {"usage": {"input_tokens": 30_000_000, "output_tokens": 25_000_000}}}]
+        path = self.crea_transcript(righe)
+        try:
+            evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": path, "cwd": "/tmp"}
+            risultato = hook.da_evento(evento)
+            self.assertIsNotNone(risultato)
+            self.assertEqual(risultato[0], "blocca")
+        finally:
+            os.unlink(path)
+
+    def test_righe_rotte_ignorate_nel_da_evento(self):
+        righe = [
+            "rotta",
+            {"message": {"usage": {"input_tokens": 100}}},
+            {"usage": {"output_tokens": 50}},
+        ]
+        path = self.crea_transcript(righe)
+        try:
+            evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": path, "cwd": "/tmp"}
+            self.assertIsNone(hook.da_evento(evento))
+        finally:
+            os.unlink(path)
+
+    def test_eccezione_file_ok(self):
+        righe = [{"message": {"usage": {"input_tokens": 30_000_000, "output_tokens": 25_000_000}}}]
+        path = self.crea_transcript(righe)
+        with tempfile.TemporaryDirectory() as tmp:
+            git_root = Path(tmp)
+            (git_root / ".claude").mkdir()
+            (git_root / ".claude" / "sessione-lunga-ok.txt").write_text("ok")
+            original_git = hook.comune.git
+            try:
+                hook.comune.git = lambda cwd, *args, **kwargs: str(git_root) if args == ("rev-parse", "--show-toplevel") else ""
+                evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": path, "cwd": "/tmp"}
+                self.assertIsNone(hook.da_evento(evento))
+            finally:
+                hook.comune.git = original_git
+        os.unlink(path)
+
+    def test_evento_non_userpromptsubmit_passa(self):
+        evento = {"hook_event_name": "PreToolUse", "transcript_path": "/tmp/x.jsonl", "cwd": "/tmp"}
+        self.assertIsNone(hook.da_evento(evento))
+
+    def test_contesto_grande_blocca_il_messaggio(self):
+        # Totale basso ma contesto attuale enorme: ogni chiamata rilegge 300k token.
+        righe = [{"message": {"usage": {"input_tokens": 5, "cache_read_input_tokens": 300_000}}}]
+        path = self.crea_transcript(righe)
+        try:
+            evento = {"hook_event_name": "UserPromptSubmit", "transcript_path": path, "cwd": "/tmp"}
+            self.assertEqual(hook.da_evento(evento)[0], "blocca")
+        finally:
+            os.unlink(path)
+
+    def test_contesto_grande_blocca_le_attese(self):
+        righe = [{"message": {"usage": {"cache_read_input_tokens": 300_000}}}]
+        path = self.crea_transcript(righe)
+        try:
+            for strumento in ("Monitor", "ScheduleWakeup", "CronCreate"):
+                evento = {"hook_event_name": "PreToolUse", "tool_name": strumento,
+                          "transcript_path": path, "cwd": "/tmp"}
+                self.assertEqual(hook.da_evento(evento)[0], "blocca", strumento)
+            evento = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "transcript_path": path, "cwd": "/tmp"}
+            self.assertIsNone(hook.da_evento(evento))
+        finally:
+            os.unlink(path)
+
+    def test_contesto_piccolo_lascia_attendere(self):
+        righe = [{"message": {"usage": {"cache_read_input_tokens": 300_000}}},
+                 {"message": {"usage": {"cache_read_input_tokens": 40_000}}}]
+        path = self.crea_transcript(righe)
+        try:
+            evento = {"hook_event_name": "PreToolUse", "tool_name": "Monitor", "transcript_path": path, "cwd": "/tmp"}
+            self.assertIsNone(hook.da_evento(evento))
+        finally:
+            os.unlink(path)
+
+
+class TestContestoAttuale(unittest.TestCase):
+    def test_usa_l_ultima_chiamata(self):
+        righe = [json.dumps({"message": {"usage": {"cache_read_input_tokens": 900_000}}}),
+                 json.dumps({"message": {"usage": {"input_tokens": 10, "cache_read_input_tokens": 50_000,
+                                                   "cache_creation_input_tokens": 2_000, "output_tokens": 999}}}),
+                 json.dumps({"type": "user"})]
+        self.assertEqual(hook.contesto_attuale(righe), 52_010)
+
+    def test_vuoto(self):
+        self.assertEqual(hook.contesto_attuale(["rotta", ""]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

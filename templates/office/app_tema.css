@@ -1,0 +1,35 @@
+/* Tema ufficio — variabili --app- */
+:root:not([data-tema="scuro"]) {
+  --app-bg: #eef1ec;
+  --app-card: #ffffff;
+  --app-bordo: #dde2d8;
+  --app-testo: #111310;
+  --app-muto: #5d655a;
+  --app-azione: #163300;
+  --app-azione-viva: #9fe870;
+  --app-azione-soft: #e2f6d5;
+}
+
+:root[data-tema="scuro"] {
+  --app-bg: #111310;
+  --app-card: #1b1f1a;
+  --app-bordo: #2d3229;
+  --app-testo: #ece8f6;
+  --app-muto: #9aa396;
+  --app-azione: #9fe870;
+  --app-azione-viva: #9fe870;
+  --app-azione-soft: #22351a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-tema="chiaro"]) {
+    --app-bg: #111310;
+    --app-card: #1b1f1a;
+    --app-bordo: #2d3229;
+    --app-testo: #ece8f6;
+    --app-muto: #9aa396;
+    --app-azione: #9fe870;
+    --app-azione-viva: #9fe870;
+    --app-azione-soft: #22351a;
+  }
+}

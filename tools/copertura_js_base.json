@@ -1,0 +1,21 @@
+{
+ "templates/office/app_archivio.js": 100.0,
+ "templates/office/app_pr_aperte.js": 100.0,
+ "templates/office/app_tema.js": 100.0,
+ "templates/office/campanella.js": 100.0,
+ "templates/office/claude_sala.js": 100.0,
+ "templates/office/claude_striscia.js": 100.0,
+ "templates/office/diagnosi.js": 100.0,
+ "templates/office/diagnosi_tempi.js": 100.0,
+ "templates/office/fila_casa.js": 100.0,
+ "templates/office/fila_pagine.js": 100.0,
+ "templates/office/fumetto.js": 100.0,
+ "templates/office/git.js": 100.0,
+ "templates/office/office.js": 100.0,
+ "templates/office/revisore_scheda.js": 100.0,
+ "templates/office/riconnetti.js": 100.0,
+ "templates/office/rilancia_pulsante.js": 100.0,
+ "templates/office/rilancia_scheda.js": 100.0,
+ "templates/office/sala_pagine.js": 100.0,
+ "templates/office/traduttore.js": 100.0
+}

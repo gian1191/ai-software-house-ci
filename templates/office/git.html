@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Git · Ai-Software-House</title>
+  <link rel="stylesheet" href="/static/office.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">▣ Ai-Software-House <small>cosa succede su git</small></div>
+    <a class="pill" href="/">← Ufficio</a>
+    <div class="conn"><span id="dot" class="dot"></span><span id="stato">carico…</span></div>
+  </header>
+  <main>
+    <section aria-label="PR aperte"><h2>PR aperte <small id="n-aperte"></small></h2><ul id="aperte"></ul></section>
+    <section aria-label="Ultime PR chiuse"><h2>Ultime PR chiuse</h2><ul id="chiuse"></ul></section>
+    <section aria-label="Esecuzioni recenti"><h2>Controlli recenti (CI)</h2><ul id="esecuzioni"></ul></section>
+  </main>
+  <script src="/static/git.js"></script>
+</body>
+</html>

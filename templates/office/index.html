@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ufficio Ai-Software-House</title>
+  <link rel="stylesheet" href="/static/office.css">
+  <link rel="stylesheet" href="/static/claude_sala.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">▣ Ai-Software-House <small>ufficio virtuale</small> <small id="versione"></small></div>
+    <button type="button" id="traduttore" class="pill" aria-pressed="true" title="Le frasi tecniche sono riscritte in italiano semplice. Premi per vedere il testo originale">Parole semplici: sì</button>
+    <div class="conn"><span id="dot" class="dot"></span><span id="conn">connessione…</span></div>
+  </header>
+
+  <main>
+    <section class="room-panel" aria-label="Sala controllo">
+      <div class="room-bar">
+        <h2>Sala controllo <small id="room-count"></small></h2>
+        <div class="filters" role="group" aria-label="Quali sessioni">
+          <button type="button" data-filter="active" aria-pressed="true">Attive</button>
+          <button type="button" data-filter="all" aria-pressed="false">Tutte (storico)</button>
+          <button type="button" data-filter="claude" aria-pressed="false">Claude al lavoro</button>
+          <button type="button" data-filter="fila" aria-pressed="false">Fila della casa</button>
+          <button type="button" data-filter="revisore" aria-pressed="false">Revisore</button>
+        </div>
+        <select id="status-filter" aria-label="Filtra per stato">
+          <option value="">Ogni stato</option>
+          <option value="in corso">In corso</option>
+          <option value="errore">Errore</option>
+          <option value="ferma?">Ferma?</option>
+          <option value="approvata">Approvata</option>
+          <option value="non approvata">Non approvata</option>
+          <option value="interrotta">Interrotta</option>
+          <option value="rilanciata">Rilanciata</option>
+          <option value="finita">Finita</option>
+        </select>
+        <input id="search" type="search" placeholder="Cerca progetto, sessione o task" aria-label="Cerca sessioni">
+        <label class="auto"><input id="auto" type="checkbox" checked> Segui in automatico</label>
+      </div>
+      <div id="claude-room" aria-label="Sessioni Claude" hidden></div>
+      <div class="tiles" id="tiles"></div>
+      <p id="tiles-empty" class="empty" hidden>Nessuna sessione aperta. Apri "Tutte (storico)" per le passate.</p>
+    </section>
+
+    <section class="session" aria-label="Sessione mostrata">
+      <span id="project" class="project">—</span>
+      <span id="session">Nessuna sessione</span>
+      <span id="status" class="pill status" hidden></span>
+      <span id="cycle" class="pill" hidden></span>
+      <a id="pr" class="pill pr" target="_blank" rel="noopener" hidden>Pull Request ↗</a>
+      <a id="log-txt" class="pill pr" hidden download>Scarica log ⬇</a>
+      <a id="log-raw" class="pill pr" hidden download title="Download log file">log grezzo</a>
+      <span id="task" class="task"></span>
+      <span id="stats" class="stats"></span>
+    </section>
+
+    <section class="map" id="map" aria-label="Mappa dell'ufficio">
+      <div class="room" id="room-pm" style="left:1%;width:20%">
+        <div class="wall"><span class="sign"><span class="w">Stanza </span>PM</span><div class="window"></div><div class="board"><i></i><i></i><i></i></div></div>
+        <div class="floor"></div>
+        <div class="door" style="left:50%"></div>
+      </div>
+      <div class="room" id="room-dev" style="left:22%;width:22%">
+        <div class="wall"><span class="sign"><span class="w">Stanza </span>Dev</span><div class="poster">&lt;/&gt;</div><div class="window"></div></div>
+        <div class="floor"></div>
+        <div class="door" style="left:50%"></div>
+      </div>
+      <div class="room" id="room-test" style="left:45%;width:18%">
+        <div class="wall"><span class="sign"><span class="w">Stanza </span>Test</span><div class="window small"></div></div>
+        <div class="floor"></div>
+        <div class="door" style="left:50%"></div>
+      </div>
+      <div class="room" id="room-qa" style="left:64%;width:35%">
+        <div class="wall"><span class="sign"><span class="w">Stanza </span>QA</span><div class="window small"></div></div>
+        <div class="floor"></div>
+        <div class="door" style="left:15%"></div>
+      </div>
+      <div class="room" id="room-squadra" style="left:1%;width:97%;top:80%;height:18%">
+        <div class="wall"><span class="sign"><span class="w">Stanza </span>Squadra</span></div>
+        <div class="floor">
+          <div class="desk" id="desk-planner" style="left:15%"><div class="monitor"><div class="screen"></div></div></div>
+          <div class="desk" id="desk-researcher" style="left:35%"><div class="monitor"><div class="screen"></div></div></div>
+          <div class="desk" id="desk-skeptic" style="left:55%"><div class="monitor"><div class="screen"></div></div></div>
+          <div class="desk" id="desk-synthesizer" style="left:75%"><div class="monitor"><div class="screen"></div></div></div>
+          <div class="desk" id="desk-ricercatore" style="left:91%"><div class="monitor"><div class="screen"></div></div></div>
+        </div>
+      </div>
+      <div class="corridor"></div>
+      <div class="hall"></div>
+
+      <div class="desk" id="desk-pm" style="left:13%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="desk" id="desk-dev" style="left:34.5%"><div class="monitor"><div class="screen"></div></div><div class="monitor second"><div class="screen"></div></div></div>
+      <div class="desk small" id="desk-test" style="left:50%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="desk small" id="desk-sonar" style="left:59%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="desk small" id="desk-hacker" style="left:71%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="desk small" id="desk-iphone" style="left:91%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="desk" id="desk-qa" style="left:80.5%"><div class="monitor"><div class="screen"></div></div></div>
+      <div class="plant" style="left:19.5%;top:58%"></div>
+      <div class="plant" style="left:42%;top:58%"></div>
+      <div class="plant" style="left:63.7%;top:58%"></div>
+      <div class="cooler" style="left:3.5%;top:40%"></div>
+
+      <figure class="qa-screen" id="qa-screen">
+        <figcaption>Ultimo screenshot iPhone</figcaption>
+        <div class="phone"><img id="shot" alt="Ultimo screenshot del simulatore" hidden><span id="noshot">Nessuno screenshot ancora</span></div>
+        <small id="shot-info"></small>
+      </figure>
+
+      <div id="avatars"></div>
+    </section>
+
+    <section class="cards" id="cards" aria-label="Stato degli agenti"></section>
+
+    <section class="feed">
+      <div class="filters tabs" role="tablist" aria-label="Cronaca, ordini o file">
+        <button type="button" role="tab" data-tab="feed" aria-pressed="true">Cronaca</button>
+        <button type="button" role="tab" data-tab="orders" aria-pressed="false">Ordini</button>
+        <button type="button" role="tab" data-tab="files" aria-pressed="false">File</button>
+      </div>
+      <div id="tab-feed">
+        <div class="feed-bar"><h2>Cronaca <small>(clic su una riga con ⋯ per il dettaglio completo)</small></h2>
+          <label><input id="show-llm" type="checkbox" checked> chiamate ai modelli</label></div>
+        <ol id="feed"></ol>
+      </div>
+      <div id="tab-orders" hidden>
+        <div class="feed-bar"><h2>Ordini <small>(✔ approvato · ✘ respinto, non approvato o interrotto · ● in corso · ○ in attesa)</small></h2></div>
+        <ul id="orders" class="orders"></ul>
+        <p id="orders-empty" class="empty" hidden>Nessun ordine per questa sessione.</p>
+      </div>
+      <div id="tab-files" hidden>
+        <div class="feed-bar"><h2>File <small>(rapporti e dati della sessione, più pagine, immagini e file del progetto)</small></h2></div>
+        <ul id="files" class="orders files"></ul>
+        <p id="files-empty" class="empty" hidden>Questa sessione non ha ancora prodotto file.</p>
+      </div>
+      <div id="tab-claude" hidden>
+        <div class="feed-bar"><h2>Claude al lavoro <small>(● lavora · ◐ in attesa · ○ ferma; aggiornato ogni 5 secondi)</small></h2></div>
+        <ul id="claude" class="orders claude"></ul>
+        <h2>Pubblicazione in main</h2>
+        <p id="publish-lock" class="empty"></p>
+        <h3>Lavori locali pronti da pubblicare</h3>
+        <ul id="publish-queue" class="orders claude"></ul>
+        <h3>PR aperte su GitHub</h3>
+        <ul id="publish-prs" class="orders claude"></ul>
+        <ul id="publish-commits" class="orders claude"></ul>
+        <p id="claude-empty" class="empty" hidden>Nessuna sessione Claude attiva nelle ultime ore.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/diagnosi.js"></script>
+  <script src="/static/riconnetti.js"></script>
+  <script src="/static/diagnosi_tempi.js"></script>
+  <script src="/static/traduttore.js"></script>
+  <script src="/static/fumetto.js"></script>
+  <script src="/static/office.js"></script>
+  <script src="/static/rilancia_pulsante.js"></script>
+  <script src="/static/rilancia_scheda.js"></script>
+  <script src="/static/sala_pagine.js"></script>
+  <script src="/static/claude_sala.js"></script>
+  <script src="/static/claude_striscia.js"></script>
+  <script src="/static/fila_casa.js"></script>
+  <script src="/static/revisore_scheda.js"></script>
+  <script src="/static/app_pr_aperte.js"></script>
+  <script src="/static/app_archivio.js"></script>
+</body>
+</html>

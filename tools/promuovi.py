@@ -1,0 +1,169 @@
+"""Promozione: porta in main solo i file di produzione di sviluppo (elenco in tools/produzione_manifesto.txt).
+
+Uso:
+    python -m tools.promuovi            mostra cosa cambierebbe in main (non scrive niente)
+    python -m tools.promuovi --pubblica crea un commit di promozione e lo spinge su main (solo fast-forward)
+    python -m tools.promuovi --pubblica   prova solo i test dei file cambiati, mai la suite intera (la fa GitHub)
+    python -m tools.promuovi --pubblica --suite-intera  prova sempre tutta la suite
+
+Copertura e sicurezza non devono peggiorare (tools/sonar_copertura.py): il controllo vale anche con --senza-prove e
+--senza-ci. Si scavalca solo con --accetto-peggioramento, che lo dice a voce alta e lo scrive in runs/promozioni-forzate.log.
+"""
+from __future__ import annotations
+
+import fnmatch
+import os
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+MANIFESTO = "tools/produzione_manifesto.txt"
+
+
+def leggi_regole(testo: str) -> tuple[list[str], list[str]]:
+    """(da_includere, da_escludere) dal testo del manifesto; righe vuote e commenti si ignorano."""
+    includi: list[str] = []
+    escludi: list[str] = []
+    for riga in testo.splitlines():
+        riga = riga.strip()
+        if not riga or riga.startswith("#"):
+            continue
+        if riga.startswith("!"):
+            escludi.append(riga[1:].strip())
+        else:
+            includi.append(riga)
+    return includi, escludi
+
+
+def _corrisponde(percorso: str, regola: str) -> bool:
+    if regola.endswith("/"):
+        return percorso.startswith(regola)
+    return percorso == regola or fnmatch.fnmatchcase(percorso, regola)
+
+
+def e_di_produzione(percorso: str, includi: list[str], escludi: list[str]) -> bool:
+    """Vero se il file va in main: elencato tra le regole e non tolto da una regola con !."""
+    if any(_corrisponde(percorso, r) for r in escludi):
+        return False
+    return any(_corrisponde(percorso, r) for r in includi)
+
+
+def filtra(percorsi: list[str], testo_manifesto: str) -> list[str]:
+    includi, escludi = leggi_regole(testo_manifesto)
+    return [p for p in percorsi if e_di_produzione(p, includi, escludi)]
+
+
+def _git(args: list[str], env: dict | None = None, input_: str | None = None) -> str:
+    r = subprocess.run(["git", *args], capture_output=True, text=True, env=env, input=input_)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def albero_filtrato(sviluppo: str) -> str:
+    """Id dell'albero git con solo i file di produzione di `sviluppo`."""
+    manifesto = _git(["show", f"{sviluppo}:{MANIFESTO}"])
+    righe = _git(["ls-tree", "-r", "-z", sviluppo]).split("\0")
+    scelte = []
+    for riga in righe:
+        if not riga:
+            continue
+        meta, _, percorso = riga.partition("\t")
+        if filtra([percorso], manifesto):
+            scelte.append(f"{meta.split()[0]} {meta.split()[2]}\t{percorso}")
+    with tempfile.TemporaryDirectory() as cartella:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(cartella, "indice")}
+        _git(["update-index", "--add", "--index-info"], env=env, input_="\n".join(scelte) + "\n")
+        return _git(["write-tree"], env=env).strip()
+
+
+def da_promuovere(sviluppo: str = "origin/sviluppo", main: str = "origin/main") -> bool:
+    """Vero se la produzione di sviluppo è diversa da main."""
+    return _git(["rev-parse", f"{main}^{{tree}}"]).strip() != albero_filtrato(sviluppo)
+
+
+def _muto(_nome: str, funzione, controllo: bool = True):
+    return None if funzione is None else funzione()
+
+
+def promuovi(sviluppo: str = "origin/sviluppo", main: str = "origin/main", pubblica: bool = False, verifica=None, ci=None,
+             blocco=None, passi=_muto) -> str:
+    """Esito in parole. Con pubblica=True crea il commit di promozione sopra main e lo spinge.
+
+    `passi` riceve ogni passo (nome, funzione o None se saltato): promozione_passi.passo li racconta a schermo."""
+    # I due rami si fissano subito: durante le prove (lunghe) possono muoversi, e contenuto, titolo e controlli
+    # devono parlare dello stesso commit. Se intanto main è andato avanti, il push viene rifiutato.
+    sviluppo, main = (_git(["rev-parse", "--verify", f"{ramo}^{{commit}}"]).strip() for ramo in (sviluppo, main))
+    albero = albero_filtrato(sviluppo)
+    if _git(["rev-parse", f"{main}^{{tree}}"]).strip() == albero:
+        return "main è già uguale alla produzione di sviluppo: niente da promuovere"
+    differenze = _git(["diff", "--stat", main, albero]).strip().splitlines()
+    riassunto = differenze[-1].strip() if differenze else "?"
+    if not pubblica:
+        return f"da promuovere: {riassunto} (usa --pubblica per scrivere in main)"
+    controlli = (
+        ("Controlli di GitHub su sviluppo", None if ci is None else lambda: ci(_git(["rev-parse", sviluppo]).strip())),
+        ("Analisi Sonar di sviluppo (copertura e sicurezza)",
+         None if blocco is None else lambda: blocco(_git(["rev-parse", sviluppo]).strip())),
+        ("Prove sui file da promuovere", None if verifica is None else lambda: verifica(albero)),
+    )
+    for nome, funzione in controlli:
+        if motivo := passi(nome, funzione):
+            return f"promozione NON fatta, main resta com'è: {motivo}"
+
+    def scrivi_main() -> str:
+        corto = _git(["rev-parse", "--short", sviluppo]).strip()
+        from tools import promozione_elenco
+        messaggio = promozione_elenco.messaggio_commit(corto, promozione_elenco.modifiche(sviluppo, main))
+        nuovo = _git(["commit-tree", albero, "-p", main, "-m", messaggio]).strip()
+        _git(["push", "origin", f"{nuovo}:refs/heads/main"])
+        return nuovo
+
+    commit = passi("Scrittura in main", scrivi_main, controllo=False)
+    return f"promosso in main: {commit[:8]} ({riassunto})"
+
+
+REGISTRO_FORZATE = os.path.join("runs", "promozioni-forzate.log")
+
+
+def forzata(commit: str, controllo) -> None:
+    """Con --accetto-peggioramento il controllo si legge lo stesso: avviso ben visibile e riga nel registro."""
+    motivo = controllo(commit)
+    if not motivo:
+        return
+    riga = f"ATTENZIONE: PROMOZIONE FORZATA di {commit[:8]} anche se peggiora: {motivo}"
+    print(riga)
+    os.makedirs(os.path.dirname(REGISTRO_FORZATE), exist_ok=True)
+    with open(REGISTRO_FORZATE, "a", encoding="utf-8") as registro:
+        registro.write(riga + "\n")
+
+
+def main(argv: list[str]) -> int:
+    try:
+        pubblica = "--pubblica" in argv
+        verifica = None
+        ci = None
+        if pubblica and "--senza-prove" not in argv:
+            from tools import promozione_ci, promozione_passi, promozione_verifica
+            mirati = "--suite-intera" not in argv
+            if not mirati:
+                print("Hai chiesto --suite-intera: si provano tutti i test.")
+            verifica = lambda albero: promozione_verifica.verifica(albero, mirati=mirati,
+                                                                  esegui=promozione_passi.esegui_con_avanzamento)
+            ci = None if "--senza-ci" in argv else lambda c: promozione_ci.motivo(c, aspetta=promozione_passi.aspetta_ci)
+        extra: dict[str, Any] = {}
+        if pubblica:
+            from tools import promozione_passi, sonar_copertura
+            extra["passi"] = promozione_passi.passo
+            controllo = sonar_copertura.motivo_promozione
+            extra["blocco"] = (lambda c: forzata(c, controllo)) if "--accetto-peggioramento" in argv else controllo
+        print(promuovi(pubblica=pubblica, verifica=verifica, ci=ci, **extra))
+    except RuntimeError as errore:
+        print(f"Promozione non riuscita: {errore}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,103 @@
+# Controlli automatici su GitHub: test, stile e tipi.
+# Non blocca da solo nessuno: diventa una barriera solo se in GitHub si imposta
+# la protezione del ramo main con il controllo "Test e controlli" obbligatorio.
+name: CI
+
+on:
+  push:
+    branches: [main, sviluppo]
+  pull_request:
+    branches: [main, sviluppo]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Si annullano solo i giri vecchi delle PR; su main e sviluppo ogni giro finisce.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test e controlli
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: Installa le dipendenze (versioni e impronte fissate in requirements-ci.txt)
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-ci.txt
+      - name: Stile (ruff)
+        run: python -m ruff check .
+      - name: Tipi (mypy), solo informativo
+        continue-on-error: true
+        run: python -m mypy tools orchestrator.py model_gateway.py
+      - name: Test con misura della copertura
+        run: |
+          python -m coverage run -m unittest discover -s tests
+          python -m coverage xml -o coverage-reports/coverage-python.xml
+      - name: Conserva il rapporto di copertura
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-python
+          path: coverage-reports/coverage-python.xml
+          if-no-files-found: error
+      - name: Analisi SonarCloud con copertura
+        # SonarCloud (piano gratuito) analizza solo main e le PR: su sviluppo l'invio verrebbe rifiutato.
+        if: ${{ env.SONAR_TOKEN != '' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=gian1191
+            -Dsonar.projectKey=gian1191_ai-software-house
+            -Dsonar.python.version=3.14
+            -Dsonar.python.coverage.reportPaths=coverage-reports/coverage-python.xml
+            -Dsonar.coverage.exclusions=tests/**,templates/**/*.js,riferimenti/**,skills-sorgenti/**,work/**,runs/**
+            -Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}
+      - name: Cerca la richiesta di unione sviluppo verso main (per Sonar)
+        id: pr_sviluppo
+        if: ${{ env.SONAR_TOKEN != '' && github.ref == 'refs/heads/sviluppo' && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/pulls?state=open&head=${{ github.repository_owner }}:sviluppo&base=main" --jq '.[0].number // empty')
+          echo "numero=$n" >> "$GITHUB_OUTPUT"
+          if [ -z "$n" ]; then echo "::notice::Nessuna PR sviluppo→main aperta: Sonar su sviluppo saltato (il piano gratuito analizza solo main e PR vere)."; fi
+      - name: Analisi SonarCloud di sviluppo (tramite la PR sviluppo verso main)
+        if: ${{ steps.pr_sviluppo.outputs.numero != '' }}
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+        with:
+          args: >
+            -Dsonar.organization=gian1191
+            -Dsonar.projectKey=gian1191_ai-software-house
+            -Dsonar.python.version=3.14
+            -Dsonar.python.coverage.reportPaths=coverage-reports/coverage-python.xml
+            -Dsonar.coverage.exclusions=tests/**,templates/**/*.js,riferimenti/**,skills-sorgenti/**,work/**,runs/**
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600
+            -Dsonar.pullrequest.key=${{ steps.pr_sviluppo.outputs.numero }}
+            -Dsonar.pullrequest.branch=sviluppo
+            -Dsonar.pullrequest.base=main
+      - name: Copertura delle righe nuove (informativa, non blocca)
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python -m tools.copertura_righe_nuove --base "origin/$BASE_REF"
+          python -m tools.copertura_classifica --quanti 15

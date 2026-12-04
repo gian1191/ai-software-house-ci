@@ -1,0 +1,16 @@
+#!/bin/sh
+# Rifiuta cancellazione e force push (non fast-forward) di main.
+# Il fast-forward di `session_sync.sh land` passa senza problemi.
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] || continue
+  if [ "$local_sha" = "$zero" ]; then
+    echo "pre-push: cancellare main non è permesso." >&2
+    exit 1
+  fi
+  if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "pre-push: force push su main non permesso (solo fast-forward)." >&2
+    exit 1
+  fi
+done
+exit 0

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Lavoro in parallelo senza calpestarsi: ogni thread/sessione ha il suo worktree e il suo ramo.
+#
+#   tools/session_sync.sh start <tema>    crea work/<tema> (ramo ai/<tema>) da origin/main e ne stampa il percorso
+#   tools/session_sync.sh land <tema>     rebase su origin/main, test, push su main (solo fast-forward), allinea il main locale
+#   tools/session_sync.sh finish <tema>   toglie worktree e ramo di un tema già pubblicato
+#   tools/session_sync.sh status          main locale vs origin, modifiche non committate, worktree dei temi
+#   tools/session_sync.sh sync-main       porta la cartella condivisa (ramo cartella-condivisa) a origin/main (solo se pulita)
+#   tools/session_sync.sh sync-skills     copia skills/ di origin/main in ~/.claude/skills (si fa già a ogni land)
+#
+# Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
+# Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
+# RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
+# Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso), SKIP_TESTS=1 salta i test; SKIP_CHECKS=1 salta i controlli di qualità (tools/land_checks.py); TEST_CMD cambia il comando di test.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GITDIR="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)"
+ROOT="$(dirname "$GITDIR")"  # il checkout condiviso, anche se lo script gira da un worktree
+LOCK="$GITDIR/session-sync.lock"
+PY="$ROOT/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+[[ -n "${RAMO_BASE:-}" ]] || RAMO_BASE="$([[ -f "$ROOT/runs/ramo-base.txt" ]] && tr -d '[:space:]' < "$ROOT/runs/ramo-base.txt" || true)"  # interruttore unico: runs/ramo-base.txt
+BASE="${RAMO_BASE:-main}"  # ramo dove si pubblica: main oggi, sviluppo dopo il passaggio (RAMO_BASE=sviluppo)
+# Prove di regola (controlli rapidi su tutto il repository): girano sempre, anche se TEST_CMD lancia solo alcuni test.
+REGOLE_CMD="${REGOLE_CMD:-$PY -m tools.load_guard run suite -- env -u RAMO_BASE $PY -m tools.prove_di_regola}"
+# Una sola suite alla volta sul Mac: le altre aspettano in coda (tools/load_guard.py).
+DOC_CMD="${DOC_CMD:-$PY -m tools.doc_obbligatoria origin/$BASE && $PY -m tools.doc_costanti}"
+CHECK_CMD="${CHECK_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.land_checks origin/$BASE && $PY -m tools.non_rompere origin/$BASE && $PY -m tools.copertura_js origin/$BASE && $PY -m tools.copertura_shell --controlla origin/$BASE && $PY -m tools.sonar_copertura land origin/$BASE}"
+TEST_CMD="${TEST_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
+
+esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?}: $*" >> "$ROOT/runs/land-esiti.log" || true; }
+die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; exit 1; }
+tema_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "tema non valido (usa lettere, numeri, - _ .): '${1:-}'"; }
+
+lock() {
+  local tries=0
+  until mkdir "$LOCK" 2>/dev/null; do
+    local pid; pid="$(cat "$LOCK/pid" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+    tries=$((tries + 1)); [[ "$tries" -le 750 ]] || die "un'altra unione su main è in corso da troppo (pid ${pid:-?}); riprova"
+    [[ "$tries" -ne 1 ]] || echo "Aspetto che un'altra sessione finisca di unire su main..."
+    sleep 2
+  done
+  echo $$ > "$LOCK/pid"
+  trap 'rm -rf "$LOCK"' EXIT
+}
+
+# La cartella condivisa sta su un ramo dal nome suo, che segue origin/main: con «main» l'app attaccava a ogni thread
+# la PR 633, che partiva da main. Il ramo neutro fa funzionare anche il `git pull --ff-only` della fila.
+RAMO_CARTELLA=cartella-condivisa
+
+root_clean() { [[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]]; }
+
+sync_main() {
+  [[ "$BASE" == main ]] || return 0  # con RAMO_BASE=sviluppo il main del checkout lo muove solo la promozione
+  git -C "$ROOT" fetch --quiet origin main
+  local ramo; ramo="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
+  [[ "$ramo" = main || "$ramo" = "$RAMO_CARTELLA" ]] || { echo "Il checkout condiviso non è su $RAMO_CARTELLA né su main: non lo tocco."; return 0; }
+  if ! root_clean; then
+    echo "ATTENZIONE: il checkout condiviso ha modifiche non committate (qualcuno ci lavora dentro): main locale NON aggiornato."
+    return 0
+  fi
+  if [[ "$ramo" = main ]]; then
+    if git -C "$ROOT" rev-parse --verify --quiet "refs/heads/$RAMO_CARTELLA" >/dev/null; then
+      git -C "$ROOT" merge-base --is-ancestor "$RAMO_CARTELLA" origin/main || { echo "ATTENZIONE: $RAMO_CARTELLA ha commit non in origin/main: cartella NON aggiornata."; return 0; }
+      git -C "$ROOT" switch --quiet "$RAMO_CARTELLA"
+    else
+      git -C "$ROOT" switch --quiet -c "$RAMO_CARTELLA"
+    fi
+  fi
+  git -C "$ROOT" branch --quiet --set-upstream-to=origin/main "$RAMO_CARTELLA"
+  git -C "$ROOT" merge --ff-only --quiet origin/main && echo "Cartella condivisa ($RAMO_CARTELLA) allineata a origin/main ($(git -C "$ROOT" rev-parse --short HEAD))."
+  git -C "$ROOT" fetch --quiet . refs/remotes/origin/main:refs/heads/main 2>/dev/null || echo "ATTENZIONE: il ramo main locale non è stato aggiornato."
+}
+
+# Allinea le skill globali di Claude Code (~/.claude/skills) a skills/ di origin/main; non blocca mai il land.
+sync_skills() {
+  local d; d="$(mktemp -d)" || return 0
+  if git -C "$ROOT" archive origin/$BASE skills tools/sync_skills_globali.py 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
+    "$PY" "$d/tools/sync_skills_globali.py" --src "$d/skills" 2>&1 || echo "Skill globali: sincronizzazione non riuscita (non blocca)."
+  fi
+  rm -rf "$d"
+}
+
+cmd="${1:-}"; tema="${2:-}"
+case "$cmd" in
+  start)
+    tema_ok "$tema"
+    wt="$ROOT/work/$tema"
+    if [[ -e "$wt/.git" ]]; then
+      # cartella rimasta da una vecchia sessione e non più registrata in git: si sposta da parte, non si riusa
+      if git -C "$wt" rev-parse --git-dir >/dev/null 2>&1; then echo "$wt"; exit 0; fi
+      mv "$wt" "$wt.vecchia-$(date +%s)"
+    fi
+    git -C "$ROOT" fetch --quiet origin "$BASE"
+    git -C "$ROOT" worktree add --quiet -b "ai/$tema" "$wt" origin/$BASE
+    git -C "$wt" branch --unset-upstream 2>/dev/null || true
+    echo "$wt"
+    ;;
+  land)
+    tema_ok "$tema"
+    wt="$ROOT/work/$tema"; [[ -e "$wt/.git" ]] || die "manca il worktree $wt (usa: start $tema)"
+    [[ -z "$(git -C "$wt" status --porcelain)" ]] || die "ci sono modifiche non committate in $wt: committale prima"
+    if [[ -f "$ROOT/runs/sonar-blocco.txt" && "${SONAR_CORREZIONE:-0}" != 1 ]]; then
+      die "Sonar è peggiorato dopo l'ultima pubblicazione ($(cat "$ROOT/runs/sonar-blocco.txt")): prima si correggono i problemi (SONAR_CORREZIONE=1 per le correzioni)"
+    fi
+    lock
+    provata=""  # main su cui sono già passati controlli e suite in un giro precedente
+    for _ in 1 2 3; do
+      git -C "$wt" fetch --quiet origin "$BASE"
+      git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto nel rebase su origin/$BASE: risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
+      salta=0
+      if [[ -n "$provata" ]] && (cd "$wt" && "$PY" -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
+      base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
+      echo "Documentazione obbligatoria e numeri dei documenti ..."
+      (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata (DOC_OBBLIGATORIA=avviso solo per un periodo di prova): non pubblico"
+      if [[ "$salta" != 1 && -f "$wt/tools/prove_di_regola.py" ]]; then
+        echo "Prove di regola ..."
+        (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
+      fi
+      if [[ "$salta" != 1 ]] && ! [[ "${SKIP_CHECKS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]]; then
+        echo "Controlli di qualità sul diff ..."
+        (cd "$wt" && eval "$CHECK_CMD") || die "controlli di qualità non superati: non pubblico (SKIP_CHECKS=1 solo in emergenza)"
+      fi
+      if [[ "$salta" != 1 ]] && ! [[ "${SKIP_TESTS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]]; then
+        echo "Test in $wt ..."
+        (cd "$wt" && eval "$TEST_CMD") > "$GITDIR/session-sync-test.log" 2>&1 || { tail -30 "$GITDIR/session-sync-test.log"; die "test falliti: non pubblico (log completo: $GITDIR/session-sync-test.log)"; }
+        grep -E '^(Test mirati|Prove scelte|Senza prove|Solo documenti|Nessuna prova)' "$GITDIR/session-sync-test.log" || true  # quali prove sono partite
+      fi
+      [[ "${SKIP_CHECKS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]] && echo "ATTENZIONE: EMERGENZA, saltato anche il blocco su copertura e sicurezza." >&2
+      provata="$base_ora"
+      if git -C "$wt" push --quiet origin HEAD:$BASE 2>/dev/null; then
+        echo "Pubblicato su origin/$BASE: $(git -C "$wt" rev-parse --short HEAD)."
+        esito_land "pubblicato $(git -C "$wt" rev-parse --short HEAD)"
+        sync_main
+        sync_skills
+        if [[ "$BASE" != main && "${SONAR_SU_SVILUPPO:-0}" != 1 ]]; then echo "Sonar: su $BASE non c'è analisi (solo main e PR); resta il controllo sulle righe nuove di land_checks."; elif "$PY" -m tools.sonar_dopo_land "$(git -C "$wt" rev-parse HEAD)"; then rm -f "$ROOT/runs/sonar-blocco.txt"; else echo "Sonar peggiorato dopo questa pubblicazione: servono nuovi ordini di correzione prima di unire altro" > "$ROOT/runs/sonar-blocco.txt"; fi
+        exit 0
+      fi
+      echo "origin/$BASE si è mosso nel frattempo: riprovo."
+    done
+    die "push rifiutato più volte: qualcuno sta pubblicando senza passare dallo strumento"
+    ;;
+  finish)
+    tema_ok "$tema"
+    wt="$ROOT/work/$tema"
+    git -C "$ROOT" fetch --quiet origin "$BASE"
+    git -C "$ROOT" merge-base --is-ancestor "ai/$tema" origin/$BASE || die "ai/$tema ha commit non pubblicati: fai prima land"
+    [[ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ]] || die "modifiche non committate in $wt"
+    git -C "$ROOT" worktree remove "$wt" && git -C "$ROOT" branch -D "ai/$tema" >/dev/null && echo "Tema $tema chiuso."
+    ;;
+  status)
+    git -C "$ROOT" fetch --quiet origin main || echo "(fetch non riuscito)"
+    echo "cartella condivisa ($(git -C "$ROOT" rev-parse --abbrev-ref HEAD)) vs origin/main: $(git -C "$ROOT" rev-list --left-right --count HEAD...origin/main | awk '{print $1" avanti, "$2" indietro"}')"
+    d="$(git -C "$ROOT" status --porcelain --untracked-files=no)"
+    [[ -z "$d" ]] && echo "checkout condiviso: pulito" || { echo "checkout condiviso: MODIFICHE NON COMMITTATE"; echo "$d"; }
+    for wt in "$ROOT"/work/*/; do
+      [[ -e "$wt/.git" ]] || continue
+      t="$(basename "$wt")"
+      echo "tema $t: $(git -C "$wt" rev-list --left-right --count HEAD...origin/$BASE | awk '{print $1" avanti, "$2" indietro"}')$([[ -n "$(git -C "$wt" status --porcelain)" ]] && echo ', modifiche non committate')"
+    done
+    ;;
+  sync-main) lock; sync_main ;;
+  sync-skills) git -C "$ROOT" fetch --quiet origin "$BASE"; sync_skills ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

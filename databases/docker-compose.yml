@@ -1,0 +1,63 @@
+# Database globali della Ai-Software-House.
+# Avvio in background:  docker compose -f databases/docker-compose.yml up -d
+# I dati restano in databases/data/ anche dopo "docker compose down".
+# Le porte ascoltano solo su 127.0.0.1 (non dalla rete) e le immagini sono fissate per digest:
+# un aggiornamento arriva solo cambiando la riga image.
+name: ai-software-house
+
+services:
+  postgres:
+    image: postgres:16@sha256:a902560563d3a5661228585f53474c5065e7f273b21ffd77e555a8b5682c5690
+    container_name: ash-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-langgraph}
+      # POSTGRES_PASSWORD serve solo alla prima creazione del database.
+      # Va impostata in databases/.env (non versionato).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?imposta POSTGRES_PASSWORD in databases/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-langgraph}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  chromadb:
+    image: chromadb/chroma@sha256:1e0b73a187a28757c572acba508c46f48c9e8b0acaf5c20e6d95cdedce1acdf6
+    container_name: ash-chromadb
+    restart: unless-stopped
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /data
+      ANONYMIZED_TELEMETRY: "FALSE"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data/chroma:/data
+
+  # Router dei modelli gratuiti usato da model_gateway.py (http://localhost:3001/v1).
+  # La chiave di cifratura delle provider key sta in freellmapi.env: se la perdi,
+  # le chiavi salvate non si leggono più.
+  freellmapi:
+    image: ghcr.io/tashfeenahmed/freellmapi@sha256:9b11990847dc2cba7b7041a7fe9bd2246cfae49993f00e86371333082e9a2b49
+    container_name: ash-freellmapi
+    restart: unless-stopped
+    env_file:
+      - ./freellmapi.env
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./data/freellmapi:/app/server/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/ping').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3

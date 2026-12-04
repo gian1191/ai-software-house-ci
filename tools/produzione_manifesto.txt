@@ -1,0 +1,32 @@
+# Cosa passa da «sviluppo» a «main» con la promozione (tools/promuovi.py).
+# Una regola per riga. Una cartella finisce con /, un file è il suo percorso, * vale per qualunque testo.
+# Una riga che inizia con ! toglie ciò che corrisponde (vince sempre sulle altre).
+# Tutto ciò che non è elencato qui resta solo in sviluppo.
+tools/
+tests/
+skills/
+templates/
+docs/guida/
+youtube_tool/
+databases/
+scripts/
+regole/
+.claude/
+.github/
+start_house.py
+orchestrator.py
+model_gateway.py
+sonar-project.properties
+.sonarcloud.properties
+requirements.txt
+requirements-ci.txt
+pyproject.toml
+house-config.example.json
+README.md
+DESIGN.md
+CLAUDE.md
+AGENTS.md
+.gitignore
+.env.example
+!regole/non-approvate-*
+!**/__pycache__/*

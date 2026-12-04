@@ -1,0 +1,62 @@
+from tools import pr_solo_vuoti, revisione_firma, revisore_testo
+from tools import revisore_controlli
+from tools.qa_verdetto import ha_verdetto, PROMEMORIA
+from tools.revisore import MODELLO, diff_del_ramo, chiama_claude
+
+
+def revisiona(radice: str, tema: str, richiesta: str, chiama=None, cartella_lavoro: str | None = None, raccogli=None) -> tuple[bool, str]:
+    """
+    Esegue la revisione di un ramo: raccoglie le prove, chiede a Claude,
+    verifica i controlli automatici e scrive la revisione firmata.
+    """
+    if chiama is None:
+        chiama = chiama_claude
+    if raccogli is None:
+        raccogli = revisore_controlli.raccogli
+
+    # 1. Ottieni commit e diff del ramo
+    commit, diff = diff_del_ramo(radice, tema)
+    if not diff:
+        return False, "nessuna differenza da rivedere"
+    if pr_solo_vuoti.solo_file_vuoti(radice, tema):
+        return False, pr_solo_vuoti.FEEDBACK
+
+    # 2. Raccogli prove e prepara messaggi
+    prove = raccogli(radice, tema, richiesta, cartella_lavoro)
+    messaggi = revisore_testo.messaggi(tema, diff, prove)
+
+    # 3. Chiama Claude (prima volta)
+    try:
+        testo = chiama("Revisore", messaggi)
+    except Exception:
+        return False, "Claude non risponde: nessuna revisione scritta"
+
+    # 4. Verifica verdetto, al massimo un retry con PROMEMORIA
+    if not ha_verdetto(testo) or revisore_testo.leggi_verdetto(testo) is None:
+        messaggi_con_promemoria = messaggi + [{"role": "user", "content": PROMEMORIA}]
+        try:
+            testo = chiama("Revisore", messaggi_con_promemoria)
+        except Exception:
+            return False, "Claude non risponde: nessuna revisione scritta"
+        if not ha_verdetto(testo) or revisore_testo.leggi_verdetto(testo) is None:
+            return False, "Claude non ha dato un verdetto: nessuna revisione scritta"
+
+    # 5. Leggi verdetto
+    verdetto = revisore_testo.leggi_verdetto(testo)
+    if verdetto is None:
+        return False, "Claude non ha dato un verdetto: nessuna revisione scritta"
+
+    # 6. Controlli automatici: se non superati, forza approvato=False
+    if not revisore_controlli.tutto_ok(prove):
+        verdetto["approvato"] = False
+        verdetto["feedback"] = "Controlli automatici non superati. " + verdetto["feedback"]
+
+    # 7. Scrive la revisione firmata
+    chiave = revisione_firma.leggi_chiave(crea=True)
+    if chiave is None:
+        return False, "Impossibile ottenere la chiave di firma"
+
+    esito = dict(verdetto, modello=MODELLO, richiesta=richiesta)
+    revisione_firma.scrivi(radice, tema, commit, revisione_firma.impronta(diff), esito, chiave)
+
+    return (esito["approvato"], esito["feedback"])

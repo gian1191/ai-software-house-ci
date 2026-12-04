@@ -1,0 +1,39 @@
+# Segreti
+.env
+.env.*
+!.env.example
+databases/freellmapi.env
+databases/.env
+*.pem
+*.key
+
+# Dati locali: database, sessioni, cache
+databases/data/
+runs/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+
+# Dipendenze e ambienti
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# Log e sistema
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# Worktree dei thread (tools/session_sync.sh) e configurazione locale
+work/
+house-config.json
+analisi/
+
+# Materiale di sviluppo: sta solo in locale e nel ramo sviluppo/materiale-2026-11-26
+skills-sorgenti/
+regole/non-approvate-*
+.coverage

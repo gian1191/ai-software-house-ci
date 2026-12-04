@@ -1,0 +1,36 @@
+# Versioni fissate: sono quelle provate nel .venv (Python 3.14). Per aggiornare,
+# cambiare la versione qui, reinstallare e rilanciare i test (python -m unittest).
+
+# Orchestrazione agenti + persistenza stato su PostgreSQL
+langgraph==1.2.16
+langgraph-checkpoint-postgres==3.2.0
+psycopg[binary]==3.3.6
+
+# Modelli gratuiti tramite FreeLLMAPI (endpoint compatibile OpenAI)
+openai==3.35.1
+# Claude, opzionale e a pagamento (models.anthropic in house-config.json)
+anthropic==2.3.0
+
+# Memoria delle sessioni (embedding locali ONNX, scaricati una volta in ~/.cache/chroma)
+chromadb==1.5.9
+
+# Test sul simulatore iPhone
+Appium-Python-Client==6.0.8
+Pillow==13.0.0
+
+# GitHub, SonarCloud (Web API via requests) e configurazione
+PyGithub==2.10.0
+requests==2.34.2
+python-dotenv==1.2.4
+
+# Controlli di stile e dei tipi che la casa porta ai progetti che non ne hanno
+ruff==0.17.3
+mypy==2.4.1
+
+# Misura della copertura dei test (CI su GitHub, rapporto per SonarCloud)
+coverage==7.17.5
+
+# YouTube tool
+yt-dlp==2026.10.26
+youtube-transcript-api==1.2.4
+mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"

@@ -1,0 +1,216 @@
+"""Limite di carico: la casa non lancia più lavori pesanti di quanti il Mac ne regga.
+
+Un semaforo su file (flock): ogni "classe" di lavoro ha N posti; chi arriva e li trova pieni resta in
+coda e lo dice in italiano. Il lock lo tiene il sistema operativo, quindi un processo morto o ucciso
+libera il suo posto da solo: niente lock orfani da ripulire. Prima di partire controlla anche il carico
+(load average) e la memoria libera, e abbassa la priorità del processo.
+
+    with load_guard.slot("ricerca", say=print):      # 1 ricerca alla volta
+        ...
+    with load_guard.slot("sviluppo", say=print):     # al massimo 2 sessioni di sviluppo
+        ...
+    argv = load_guard.niced_argv(["ffmpeg", ...])    # sottoprocesso pesante a bassa priorità
+
+Da riga di comando, per lanciare una cosa pesante in coda:
+    python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests
+
+Variabili: LOAD_GUARD_OFF=1 spegne tutto (usata dai test), LOAD_GUARD_DIR cambia la cartella dei lock,
+LOAD_GUARD_MAX_LOAD (default: 1,5 x numero di core) e LOAD_GUARD_MIN_FREE (% di memoria libera, default 10).
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import shutil
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+from tools import limite_tempo, spazio_disco
+
+# Posti per classe. "pesante" copre whisper/ffmpeg anche quando due sessioni diverse li chiedono insieme.
+LIMITS = {"ricerca": 1, "sviluppo": 2, "pesante": 1, "suite": 1}
+NICE = {"ricerca": 10, "sviluppo": 5, "pesante": 15, "suite": 10}
+CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
+SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
+MAX_WAIT = 3 * 3600  # oltre, si parte lo stesso: meglio lento che una sessione ferma per sempre
+
+
+def _dir() -> Path:
+    base = Path(os.environ.get("LOAD_GUARD_DIR") or Path(__file__).resolve().parent.parent / "runs" / ".load-guard")
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _off() -> bool:
+    return os.environ.get("LOAD_GUARD_OFF") == "1"
+
+
+def free_memory_percent() -> Optional[int]:
+    """Percentuale di memoria libera secondo macOS (la stessa di memory_pressure); None se non si legge."""
+    try:
+        out = subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True, timeout=5).stdout
+        return int(out.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def busy_reason() -> Optional[str]:
+    """Perché il Mac è troppo occupato per un lavoro nuovo, o None se si può partire."""
+    max_load = float(os.environ.get("LOAD_GUARD_MAX_LOAD") or 1.5 * (os.cpu_count() or 4))
+    min_free = int(os.environ.get("LOAD_GUARD_MIN_FREE") or 10)
+    try:
+        load = os.getloadavg()[0]
+    except OSError:
+        load = 0.0
+    if load > max_load:
+        return f"carico alto ({load:.1f} su {max_load:.0f})"
+    free = free_memory_percent()
+    if free is not None and free < min_free:
+        return f"poca memoria libera ({free}%)"
+    return disco_pieno()
+
+
+def disco_pieno() -> Optional[str]:
+    """Perché il disco è troppo pieno per un lavoro pesante (livello «critico» di spazio_disco), o None."""
+    try:
+        libero, totale = spazio_disco.leggi_spazio(str(_dir()))
+    except OSError:
+        return None
+    if spazio_disco.livello_spazio(libero, totale) == "critico":
+        return f"poco spazio su disco ({libero:.1f} GB liberi)"
+    return None
+
+
+def lower_priority(kind: str) -> None:
+    """Abbassa la priorità del processo corrente (e dei suoi figli, che la ereditano)."""
+    try:
+        os.nice(NICE.get(kind, 10))
+    except OSError:
+        pass
+
+
+def secondi_massimi(kind: str) -> int:
+    """Tempo massimo di un comando: LOAD_GUARD_LIMITE_SECONDI se è un intero positivo, altrimenti 90 minuti per le suite e 30 per il resto."""
+    valore = os.environ.get("LOAD_GUARD_LIMITE_SECONDI", "")
+    if valore.isdigit() and int(valore) > 0:
+        return int(valore)
+    return 5400 if kind == "suite" else 1800
+
+
+def niced_argv(argv: list[str], kind: str = "pesante") -> list[str]:
+    """Il comando con priorità bassa: su macOS anche taskpolicy -b (CPU e disco in secondo piano)."""
+    if _off():
+        return list(argv)
+    prefix = ["nice", "-n", str(NICE.get(kind, 10))]
+    if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
+        prefix = ["/usr/sbin/taskpolicy", "-b", *prefix]
+    return [*prefix, *argv]
+
+
+class Slot:
+    """Un posto tenuto: finché vive il processo (o fino a release) gli altri non lo prendono."""
+
+    def __init__(self, kind: str, fd: Optional[int], index: int = 0):
+        self.kind, self._fd, self.index = kind, fd, index
+        self._preso = time.monotonic()
+
+    def release(self) -> None:
+        if self._fd is not None:
+            from tools import stima_coda
+            stima_coda.registra(self.kind, time.monotonic() - self._preso)
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+                os.close(self._fd)
+            finally:
+                self._fd = None
+
+
+def _try_take(kind: str) -> Optional[Slot]:
+    for i in range(LIMITS[kind]):
+        fd = os.open(_dir() / f"{kind}.{i}.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            continue
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        return Slot(kind, fd, i)
+    return None
+
+
+def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str = "",
+            max_wait: float = MAX_WAIT, lower: bool = True) -> Slot:
+    """Aspetta un posto della classe e che il Mac sia abbastanza libero, poi lo prende."""
+    if kind not in LIMITS:
+        raise ValueError(f"classe di lavoro sconosciuta: {kind}")
+    if _off():
+        return Slot(kind, None)
+    say = say or (lambda text: None)
+    what = label or kind
+    start, last_say, slot = time.monotonic(), 0.0, None
+    while True:
+        waited = time.monotonic() - start
+        if slot is None:
+            slot = _try_take(kind)
+        why = None if slot is None else busy_reason()
+        if slot is not None and why is None:
+            break
+        if waited >= max_wait:
+            if slot is None:
+                # Mai un posto in tre ore: si parte senza, avvisando. Il limite non deve bloccare per sempre.
+                say(f"⚠️ Attesa troppo lunga per «{what}»: parto lo stesso")
+                return Slot(kind, None)
+            say(f"⚠️ Il Mac resta occupato ({why}): parto lo stesso con «{what}»")
+            break
+        if time.monotonic() - last_say >= SAY_EVERY or last_say <= 0.0:
+            last_say = time.monotonic()
+            if slot is None:
+                from tools import stima_coda
+                minuti = stima_coda.stima_minuti(kind)
+                extra = f", parte tra circa {minuti} min" if minuti else ""
+                say(f"⏳ In attesa: il Mac è occupato con altri lavori {kind} ({LIMITS[kind]} alla volta). «{what}» è in coda{extra}")
+            else:
+                say(f"⏳ In attesa: il Mac è occupato, {why}. «{what}» parte appena si libera")
+        time.sleep(CHECK_EVERY)
+    if lower:
+        lower_priority(kind)
+    return slot
+
+
+@contextmanager
+def slot(kind: str, say: Optional[Callable[[str], None]] = None, label: str = "", **kw) -> Iterator[Slot]:
+    held = acquire(kind, say, label, **kw)
+    try:
+        yield held
+    finally:
+        held.release()
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 4 and argv[0] == "run" and "--" in argv:
+        kind, cmd = argv[1], argv[argv.index("--") + 1:]
+        if kind not in LIMITS or not cmd or cmd[0].startswith("-") or shutil.which(cmd[0]) is None:
+            print("Uso: load_guard run <tipo> -- <comando>: tipo o comando non validi", flush=True)
+            return 2
+        with slot(kind, say=lambda t: print(t, flush=True), label=" ".join(cmd)[:60], lower=False):
+            # Il figlio non rifà la coda: il suo posto lo tengo io (altrimenti una suite che lancia run_tests si bloccherebbe).
+            import re
+            command = [str(shutil.which(cmd[0]))]
+            for arg in cmd[1:]:
+                if not re.match(r"^[\w ./:=@,+%-]{1,4000}$", arg):
+                    print("Uso: load_guard run <tipo> -- <comando>: argomento non valido", flush=True)
+                    return 2
+                command.append(arg)
+            return limite_tempo.esegui_con_limite(niced_argv(command, kind), secondi_massimi(kind),
+                                                  env={**os.environ, "LOAD_GUARD_OFF": "1"})
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

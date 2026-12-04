@@ -1,0 +1,74 @@
+# Come si usa la Ai-Software-House (guida per principianti)
+
+## 1. Avviare la casa
+Prima serve far partire i servizi locali (Postgres, ChromaDB, FreeLLMAPI):
+```bash
+docker compose -f ~/Ai-Software-House/databases/docker-compose.yml up -d
+```
+Poi installare le dipendenze Python (una volta sola):
+```bash
+python3 -m venv ~/Ai-Software-House/.venv && ~/Ai-Software-House/.venv/bin/pip install -r ~/Ai-Software-House/requirements.txt
+```
+La configurazione `house-config.json` nel progetto viene creata automaticamente al primo avvio
+(da `house-config.example.json`, deduciendo nome, repo, branch, comandi test/lint/typecheck, chiave Sonar).
+Per crearla a mano senza lanciare nulla:
+```bash
+python3 ~/Ai-Software-House/tools/project_config.py <percorso-progetto>
+```
+
+## 2. Scrivere un ordine (--task)
+Ogni `--task` apre una sessione nuova. Sintassi:
+```bash
+~/Ai-Software-House/.venv/bin/python ~/Ai-Software-House/start_house.py \
+  --project-path ~/progetti/mio-progetto \
+  --task "Aggiungi l'esportazione in CSV"
+```
+Alla fine stampa: cartella della sessione (`runs/<sessione>/worktree`), eventuale PR draft,
+token gratuiti usati. Per riprendere una sessione interrotta:
+```bash
+... start_house.py --project-path ... --thread-id Pianificatore-20261021-1048
+```
+Per pulire i worktree delle sessioni concluse:
+```bash
+... start_house.py --clean
+```
+
+## 3. Modalità di esecuzione
+- `--ricerca` &nbsp; Tratta il task come ricerca su YouTube (di solito la casa la capisce da sola).
+- `--sviluppo` &nbsp; Forza modalità sviluppo anche se il task parla di video/canali.
+- `--free` &nbsp; Usa **solo** modelli gratuiti per questa sessione (ignora Claude se acceso in config).
+- `--claude opus|sonnet|haiku` &nbsp; Usa il tuo abbonamento Anthropic (vince su config); `--claude-ruoli`
+  limita a certi agenti (default: tutti `*`).
+- `--thread-claude <nome>` &nbsp; Dice quale thread di Claude ha lanciato il lavoro: l'ufficio lo mostra.
+- `--sfondo` &nbsp; Lavora in processo staccato che sopravvive alla chiusura del terminale; log in `runs/house-<ora>.log`.
+
+## 4. Ufficio virtuale (porta 3002)
+L'interfaccia web dell'ufficio virtuale (dashboard, log, stato agenti) è servita sulla **porta 3002**
+del Mac. Apri `http://localhost:3002` nel browser per vedere l'avanzamento in tempo reale.
+
+## 5. Dove finiscono i risultati
+Tutto atterra nella cartella **`runs/`** della house:
+- `runs/<sessione>/worktree/` &nbsp; codice della sessione (git worktree isolato, branch `ai-house/<sessione>`).
+- `runs/house-<ora>.log` &nbsp; log del processo in background (`--sfondo`).
+- Eventuali build iOS o pagine web servite al simulatore arrivano qui dentro.
+
+## 6. «Approvata» vs «Non approvata»
+- **Approvata**: il QA_Agent ha letto diff, test e SonarCloud e non ha trovato problemi CRITICO/ALTO
+  (MEDIO/BASSO finiscono solo nelle note della PR). La PR draft su GitHub viene promossa dal
+  GitHub_Publisher.
+- **Non approvata**: QA boccia (CRITICO/ALTO) oppure si supera `workflow.recursion_limit` (default 60 passi).
+  La sessione si chiude senza promuovere la PR; si può riprendere con `--thread-id`.
+
+## 7. Rilascio su GitHub e squadra Product Manager
+Nel `house-config.json` del progetto (o in `~/Ai-Software-House/house-config.json`):
+- **GitHub**: attiva `workflow.apply_patches: true` + `github.enabled: true` → pubblica i commit,
+  apre **draft PR**, aspetta SonarCloud sul codice nuovo.
+- **Product Manager**: le skill si configurano in `skills.enabled: true`, `skills.dirs` (cartelle),
+  `skills.k` (quante skill per agente), `skills.max_chars`. Le skill del progetto vincono a parità
+  di `name`. Il PM riceve anche lezioni brevi dagli errori passati (`memory.lessons`, attive di default, frasi di circa 200 caratteri).
+
+**File da non toccare.** Se in un ordine scrivi «Non modificare altri file: solo tale file», la casa capisce che quel
+file si può cambiare. Restano protetti solo i file elencati come divieto, prima di parole come «solo» o «tranne». Il divieto vale solo per la frase in cui è scritto.
+
+**Documentazione mancante.** Se una PR della casa cambia il codice senza i documenti, l'unione resta bloccata e la casa
+rimette in fila il lavoro con un passaggio di consegne: cosa manca e in quali file nuovi scriverlo.

@@ -1,0 +1,137 @@
+"""session_sync.sh: i casi rari (blocchi, lock, push rifiutato, skill, stato) in un repository finto."""
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "session_sync.sh"
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout.strip()
+
+
+class TestSessionSyncScenari(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        base = Path(self.d.name)
+        self.remoto = base / "remoto.git"
+        self.root = base / "casa"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remoto)], check=True)
+        subprocess.run(["git", "clone", "-q", str(self.remoto), str(self.root)], check=True, capture_output=True)
+        git(self.root, "config", "user.email", "a@b.c")
+        git(self.root, "config", "user.name", "t")
+        (self.root / "tools").mkdir()
+        shutil.copy(SCRIPT, self.root / "tools" / "session_sync.sh")
+        (self.root / "tools" / "sync_skills_globali.py").write_text('print("skill sincronizzate")\n', encoding="utf-8")
+        (self.root / "skills").mkdir()
+        (self.root / "skills" / "a.txt").write_text("x\n", encoding="utf-8")
+        (self.root / "file.txt").write_text("uno\n")
+        (self.root / "runs").mkdir()
+        (self.root / ".gitignore").write_text("runs/\nwork/\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base")
+        git(self.root, "push", "-q", "origin", "HEAD:main")
+        self.env = {**os.environ, "DOC_CMD": "true", "CHECK_CMD": "true", "TEST_CMD": "true", "REGOLE_CMD": "true", "HOME": self.d.name}
+        self.env.pop("RAMO_BASE", None)
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def sync(self, *args, env=None):
+        return subprocess.run(["bash", str(self.root / "tools" / "session_sync.sh"), *args], cwd=self.root,
+                              capture_output=True, text=True, env=env or self.env, check=False)
+
+    def _tema(self, nome="t1", contenuto="due\n"):
+        self.assertEqual(self.sync("start", nome).returncode, 0)
+        wt = self.root / "work" / nome
+        (wt / "file.txt").write_text(contenuto)
+        git(wt, "commit", "-qam", "modifica")
+        return wt
+
+    def test_tema_non_valido_e_comando_sconosciuto(self):
+        r = self.sync("land", "../x")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("tema non valido", r.stderr)
+        r = self.sync("boh")
+        self.assertEqual(r.returncode, 2)
+
+    def test_sonar_peggiorato_blocca_il_land(self):
+        self._tema()
+        (self.root / "runs" / "sonar-blocco.txt").write_text("motivo\n")
+        r = self.sync("land", "t1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Sonar è peggiorato", r.stderr)
+
+    def test_prove_di_regola_e_skill_globali(self):
+        self._tema()
+        wt = self.root / "work" / "t1"
+        (wt / "tools").mkdir(exist_ok=True)
+        (wt / "tools" / "prove_di_regola.py").write_text("")
+        git(wt, "add", "-A")
+        git(wt, "commit", "-qm", "regola")
+        r = self.sync("land", "t1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("Prove di regola ...", r.stdout)
+        self.assertIn("skill sincronizzate", r.stdout)
+
+    def test_cartella_condivisa_con_modifiche_non_si_tocca_e_ramo_neutro_esistente(self):
+        self._tema()
+        (self.root / "file.txt").write_text("modifica a mano\n")
+        r = self.sync("land", "t1")
+        self.assertIn("modifiche non committate", r.stdout)
+        git(self.root, "checkout", "-q", "--", "file.txt")
+        (self.root / "runs" / "sonar-blocco.txt").unlink(missing_ok=True)
+        wt = self._tema("t2", "tre\n")
+        git(self.root, "branch", "cartella-condivisa")
+        r = self.sync("land", "t2")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("allineata a origin/main", r.stdout)
+
+    def test_push_rifiutato_piu_volte(self):
+        self._tema()
+        hook = self.remoto / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        r = self.sync("land", "t1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("push rifiutato più volte", r.stderr)
+
+    def test_lock_vecchio_e_lock_in_attesa(self):
+        self._tema()
+        lock = self.root / ".git" / "session-sync.lock"
+        lock.mkdir()
+        (lock / "pid").write_text("99999999\n")
+        self.assertEqual(self.sync("sync-main").returncode, 0)
+        attesa = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(attesa.kill)
+        lock.mkdir()
+        (lock / "pid").write_text(f"{attesa.pid}\n")
+        threading.Timer(1.0, lambda: (attesa.kill(), attesa.wait())).start()
+        r = self.sync("sync-main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Aspetto che un'altra sessione", r.stdout)
+
+    def test_stato_con_un_tema_e_sync_skills(self):
+        self._tema()
+        r = self.sync("status")
+        self.assertIn("tema t1:", r.stdout)
+        self.assertIn("1 avanti", r.stdout)
+        r = self.sync("sync-skills")
+        self.assertIn("skill sincronizzate", r.stdout)
+
+    def test_skill_non_sincronizzabili_non_bloccano(self):
+        (self.root / "tools" / "sync_skills_globali.py").write_text("import sys; sys.exit(3)\n")
+        git(self.root, "commit", "-qam", "skill rotte")
+        git(self.root, "push", "-q", "origin", "HEAD:main")
+        r = self.sync("sync-skills")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("non riuscita", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

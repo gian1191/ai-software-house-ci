@@ -1,0 +1,14 @@
+{
+ "scripts/import_project.sh": 100.0,
+ "tools/install_git_hooks.sh": 100.0,
+ "tools/keep-awake/ac-nosleep.sh": 100.0,
+ "tools/keep-awake/install.sh": 100.0,
+ "tools/keep-awake/uninstall.sh": 100.0,
+ "tools/office_service.sh": 100.0,
+ "tools/pulizia_automatica_installa.sh": 100.0,
+ "tools/pulizia_tutta_installa.sh": 100.0,
+ "tools/rami_locali_pubblica.sh": 100.0,
+ "tools/session_sync.sh": 100.0,
+ "tools/unioni-automatiche-installa.sh": 100.0,
+ "tools/unioni_automatiche.sh": 100.0
+}

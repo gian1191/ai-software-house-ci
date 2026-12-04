@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Pubblica in main i rami locali ai/<tema> in coda: revisione firmata + land, uno alla volta.
+# Stato in parole semplici: runs/cotti-ordini/rami-stato.txt. Rami messi da parte: rami-da-rivedere.txt.
+R="${CASA_RADICE:-$HOME/Ai-Software-House}"; cd "$R" || exit 1
+D=runs/cotti-ordini
+S=$D/rami-stato.txt
+RIV=$D/rami-da-rivedere.txt
+TENT=$D/rami-tentativi.txt
+PY="$R/.venv/bin/python"
+say(){ echo "$(date '+%F %T') $*" >> "$S"; }
+git fetch -q origin
+for T in $("$PY" -m tools.rami_locali); do
+  grep -qx "$T" "$RIV" 2>/dev/null && { say "$T: già in rami-da-rivedere.txt, salto"; continue; }
+  pgrep -f "start_house.py" >/dev/null && { say "ferma: la casa sta lavorando, riprovo al prossimo giro"; exit 0; }
+  say "$T: avvio la revisione firmata"
+  (cd "work/$T" && "$PY" -m tools.revisore_cli "$T" --richiesta "Revisione del ramo locale $T") >>"$S" 2>&1 || { say "$T: il Revisore non ha approvato, messo in rami-da-rivedere.txt"; echo "$T" >> "$RIV"; continue; }
+  if ! tools/session_sync.sh land "$T" >>"$S" 2>&1; then
+    K=$(grep -c "^$T$" "$TENT" 2>/dev/null); echo "$T" >> "$TENT"
+    [[ "${K:-0}" -ge 2 ]] && { echo "$T" >> "$RIV"; say "$T: pubblicazione fallita 3 volte, messo in rami-da-rivedere.txt"; } || say "$T: pubblicazione non riuscita, riprovo al prossimo giro"
+    continue
+  fi
+  tools/session_sync.sh finish "$T" >>"$S" 2>&1
+  say "$T: pubblicato in main"
+done
+say "giro rami finito"

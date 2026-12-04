@@ -1,0 +1,1191 @@
+"""Area di lavoro isolata del Developer_Agent.
+
+Ogni sessione lavora in un `git worktree` dentro ~/Ai-Software-House/runs/<sessione>/,
+su un branch suo creato dal ramo base aggiornato: la cartella del progetto dell'utente
+non viene mai toccata. Qui vivono anche:
+
+    repo_map / build_code_context   i file e i pezzi di codice che il Developer deve vedere
+    parse_edits / apply_edits       le modifiche SEARCH/REPLACE proposte dal modello
+    run_tests                       il comando di test del progetto (es. npm test)
+    find_secrets                    possibili segreti nelle righe aggiunte dal Developer
+    commit_all / changed_files      il commit locale e l'elenco dei file da pubblicare
+    serve_directory                 server web locale sul worktree, per provarlo nel simulatore
+"""
+
+import ast
+import difflib
+import fnmatch
+import functools
+import importlib.util
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PurePosixPath
+
+from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
+from tools import file_nuovo_sessione, ricrea_cartella_lavoro
+from tools import cache_controlli
+from tools.risposta_file_intero import leggi_file_interi
+
+# Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
+# Sonar e della house, metadati git. Si aggiungono altri pattern con workflow.protected_paths.
+DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-config.json",
+                     ".claude/*", ".env", ".env.*"]
+# Uniche eccezioni volute da Gianluca: il controllo automatico di GitHub (09/11/2026)
+# e le impostazioni di Sonar (11/11/2026).
+ECCEZIONI_PROTETTI = frozenset({".github/workflows/ci.yml", "sonar-project.properties"})
+
+
+class WorkspaceError(RuntimeError):
+    """Errore di git o del file system, non del codice scritto dal modello."""
+
+
+def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> str:
+    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, input=input)
+    if check and res.returncode != 0:
+        raise WorkspaceError(f"git {' '.join(args[:3])}: {res.stderr.strip() or res.stdout.strip()}")
+    return res.stdout
+
+
+def local_git_branch(project_path: Path) -> str | None:
+    res = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=project_path,
+                         capture_output=True, text=True)
+    ramo = res.stdout.strip() if res.returncode == 0 else ""
+    if ramo == "cartella-condivisa":  # la cartella condivisa segue main con un nome suo (tools/session_sync.sh)
+        return "main"
+    return ramo if ramo and ramo != "HEAD" else None
+
+
+# --- Worktree ---------------------------------------------------------------------------
+
+def prepare_worktree(project_path: Path, worktree: Path, branch: str, base_branch: str | None) -> dict:
+    """Crea (o riusa) il worktree della sessione sul ramo base appena scaricato da origin.
+
+    Restituisce il ramo base usato e lo sha di partenza, che è anche quello da cui nasce
+    il branch su GitHub: così i commit locali e quelli remoti hanno lo stesso genitore.
+    """
+    base_branch = base_branch or local_git_branch(project_path) or "main"
+    if (worktree / ".git").exists() and not ricrea_cartella_lavoro.sana(worktree, branch, subprocess.run):
+        # Il file .git c'è ma la cartella è rotta o sul ramo di un'altra sessione: la si mette da parte e si ricrea.
+        ricrea_cartella_lavoro.ricrea(project_path, worktree, branch)
+    if (worktree / ".git").exists():
+        # Sessione ripresa dopo un'interruzione: il worktree c'è già.
+        base = git(worktree, "rev-parse", "--verify", "--quiet", f"origin/{base_branch}", check=False).strip()
+        base_sha = git(worktree, "merge-base", "HEAD", base or base_branch).strip()
+        return {"base": base_branch, "base_sha": base_sha, "reused": True}
+
+    base_ref = base_branch
+    has_origin = subprocess.run(["git", "remote", "get-url", "origin"], cwd=project_path,
+                                capture_output=True).returncode == 0
+    if has_origin:
+        fetched = subprocess.run(["git", "fetch", "--quiet", "origin", base_branch], cwd=project_path,
+                                 capture_output=True, text=True)
+        if fetched.returncode == 0:
+            base_ref = f"origin/{base_branch}"
+    base_sha = git(project_path, "rev-parse", f"{base_ref}^{{commit}}").strip()
+    worktree.parent.mkdir(parents=True, exist_ok=True)
+    git(project_path, "worktree", "add", "--quiet", "-B", branch, str(worktree), base_sha)
+    return {"base": base_branch, "base_sha": base_sha, "reused": False}
+
+
+def remove_worktree(project_path: Path, worktree: Path) -> None:
+    git(project_path, "worktree", "remove", "--force", str(worktree), check=False)
+
+
+# --- Contesto per il Developer -----------------------------------------------------------
+
+def repo_map(worktree: Path, limit: int = 400) -> list[dict]:
+    """File versionati con la loro dimensione: è la mappa che il modello usa per scegliere."""
+    files = []
+    for path in git(worktree, "ls-files").splitlines()[:limit]:
+        full = worktree / path
+        if full.is_file():
+            files.append({"path": path, "bytes": full.stat().st_size})
+    return files
+
+
+def _windows(lines: list[str], keywords: list[str], radius: int) -> list[tuple[int, int]]:
+    hits = [i for i, line in enumerate(lines)
+            if any(k.lower() in line.lower() for k in keywords)]
+    spans: list[tuple[int, int]] = []
+    for i in hits:
+        start, end = max(0, i - radius), min(len(lines), i + radius + 1)
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
+    return spans
+
+
+MAX_DEFINITION_LINES = 250  # oltre, una funzione si mostra a finestre come il resto
+
+
+def python_definitions(text: str) -> list[tuple[int, int]]:
+    """Righe (inizio, fine esclusa, da 0) di funzioni e metodi di un file Python, decoratori compresi."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    spans = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.end_lineno:
+            start = min([node.lineno] + [d.lineno for d in node.decorator_list]) - 1
+            spans.append((start, node.end_lineno))
+    return sorted(spans)
+
+
+def _innermost(spans: list[tuple[int, int]], line: int) -> tuple[int, int] | None:
+    inside = [s for s in spans if s[0] <= line < s[1] and s[1] - s[0] <= MAX_DEFINITION_LINES]
+    return min(inside, key=lambda s: s[1] - s[0]) if inside else None
+
+
+def _definition_windows(lines: list[str], text: str, keywords: list[str], radius: int) -> list[tuple[int, int]]:
+    """Come _windows, ma ogni riga trovata dentro una funzione porta la funzione intera.
+
+    Con i soli pezzi di 60 righe il Developer scriveva SEARCH su codice che non aveva visto:
+    37 blocchi su 37 falliti su orchestrator.py. Una funzione intera la può copiare alla lettera.
+    """
+    defs = python_definitions(text)
+    spans = []
+    for a, b in _windows(lines, keywords, 0):
+        found = _innermost(defs, a)
+        spans.append(found or (max(0, a - radius), min(len(lines), b + radius)))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _span_score(lines: list[str], keywords: list[str]) -> int:
+    text = "".join(lines).lower()
+    named = sum(10 for k in keywords if re.search(rf"\b(def|class|function)\s+{re.escape(k.lower())}\b", text))
+    return named + sum(text.count(k.lower()) for k in keywords)
+
+
+def build_code_context(worktree: Path, files: list[str], keywords: list[str], budget: int = 24000,
+                       whole_file_limit: int = 12000, radius: int = 30) -> str:
+    """Testo con i file scelti: interi se piccoli, altrimenti i pezzi intorno alle parole chiave.
+
+    I pezzi sono copiati alla lettera (niente numeri di riga dentro), perché il modello li
+    deve poter riusare nei blocchi SEARCH.
+    """
+    keywords = [k for k in keywords if len(k) >= 3]
+    parts, used = [], 0
+    for path in files:
+        full = worktree / path
+        if not full.is_file():
+            continue
+        if path.lower().endswith(".pdf"):
+            from tools.to_markdown import pdf_to_markdown
+            text = pdf_to_markdown(full)
+            if text is None:
+                parts.append(f"### FILE {path}\n[PDF non leggibile: manca docling o pypdf]")
+                continue
+        else:
+            try:
+                text = full.read_text()
+            except UnicodeDecodeError:
+                continue
+        if len(text) <= whole_file_limit:
+            block = f"### FILE {path} (intero)\n{text}"
+        else:
+            lines = text.splitlines(keepends=True)
+            find = _definition_windows if path.endswith(".py") else (lambda ls, _t, kw, r: _windows(ls, kw, r))
+            spans = find(lines, text, keywords, radius) or [(0, min(len(lines), 2 * radius))]
+            header = (f"### FILE {path} ({len(lines)} righe, solo le parti pertinenti)\n"
+                      f"Indice del file (riga: contenuto):\n{file_outline(text)}\n\n")
+            # Prima i pezzi con più parole chiave (una funzione che si chiama come una parola
+            # chiave vale di più): così il budget non finisce su righe che le citano di passaggio.
+            chosen: list[tuple[int, str]] = []
+            room = budget - used - len(header)
+            for a, b in sorted(spans, key=lambda sp: -_span_score(lines[sp[0]:sp[1]], keywords)):
+                piece = f"--- righe {a + 1}-{b} di {len(lines)} ---\n{''.join(lines[a:b])}"
+                if chosen and len(piece) > room:
+                    continue
+                chosen.append((a, piece))
+                room -= len(piece)
+            block = header + "\n".join(piece for _, piece in sorted(chosen))
+        room = budget - used
+        if room <= 500:
+            break
+        if len(block) > room:
+            block = block[:room] + "\n[... contesto troncato per stare nel budget ...]"
+        parts.append(block)
+        used += len(block)
+    return "\n\n".join(parts)
+
+
+OUTLINE_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?function\s*\*?\s*[\w$]+"          # function nome(
+    r"|^\s*(?:export\s+)?class\s+[\w$]+"                                # class Nome
+    r"|^\s*(?:const|let|var)\s+[\w$]+\s*=\s*(?:async\s*)?(?:function|\([^)]*\)\s*=>|[\w$]+\s*=>)"
+    r"|^\s*def\s+\w+|^\s*class\s+\w+.*:"                                # Python
+    r"|^#{1,4}\s"                                                        # titoli Markdown
+    r"|<(?:section|main|nav|header|footer|dialog|template|script|style)\b[^>]*\bid=\"[^\"]+\""
+    r"|^\s*/\*\s*=+"                                                     # /* ===== BLOCCO
+)
+
+
+def file_outline(text: str, limit: int = 60) -> str:
+    """Indice di un file grande: definizioni e sezioni con il numero di riga.
+
+    Serve al Developer per orientarsi e chiedere le righe che non vede (LEGGI / CERCA).
+    """
+    entries = [f"{n}: {line.strip()[:100]}" for n, line in enumerate(text.splitlines(), 1)
+               if OUTLINE_RE.search(line)]
+    if len(entries) > limit:  # campione uniforme, così l'indice copre tutto il file
+        step = len(entries) / limit
+        entries = [entries[int(i * step)] for i in range(limit)]
+    return "\n".join(entries)
+
+
+READ_RE = re.compile(r"^LEGGI:\s{0,20}`?([^\s`]{1,200})`?\s{1,20}righe?\s{1,20}(\d+)\s{0,20}-\s{0,20}(\d+)", re.M | re.I)
+SEARCH_RE = re.compile(r"^CERCA:\s{0,20}`?([^\s`:]{1,200})`?\s{0,20}:\s{0,20}(.{1,500})$", re.M | re.I)
+RUN_RE = re.compile(r"^RUN:\s{0,20}`?(.{1,300}?)`?\s{0,20}$", re.M | re.I)
+
+
+def read_requests(reply: str | None) -> list[tuple]:
+    """Richieste di altro codice del Developer: ("read", path, da, a), ("search", path, testo) o ("run", comando)."""
+    if not reply:
+        return []
+    reads = [("read", m[1], int(m[2]), int(m[3])) for m in READ_RE.finditer(reply)]
+    searches = [("search", m[1], m[2].strip().strip("`\"'")) for m in SEARCH_RE.finditer(reply)]
+    runs = [("run", m[1].strip()) for m in RUN_RE.finditer(reply)]
+    return reads + searches + runs
+
+
+def fulfil_requests(worktree: Path, requests: list[tuple], max_lines: int = 200,
+                    budget: int = 16000) -> str:
+    """Testo con le righe chieste dal Developer, copiate alla lettera."""
+    parts = []
+    for req in requests:
+        if req[0] == "run":
+            from tools.safe_shell import run_allowed
+            res = run_allowed(worktree, req[1])
+            parts.append(f"### RUN {req[1]}\n{res['output']}")
+            continue
+        try:
+            path = normalize_path(req[1], worktree)
+        except ValueError as err:
+            parts.append(f"### {req[1]}: {err}")
+            continue
+        full = worktree / path
+        if check_path(path, []) or not full.is_file():
+            parts.append(f"### {path}: file non trovato")
+            continue
+        lines = full.read_text(errors="replace").splitlines(keepends=True)
+        if req[0] == "read":
+            start, end = max(1, req[2]), min(len(lines), req[3], max(1, req[2]) + max_lines - 1)
+            parts.append(f"### FILE {path} righe {start}-{end}\n{''.join(lines[start - 1:end])}")
+        else:
+            spans = _windows(lines, [req[2]], 15)[:4]
+            if not spans:
+                parts.append(f"### {path}: '{req[2]}' non compare nel file")
+            for a, b in spans:
+                parts.append(f"### FILE {path} righe {a + 1}-{b} (cerca '{req[2]}')\n{''.join(lines[a:b])}")
+    text = "\n\n".join(parts)
+    return text if len(text) <= budget else text[:budget] + "\n[... troncato ...]"
+
+
+def keyword_fallback(task: str, files: list[dict], limit: int = 5) -> list[str]:
+    """Se il modello non sceglie i file, si prendono quelli che citano le parole del task."""
+    words = {w.lower() for w in re.findall(r"[A-Za-zÀ-ÿ_]{4,}", task)}
+    scored = sorted(files, key=lambda f: -sum(w in f["path"].lower() for w in words))
+    return [f["path"] for f in scored[:limit]]
+
+
+# --- Modifiche del Developer -------------------------------------------------------------
+
+EDIT_RE = re.compile(
+    r"^FILE:\s*`?(?P<path>[^\n`]+?)`?\s*\n(?:```[^\n]*\n)?<<<<<<< SEARCH\n(?P<search>.*?)^=======\n"
+    r"(?P<replace>.*?)^>>>>>>> REPLACE",
+    re.S | re.M,
+)
+
+
+@dataclass
+class Edit:
+    path: str
+    search: str
+    replace: str
+    funzione: str = ""    # blocco FUNZIONE: nome della funzione o classe da sostituire (replace = testo nuovo intero)
+    ancora: str = ""      # blocco ANCORA: riga di riferimento (replace = testo nuovo)
+    posizione: str = ""   # per ANCORA: DOPO, PRIMA o SOSTITUISCI
+
+
+# Un marcatore dentro SEARCH o REPLACE vuol dire un blocco chiuso male (per esempio "REPLACE" al
+# posto di ">>>>>>> REPLACE"): la regex inghiottirebbe i blocchi seguenti dentro il codice.
+STRAY_MARKER_RE = re.compile(r"^(?:<<<<<<< SEARCH|>>>>>>> REPLACE)\s*$", re.M)
+
+
+def parse_edits(reply: str | None, rejected: list[str] | None = None) -> list[Edit]:
+    """Blocchi FILE / SEARCH / REPLACE della risposta; quelli malformati finiscono in rejected."""
+    if not reply:
+        return []
+    trovati: list[tuple[int, Edit]] = []
+    for m in EDIT_RE.finditer(reply):
+        path = m["path"].strip()
+        if STRAY_MARKER_RE.search(m["search"]) or STRAY_MARKER_RE.search(m["replace"]):
+            if rejected is not None:
+                rejected.append(f"in {path} un blocco è chiuso male e contiene i marcatori di altri blocchi: "
+                                "chiudi ogni blocco con una riga '>>>>>>> REPLACE' e rimandali separati")
+            continue
+        trovati.append((m.start(), Edit(path, m["search"], m["replace"])))
+    trovati += _blocchi_funzione_ancora(reply, rejected)
+    if not trovati:  # nessun blocco SEARCH/REPLACE: si accettano i file interi in blocchi di codice
+        trovati = [(i, Edit(p, "", c)) for i, (p, c) in enumerate(leggi_file_interi(reply))]
+    return [edit for _, edit in sorted(trovati, key=lambda t: t[0])]
+
+
+FINE_BLOCCO = ">>>>>>> FINE"
+POSIZIONI = ("DOPO", "PRIMA", "SOSTITUISCI")
+
+
+def _blocchi_funzione_ancora(reply: str, rejected: list[str] | None) -> list[tuple[int, Edit]]:
+    """Blocchi FILE / FUNZIONE: nome / testo / >>>>>>> FINE e FILE / ANCORA: riga / DOPO: / testo / >>>>>>> FINE."""
+    righe = reply.split("\n")
+    inizi = [0]
+    for r in righe:
+        inizi.append(inizi[-1] + len(r) + 1)
+    trovati: list[tuple[int, Edit]] = []
+    percorso, pos_file = "", 0
+    i = 0
+    while i < len(righe):
+        riga = righe[i].strip()
+        if riga == "<<<<<<< SEARCH":  # dentro un blocco SEARCH/REPLACE non si cerca niente
+            while i < len(righe) and righe[i].strip() != ">>>>>>> REPLACE":
+                i += 1
+        elif riga.startswith("FILE:"):
+            percorso, pos_file = riga[5:].strip().strip("`"), inizi[i]
+        elif riga.startswith(("FUNZIONE:", "ANCORA:")) and percorso:
+            tipo, _, valore = riga.partition(":")
+            valore, posizione = valore.strip(), ""
+            j = i + 1
+            if tipo == "ANCORA":
+                prossima = righe[j].strip() if j < len(righe) else ""
+                nome_pos = prossima.partition(":")[0]
+                if nome_pos not in POSIZIONI:
+                    if rejected is not None:
+                        rejected.append(f"in {percorso} il blocco ANCORA non ha la riga DOPO:, PRIMA: o SOSTITUISCI:")
+                    i += 1
+                    continue
+                posizione = nome_pos
+                resto = prossima.partition(":")[2].strip()
+                j += 1
+                corpo = [resto] if resto else []
+            else:
+                corpo = []
+            while j < len(righe) and righe[j].strip() != FINE_BLOCCO:
+                corpo.append(righe[j])
+                j += 1
+            if j >= len(righe):
+                if rejected is not None:
+                    rejected.append(f"in {percorso} il blocco {tipo} non è chiuso: finisci ogni blocco con una riga '{FINE_BLOCCO}'")
+                break
+            testo = "\n".join(corpo).strip("\n") + "\n"
+            edit = Edit(percorso, "", testo, funzione=valore if tipo == "FUNZIONE" else "",
+                        ancora=valore if tipo == "ANCORA" else "", posizione=posizione)
+            trovati.append((pos_file, edit))
+            i = j
+        i += 1
+    return trovati
+
+
+def cut_incomplete_block(reply: str | None) -> tuple[str, bool]:
+    """Toglie dalla risposta l'ultimo blocco lasciato a metà; True se ce n'era uno.
+
+    Un modello che arriva al limite di token si ferma dentro un blocco: senza chiusura la
+    regex non lo vede, e senza taglio il pezzo si incollerebbe al blocco ripetuto dopo.
+    """
+    if not reply:
+        return "", False
+    start = reply.rfind("<<<<<<< SEARCH")
+    if start == -1 or reply.rfind(">>>>>>> REPLACE") > start:
+        return reply, False
+    head = reply[:start]
+    file_line = head.rfind("FILE:")
+    cut = file_line if file_line != -1 and ">>>>>>> REPLACE" not in head[file_line:] else start
+    return reply[:cut].rstrip() + "\n", True
+
+
+def salvage_new_file(reply: str | None, tail_lines: int = 12) -> tuple[str, str, str] | None:
+    """Se l'ultimo blocco è un file NUOVO (SEARCH vuoto) interrotto a metà, tiene le righe già scritte.
+
+    Restituisce (risposta con il blocco chiuso, percorso, ultime righe) oppure None. L'ultima riga si butta
+    perché può essere tagliata a metà; il pezzo mancante lo scrive il blocco successivo, che si aggiunge in coda.
+    """
+    if not reply:
+        return None
+    start = reply.rfind("<<<<<<< SEARCH")
+    if start == -1 or reply.rfind(">>>>>>> REPLACE") > start:
+        return None
+    sep = reply.find("\n=======", start)
+    if sep == -1 or reply[start + len("<<<<<<< SEARCH"):sep].strip():
+        return None  # il SEARCH non è vuoto: non è un file nuovo
+    file_line = reply.rfind("FILE:", 0, start)
+    if file_line == -1:
+        return None
+    path = reply[file_line + len("FILE:"):reply.find("\n", file_line)].strip().strip("`")
+    body = reply[sep + len("\n=======\n"):]
+    lines = body.split("\n")
+    if len(lines) < 12:
+        return None  # troppo poco per valere la pena di salvarlo
+    kept = "\n".join(lines[:-1]).rstrip("\n") + "\n"
+    closed = reply[:sep] + "\n=======\n" + kept + ">>>>>>> REPLACE\n"
+    return closed, path, "\n".join(kept.rstrip("\n").split("\n")[-tail_lines:])
+
+
+def extract_diff(reply: str) -> str:
+    match = re.search(r"```diff\n(.*?)```", reply, re.S)
+    return match.group(1) if match else ""
+
+
+WRONG_FORMAT_RE = re.compile(r"COMMAND:|<function_calls>|<invoke\b|<tool_call>", re.I)
+PATH_TOKEN_RE = re.compile(r"/?[\w.\-]{1,200}(?:/[\w.\-]{1,200}){0,30}\.\w+")
+
+
+def wrong_format(reply: str) -> bool:
+    """True se la risposta usa chiamate di tool o comandi che il sistema non riconosce."""
+    return bool(WRONG_FORMAT_RE.search(reply or ""))
+
+
+def normalize_path(path: str, worktree: Path) -> str:
+    """Percorso relativo alla radice del progetto.
+
+    Un percorso assoluto dentro il worktree diventa relativo; uno assoluto o relativo che esce
+    dal progetto (es. /mnt/data/x.py, ../x, a/../../x) è rifiutato con ValueError.
+    """
+    raw = path.strip()
+    root = worktree.resolve()
+    if not raw.startswith("/"):
+        parts: list[str] = []
+        for part in raw.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parts:
+                    raise ValueError(f"percorso fuori dal progetto: {raw}. Usa percorsi relativi alla "
+                                     f"radice del progetto ({root}) senza uscire con ..")
+                parts.pop()
+            else:
+                parts.append(part)
+        relative = "/".join(parts)
+    else:
+        try:
+            relative = Path(raw).resolve().relative_to(root).as_posix()
+        except ValueError:
+            raise ValueError(f"percorso assoluto fuori dal progetto: {raw}. Usa percorsi relativi alla "
+                             f"radice del progetto ({root})") from None
+    if relative in ("", "."):
+        raise ValueError(f"percorso vuoto o uguale alla radice del progetto: {raw!r}. Indica un file")
+    return relative
+
+
+def guess_requests(reply: str, worktree: Path, limit: int = 3) -> list[tuple]:
+    """Richieste di lettura per i file esistenti del progetto nominati in una risposta sbagliata."""
+    found: list[str] = []
+    for token in PATH_TOKEN_RE.findall(reply or ""):
+        try:
+            rel = normalize_path(token, worktree)
+        except ValueError:
+            continue
+        if rel not in found and not check_path(rel, []) and (worktree / rel).is_file():
+            found.append(rel)
+    return [("read", p, 1, 200) for p in found[:limit]]
+
+
+def project_header(worktree: Path, files: list[dict], selected: list[str]) -> str:
+    """Percorso reale del progetto, file rilevanti e un esempio del formato delle modifiche."""
+    root = worktree.resolve()
+    example = selected[0] if selected else (files[0]["path"] if files else "percorso/file.py")
+    others = [f["path"] for f in files if f["path"] not in selected][:60]
+    return (
+        f"\n\nPercorso reale del progetto: {root}\n"
+        "Tutti i percorsi sono relativi a questa radice. Non inventare percorsi assoluti "
+        "(/mnt/data, /workspace, ...) e non usare COMMAND:, <function_calls>, <invoke> o "
+        "<tool_call>: non hai tool, rispondi solo con testo.\n"
+        f"File rilevanti (il contenuto è sotto): {', '.join(selected) or 'nessuno'}\n"
+        f"Altri file del progetto: {', '.join(others) or 'nessuno'}\n\n"
+        "Formato obbligatorio delle modifiche, esempio:\n"
+        f"FILE: {example}\n"
+        "<<<<<<< SEARCH\n"
+        "riga esatta copiata dal codice mostrato\n"
+        "=======\n"
+        "riga nuova\n"
+        ">>>>>>> REPLACE\n"
+        "Blocchi brevi, al massimo 120 righe ciascuno: una risposta troppo lunga viene tagliata. "
+        "Un file nuovo grande si scrive in più blocchi o in più cicli."
+    )
+
+
+def check_path(path: str, protected: list[str]) -> str | None:
+    """Motivo per cui il percorso non si può toccare, oppure None."""
+    p = PurePosixPath(path)
+    if p.is_absolute() or ".." in p.parts or not path.strip():
+        return f"percorso non ammesso: {path}"
+    if path in ECCEZIONI_PROTETTI:
+        return None
+    for pattern in protected:
+        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path + "/", pattern):
+            return f"percorso protetto ({pattern}): {path}"
+    return None
+
+
+def _replace_once(text: str, search: str, replace: str) -> str | None:
+    count = text.count(search)
+    if count == 1:
+        return text.replace(search, replace, 1)
+    if count > 1:
+        raise ValueError(f"il blocco SEARCH compare {count} volte: aggiungi righe di contesto")
+    # Seconda possibilità: stesse righe ma con spazi diversi a fine riga.
+    norm = lambda s: "\n".join(line.rstrip() for line in s.splitlines())  # noqa: E731
+    lines, wanted = text.splitlines(keepends=True), norm(search).splitlines()
+    n = len(wanted)
+    matches = [i for i in range(len(lines) - n + 1)
+               if [line.rstrip() for line in lines[i:i + n]] == wanted]
+    if len(matches) == 1:
+        i = matches[0]
+        tail = "\n" if replace and not replace.endswith("\n") else ""
+        return "".join(lines[:i]) + replace + tail + "".join(lines[i + n:])
+    if len(matches) > 1:
+        return None
+    # Terza possibilità: stesse righe con rientri diversi, poi righe quasi uguali. I modelli
+    # gratuiti scrivono spesso il codice come lo ricordano, non come è: si accetta solo un
+    # unico punto chiaramente più simile degli altri, e il REPLACE prende il rientro del file.
+    found = _loose_match(lines, search) or _fuzzy_match(lines, search)
+    if found is None:
+        return None
+    start, end = found
+    body = _reindent(replace, search, lines[start])
+    return "".join(lines[:start]) + body + "".join(lines[end:])
+
+
+FUZZY_MIN_RATIO = 0.9   # somiglianza minima tra SEARCH e codice reale
+FUZZY_MARGIN = 0.05     # vantaggio minimo sul secondo candidato che non si sovrappone
+FUZZY_SHORT_RATIO = 0.95  # SEARCH di 1-2 righe: serve una somiglianza quasi perfetta
+FUZZY_SHORT_MARGIN = 0.1
+
+
+def _trimmed(search: str) -> list[str]:
+    wanted = [line.strip() for line in search.splitlines()]
+    while wanted and not wanted[0]:
+        wanted.pop(0)
+    while wanted and not wanted[-1]:
+        wanted.pop()
+    return wanted
+
+
+def _loose_match(lines: list[str], search: str) -> tuple[int, int] | None:
+    wanted = _trimmed(search)
+    n = len(wanted)
+    if not n:
+        return None
+    hits = [i for i in range(len(lines) - n + 1) if [line.strip() for line in lines[i:i + n]] == wanted]
+    return (hits[0], hits[0] + n) if len(hits) == 1 else None
+
+
+def _fuzzy_match(lines: list[str], search: str) -> tuple[int, int] | None:
+    wanted = _trimmed(search)
+    n = len(wanted)
+    if n < 1:
+        return None
+    short = n < 3  # poche righe: troppo facile confondersi, soglie più severe
+    min_ratio = FUZZY_SHORT_RATIO if short else FUZZY_MIN_RATIO
+    margin = FUZZY_SHORT_MARGIN if short else FUZZY_MARGIN
+    target = "\n".join(wanted)
+    stripped = [line.strip() for line in lines]
+    scored = []
+    for size in (n - 1, n, n + 1):
+        for i in range(len(lines) - size + 1):
+            matcher = difflib.SequenceMatcher(None, target, "\n".join(stripped[i:i + size]), autojunk=False)
+            if matcher.real_quick_ratio() >= min_ratio and matcher.quick_ratio() >= min_ratio:
+                scored.append((matcher.ratio(), i, i + size))
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    best, start, end = scored[0]
+    rivals = [r for r, s, e in scored[1:] if e <= start or s >= end]
+    if best < min_ratio or (rivals and rivals[0] > best - margin):
+        return None
+    return start, end
+
+
+def _indent(line: str) -> str:
+    return line[:len(line) - len(line.lstrip())]
+
+
+def _reindent(replace: str, search: str, first_real_line: str) -> str:
+    """Sposta il REPLACE dal rientro usato nel SEARCH a quello vero del file."""
+    first = next((line for line in search.splitlines() if line.strip()), "")
+    old, new = _indent(first), _indent(first_real_line.rstrip("\n"))
+    out = []
+    for line in replace.splitlines():
+        if not line.strip():
+            out.append("")
+        elif line.startswith(old):
+            out.append(new + line[len(old):])
+        else:
+            out.append(new + line.lstrip())
+    return "\n".join(out) + ("\n" if out else "")
+
+
+def outline_of(text: str, limit: int = 60) -> str:
+    """Indice delle definizioni del file, quando il SEARCH cita codice che nel file non esiste."""
+    heads = [f"{i}: {line.strip()}" for i, line in enumerate(text.splitlines(), 1)
+             if re.match(r"\s*(def |class |function |async def |export |const [A-Za-z_]+ = \()", line)
+             or re.match(r"\s*[.#]?[\w-]+\s*\{\s*$", line)][:limit]
+    if not heads:
+        return ""
+    return ("\nQuel codice nel file non c'è. Ecco le parti che esistono davvero (numero riga: testo); "
+            "scegli un ancoraggio di 2-4 righe da qui:\n" + "\n".join(heads))
+
+
+def closest_snippet(text: str, search: str, margin: int = 3, python: bool = False) -> str:
+    """Il pezzo di file più simile al blocco SEARCH sbagliato, da rimandare al Developer.
+
+    Così al giro dopo copia le righe vere invece di indovinarle di nuovo.
+    """
+    wanted = [line.strip() for line in search.splitlines() if line.strip()]
+    if not wanted:
+        return ""
+    anchor = max(wanted, key=len)
+    lines = text.splitlines()
+    stripped = [line.strip() for line in lines]
+    hits = [i for i, line in enumerate(stripped) if line == anchor]
+    if not hits:
+        close = difflib.get_close_matches(anchor, stripped, n=1, cutoff=0.6)
+        hits = [stripped.index(close[0])] if close else []
+    if not hits:
+        return outline_of(text)
+    offset = next(i for i, line in enumerate(wanted) if line == anchor)
+    start = max(0, hits[0] - offset - margin)
+    end = min(len(lines), start + len(wanted) + 2 * margin)
+    if python and (whole := _innermost(python_definitions(text), hits[0])):
+        start, end = whole  # la funzione intera: il Developer riscrive il SEARCH su codice visto davvero
+    return ("\nIl codice reale più simile è questo (copialo esattamente nel SEARCH):\n"
+            + "\n".join(lines[start:end]))
+
+
+class _Pending(dict):
+    """Testo dei file in memoria, più quali sono stati scritti da un blocco a SEARCH vuoto in questa risposta."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.created: set[str] = set()
+
+    def copy(self) -> "_Pending":  # type: ignore[override]
+        clone = _Pending()
+        clone.update(self)
+        clone.created = set(self.created)
+        return clone
+
+
+def _apply_one(worktree: Path, edit: Edit, protected: list[str], pending: dict[str, str]) -> None:
+    """Applica una modifica a pending (testo dei file in memoria), ValueError se non si può."""
+    edit.path = normalize_path(edit.path, worktree)
+    reason = check_path(edit.path, protected)
+    if reason:
+        raise ValueError(reason)
+    full = worktree / edit.path
+    current = pending.get(edit.path)
+    if current is None:
+        current = full.read_text() if full.is_file() else None
+    if edit.funzione or edit.ancora:
+        _apply_funzione_ancora(edit, current, pending)
+        return
+    if not edit.search.strip():
+        created = getattr(pending, "created", None)
+        if created is not None and edit.path in created and current is not None:
+            # secondo pezzo di un file diviso in più blocchi: si aggiunge in coda, non sostituisce il primo
+            first = [r for r in edit.replace.splitlines() if r.strip()][:3]
+            if (len(first) == 3 and [r for r in current.splitlines() if r.strip()][:3] == first) \
+                    or riscrittura_sicura.e_ripartenza(current, edit.replace):
+                pending[edit.path] = edit.replace  # il modello è ripartito dall'inizio: vale la sua nuova versione
+            else:
+                pending[edit.path] = current + edit.replace
+            return
+        if (current is not None and current.strip() and not sovrascrivibile.si_puo_riscrivere(edit.path, current)
+                and not file_nuovo_sessione.creato_dalla_sessione(worktree, edit.path)):
+            raise ValueError(f"{edit.path} esiste già: usa un blocco SEARCH con il testo da sostituire")
+        pending[edit.path] = edit.replace
+        if created is not None:
+            created.add(edit.path)
+        return
+    if current is None:
+        raise ValueError(f"{edit.path} non esiste (forse la modifica precedente è stata annullata perché rompeva i test): "
+                         "scrivilo di nuovo PER INTERO con un solo blocco FILE / SEARCH vuoto / REPLACE con il contenuto completo")
+    updated = _replace_once(current, edit.search, edit.replace)
+    if updated is None:
+        raise ValueError(f"in {edit.path} il blocco SEARCH non corrisponde al codice:\n{edit.search[:400]}"
+                         + closest_snippet(current, edit.search, python=edit.path.endswith(".py")))
+    pending[edit.path] = updated
+
+
+def _apply_funzione_ancora(edit: Edit, current: str | None, pending: dict[str, str]) -> None:
+    """Blocchi FUNZIONE e ANCORA: la casa trova da sola il punto da cambiare."""
+    if edit.funzione:
+        base = current or ""
+        if current is None and not edit.path.endswith(".py"):
+            raise ValueError(f"{edit.path} non esiste: per un file nuovo usa un blocco SEARCH vuoto con il file intero")
+        if not edit.path.endswith(".py"):
+            raise ValueError(f"{edit.path} non è Python: il blocco FUNZIONE vale solo per i file .py, usa ANCORA o SEARCH")
+        updated = modifica_per_funzione.applica(base, edit.funzione, edit.replace)
+        if updated is None:
+            raise ValueError(f"in {edit.path} il blocco FUNZIONE {edit.funzione} dà un codice Python non valido: "
+                             "riscrivi la funzione intera e corretta")
+        pending[edit.path] = updated
+        return
+    if current is None:
+        raise ValueError(f"{edit.path} non esiste: per un file nuovo usa un blocco SEARCH vuoto con il file intero")
+    if edit.posizione == "SOSTITUISCI":
+        updated = modifica_per_ancora.sostituisci_riga(current, edit.ancora, edit.replace)
+    else:
+        updated = modifica_per_ancora.inserisci(current, edit.ancora, edit.replace, dopo=edit.posizione != "PRIMA")
+    if updated is None:
+        raise ValueError(f"in {edit.path}: {modifica_per_ancora.messaggio(current, edit.ancora)}")
+    pending[edit.path] = updated
+
+
+def _write(worktree: Path, pending: dict[str, str]) -> list[str]:
+    for path, text in pending.items():
+        full = worktree / path
+        full.parent.mkdir(parents=True, exist_ok=True)
+        full.write_text(text)
+    return sorted(pending)
+
+
+def apply_edits(worktree: Path, edits: list[Edit], protected: list[str]) -> list[str]:
+    """Applica tutte le modifiche o nessuna. Restituisce i file cambiati, ValueError se fallisce."""
+    pending = _Pending()
+    for edit in edits:
+        _apply_one(worktree, edit, protected, pending)
+    return _write(worktree, pending)
+
+
+def apply_edits_partial(worktree: Path, edits: list[Edit], protected: list[str]) -> tuple[list[str], list[str]]:
+    """Applica i blocchi validi anche se altri sbagliano: (file cambiati, errori dei blocchi scartati).
+
+    Un modello gratuito sbaglia spesso un SEARCH su cinque: buttare anche gli altri quattro
+    fa perdere il ciclo intero. I blocchi scartati tornano al Developer con il codice vero.
+    """
+    pending = _Pending()
+    errors = []
+    for edit in edits:
+        attempt = pending.copy()
+        try:
+            _apply_one(worktree, edit, protected, attempt)
+        except ValueError as err:
+            msg = str(err)
+            if edit.path not in msg:  # «compare N volte» non cita il file: senza, il ripiego non sa quale riscrivere
+                msg = f"in {edit.path}: {msg}"
+            errors.append(msg)
+            continue
+        pending = attempt
+    return _write(worktree, pending), errors
+
+
+def apply_rewrites(worktree: Path, edits: list[Edit], paths: set[str], protected: list[str]) -> list[str]:
+    """Sostituisce per intero i file in paths con i blocchi a SEARCH vuoto (ultima risorsa dopo SEARCH sbagliati)."""
+    pending: dict[str, str] = {}
+    for edit in edits:
+        edit.path = normalize_path(edit.path, worktree)
+        if edit.path not in paths or edit.search.strip() or not edit.replace.strip() or edit.funzione or edit.ancora:
+            continue
+        reason = check_path(edit.path, protected)
+        if reason:
+            raise ValueError(reason)
+        pending[edit.path] = pending.get(edit.path, "") + edit.replace
+    return _write(worktree, pending)
+
+
+def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
+    """Riserva per i modelli che rispondono comunque con un diff unificato."""
+    paths = set()
+    for line in patch.splitlines():
+        match = re.match(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", line)
+        if match and match.group(1) != "/dev/null":
+            paths.add(match.group(1))
+    for path in paths:
+        reason = check_path(path, protected)
+        if reason:
+            raise ValueError(reason)
+    res = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, text=True,
+                         cwd=worktree, capture_output=True)
+    if res.returncode != 0:
+        raise ValueError(f"la patch non si applica: {res.stderr.strip()}")
+    return sorted(paths)
+
+
+# --- Test e commit -----------------------------------------------------------------------
+
+AUTO_CHECK_TOOLS = {"python": {"lint": "ruff", "typecheck": "mypy"},
+                    "js": {"lint": "eslint", "typecheck": "tsc"}}
+
+
+def _project_language(worktree: Path) -> str | None:
+    if (worktree / "package.json").exists():
+        return "js"
+    if any(any(worktree.glob(pattern)) for pattern in ("*.py", "*/*.py")):
+        return "python"
+    return None
+
+
+def auto_check(worktree: Path, name: str) -> dict:
+    """Controllo di stile ("lint") o dei tipi ("typecheck") che la casa porta da sé quando il
+    progetto non ne configura uno. Minimo e non invasivo: nessun file scritto nel progetto, le
+    regole sono passate da riga di comando e cercano solo errori veri, non questioni di gusto.
+
+    Restituisce {"command", "tool"} se può girare, altrimenti {"missing": strumento mancante o None}.
+    """
+    language = _project_language(worktree)
+    if language is None:
+        return {"missing": None}
+    tool = AUTO_CHECK_TOOLS.get(language, {}).get(name)
+    if not tool:
+        return {"missing": None}
+    if language == "python":
+        if importlib.util.find_spec(tool) is None:
+            return {"missing": tool}
+        py = shlex.quote(sys.executable)
+        if name == "lint":  # errori di sintassi, nomi non definiti, confronti sbagliati
+            return {"tool": tool, "command": f"{py} -m ruff check --isolated --no-cache --select E9,F63,F7,F82 "
+                                             "--exclude .venv,venv,node_modules ."}
+        return {"tool": tool, "command": f"{py} -m mypy --ignore-missing-imports --no-error-summary "
+                                         f"--cache-dir={shlex.quote(str(cache_controlli.cartella_cache('mypy')))} "
+                                         "--exclude '(^|/)(\\.?venv|node_modules|riferimenti)/' ."}
+    binary = worktree / "node_modules" / ".bin" / tool
+    if not binary.exists():
+        return {"missing": tool}
+    if name == "lint":
+        return {"tool": tool, "command": f"{shlex.quote(str(binary))} --no-config-lookup --rule no-dupe-keys:error "
+                                         "--rule no-unreachable:error --rule no-func-assign:error ."}
+    if (worktree / "tsconfig.json").exists():
+        return {"tool": tool, "command": f"{shlex.quote(str(binary))} --noEmit"}
+    if git(worktree, "ls-files", "*.ts", "*.tsx", check=False).strip():
+        return {"tool": tool, "command": f"{shlex.quote(str(binary))} --noEmit --skipLibCheck --target es2022 "
+                                         "--moduleResolution bundler --module esnext --jsx preserve "
+                                         "$(git ls-files '*.ts' '*.tsx')"}
+    return {"missing": None}
+
+
+def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int = 3000) -> dict:
+    if not command:
+        return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
+    try:
+        with load_guard.slot("suite", label="test del progetto"):  # una suite alla volta sul Mac
+            res = subprocess.run(command, shell=True, cwd=worktree, capture_output=True, text=True,
+                                 timeout=timeout,
+                                 env={**{k: v for k, v in os.environ.items()
+                                         if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV",
+                                                  "PYTHONPATH", "NODE_PATH", "SYSTEMROOT")},
+                                      "CI": "1"})
+    except subprocess.TimeoutExpired:
+        return {"passed": False, "command": command, "exit_code": None,
+                "output": f"Test interrotti dopo {timeout} secondi."}
+    output = (res.stdout + ("\n" + res.stderr if res.stderr.strip() else "")).strip()
+    report = {"passed": res.returncode == 0, "command": command, "exit_code": res.returncode,
+              "output": output[-tail:]}
+    if res.returncode != 0:
+        report["failures"] = extract_test_failures(output)
+    return report
+
+
+SUMMARY_RE = re.compile(r"^(?:Ran \d+ tests?|OK\b|FAILED\b|=+ .*(?:passed|failed|error).* =+$|"
+                        r"short test summary|Tests?:\s+\d+|Test Suites?:)")
+
+
+def extract_test_failures(output: str, limit: int = 4000) -> str:
+    """Dall'output dei test, le parti che servono: nome dei test falliti, traceback, errori di
+    import e riepilogo. Il resto (log dei modelli, punti di avanzamento) copriva l'errore: con
+    la sola coda dell'output né il Developer né il QA vedevano quale test falliva e perché."""
+    lines = output.splitlines()
+    keep: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith(("ERROR: ", "FAIL: ")) or re.match(r"^_{3,} .+ _{3,}$", line):
+            # blocco unittest/pytest: dal titolo fino al prossimo separatore o al prossimo titolo
+            block = [line]
+            i += 1
+            while i < len(lines) and not lines[i].startswith(("ERROR: ", "FAIL: ", "Ran ")) \
+                    and not re.match(r"^(?:_{3,} .+ _{3,}|=+ .* =+)$", lines[i]):
+                if not re.match(r"^[-=]{20,}$", lines[i]):
+                    block.append(lines[i])
+                i += 1
+            keep.append("\n".join(block[:40]))
+            continue
+        if SUMMARY_RE.match(line.strip()) or re.match(r"^(?:ImportError|ModuleNotFoundError|SyntaxError)\b", line):
+            keep.append(line)
+        i += 1
+    if not keep:
+        keep = lines[-30:]
+    text = "\n".join(dict.fromkeys(keep))
+    return text if len(text) <= limit else text[:limit // 2] + "\n[...]\n" + text[-limit // 2:]
+
+
+def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
+    """Diff per il QA: prima l'elenco di tutti i file cambiati, poi i diff file per file finché
+    c'è spazio. Mai un file tagliato a metà: un diff troncato faceva credere al QA che
+    mancassero file che invece c'erano."""
+    stat = git(worktree, "diff", "--stat", since, "HEAD", check=False).rstrip()
+    parts, skipped, used = [], [], 0
+    for path in git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines():
+        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False)
+        if used + len(piece) > budget:
+            skipped.append(path)
+            continue
+        parts.append(piece)
+        used += len(piece)
+    text = f"File cambiati (tutti):\n{stat}\n\n```diff\n{''.join(parts)}```"
+    if skipped:
+        text += ("\n\nEsistono e sono cambiati, ma il diff non entra nello spazio: "
+                 + ", ".join(skipped) + ". Non considerarli mancanti.")
+    return text
+
+
+TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$")
+
+
+def is_test_path(path: str) -> bool:
+    return bool(TEST_PATH_RE.search(path))
+
+
+def missing_tests(worktree: Path, since: str) -> bool:
+    """True se dalla base è cambiato codice ma nessun file di test."""
+    names = git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines()
+    code = [n for n in names if re.search(r"\.(py|js|jsx|ts|tsx|swift|kt|go|rb)$", n) and not is_test_path(n)]
+    return bool(code) and not any(is_test_path(n) for n in names)
+
+
+def _top_level_names(tree: ast.Module) -> set[str] | None:
+    """Nomi definiti in cima a un modulo; None se usa trucchi che li nascondono (import *, __getattr__)."""
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == "__getattr__":
+                return None
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if alias.name == "*":
+                    return None
+                names.add((alias.asname or alias.name).split(".")[0])
+        else:
+            for target in ast.walk(node):
+                if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store):
+                    names.add(target.id)
+    return names
+
+
+def static_problems(worktree: Path, since: str) -> list[str]:
+    """Errori che i test possono non vedere, nei .py cambiati: sintassi e funzioni chiamate su un
+    modulo del progetto che non le definisce (workspace.reset_to mai scritta, approvata dal QA)."""
+    problems = []
+    names = git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines()
+    for name in [n for n in names if n.endswith(".py") and (worktree / n).is_file()]:
+        try:
+            tree = ast.parse((worktree / name).read_text(), filename=name)
+        except SyntaxError as err:
+            problems.append(f"{name}:{err.lineno}: errore di sintassi: {err.msg}")
+            continue
+        local: dict[str, Path] = {}
+        for node in ast.walk(tree):
+            modules = []
+            if isinstance(node, ast.Import):
+                modules = [(a.asname or a.name, a.name) for a in node.names if "." not in a.name or a.asname]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                modules = [(a.asname or a.name, f"{node.module}.{a.name}" if node.module else a.name)
+                           for a in node.names]
+            for alias, dotted in modules:
+                path = worktree / (dotted.replace(".", "/") + ".py")
+                if path.is_file():
+                    local[alias] = path
+        cache: dict[Path, set[str] | None] = {}
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load)
+                    and isinstance(node.value, ast.Name) and node.value.id in local):
+                path = local[node.value.id]
+                if path not in cache:
+                    try:
+                        cache[path] = _top_level_names(ast.parse(path.read_text()))
+                    except SyntaxError:
+                        cache[path] = None
+                defined = cache[path]
+                if defined is not None and node.attr not in defined:
+                    problems.append(f"{name}:{node.lineno}: {node.value.id}.{node.attr} non esiste in "
+                                    f"{path.relative_to(worktree)}: scrivila o usa una funzione esistente")
+    return sorted(set(problems))
+
+
+def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
+    """Comando che installa le dipendenze cambiate da `since`, oppure None se non serve.
+
+    Senza, un requirements.txt nuovo fa fallire i test con ModuleNotFoundError: un errore che
+    il Developer non può correggere, e i cicli finiscono a vuoto.
+    """
+    names = git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines()
+    changed = [n for n in names if (worktree / n).is_file() and (
+        re.fullmatch(r"requirements[\w.-]*\.txt", PurePosixPath(n).name)
+        or PurePosixPath(n).name in ("pyproject.toml", "package.json"))]
+    if not changed:
+        return None
+    if tests_cfg.get("install"):
+        return tests_cfg["install"]
+    words = shlex.split(tests_cfg.get("command") or "")
+    python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
+    commands = []
+    for name in changed:
+        path = PurePosixPath(name)
+        if path.name.endswith(".txt") and python:
+            commands.append(f"{shlex.quote(python)} -m pip install -q -r {shlex.quote(name)}")
+        elif path.name == "package.json":
+            commands.append(f"(cd {shlex.quote(str(path.parent))} && npm install --no-audit --no-fund)")
+    return " && ".join(commands) or None
+
+
+def reset_to(worktree: Path, sha: str) -> str:
+    """Riporta il worktree della sessione al commit sha e restituisce il diff annullato."""
+    undone = git(worktree, "diff", sha, "HEAD", check=False)
+    git(worktree, "reset", "--hard", "--quiet", sha)
+    return undone
+
+
+UNITTEST_FAIL_RE = re.compile(r"^(?:ERROR|FAIL): (\w+) \(([\w.]+)\)", re.M)
+PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([\w./-]+\.py)(?:::\w+)*::(\w+)", re.M)
+
+
+def _file_at(worktree: Path, sha: str, path: str) -> str | None:
+    res = subprocess.run(["git", "show", f"{sha}:{path}"], cwd=worktree, capture_output=True, text=True)
+    return res.stdout if res.returncode == 0 else None
+
+
+def only_new_tests_fail(worktree: Path, green: str, output: str) -> bool:
+    """True se tutti i test falliti sono nuovi, cioè non esistevano nel commit verde.
+
+    Un test appena scritto che fallisce è lavoro in corso, non un test rotto: annullare il ciclo
+    buttava via anche i test buoni e il Developer ripartiva da zero a ogni ciclo. Se non si
+    riesce a capire quali test falliscono, si risponde False (meglio annullare che rompere).
+    """
+    names = {PurePosixPath(n).stem: n for n in git(worktree, "ls-tree", "-r", "--name-only", green,
+                                                   check=False).splitlines() if n.endswith(".py")}
+    failing = []
+    for method, dotted in UNITTEST_FAIL_RE.findall(output):
+        parts = dotted.split(".")
+        if dotted.startswith("unittest.loader._FailedTest"):
+            failing.append((names.get(method), None))  # modulo di test che non si importa più
+        else:
+            module = next((p for p in parts if p in names), None)
+            failing.append((names.get(module) if module else None, method))
+    failing += [(path, test) for path, test in PYTEST_FAIL_RE.findall(output)]
+    if not failing:
+        return False
+    for path, test in failing:
+        old = _file_at(worktree, green, path) if path else None
+        if old is not None and (test is None or re.search(rf"def {re.escape(test)}\b", old)):
+            return False  # esisteva già nel commit verde: è un test rotto davvero
+    return True
+
+
+def is_ancestor(worktree: Path, older: str, newer: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=worktree,
+                          capture_output=True).returncode == 0
+
+
+def commit_all(worktree: Path, message: str) -> str | None:
+    """Commit locale di tutto ciò che è cambiato; None se non c'è niente da salvare."""
+    git(worktree, "add", "-A")
+    if not git(worktree, "status", "--porcelain").strip():
+        return None
+    identity = [] if git(worktree, "config", "user.email", check=False).strip() else [
+        "-c", "user.name=Ai-Software-House", "-c", "user.email=ai-house@localhost"]
+    git(worktree, *identity, "commit", "--quiet", "-m", message)
+    return git(worktree, "rev-parse", "HEAD").strip()
+
+
+# Chiavi riconoscibili dal prefisso, e assegnazioni di valori lunghi a nomi da segreto.
+SECRET_PATTERNS = [
+    ("chiave OpenAI o simile", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
+    ("token GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}")),
+    ("chiave AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("chiave Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("valore assegnato a un nome da segreto", re.compile(
+        r"(?i)[\w.-]{0,60}(?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20}[\"']([^\"'\s]{16,200})[\"']")),
+]
+# Valori finti tipici di esempi e documentazione.
+PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|your|example|esempio|changeme|placeholder")
+
+
+def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
+    """Possibili segreti nelle righe aggiunte di un diff unificato: file, riga e tipo, mai il valore.
+
+    Args:
+        diff: Diff unificato da analizzare.
+        words: Lista opzionale di parole riservate (nomi clienti, argomenti sensibili).
+               Se fornita, ogni riga aggiunta che contiene una di queste parole (case-insensitive)
+               viene segnalata con tipo "parola riservata". La parola non appare nel risultato.
+               Default None -> comportamento invariato (solo rilevamento secrets/chiavi).
+    """
+    found, path, line_no = [], None, 0
+    words_lower = [w.lower() for w in words] if words else []
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            match = re.search(r"\+(\d+)", line)
+            line_no = int(match.group(1)) if match else 0
+        elif line.startswith("+") and path:
+            for kind, pattern in SECRET_PATTERNS:
+                match = pattern.search(line)
+                if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
+                    found.append({"file": path, "line": line_no, "kind": kind})
+                    break
+            if words_lower:
+                line_lower = line[1:].lower()
+                for w in words_lower:
+                    if w in line_lower:
+                        found.append({"file": path, "line": line_no, "kind": "parola riservata"})
+                        break
+            line_no += 1
+        elif not line.startswith(("-", "\\")):
+            line_no += 1
+    return found
+
+
+def changed_files(worktree: Path, since: str) -> list[dict]:
+    """File cambiati da `since` a HEAD, con modo git e contenuto in byte (None se cancellati)."""
+    files: list[dict[str, str | bytes | None]] = []
+    for line in git(worktree, "diff", "--name-status", "--no-renames", since, "HEAD").splitlines():
+        status, path = line.split("\t", 1)
+        if status.startswith("D"):
+            files.append({"path": path, "mode": "100644", "content": None})
+            continue
+        mode = git(worktree, "ls-tree", "HEAD", "--", path).split(" ", 1)[0] or "100644"
+        files.append({"path": path, "mode": mode, "content": (worktree / path).read_bytes()
+                      if mode != "120000" else os.readlink(worktree / path).encode()})
+    return files
+
+
+# --- Server web per il simulatore ---------------------------------------------------------
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):  # niente righe di log per ogni file servito
+        pass
+
+
+def serve_directory(path: Path) -> tuple[ThreadingHTTPServer, int]:
+    """Serve `path` su 127.0.0.1 con una porta libera; il simulatore iOS raggiunge il Mac su localhost.
+
+    Restituisce il server (da chiudere con .shutdown()) e la porta.
+    """
+    handler = functools.partial(_QuietHandler, directory=str(path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, server.server_address[1]
