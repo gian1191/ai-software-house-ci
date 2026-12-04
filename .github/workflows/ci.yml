@@ -62,7 +62,7 @@ jobs:
         with:
           args: >
             -Dsonar.organization=gian1191
-            -Dsonar.projectKey=gian1191_ai-software-house
+            -Dsonar.projectKey=gian1191_ai-software-house-ci
             -Dsonar.python.version=3.14
             -Dsonar.python.coverage.reportPaths=coverage-reports/coverage-python.xml
             -Dsonar.coverage.exclusions=tests/**,templates/**/*.js,riferimenti/**,skills-sorgenti/**,work/**,runs/**
@@ -84,7 +84,7 @@ jobs:
         with:
           args: >
             -Dsonar.organization=gian1191
-            -Dsonar.projectKey=gian1191_ai-software-house
+            -Dsonar.projectKey=gian1191_ai-software-house-ci
             -Dsonar.python.version=3.14
             -Dsonar.python.coverage.reportPaths=coverage-reports/coverage-python.xml
             -Dsonar.coverage.exclusions=tests/**,templates/**/*.js,riferimenti/**,skills-sorgenti/**,work/**,runs/**
