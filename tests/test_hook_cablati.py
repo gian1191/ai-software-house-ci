@@ -15,7 +15,7 @@ HOOKS_DIR = ROOT / "tools" / "hooks"
 
 # Eccezioni: hook scritti ma non ancora accesi in settings.json
 # Da accendere a mano in settings.json: togliere da qui appena acceso
-NON_ANCORA_ACCESI = {"revisione_protetta.py", "ordine_valido.py", "sonar_falsi_positivi.py", "comandi_distruttivi_hook.py"}  # ordine_valido.py: non ancora pronto per l'attivazione; sonar_falsi_positivi.py: ordine a parte; comandi_distruttivi_hook.py: da registrare in settings.json da Gianluca
+NON_ANCORA_ACCESI = {"revisione_protetta.py", "ordine_valido.py", "sonar_falsi_positivi.py", "comandi_distruttivi_hook.py"}  # ordine_valido.py: non ancora pronto per l'attivazione; sonar_falsi_positivi.py: ordine a parte; comandi_distruttivi_hook.py: da registrare in settings.json da Titolare
 
 
 def _load_settings() -> dict:

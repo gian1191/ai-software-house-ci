@@ -1,6 +1,6 @@
 """Prima di promuovere in main: i controlli di GitHub sul commit di sviluppo devono essere verdi.
 
-Rosso, ancora in corso dopo l'attesa o GitHub che non risponde fermano la promozione (ordine di Gianluca, 27/11):
+Rosso, ancora in corso dopo l'attesa o GitHub che non risponde fermano la promozione (ordine di Titolare, 27/11):
 Sonar gira dentro la CI, e senza un verde chiaro non si sa se il codice è a posto. La promozione riprova al giro dopo.
 """
 

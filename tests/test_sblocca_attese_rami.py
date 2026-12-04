@@ -54,7 +54,7 @@ class SbloccaRamiTest(unittest.TestCase):
             self.assertEqual(sa.sblocca(Path(tmp) / "runs", ""), [])
 
     def test_salta_blocchi_a_mano_senza_dipendenze_e_dipendenze_non_risolte(self):
-        fila = ("# a.txt (IN ATTESA: dopo x) BLOCCATO-FINO-OK-GIANLUCA)\n"
+        fila = ("# a.txt (IN ATTESA: dopo x) BLOCCATO-FINO-OK-TITOLARE)\n"
                 "# b.txt (IN ATTESA: niente di chiaro)\n"
                 "# c.txt (IN ATTESA: dopo y)\n")
         with tempfile.TemporaryDirectory() as tmp:

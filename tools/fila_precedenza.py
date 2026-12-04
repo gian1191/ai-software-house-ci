@@ -1,4 +1,4 @@
-"""I rifacimenti passano davanti: le righe «rilavora-…» della fila vengono prima delle altre (regola di Gianluca).
+"""I rifacimenti passano davanti: le righe «rilavora-…» della fila vengono prima delle altre (regola di Titolare).
 
 La usano la casa (`fila_prossimo`, a ogni scelta) e Claude Code (hook `rifacimenti_in_testa`).
 """

@@ -25,7 +25,7 @@ STATO = CASA / "runs" / "copertura-notte.json"
 sys.path.append(str(CASA))
 from tools.percorsi_ordini import cartella_ordini  # noqa: E402
 
-AVVISI = cartella_ordini(CASA / "runs") / "AVVISO-GIANLUCA.txt"
+AVVISI = cartella_ordini(CASA / "runs") / "AVVISO-TITOLARE.txt"
 ETICHETTA = "com.ai-software-house.mutazioni-notte"
 ORE_NOTTE = range(0, 7)  # se il Mac dormiva e launchd recupera di giorno, non si parte
 NOTTI_PRIMA_DELL_AVVISO = 3

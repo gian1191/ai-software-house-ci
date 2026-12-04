@@ -18,7 +18,7 @@ test("claude_sala: filtra, tempo, cosa fa, richieste", () => {
   assert.strictEqual(m.quantoFa(7300), "2 ore fa");
   const casi = [["", true, /risposta/], ["", false, /attesa di una richiesta/], ["Bash: ls", 0, /comando/], ["Read", 0, /leggendo/], ["Edit", 0, /modificando/],
     ["Grep", 0, /cercando nei file/], ["WebSearch", 0, /web/], ["Agent", 0, /aiutante/], ["Monitor", 0, /aspettando/], ["Artifact", 0, /documento/],
-    ["mcp__hearthbot__x", 0, /Gianluca/], ["mcp__Claude_Browser__x", 0, /browser/], ["Altro", 0, /uno strumento/]];
+    ["mcp__hearthbot__x", 0, /Titolare/], ["mcp__Claude_Browser__x", 0, /browser/], ["Altro", 0, /uno strumento/]];
   for (const [s, r, atteso] of casi) assert.match(m.cosaFa(s, r), atteso, s);
   assert.match(m.ultimaRichiesta(""), /Nessuna/);
   assert.match(m.ultimaRichiesta("the note below"), /automatico/);

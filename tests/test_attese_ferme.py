@@ -63,7 +63,7 @@ class DiagnosiTest(Base):
                     "# c/d.txt (IN ATTESA: dopo c/perso in main)\n"
                     "# c/e.txt (IN ATTESA: dopo c/sparito in main)\n"
                     "# c/f.txt (IN ATTESA: dopo c/sparito in main; completare)\n"
-                    "# c/g.txt (IN ATTESA: dopo c/fallito in main; BLOCCATO-FINO-OK-GIANLUCA)\n"
+                    "# c/g.txt (IN ATTESA: dopo c/fallito in main; BLOCCATO-FINO-OK-TITOLARE)\n"
                     "# c/h.txt (IN ATTESA: dopo c/corso in main)\n",
                     "c-fallito: finito x ⛔ interrotta\n"
                     f"c-perso: finito x {APPROVATO}\n"

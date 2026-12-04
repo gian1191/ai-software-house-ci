@@ -24,9 +24,9 @@ def _prepara_e_sblocca(riga_seconda: str) -> list[str]:
 
 
 class TestSbloccaAtteseBloccato(unittest.TestCase):
-    def test_bloccato_fino_ok_gianluca(self):
-        with self.subTest("con_marcatura_BLOCCATO_FINO_OK_GIANLUCA"):
-            risultato = _prepara_e_sblocca("BLOCCATO-FINO-OK-GIANLUCA")
+    def test_bloccato_fino_ok_titolare(self):
+        with self.subTest("con_marcatura_BLOCCATO_FINO_OK_TITOLARE"):
+            risultato = _prepara_e_sblocca("BLOCCATO-FINO-OK-TITOLARE")
             self.assertEqual(risultato, [])
 
         with self.subTest("senza_marcatura"):

@@ -156,8 +156,8 @@ def sblocca(runs_dir: Path, log_main: str, prova: bool = False, leggi=None) -> l
         trovata = riga_in_attesa(riga)
         if not trovata:
             continue
-        if "BLOCCATO-FINO-OK-GIANLUCA" in riga:
-            continue  # bloccata a mano da Gianluca
+        if "BLOCCATO-FINO-OK-TITOLARE" in riga:
+            continue  # bloccata a mano da Titolare
         ordine = trovata[0]
         if fila_casa.nome_ordine(ordine) in stato:
             continue  # già partito una volta: non si rimette in fila

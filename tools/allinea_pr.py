@@ -33,7 +33,7 @@ def decidi(
     if commit_nuovi == 0:
         return "chiudi", "il lavoro è già in main"
     if conflitto:
-        return "lascia", "ha conflitti con main: decide Gianluca"
+        return "lascia", "ha conflitti con main: decide Titolare"
     if not controlli_verdi:
         return "lascia", "test o Sonar non verdi"
     if _main_rosso.main_rosso() if main_rosso is None else main_rosso:

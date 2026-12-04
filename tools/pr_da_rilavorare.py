@@ -2,7 +2,7 @@
 
 Una PR rifiutata che ha il suo ordine di rifacimento in fila (riga attiva, riga rimessa a posto con «#»,
 o ordini spezzati «rilavora-pr-N-spezzato/») non serve più aperta: contava tra le PR aperte e frenava la casa.
-Senza un ordine in fila la PR non si tocca (la decide Gianluca).
+Senza un ordine in fila la PR non si tocca (la decide Titolare).
 """
 
 from __future__ import annotations

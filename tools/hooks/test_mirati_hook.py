@@ -10,7 +10,7 @@ import comune
 MOTIVO = ("Suite completa vietata nei thread: lancia solo i test dei moduli toccati, "
           "es. .venv/bin/python -m unittest tests.test_xxx (python del worktree). "
           "Il land è già mirato da solo (tools/test_mirati_land.py). "
-          "Se Gianluca la vuole davvero, premetti SUITE_COMPLETA=1 al comando.")
+          "Se Titolare la vuole davvero, premetti SUITE_COMPLETA=1 al comando.")
 SUITE = re.compile(r"unittest\s+discover\b|(?:^|[;&|(]\s*|\s-m\s+)(?:\S*/)?(?:pytest|py\.test)\b")
 MIRATO = re.compile(r"\btests?[./]\S*test_\w+|\btest_\w+(?:\.py)?\b|\s-k\s|\s-p\s|\s--pattern\b")
 ECCEZIONI = ("SUITE_COMPLETA=1", "session_sync.sh", "test_mirati")

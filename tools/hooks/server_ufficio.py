@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook PreToolUse (Bash): il server dell'ufficio non si riavvia né si ferma senza il sì di Gianluca."""
+"""Hook PreToolUse (Bash): il server dell'ufficio non si riavvia né si ferma senza il sì di Titolare."""
 import os
 import re
 import sys
@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 
-MOTIVO = "Questo comando riavvia o ferma il server dell'ufficio: Gianluca ha detto sì?"
+MOTIVO = "Questo comando riavvia o ferma il server dell'ufficio: Titolare ha detto sì?"
 SERVIZIO = re.compile(r"com\.ai-software-house\.office.*\b(bootout|bootstrap|kickstart|unload|load|stop|remove|disable)\b"
                       r"|\b(bootout|bootstrap|kickstart|unload|load|stop|remove|disable)\b.*com\.ai-software-house\.office")
 SCRIPT = re.compile(r"office_service\.sh\s+(install|restart|stop|uninstall)\b")

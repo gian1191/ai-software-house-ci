@@ -39,7 +39,7 @@ def diagnosi(runs_dir: Path, log_main: str, leggi=None) -> list[tuple[str, str]]
     stato = fila_casa.leggi_stato(runs_dir)
     ferme = []
     for ordine, testo in attese:
-        if "BLOCCATO-FINO-OK-GIANLUCA" in testo or fila_casa.nome_ordine(ordine) in stato:
+        if "BLOCCATO-FINO-OK-TITOLARE" in testo or fila_casa.nome_ordine(ordine) in stato:
             continue
         pezzi = sblocca_attese.dipendenze(testo)
         if not pezzi or sblocca_attese.da_completare(runs_dir, ordine):

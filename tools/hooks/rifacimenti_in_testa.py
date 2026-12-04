@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from tools import fila_precedenza
 from tools.percorsi_ordini import cartella_ordini
 
-AVVISO = "Regola di Gianluca: i rifacimenti («rilavora-…») vanno sempre in cima alla fila. Li ho spostati in testa."
+AVVISO = "Regola di Titolare: i rifacimenti («rilavora-…») vanno sempre in cima alla fila. Li ho spostati in testa."
 
 
 def riguarda_la_fila(evento):

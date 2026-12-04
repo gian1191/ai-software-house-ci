@@ -1,7 +1,7 @@
 """PR della casa che non vanno avanti: bozze ferme con Sonar rosso (si chiudono) e PR che tolgono codice (si segnalano).
 
 La bozza ferma si chiude solo con --esegui; la PR che toglie più codice di quanto ne aggiunge in un file
-esistente non si chiude mai da sola: finisce in un elenco «da decidere» per Gianluca.
+esistente non si chiude mai da sola: finisce in un elenco «da decidere» per Titolare.
 """
 
 from __future__ import annotations

@@ -41,7 +41,7 @@
     if (nome === "Agent") return "Ha affidato un lavoro a un aiutante";
     if (nome === "Monitor") return "Sta aspettando che la casa finisca";
     if (nome === "Artifact") return "Sta preparando un documento";
-    if (nome.startsWith("mcp__hearthbot__")) return "Sta scrivendo nella conversazione con Gianluca";
+    if (nome.startsWith("mcp__hearthbot__")) return "Sta scrivendo nella conversazione con Titolare";
     if (nome.startsWith("mcp__Claude_Browser__")) return "Sta guardando una pagina nel browser";
     return "Sta usando uno strumento";
   }

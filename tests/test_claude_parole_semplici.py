@@ -15,7 +15,7 @@ class TestClaudeParoleSemplici(unittest.TestCase):
         self.assertEqual(self.cosa("Read: /a/b.py"), "Sta leggendo un file")
         self.assertEqual(self.cosa("Edit: /a/b.py"), "Sta modificando un file")
         self.assertEqual(self.cosa("Grep: parola"), "Sta cercando nei file")
-        self.assertEqual(self.cosa("mcp__hearthbot__post_message"), "Sta scrivendo nella conversazione con Gianluca")
+        self.assertEqual(self.cosa("mcp__hearthbot__post_message"), "Sta scrivendo nella conversazione con Titolare")
 
     def test_senza_strumento(self):
         self.assertEqual(self.cosa("", ""), "In attesa di una richiesta")

@@ -14,7 +14,7 @@ SENZA_PROVE = re.compile(r"promuovi\b[^;&|\n]*--senza-(prove|ci)")
 
 def decidi(comando):
     if FORZA.search(comando) or SALTA_LAND.search(comando):
-        return ("chiedi", "Questo comando scavalca il blocco di Gianluca: copertura e sicurezza non devono peggiorare. "
+        return ("chiedi", "Questo comando scavalca il blocco di Titolare: copertura e sicurezza non devono peggiorare. "
                 "Va avanti solo se lo confermi tu.")
     if SENZA_PROVE.search(comando):
         return ("avvisa", "Salti prove o CI, ma il blocco su copertura e sicurezza (Sonar) resta attivo.")

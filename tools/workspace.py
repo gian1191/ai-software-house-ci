@@ -36,7 +36,7 @@ from tools.risposta_file_intero import leggi_file_interi
 # Sonar e della house, metadati git. Si aggiungono altri pattern con workflow.protected_paths.
 DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-config.json",
                      ".claude/*", ".env", ".env.*"]
-# Uniche eccezioni volute da Gianluca: il controllo automatico di GitHub (09/11/2026)
+# Uniche eccezioni volute da Titolare: il controllo automatico di GitHub (09/11/2026)
 # e le impostazioni di Sonar (11/11/2026).
 ECCEZIONI_PROTETTI = frozenset({".github/workflows/ci.yml", "sonar-project.properties"})
 

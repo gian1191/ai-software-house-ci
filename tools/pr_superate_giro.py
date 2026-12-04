@@ -34,7 +34,7 @@ def giro(elenco_pr: list[dict], cartella: str, chiudere: bool = False, esegui=su
             righe.append(pr_chiudi.chiudi(numero, ramo, motivo, esegui)[1])
         else:
             righe.append(f"PR {numero} ({ramo}) si può chiudere: {motivo}")
-    for pr in elenco_pr:  # mai chiuse da sole: le decide Gianluca
+    for pr in elenco_pr:  # mai chiuse da sole: le decide Titolare
         ramo = str(pr.get("headRefName", ""))
         if ramo.startswith(pr_chiudi.PREFISSO) and (file := pr_bozze_ferme.toglie_codice(ramo, cartella, esegui)):
             righe.append(f"PR {pr['number']} ({ramo}) da decidere: toglie più codice di quanto ne aggiunge in {', '.join(file)}")
