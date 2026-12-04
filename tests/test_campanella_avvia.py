@@ -100,6 +100,20 @@ class TestCampanellaAvvia(unittest.TestCase):
     def test_endpoint_notifiche(self):
         self.assertIn("/api/notifiche", self.testo)
 
+    def test_una_istruzione_per_riga(self):
+        for riga in self.corpo.splitlines():
+            codice = riga.strip()
+            if not codice or codice.startswith("//"):
+                continue
+            self.assertNotRegex(
+                codice,
+                r";\s*\S",
+                f"due istruzioni sulla stessa riga: {riga!r}",
+            )
+
+    def test_avvia_invocata(self):
+        self.assertRegex(self.testo, r"\n\s*avvia\(\);\s*\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,15 +5,17 @@ Lavora solo quando la casa pubblica su sviluppo (interruttore in runs/ramo-base.
 
 from __future__ import annotations
 
+import functools
 import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from dotenv import dotenv_values
 
-from tools import promozione_ci, promozione_pr, promozione_verifica, promuovi, sonar_copertura
+from tools import promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_copertura
 from tools.ramo_base import ramo_base
 
 INTERVALLO = 600  # secondi tra due promozioni
@@ -92,22 +94,28 @@ def passo(cartella: Path, ora: float | None = None, promuovi_fn=None, intervallo
                                       "promozione: main è già uguale alla produzione di sviluppo: niente da promuovere") if riga]
         if aperta := promozione_pr.assicura(cartella, esegui):
             return [aperta]
+    copia = promozione_pubblica.attiva(cartella)
+    ci: Callable[[str], str | None] = promozione_ci.motivo
+    blocco: Callable[[str], str | None] = sonar_copertura.motivo_promozione
+    if copia:  # il giro non aspetta: se la copia è in corso riprova alla volta dopo
+        ci, blocco = functools.partial(promozione_pubblica.motivo_ci, attesa=0), promozione_pubblica.motivo_sonar
     try:
         if promuovi_fn is None:
             esito = promuovi.promuovi(pubblica=True, verifica=lambda albero: promozione_verifica.verifica(albero, cartella),
-                                      ci=promozione_ci.motivo, blocco=sonar_copertura.motivo_promozione)
+                                      ci=ci, blocco=blocco)
         else:
             esito = promuovi_fn(pubblica=True)
     except RuntimeError as errore:
         return [f"promozione in main non riuscita: {errore}"]
     _ricorda(cartella, adesso)
     righe = [f"promozione: {esito}"]
-    if sonar_copertura.NON_ANALIZZATO in esito:
+    if not copia and sonar_copertura.NON_ANALIZZATO in esito:
         commit = esegui(["git", "rev-parse", "origin/sviluppo"], cwd=str(cartella), capture_output=True, text=True).stdout.strip()
         if commit and (rilancio := sonar_copertura.rianalizza(commit, cartella, esegui)):
             righe.append(rilancio)
     if esito.startswith("promosso in main"):
-        righe.append(sonar_dopo(cartella, esegui))
+        righe.append("Sonar di main privato non riletto: i controlli sono quelli del repo copia pubblico" if copia
+                     else sonar_dopo(cartella, esegui))
         from tools import promozione_allinea
         righe.append(promozione_allinea.porta_main_in_sviluppo(cartella, esegui))
     return righe

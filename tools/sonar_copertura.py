@@ -21,6 +21,7 @@ Per le correzioni (aggiungere test a un ramo già sotto) si lancia con SONAR_COR
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import os
 import re
@@ -51,6 +52,17 @@ ELENCO_MASSIMO = 50
 
 class CoperturaNonLetta(Exception):
     """Sonar non ha dato una copertura utilizzabile: il messaggio dice perché, in parole semplici."""
+
+
+@contextlib.contextmanager
+def su_progetto(nome: str):
+    """Per la durata del blocco le letture vanno su un altro progetto Sonar (la copia pubblica)."""
+    global PROGETTO
+    prima, PROGETTO = PROGETTO, nome
+    try:
+        yield
+    finally:
+        PROGETTO = prima
 
 
 def carica_token() -> str:
