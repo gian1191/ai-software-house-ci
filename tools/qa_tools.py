@@ -42,7 +42,7 @@ sys.path.insert(0, str(HOUSE_DIR))
 load_dotenv(HOUSE_DIR / ".env")
 
 from model_gateway import call_vision_model  # noqa: E402
-from tools import ramo_base  # noqa: E402
+from tools import controlli_pubblici, ramo_base  # noqa: E402
 from tools.workspace import local_git_branch  # noqa: E402,F401 - riesportato per compatibilità
 
 
@@ -153,14 +153,21 @@ def test_code_quality_sonar(ctx: ToolContext, branch: str | None = None, pull_re
         if not pull_request:
             return {"passed": True, "skipped": "SONAR_TOKEN mancante e nessuna PR da analizzare"}
         return {"passed": False, "infra_error": "SONAR_TOKEN mancante nel .env"}
+    copia = None
     try:
         if pull_request:
-            scope = {"pullRequest": str(pull_request)}
+            numero = pull_request
+            if controlli_pubblici.da_usare(ctx.github.get("repo")):
+                copia = _esito_copia(ctx, ctx.branch)
+                if not copia.analizzato:
+                    return {"passed": False, "infra_error": f"Controlli sulla copia pubblica non disponibili: {copia.motivo}"}
+                numero, project_key = copia.pr, controlli_pubblici.PROGETTO
+            scope = {"pullRequest": str(numero)}
             report = _sonar_snapshot(base, token, organization, project_key, scope)
             if report is None:
                 return {"passed": False, "infra_error": f"SonarCloud non ha ancora un'analisi della PR "
                                                         f"#{pull_request}: controlla che l'analisi delle PR sia attiva."}
-            dashboard = f"{base}/summary/new_code?id={project_key}&pullRequest={pull_request}"
+            dashboard = f"{base}/summary/new_code?id={project_key}&pullRequest={numero}"
         else:
             target = branch or ctx.sonar.get("branch") or local_git_branch(ctx.project_path)
             report = _sonar_snapshot(base, token, organization, project_key, {"branch": target} if target else {})
@@ -173,6 +180,8 @@ def test_code_quality_sonar(ctx: ToolContext, branch: str | None = None, pull_re
 
     passed = (report["quality_gate"] == "OK" and report["bugs"] == 0 and report["vulnerabilities"] == 0
               and report["issues_total"] == 0)
+    if passed and copia and copia.stato != controlli_pubblici.VERDE:  # Sonar pulito ma CI rossa: non si passa
+        return {"passed": False, "infra_error": f"Controlli sulla copia pubblica non superati: {copia.motivo}"}
     return {"passed": passed, "project_key": project_key, "pull_request": pull_request,
             "dashboard": dashboard, **report}
 
@@ -549,6 +558,21 @@ def _wait_sonar_check(repo, sha: str, timeout: int, poll: int, name: str = "Sona
         time.sleep(poll)
 
 
+def _esito_copia(ctx: ToolContext, branch: str | None) -> controlli_pubblici.Esito:
+    """Test e Sonar del ramo (unito sulla base) letti dal repo copia pubblico."""
+    base = ramo_base.scelto(ctx.github.get("base_branch"), ctx.project_path) or "main"
+    return controlli_pubblici.per_ramo(branch or "", base)
+
+
+def _wait_copia(ctx: ToolContext, branch: str) -> dict:
+    """Come _wait_sonar_check, ma sulla copia: bene se c'è un esito che il report di Sonar può spiegare."""
+    esito = _esito_copia(ctx, branch)
+    if esito.analizzato:
+        return {"ok": True, "check": "copia pubblica",
+                "conclusion": "success" if esito.stato == controlli_pubblici.VERDE else "failure"}
+    return {"ok": False, "error": f"Controlli sulla copia pubblica senza analisi di Sonar ({esito.stato}): {esito.motivo}"}
+
+
 def _pr_body(summary: str, sonar_report: dict | None, test_report: dict | None, visual_report: str | None) -> str:
     lines = [summary or "Modifiche generate dalla Ai-Software-House.", "", "## Test del progetto", ""]
     if test_report and not test_report.get("skipped"):
@@ -660,6 +684,8 @@ def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = N
         if action == "wait_sonar_check":
             if not sha:
                 return {"ok": False, "error": "wait_sonar_check richiede lo sha del commit"}
+            if controlli_pubblici.da_usare(ctx.github.get("repo")):
+                return _wait_copia(ctx, branch)
             return _wait_sonar_check(repo, sha, int(ctx.sonar.get("wait_seconds", 600)),
                                      int(ctx.sonar.get("poll_seconds", 20)),
                                      ctx.sonar.get("check_name") or "SonarCloud Code Analysis")

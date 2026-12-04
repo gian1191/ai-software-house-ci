@@ -1,0 +1,249 @@
+import io
+import os
+import runpy
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from tools import controlli_pubblici as cp, promozione_pubblica, qa_tools, sonar_copertura
+
+ALBERO = "a" * 40
+COMMIT = "b" * 40
+VERDE_SCRIPT = f"candidata: {COMMIT}\npr: 7\nCI della copia VERDE\n"
+ROSSO_SCRIPT = f"candidata: {COMMIT}\npr: 7\nCI della copia ROSSO\n"
+
+
+def risponde(rc=0, testo="", errore=""):
+    def esegui(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, rc, stdout=testo, stderr=errore)
+    return esegui
+
+
+def solleva(cmd, **kw):
+    raise OSError("niente")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.cartella = Path(d.name)
+        (self.cartella / "runs").mkdir()
+        script = self.cartella / "sync.sh"
+        script.write_text("")
+        senza = {k: v for k, v in os.environ.items() if k != cp.VARIABILE}
+        for toppa in (mock.patch.object(promozione_pubblica, "SCRIPT", script),
+                      mock.patch.dict(os.environ, senza, clear=True)):
+            toppa.start()
+            self.addCleanup(toppa.stop)
+
+    def toppa(self, oggetto, nome, **kw):
+        t = mock.patch.object(oggetto, nome, **kw)
+        finto = t.start()
+        self.addCleanup(t.stop)
+        return finto
+
+
+class InterruttoreTest(Base):
+    def test_spento_di_default_e_la_variabile_vince(self):
+        self.assertFalse(cp.attivi(self.cartella))
+        (self.cartella / "runs" / cp.INTERRUTTORE).write_text("1\n")
+        self.assertTrue(cp.attivi(self.cartella))
+        with mock.patch.dict(os.environ, {cp.VARIABILE: "0"}):
+            self.assertFalse(cp.attivi(self.cartella))
+
+    def test_solo_il_repo_della_casa(self):
+        with mock.patch.dict(os.environ, {cp.VARIABILE: "1"}):
+            self.assertTrue(cp.da_usare("Gian1191/Ai-Software-House"))
+            self.assertFalse(cp.da_usare("gian1191/altro-progetto"))
+            self.assertFalse(cp.da_usare(None))
+
+    def test_solo_rami_della_casa(self):
+        self.assertEqual(cp.ramo_copia("ai-house/X-1"), "casa/X-1")
+        for strano in ("main", "sviluppo", "ai-house/-x", "ai-house/a/b"):
+            with self.assertRaises(ValueError):
+                cp.ramo_copia(strano)
+
+
+class AlberoTest(Base):
+    def test_unisce_il_ramo_sulla_base(self):
+        comandi = []
+
+        def esegui(cmd, **kw):
+            comandi.append(cmd[3:])
+            uscita = {"rev-parse": COMMIT, "merge-tree": "c" * 40 + "\naltro"}.get(cmd[3], "")
+            return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
+        filtro = self.toppa(cp.promuovi, "albero_filtrato", return_value=ALBERO)
+        self.toppa(cp, "CASA", new=self.cartella)
+        self.assertEqual(cp.albero("sviluppo", "ai-house/X", esegui), ALBERO)
+        filtro.assert_called_with("c" * 40)
+        self.assertIn(["merge-tree", "--write-tree", "origin/sviluppo", COMMIT], comandi)
+        cp.albero("sviluppo", esegui=esegui)
+        filtro.assert_called_with("origin/sviluppo")
+
+    def test_git_che_fallisce_si_dice(self):
+        with self.assertRaisesRegex(RuntimeError, "conflitto"):
+            cp.albero("sviluppo", esegui=risponde(1, "", "conflitto"))
+
+
+class GateTest(Base):
+    def test_solo_l_analisi_di_quel_commit(self):
+        self.toppa(sonar_copertura, "carica_token", return_value="t")
+        self.toppa(sonar_copertura, "_chiedi", return_value={"pullRequests": [
+            {"key": "7", "commit": {"sha": COMMIT}, "status": {"qualityGateStatus": "OK"}}]})
+        self.assertEqual(cp.gate_di(7, COMMIT), "OK")
+        self.assertIsNone(cp.gate_di(7, "d" * 40))
+
+
+class EsameTest(Base):
+    def esame(self, rc, testo, voto="OK"):
+        return cp.esame(ALBERO, "casa/X", risponde(rc, testo), gate=lambda n, c: voto)
+
+    def test_verde_solo_con_ci_e_gate(self):
+        self.assertEqual(self.esame(0, VERDE_SCRIPT), cp.Esito(cp.VERDE, "CI della copia VERDE", 7, True))
+        self.assertEqual(self.esame(0, VERDE_SCRIPT, None).stato, cp.ATTESA)
+        self.assertEqual(self.esame(0, VERDE_SCRIPT, "ERROR").stato, cp.ROSSO)
+
+    def test_rosso_attesa_e_fermo(self):
+        self.assertEqual(self.esame(1, ROSSO_SCRIPT).stato, cp.ROSSO)
+        self.assertFalse(self.esame(1, ROSSO_SCRIPT, None).analizzato)
+        self.assertEqual(self.esame(3, "un altro giro è già in corso").stato, cp.ATTESA)
+        self.assertEqual(self.esame(2, "NON inviato: scanner").stato, cp.FERMO)
+        self.assertEqual(self.esame(1, "errore: rete").stato, cp.FERMO)
+        self.assertEqual(self.esame(0, "tutto bene").stato, cp.FERMO)
+
+    def test_ingressi_strani_script_assente_o_muto_e_sonar_muto(self):
+        self.assertEqual(cp.esame("--help", "casa/X").stato, cp.FERMO)
+        self.assertEqual(cp.esame(ALBERO, "main").stato, cp.FERMO)
+        self.assertIn("non ha risposto", cp.esame(ALBERO, "casa/X", solleva).motivo)
+
+        def muto(numero, commit):
+            raise sonar_copertura.CoperturaNonLetta("Sonar muto")
+        self.assertEqual(cp.esame(ALBERO, "casa/X", risponde(0, VERDE_SCRIPT), muto).motivo, "Sonar muto")
+        with mock.patch.object(promozione_pubblica, "SCRIPT", self.cartella / "non-c-e"):
+            self.assertIn("manca lo script", cp.esame(ALBERO, "casa/X").motivo)
+
+
+class AttesaTest(Base):
+    def test_aspetta_finche_finisce_o_scade(self):
+        code = [cp.Esito(cp.ATTESA, "in corso"), cp.Esito(cp.VERDE, "ok")]
+        with redirect_stderr(io.StringIO()):
+            esito = cp.aspetta(ALBERO, "casa/X", controlla=lambda a, r: code.pop(0), dormi=lambda s: None)
+        self.assertEqual(esito.stato, cp.VERDE)
+        scaduto = cp.aspetta(ALBERO, "casa/X", attesa=0, controlla=lambda a, r: cp.Esito(cp.ATTESA, "x"))
+        self.assertEqual(scaduto.stato, cp.ATTESA)
+
+    def test_per_ramo_e_per_base(self):
+        self.toppa(cp, "albero", return_value=ALBERO)
+        finto = self.toppa(cp, "aspetta", return_value=cp.Esito(cp.VERDE, "ok"))
+        self.assertEqual(cp.per_ramo("ai-house/X", "sviluppo").stato, cp.VERDE)
+        finto.assert_called_with(ALBERO, "casa/X", cp.SECONDI_ATTESA)
+        cp.per_base("sviluppo")
+        finto.assert_called_with(ALBERO, "sviluppo", 0)
+
+    def test_un_errore_di_git_ferma(self):
+        self.toppa(cp, "albero", side_effect=RuntimeError("conflitto"))
+        self.assertEqual(cp.per_ramo("ai-house/X", "sviluppo").stato, cp.FERMO)
+        self.assertEqual(cp.per_base("sviluppo").stato, cp.FERMO)
+
+
+class PuliziaTest(Base):
+    def test_chiude_solo_le_pr_dei_rami_spariti(self):
+        elenco = '[{"headRefName":"sviluppo"},{"headRefName":"casa/vivo"},{"headRefName":"casa/morto"}]'
+        chiusi = []
+
+        def esegui(cmd, **kw):
+            if cmd[:3] == ["gh", "pr", "close"]:
+                chiusi.append(cmd[3])
+            uscita = elenco if cmd[:3] == ["gh", "pr", "list"] else f"{COMMIT}\trefs/heads/ai-house/vivo"
+            return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
+        self.assertEqual(cp.pulisci(esegui), ["casa/morto"])
+        self.assertEqual(chiusi, ["casa/morto"])
+        self.assertEqual(cp.pulisci(risponde(1)), [])
+
+
+class ComandoTest(Base):
+    def lancia(self, *argomenti):
+        fuori = io.StringIO()
+        with redirect_stdout(fuori), redirect_stderr(io.StringIO()):
+            codice = cp.main(["x", *argomenti])
+        return codice, fuori.getvalue().strip()
+
+    def test_attivi_pr_e_base(self):
+        self.toppa(cp, "attivi", return_value=False)
+        self.assertEqual(self.lancia("attivi")[0], 1)
+        ramo = self.toppa(cp, "per_ramo", return_value=cp.Esito(cp.VERDE, "ok", 7))
+        self.assertEqual(self.lancia("pr", "ai-house/X", "sviluppo"), (0, "True"))
+        ramo.return_value = cp.Esito(cp.FERMO, "no")
+        self.assertEqual(self.lancia("pr", "ai-house/X", "sviluppo"), (0, "Attesa"))
+        base = self.toppa(cp, "per_base", return_value=cp.Esito(cp.ROSSO, "no"))
+        self.assertEqual(self.lancia("base", "sviluppo", "--aspetta"), (0, "failure"))
+        base.assert_called_with("sviluppo", cp.SECONDI_ATTESA)
+
+    def test_chiudi_pulisci_e_uso(self):
+        chiude = self.toppa(cp, "chiudi", return_value=True)
+        self.assertEqual(self.lancia("chiudi", "ai-house/X")[0], 0)
+        chiude.side_effect = ValueError("no")
+        self.assertEqual(self.lancia("chiudi", "main")[0], 1)
+        pulisce = self.toppa(cp, "pulisci", return_value=[])
+        self.assertEqual(self.lancia("pulisci"), (0, "PR chiuse nella copia: nessuna"))
+        pulisce.side_effect = RuntimeError("rete")
+        self.assertEqual(self.lancia("pulisci")[0], 1)
+        self.assertEqual(self.lancia("boh")[0], 2)
+
+
+class AvvioTest(Base):
+    def test_lanciato_da_riga_di_comando_senza_argomenti_spiega_l_uso(self):
+        with mock.patch("sys.argv", ["x"]), redirect_stderr(io.StringIO()) as fuori, \
+                self.assertRaises(SystemExit) as uscita:
+            runpy.run_path(cp.__file__, run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
+        self.assertIn("pulisci", fuori.getvalue())
+
+
+class CasaTest(Base):
+    """I due punti della sessione: l'attesa e il report di Sonar."""
+
+    REPORT = {"quality_gate": "OK", "bugs": 0, "vulnerabilities": 0, "issues_total": 0, "issues": [],
+              "failed_conditions": []}
+
+    def setUp(self):
+        super().setUp()
+        self.ctx = qa_tools.ToolContext(project_path=self.cartella, sonar={"project_key": "privato"},
+                                        github={"repo": cp.REPO_PRIVATO, "base_branch": "sviluppo"},
+                                        branch="ai-house/X", pr_number=724)
+        os.environ.update({cp.VARIABILE: "1", "SONAR_TOKEN": "t"})
+        self.copia = self.toppa(cp, "per_ramo", return_value=cp.Esito(cp.VERDE, "ok", 7, True))
+        self.toppa(qa_tools.ramo_base, "scelto", return_value="sviluppo")
+        self.foto = self.toppa(qa_tools, "_sonar_snapshot", return_value=dict(self.REPORT))
+
+    def test_il_report_viene_dalla_copia(self):
+        report = qa_tools.test_code_quality_sonar(self.ctx)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["project_key"], cp.PROGETTO)
+        self.assertIn("pullRequest=7", report["dashboard"])
+        self.assertEqual(self.foto.call_args.args[3:], (cp.PROGETTO, {"pullRequest": "7"}))
+
+    def test_senza_analisi_o_con_ci_rossa_non_passa(self):
+        self.copia.return_value = cp.Esito(cp.FERMO, "scanner")
+        self.assertIn("scanner", qa_tools.test_code_quality_sonar(self.ctx)["infra_error"])
+        self.copia.return_value = cp.Esito(cp.ROSSO, "prove rosse", 7, True)
+        self.assertIn("prove rosse", qa_tools.test_code_quality_sonar(self.ctx)["infra_error"])
+
+    def test_attesa_della_sessione(self):
+        self.toppa(qa_tools, "_github_repo", return_value=object())
+        privata = self.toppa(qa_tools, "_wait_sonar_check")
+        esito = qa_tools.github_automation_tool(self.ctx, "wait_sonar_check", sha=COMMIT)
+        self.assertEqual((esito["ok"], esito["conclusion"]), (True, "success"))
+        self.copia.return_value = cp.Esito(cp.ROSSO, "gate", 7, True)
+        self.assertEqual(qa_tools.github_automation_tool(self.ctx, "wait_sonar_check", sha=COMMIT)["conclusion"], "failure")
+        self.copia.return_value = cp.Esito(cp.ATTESA, "lenta")
+        self.assertIn("lenta", qa_tools.github_automation_tool(self.ctx, "wait_sonar_check", sha=COMMIT)["error"])
+        privata.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
