@@ -5,6 +5,8 @@ Uso:
     python -m tools.promuovi --pubblica crea un commit di promozione e lo spinge su main (solo fast-forward)
     python -m tools.promuovi --pubblica   prova solo i test dei file cambiati, mai la suite intera (la fa GitHub)
     python -m tools.promuovi --pubblica --suite-intera  prova sempre tutta la suite
+    python -m tools.promuovi --pubblica --verifica-pubblica  test e Sonar si leggono dal repo copia pubblico
+                                        (tools/promozione_pubblica.py), non dalle Actions del repo privato
 
 Copertura e sicurezza non devono peggiorare (tools/sonar_copertura.py): il controllo vale anche con --senza-prove e
 --senza-ci. Si scavalca solo con --accetto-peggioramento, che lo dice a voce alta e lo scrive in runs/promozioni-forzate.log.
@@ -16,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
 
 MANIFESTO = "tools/produzione_manifesto.txt"
@@ -142,6 +145,10 @@ def forzata(commit: str, controllo) -> None:
 def main(argv: list[str]) -> int:
     try:
         pubblica = "--pubblica" in argv
+        copia = False
+        if pubblica:
+            from tools import promozione_pubblica
+            copia = "--verifica-pubblica" in argv or promozione_pubblica.attiva(Path.cwd())
         verifica = None
         ci = None
         if pubblica and "--senza-prove" not in argv:
@@ -152,11 +159,13 @@ def main(argv: list[str]) -> int:
             verifica = lambda albero: promozione_verifica.verifica(albero, mirati=mirati,
                                                                   esegui=promozione_passi.esegui_con_avanzamento)
             ci = None if "--senza-ci" in argv else lambda c: promozione_ci.motivo(c, aspetta=promozione_passi.aspetta_ci)
+            if copia and ci is not None:
+                ci = promozione_pubblica.motivo_ci
         extra: dict[str, Any] = {}
         if pubblica:
             from tools import promozione_passi, sonar_copertura
             extra["passi"] = promozione_passi.passo
-            controllo = sonar_copertura.motivo_promozione
+            controllo = promozione_pubblica.motivo_sonar if copia else sonar_copertura.motivo_promozione
             extra["blocco"] = (lambda c: forzata(c, controllo)) if "--accetto-peggioramento" in argv else controllo
         print(promuovi(pubblica=pubblica, verifica=verifica, ci=ci, **extra))
     except RuntimeError as errore:
