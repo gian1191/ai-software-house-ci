@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from tools import esito_ripreso, fila_appesi, fila_precedenza, ordine_da_eseguire, ordine_gia_fatto, ordine_semplice, percorso_sicuro, servizi_fila
+from tools import esito_ripreso, fila_appesi, fila_non_partiti, fila_precedenza, ordine_da_eseguire, ordine_gia_fatto, ordine_semplice, percorso_sicuro, servizi_fila
 
 TENTATIVI = 2
 
@@ -22,12 +22,14 @@ def nome_ordine(riga: str) -> str:
     return nome[:-4] if nome.endswith(".txt") else nome
 
 
-def prossimo(righe_fila: list[str], righe_stato: list[str], tentativi: int = TENTATIVI, gia_fatto=None, riammesso=None) -> str:
+def prossimo(righe_fila: list[str], righe_stato: list[str], tentativi: int = TENTATIVI, gia_fatto=None, riammesso=None,
+             fermo=None) -> str:
     """Prima riga attiva della fila da lanciare: mai fatta oppure finita non approvata con tentativi liberi.
     I rifacimenti («rilavora-…») passano davanti a tutto.
 
     `gia_fatto(riga) -> bool` (facoltativa): le righe il cui ordine chiede file già in main sono saltate.
-    `riammesso(riga) -> bool` (facoltativa): ordini saltati che con la regola di adesso possono ripartire."""
+    `riammesso(riga) -> bool` (facoltativa): ordini saltati che con la regola di adesso possono ripartire.
+    `fermo(riga) -> bool` (facoltativa): ordini a cui manca ancora qualcosa sul ramo di lavoro, da non lanciare."""
     for riga in fila_precedenza.rifacimenti_prima(righe_fila):
         riga = riga.strip()
         if not riga or riga.startswith("#"):
@@ -35,7 +37,8 @@ def prossimo(righe_fila: list[str], righe_stato: list[str], tentativi: int = TEN
         if gia_fatto is not None and gia_fatto(riga):
             continue
         if ordine_da_eseguire.da_eseguire(nome_ordine(riga), righe_stato, tentativi) or (riammesso and riammesso(riga)):
-            return riga
+            if fermo is None or not fermo(riga):
+                return riga
     return ""
 
 
@@ -53,8 +56,9 @@ def main(argv: list[str]) -> int:
     righe_fila = fila.read_text(encoding="utf-8").splitlines() if fila.is_file() else []
     if stato.is_file():
         esito_ripreso.registra(stato)  # approvati con «Rilancia»: non si rifanno
-    righe_stato = stato.read_text(encoding="utf-8").splitlines() if stato.is_file() else []
     cartella = fila.parent
+    fila_non_partiti.recupera(righe_fila, stato, cartella, nome_ordine)  # PRIMA di leggere lo stato
+    righe_stato = stato.read_text(encoding="utf-8").splitlines() if stato.is_file() else []
 
     def gia_fatto(riga: str) -> bool:
         try:
@@ -70,7 +74,8 @@ def main(argv: list[str]) -> int:
             return False
         return ordine_semplice.riammesso(nome_ordine(riga), testo, righe_stato)
 
-    scelto = prossimo(righe_fila, righe_stato, gia_fatto=gia_fatto, riammesso=riammesso)
+    fermo = fila_non_partiti.guardia(cartella, radice) if (radice / "start_house.py").is_file() else None
+    scelto = prossimo(righe_fila, righe_stato, gia_fatto=gia_fatto, riammesso=riammesso, fermo=fermo)
     if scelto and (radice / "start_house.py").is_file() and not servizi_fila.pronti(cartella, radice):
         scelto = ""  # niente «avviato»: la fila aspetta e riprova, senza consumare tentativi
     print(scelto)

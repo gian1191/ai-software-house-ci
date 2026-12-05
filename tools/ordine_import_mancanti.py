@@ -24,14 +24,14 @@ def moduli_importati(testo: str) -> list[str]:
     return trovati
 
 
-def moduli_mancanti(testo: str, radice: Path) -> list[str]:
-    """Percorsi tools/X.py importati dall'ordine che non esistono sotto radice e che l'ordine non crea."""
+def moduli_mancanti(testo: str, radice: Path, ramo: str | None = None) -> list[str]:
+    """Percorsi tools/X.py importati dall'ordine che sul ramo di lavoro non esistono e che l'ordine non crea."""
     creati = set(ordine_dipendenze.file_nuovi(testo))
     mancanti: list[str] = []
     for nome in moduli_importati(testo):
         percorso = f"tools/{nome}.py"
-        if percorso in creati or (radice / "tools" / nome).is_dir():
+        if percorso in creati or ordine_dipendenze.presente(radice, f"tools/{nome}", ramo):
             continue
-        if not (radice / percorso).is_file():
+        if not ordine_dipendenze.presente(radice, percorso, ramo):
             mancanti.append(percorso)
     return mancanti

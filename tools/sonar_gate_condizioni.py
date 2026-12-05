@@ -98,21 +98,28 @@ def leggi_stato(token: str, pr: int | None = None, progetto: str = PROGETTO) -> 
     return risposta.json()
 
 
-def stato_nella_copia(token: str, numero: int, esegui=subprocess.run) -> dict:
-    """Gate della PR gemella nella copia pubblica della PR privata `numero`; {} se la copia non l'ha analizzata."""
+def pr_nella_copia(token: str, numero: int, esegui=subprocess.run) -> int | None:
+    """Numero della PR gemella nella copia pubblica della PR privata `numero`; None se la copia non l'ha analizzata."""
     from tools import controlli_pubblici, promozione_pubblica, sonar_copertura
 
     r = esegui(["gh", "pr", "view", str(int(numero)), "--json", "headRefName", "--jq", ".headRefName"],
                cwd=str(CASA), capture_output=True, text=True, timeout=60, check=False)
     if r.returncode != 0:
-        return {}
+        return None
     try:
         gemella = controlli_pubblici.ramo_copia(r.stdout.strip())
         with sonar_copertura.su_progetto(promozione_pubblica.PROGETTO):
             elenco = sonar_copertura._chiedi(token, "project_pull_requests/list", project=sonar_copertura.PROGETTO)
     except (ValueError, sonar_copertura.CoperturaNonLetta):
-        return {}
-    trovata = next((int(p["key"]) for p in elenco.get("pullRequests", []) if p.get("branch") == gemella), None)
+        return None
+    return next((int(p["key"]) for p in elenco.get("pullRequests", []) if p.get("branch") == gemella), None)
+
+
+def stato_nella_copia(token: str, numero: int, esegui=subprocess.run) -> dict:
+    """Gate della PR gemella nella copia pubblica; {} se la copia non l'ha analizzata."""
+    from tools import promozione_pubblica
+
+    trovata = pr_nella_copia(token, numero, esegui)
     return leggi_stato(token, trovata, promozione_pubblica.PROGETTO) if trovata else {}
 
 

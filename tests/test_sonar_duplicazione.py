@@ -7,6 +7,12 @@ from tools import sonar_duplicazione
 
 
 class TestSonarDuplicazione(unittest.TestCase):
+    def setUp(self):
+        # il progetto privato: l'interruttore vero del Mac non deve cambiare l'esito
+        spento = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})
+        spento.start()
+        self.addCleanup(spento.stop)
+
     def esegui(self, file_buono: Path, percentuale: float) -> int:
         with mock.patch.object(sonar_duplicazione, "FILE_BUONO", file_buono), \
                 mock.patch.object(sonar_duplicazione, "leggi_percentuale", return_value=percentuale):

@@ -1,9 +1,17 @@
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
 from tools import sonar_conteggio
+
+
+def setUpModule():
+    # il progetto privato: l'interruttore vero del Mac non deve cambiare l'esito
+    spento = unittest.mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})
+    spento.start()
+    unittest.addModuleCleanup(spento.stop)
 
 
 class TestSonarRiferimentoDaSolo(unittest.TestCase):
