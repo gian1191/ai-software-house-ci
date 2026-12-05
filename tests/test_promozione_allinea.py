@@ -21,8 +21,8 @@ class PromozioneAllineaTest(unittest.TestCase):
         self.lavoro = radice / "lavoro"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.remoto)], check=True)
         subprocess.run(["git", "clone", "-q", str(self.remoto), str(self.lavoro)], check=True, capture_output=True)
-        git(self.lavoro, "config", "user.name", "t")  # su GitHub non c'è un autore: commit-tree lo vuole
-        git(self.lavoro, "config", "user.email", "t@t")
+        # git(self.lavoro, "config", "user.name", "t")  # su GitHub non c'è un autore: commit-tree lo vuole
+        # git(self.lavoro, "config", "user.email", "t@t")
         git(self.lavoro, "checkout", "-q", "-b", "main")
         (self.lavoro / "a.txt").write_text("uno\n")
         git(self.lavoro, "add", "."); git(self.lavoro, "commit", "-qm", "inizio")

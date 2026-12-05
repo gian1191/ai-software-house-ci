@@ -17,8 +17,8 @@ MESSAGGIO = "Unisce main in sviluppo (promozioni): tenuta la versione di svilupp
 TENTATIVI = 3
 
 
-def _git(cartella: Path, args: list[str], esegui=subprocess.run):
-    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True)
+def _git(cartella: Path, args: list[str], esegui=subprocess.run, env=None):
+    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True, env=env)
 
 
 def _solo_promozioni(cartella: Path, esegui) -> bool:
@@ -48,7 +48,7 @@ def porta_main_in_sviluppo(cartella: Path, esegui=subprocess.run) -> str:
             if r_main.returncode != 0:
                 return "allineamento non fatto: impossibile leggere origin/main"
             main = r_main.stdout.strip()
-            nuovo = _git(cartella, ["commit-tree", albero, "-p", sviluppo, "-p", main, "-m", MESSAGGIO], esegui)
+            nuovo = _git(cartella, ["commit-tree", albero, "-p", sviluppo, "-p", main, "-m", MESSAGGIO], esegui, env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
             if nuovo.returncode != 0:
                 return "allineamento non fatto: commit di unione non creato"
             commit = nuovo.stdout.strip()
