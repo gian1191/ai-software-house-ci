@@ -1,4 +1,7 @@
+import os
+import shutil
 import subprocess
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -35,6 +38,22 @@ class NotificaMacTest(unittest.TestCase):
         finto = mock.Mock()
         notifica_mac.manda(["y"], finto)
         finto.assert_called_once_with(["y"])
+
+    def test_il_finto_e_davanti_e_lo_ereditano_shell_e_sottoprocessi(self):
+        finto = str(notifica_mac.FINTI / "osascript")
+        self.assertEqual(shutil.which("osascript"), finto)
+        shell = subprocess.run(["bash", "-c", "command -v osascript && osascript -e x"],
+                               capture_output=True, text=True, check=True)
+        self.assertEqual(shell.stdout.strip(), finto)
+        figlio = subprocess.run([sys.executable, "-c", "import shutil; print(shutil.which('osascript'))"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(figlio.stdout.strip(), finto)
+
+    def test_zittisci_non_ripete(self):
+        ambiente = {"PATH": "/a"}
+        notifica_mac.zittisci(ambiente)
+        notifica_mac.zittisci(ambiente)
+        self.assertEqual(ambiente["PATH"], f"{notifica_mac.FINTI}{os.pathsep}/a")
 
 
 if __name__ == "__main__":
