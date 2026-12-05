@@ -33,7 +33,7 @@ def porta_main_in_sviluppo(cartella: Path, esegui=subprocess.run) -> str:
             if _git(cartella, ["fetch", "-q", "origin", "main", "sviluppo"], esegui).returncode != 0:
                 return "allineamento di sviluppo a main non fatto: fetch non riuscito"
             if _git(cartella, ["merge-base", "--is-ancestor", "origin/main", "origin/sviluppo"], esegui).returncode == 0:
-                return "sviluppo contiene già main: la PR di controllo non è in conflitto"
+                return "contiene già main"
             if not _solo_promozioni(cartella, esegui):
                 return "allineamento non fatto: main ha commit che non sono promozioni"
             r_sviluppo = _git(cartella, ["rev-parse", "origin/sviluppo"], esegui)
