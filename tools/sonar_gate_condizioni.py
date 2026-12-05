@@ -6,6 +6,7 @@ Esce con 0 se nessuna condizione bloccante è rossa, con 1 se almeno una lo è (
 Le condizioni di copertura sono informative finché il file regole/sonar-copertura-bloccante.txt non esiste.
 """
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -82,8 +83,8 @@ def esito(
     return True, "Quality Gate: nessuna condizione bloccante rossa" + coda
 
 
-def leggi_stato(token: str, pr: int | None = None) -> dict:
-    parametri: dict[str, str] = {"projectKey": PROGETTO}
+def leggi_stato(token: str, pr: int | None = None, progetto: str = PROGETTO) -> dict:
+    parametri: dict[str, str] = {"projectKey": progetto}
     if pr is None:
         parametri["branch"] = "main"
     else:
@@ -97,7 +98,39 @@ def leggi_stato(token: str, pr: int | None = None) -> dict:
     return risposta.json()
 
 
+def stato_nella_copia(token: str, numero: int, esegui=subprocess.run) -> dict:
+    """Gate della PR gemella nella copia pubblica della PR privata `numero`; {} se la copia non l'ha analizzata."""
+    from tools import controlli_pubblici, promozione_pubblica, sonar_copertura
+
+    r = esegui(["gh", "pr", "view", str(int(numero)), "--json", "headRefName", "--jq", ".headRefName"],
+               cwd=str(CASA), capture_output=True, text=True, timeout=60, check=False)
+    if r.returncode != 0:
+        return {}
+    try:
+        gemella = controlli_pubblici.ramo_copia(r.stdout.strip())
+        with sonar_copertura.su_progetto(promozione_pubblica.PROGETTO):
+            elenco = sonar_copertura._chiedi(token, "project_pull_requests/list", project=sonar_copertura.PROGETTO)
+    except (ValueError, sonar_copertura.CoperturaNonLetta):
+        return {}
+    trovata = next((int(p["key"]) for p in elenco.get("pullRequests", []) if p.get("branch") == gemella), None)
+    return leggi_stato(token, trovata, promozione_pubblica.PROGETTO) if trovata else {}
+
+
+def main_copia(numero: str) -> int:
+    load_dotenv(CASA / ".env")
+    try:
+        stato = stato_nella_copia(os.getenv("SONAR_TOKEN", ""), int(numero))
+    except (OSError, ValueError, subprocess.SubprocessError, requests.RequestException) as errore:
+        print(f"Sonar della copia non raggiungibile: {errore}")
+        return 1
+    ok, testo = esito(stato, chiavi_ignorate(), copertura_bloccante())
+    print(f"Sonar sulla copia pubblica della PR {numero}: {testo}")
+    return 0 if ok else 1
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["copia"] and len(argv) == 2:
+        return main_copia(argv[1])
     if not argv or argv[0] not in ("main", "pr") or (argv[0] == "pr" and len(argv) < 2):
         print("Uso: python -m tools.sonar_gate_condizioni main | pr <numero>")
         return 1

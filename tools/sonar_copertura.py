@@ -323,6 +323,11 @@ def _motivo_del_land(worktree: Path, base: str, token: str, di_main: float) -> s
 
 def motivo_land(worktree: Path, base: str, correzione: bool = False, token: str | None = None) -> str | None:
     """Prima di pubblicare: None se si può, altrimenti il motivo (anche Sonar muto o token mancante)."""
+    from tools import copia_accesa, promozione_pubblica  # qui dentro: evitano cicli di import
+
+    if PROGETTO != promozione_pubblica.PROGETTO and copia_accesa.accesa(worktree):
+        with su_progetto(promozione_pubblica.PROGETTO):  # il Sonar privato è fermo: si confronta con la copia
+            return motivo_land(worktree, base, correzione, token)
     try:
         token = token or carica_token()
         di_main = copertura(token, branch="main")

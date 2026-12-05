@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from tools import controlli_pubblici, fila_prossimo, ordine_da_eseguire, percorso_sicuro
+from tools import fila_prossimo, freno_generatori, ordine_da_eseguire, percorso_sicuro, verde_ufficiale
 from tools.percorsi_ordini import cartella_ordini
 
 PREFISSO = "rilavora-sviluppo-"
@@ -33,20 +33,24 @@ def _elenco(testo: str) -> list:
     return dati if isinstance(dati, list) else []
 
 
-def giro_rosso(esegui) -> dict | None:
-    """L'ultimo giro di sviluppo, solo se è finito e fallito; con un giro più nuovo in corso si aspetta.
+def sorgente() -> tuple[list[str], str, str]:
+    """Dove sta il verdetto vero: lo decide la fonte unica, verde_ufficiale."""
+    return verde_ufficiale.sorgente()
 
-    Con i controlli sulla copia pubblica accesi la CI privata di sviluppo è spenta (rossa solo perché i minuti sono
-    finiti): non si guarda e non nasce nessun ordine.
-    """
-    if controlli_pubblici.attivi():
-        return None
-    giri = _elenco(_uscita(esegui, ["gh", "run", "list", "--branch", "sviluppo", "--event", "push", "--limit", "10",
-                                    "--json", "databaseId,headSha,status,conclusion"]))
-    giri = [g for g in giri if g.get("conclusion") != "cancelled"]
+
+def giro_rosso(esegui) -> dict | None:
+    """L'ultimo giro di sviluppo, solo se è finito e fallito; con un giro più nuovo in corso si aspetta."""
+    giri = [g for g in verde_ufficiale.giri_ci("sviluppo", esegui) if g.get("conclusion") != "cancelled"]
     if not giri or giri[0].get("status") != "completed" or giri[0].get("conclusion") != "failure":
         return None
     return giri[0]
+
+
+def segnale(registro: str, problemi: list[str]) -> str:
+    """Il motivo del rosso: le righe d'errore del registro e le segnalazioni, senza orari né nomi dei job."""
+    errori = [r.rsplit("\t", 1)[-1].partition("Z ")[2] or r.rsplit("\t", 1)[-1] for r in registro.splitlines()]
+    errori = [r for r in errori if r.startswith(("FAIL:", "ERROR:", "##[error]")) or "Error:" in r]
+    return "\n".join(errori + problemi) or "nessun errore leggibile"
 
 
 def gia_in_carico(sha: str, fila: str, stato: list[str]) -> bool:
@@ -78,10 +82,10 @@ def leggi_token(radice: Path) -> str:
     return ""
 
 
-def segnalazioni(numero: int, token: str, apri=urllib.request.urlopen) -> list[str]:
+def segnalazioni(numero: int, token: str, apri=urllib.request.urlopen, progetto: str = PROGETTO) -> list[str]:
     """Le segnalazioni Sonar aperte della richiesta sviluppo verso main; lista vuota se Sonar non risponde."""
     parametri = urllib.parse.urlencode(
-        {"componentKeys": PROGETTO, "pullRequest": int(numero), "resolved": "false", "ps": 20})
+        {"componentKeys": progetto, "pullRequest": int(numero), "resolved": "false", "ps": 20})
     chiave = base64.b64encode(f"{token}:".encode()).decode()
     richiesta = urllib.request.Request(f"https://sonarcloud.io/api/issues/search?{parametri}",
                                        headers={"Authorization": f"Basic {chiave}"})
@@ -94,10 +98,10 @@ def segnalazioni(numero: int, token: str, apri=urllib.request.urlopen) -> list[s
             for i in trovate]
 
 
-def testo_ordine(sha: str, registro: str, problemi: list[str]) -> str:
+def testo_ordine(sha: str, registro: str, problemi: list[str], dove: str = "") -> str:
     coda = "\n".join(r[-300:] for r in registro.splitlines()[-RIGHE_REGISTRO:])
     elenco = "\n".join(problemi) or "nessuna segnalazione letta"
-    return (f"SPIEGAZIONE SEMPLICE: il ramo sviluppo è rosso al commit {sha} e blocca il passaggio in main. "
+    return (f"SPIEGAZIONE SEMPLICE: il ramo sviluppo è rosso al commit {sha}{dove} e blocca il passaggio in main. "
             "Correggi la causa vera, partendo dal ramo sviluppo di adesso.\n\n"
             "PARTE TECNICA: modifica solo il file indicato dall'errore, aggiungi la prova in un file di test "
             "senza lasciare righe nuove scoperte (la copertura non deve peggiorare), e aggiorna la documentazione tecnica e la guida con un file nuovo ciascuna. Mai segnare un falso positivo.\n\n"
@@ -114,6 +118,9 @@ def passo(cwd: Path, esegui, apri=urllib.request.urlopen) -> list[str]:
         return []
     if not fila.is_file():
         return []
+    giri = [g for g in verde_ufficiale.giri_ci("sviluppo", esegui) if g.get("conclusion") != "cancelled"]
+    if giri and giri[0].get("conclusion") == "success":
+        freno_generatori.azzera(cartella, PREFISSO)
     giro = giro_rosso(esegui)
     if giro is None:
         return []
@@ -122,14 +129,17 @@ def passo(cwd: Path, esegui, apri=urllib.request.urlopen) -> list[str]:
     stato = file_stato.read_text(encoding="utf-8").splitlines() if file_stato.is_file() else []
     if not sha.isalnum() or gia_in_carico(sha, fila.read_text(encoding="utf-8"), stato):
         return []
-    registro = _uscita(esegui, ["gh", "run", "view", str(int(giro["databaseId"])), "--log-failed"])
-    richieste = _elenco(_uscita(esegui, ["gh", "pr", "list", "--head", "sviluppo", "--base", "main",
+    deposito, _, progetto = sorgente()
+    registro = _uscita(esegui, ["gh", "run", "view", str(int(giro["databaseId"])), *deposito, "--log-failed"])
+    richieste = _elenco(_uscita(esegui, ["gh", "pr", "list", *deposito, "--head", "sviluppo", "--base", "main",
                                          "--state", "open", "--json", "number"]))
     token = leggi_token(radice)
-    problemi = segnalazioni(richieste[0]["number"], token, apri) if richieste and token else []
+    problemi = segnalazioni(richieste[0]["number"], token, apri, progetto) if richieste and token else []
     nome = f"{PREFISSO}{sha}.txt"
     destinazione = percorso_sicuro.dentro(cartella / nome, radice)
-    destinazione.write_text(testo_ordine(sha, registro, problemi), encoding="utf-8")
+    ordine = testo_ordine(sha, registro, problemi, " (commit della copia pubblica)" if deposito else "")
+    if not freno_generatori.scrivi_ordine(cartella, destinazione.name, ordine, PREFISSO, segnale(registro, problemi)):
+        return [f"Sviluppo rosso al commit {sha}: freno attivo, nessun nuovo ordine (vedi runs/avvisi)."]
     testo = fila.read_text(encoding="utf-8")  # riletta adesso: nel frattempo può essere cambiata
     fila.write_text(f"{nome}\n{testo}", encoding="utf-8")
     return [f"Sviluppo rosso al commit {sha}: messo in testa alla fila l'ordine {nome}."]

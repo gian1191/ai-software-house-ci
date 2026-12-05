@@ -33,11 +33,23 @@ REPO_PRIVATO = "gian1191/ai-software-house"
 REPO_COPIA = "gian1191/ai-software-house-ci"
 PROGETTO = copia.PROGETTO
 VERDE, ROSSO, ATTESA, FERMO = "verde", "rosso", "attesa", "fermo"
+CONFLITTO = "conflitto"  # il ramo non si unisce alla base: lo deve sistemare chi sviluppa, non è un guasto
 SECONDI_ATTESA = 20 * 60
 PASSO = 60
 RAMO_CASA = re.compile(r"ai-house/([A-Za-z0-9][A-Za-z0-9._-]*)")
 RAMO_COPIA = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
 PR_COPIA = re.compile(r"^pr: (\d+)$", re.MULTILINE)
+# merge-tree elenca i file in conflitto come «modo oggetto stadio<TAB>file», poi li racconta a parole
+STADIO = re.compile(r"^\d{6} [0-9a-f]+ [123]\t(.+)$", re.MULTILINE)
+CONFLITTO_IN = re.compile(r"Merge conflict in (.+)$", re.MULTILINE)
+
+
+class ConflittoUnione(RuntimeError):
+    """L'unione del ramo sulla base ha conflitti."""
+
+    def __init__(self, uscita: str):
+        self.file = sorted({*STADIO.findall(uscita), *CONFLITTO_IN.findall(uscita)})
+        super().__init__(", ".join(f"Merge conflict in {nome}" for nome in self.file) or "conflitto di unione")
 
 
 @dataclass(frozen=True)
@@ -74,6 +86,8 @@ def ramo_copia(ramo: str) -> str:
 def _git(args: list[str], esegui=subprocess.run) -> str:
     r = esegui(["git", "-C", str(CASA), *args], capture_output=True, text=True, timeout=120, check=False)
     if r.returncode != 0:
+        if args[0] == "merge-tree" and "CONFLICT" in r.stdout + r.stderr:
+            raise ConflittoUnione(r.stdout + r.stderr)  # uscita intera: i nomi dei file non vanno tagliati
         raise RuntimeError(f"git {args[0]} non riuscito: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.stdout.strip()
 
@@ -149,6 +163,8 @@ def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
     """Esito per un ramo della casa unito sulla sua base."""
     try:
         return aspetta(albero(base, ramo), ramo_copia(ramo), attesa)
+    except ConflittoUnione as errore:
+        return Esito(CONFLITTO, f"Il ramo è in conflitto con {base}: {errore}.")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, str(errore))
 
@@ -188,6 +204,19 @@ def pulisci(esegui=subprocess.run) -> list[str]:
     return chiuse
 
 
+def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
+    """Rosso per righe nuove senza prove: la casa si mette in fila da sola l'ordine di test (stdout resta pulito)."""
+    from tools import copertura_pubblico_auto  # qui dentro: evita cicli di import
+
+    if base:  # singolo lavoro: contano solo i file che il ramo cambia rispetto alla base
+        nome = copertura_pubblico_auto.dopo_esame_lavoro(
+            esito, ramo, lambda: _git(["diff", "--name-only", f"origin/{base}...origin/{ramo}"]).splitlines())
+    else:
+        nome = copertura_pubblico_auto.dopo_esame(esito, ramo)
+    if nome:
+        print(f"copertura troppo bassa: messo in fila l'ordine {nome}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     azione, resto = (argv[1] if len(argv) > 1 else ""), argv[2:]
     if azione == "attivi":
@@ -196,11 +225,13 @@ def main(argv: list[str]) -> int:
         esito = per_ramo(resto[0], resto[1])
         print({VERDE: "True", ROSSO: "False"}.get(esito.stato, "Attesa"))
         print(f"copia pubblica, PR {esito.pr or '?'}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        _correggi_copertura(esito, resto[0], resto[1])
         return 0
     if azione == "base" and resto:
         esito = per_base(resto[0], SECONDI_ATTESA if "--aspetta" in resto else 0)
         print({VERDE: "success", ROSSO: "failure"}.get(esito.stato, ""))
         print(f"copia pubblica, {resto[0]}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        _correggi_copertura(esito, "sviluppo")
         return 0
     if azione == "chiudi" and len(resto) == 1:
         try:

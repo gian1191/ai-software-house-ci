@@ -1,7 +1,19 @@
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from tools import pr_superate_giro
+
+_SPENTO = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})  # non dipende da runs/ del Mac
+
+
+def setUpModule():
+    _SPENTO.start()
+
+
+def tearDownModule():
+    _SPENTO.stop()
+
 
 ELENCO = [
     {"number": 10, "headRefName": "ai-house/gia-in-main", "body": "uno"},

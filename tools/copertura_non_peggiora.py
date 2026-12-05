@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
-from tools import fila_prossimo, percorso_sicuro
+from tools import copia_accesa, fila_prossimo, freno_generatori, percorso_sicuro, promozione_pubblica, sonar_copertura
 from tools.percorsi_ordini import cartella_ordini
 
 INDIRIZZO = "https://sonarcloud.io/api/measures/component_tree"
@@ -28,9 +28,9 @@ def _numero(componente: dict) -> int:
     return 0
 
 
-def scoperte(numero: int, token: str, chiedi=requests.get) -> dict[str, int] | None:
+def scoperte(numero: int, token: str, chiedi=requests.get, progetto: str = PROGETTO) -> dict[str, int] | None:
     """File con righe nuove senza prova e quante sono; None se Sonar non risponde (nel dubbio non si decide)."""
-    parametri: dict[str, str | int] = {"component": PROGETTO, "pullRequest": int(numero),
+    parametri: dict[str, str | int] = {"component": progetto, "pullRequest": int(numero),
                                        "metricKeys": "new_uncovered_lines", "qualifiers": "FIL", "ps": 500}
     try:
         risposta = chiedi(INDIRIZZO, params=parametri, auth=(token, ""), timeout=30)
@@ -58,6 +58,25 @@ def testo_ordine(file_scoperti: dict[str, int]) -> str:
             f"RIGHE SCOPERTE:\n{elenco}\n")
 
 
+def _richiesta(radice: Path, token: str, esegui) -> tuple[str, str]:
+    """(numero, progetto Sonar) della richiesta sviluppo verso main; numero vuoto se non si legge."""
+    if copia_accesa.accesa(radice):  # il privato è fermo: vale la richiesta della copia pubblica
+        try:
+            with sonar_copertura.su_progetto(promozione_pubblica.PROGETTO):
+                trovata = sonar_copertura.pr_sviluppo(token)
+        except sonar_copertura.CoperturaNonLetta:
+            trovata = None
+        return (trovata[0] if trovata else ""), promozione_pubblica.PROGETTO
+    esito = esegui(["gh", "pr", "list", "--head", "sviluppo", "--base", "main", "--state", "open",
+                    "--json", "number", "--jq", ".[0].number"])
+    return ((esito.stdout or "").strip() if esito.returncode == 0 else ""), PROGETTO
+
+
+def _gia_in_correzione(fila: Path) -> bool:
+    """Vero se in fila c'è già l'ordine automatico per le righe scoperte di sviluppo (copertura_pubblico_auto)."""
+    return any(r.startswith("rilavora-copertura-sviluppo") for r in fila.read_text(encoding="utf-8").splitlines())
+
+
 def passo(cwd: Path, esegui, chiedi=requests.get) -> list[str]:
     """Confronta le righe scoperte con la soglia; ritorna le righe per il registro."""
     try:
@@ -68,12 +87,10 @@ def passo(cwd: Path, esegui, chiedi=requests.get) -> list[str]:
     except ValueError:
         return []
     token = os.getenv("SONAR_TOKEN") or dotenv_values(radice / ".env").get("SONAR_TOKEN") or ""
-    if not fila.is_file() or not token:
+    if not fila.is_file() or not token or _gia_in_correzione(fila):
         return []
-    esito = esegui(["gh", "pr", "list", "--head", "sviluppo", "--base", "main", "--state", "open",
-                    "--json", "number", "--jq", ".[0].number"])
-    numero = (esito.stdout or "").strip() if esito.returncode == 0 else ""
-    trovate = scoperte(int(numero), token, chiedi) if numero.isdigit() else None
+    numero, progetto = _richiesta(radice, token, esegui)
+    trovate = scoperte(int(numero), token, chiedi, progetto) if numero.isdigit() else None
     if trovate is None:
         return []
     totale, soglia = sum(trovate.values()), leggi_soglia(file_soglia)
@@ -83,7 +100,9 @@ def passo(cwd: Path, esegui, chiedi=requests.get) -> list[str]:
         return []
     nome = f"{PREFISSO}{time.strftime('%Y%m%d-%H%M%S')}.txt"
     destinazione = percorso_sicuro.dentro(cartella / nome, radice)
-    destinazione.write_text(testo_ordine(trovate), encoding="utf-8")
+    if not freno_generatori.scrivi_ordine(cartella, destinazione.name, testo_ordine(trovate), PREFISSO,
+                                          "\n".join(sorted(trovate))):
+        return ["Copertura peggiorata: freno attivo, nessun nuovo ordine (vedi runs/avvisi)."]
     righe = fila.read_text(encoding="utf-8").splitlines()
     primo = next((i for i, r in enumerate(righe)
                   if r.strip() and not r.startswith(("#", "rilavora-"))), len(righe))

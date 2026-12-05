@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from tools import controlli_pubblici, copia_accesa
+
 TIMEOUT = 20
 TITOLO_MAX = 120
 SCADENZA = 15  # secondi: la pagina chiede spesso, gh no
@@ -95,13 +97,39 @@ def _elenco(esegui: Callable, cartella: Path, repo: str | None, comando: list[st
     return _gh(esegui, cartella, args)
 
 
+def _dalla_copia(esegui: Callable, cartella: Path, repo: str | None) -> bool:
+    """Vero per il repo della casa con l'interruttore della copia pubblica acceso."""
+    if not copia_accesa.accesa(cartella):
+        return False
+    return (repo or repo_corrente(esegui, cartella) or "").lower() == controlli_pubblici.REPO_PRIVATO
+
+
+def _con_la_copia(esegui: Callable, cartella: Path, repo: str | None, elenco: list[dict]) -> list[dict]:
+    """I controlli dei rami ai-house/* presi dalla richiesta gemella della copia (la CI privata è ferma)."""
+    if not elenco or not _dalla_copia(esegui, cartella, repo):
+        return elenco
+    gemelle = _elenco(esegui, cartella, controlli_pubblici.REPO_COPIA, ["pr"], "headRefName,statusCheckRollup", 100, "open")
+    giri = {g.get("headRefName"): g.get("statusCheckRollup") for g in gemelle}
+    risultato = []
+    for pr in elenco:
+        ramo = str(pr.get("headRefName", ""))
+        if controlli_pubblici.RAMO_CASA.fullmatch(ramo):
+            pr = {**pr, "statusCheckRollup": giri.get(controlli_pubblici.ramo_copia(ramo))}
+        risultato.append(pr)
+    return risultato
+
+
+def _repo_ci(esegui: Callable, cartella: Path, repo: str | None) -> str | None:
+    return controlli_pubblici.REPO_COPIA if _dalla_copia(esegui, cartella, repo) else repo
+
+
 def pr_aperte(esegui: Callable = subprocess.run, cartella: Path = Path("."), repo: str | None = None) -> list[dict]:
     """PR aperte con l'esito dei controlli."""
     campi = "number,title,headRefName,baseRefName,url,createdAt,isDraft,statusCheckRollup"
     return [{"numero": p.get("number"), "titolo": _titolo(p.get("title")), "ramo": p.get("headRefName"),
              "base": p.get("baseRefName"), "url": p.get("url"), "creata": p.get("createdAt"),
              "bozza": bool(p.get("isDraft")), **esito_controlli(p.get("statusCheckRollup"))}
-            for p in _elenco(esegui, cartella, repo, ["pr"], campi, 50, "open")]
+            for p in _con_la_copia(esegui, cartella, repo, _elenco(esegui, cartella, repo, ["pr"], campi, 50, "open"))]
 
 
 def pr_chiuse(esegui: Callable = subprocess.run, cartella: Path = Path("."), repo: str | None = None) -> list[dict]:
@@ -119,7 +147,7 @@ def esecuzioni_ci(esegui: Callable = subprocess.run, cartella: Path = Path("."),
     return [{"nome": r.get("name"), "titolo": _titolo(r.get("displayTitle")), "ramo": r.get("headBranch"),
              "evento": r.get("event"), "url": r.get("url"), "quando": r.get("createdAt"),
              "stato": r.get("status"), "esito": r.get("conclusion") or ""}
-            for r in _elenco(esegui, cartella, repo, ["run"], campi, 15)]
+            for r in _elenco(esegui, cartella, _repo_ci(esegui, cartella, repo), ["run"], campi, 15)]
 
 
 def cruscotto(esegui: Callable = subprocess.run, cartella: Path = Path("."),

@@ -11,6 +11,17 @@ from tools import (fila_prossimo, limite_tempo, ordine_nomi_file, pr_bozze_ferme
                    rilancio_non_approvata, stima_coda)
 
 
+_SPENTO = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})  # non dipende da runs/ del Mac
+
+
+def setUpModule():
+    _SPENTO.start()
+
+
+def tearDownModule():
+    _SPENTO.stop()
+
+
 def esito(codice=0, out=""):
     return subprocess.CompletedProcess([], codice, out, "")
 

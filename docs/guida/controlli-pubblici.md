@@ -5,3 +5,5 @@ I minuti gratuiti dei controlli sul repository privato sono finiti. C'è un inte
 Per accenderlo: scrivere `1` in `runs/controlli-pubblici.txt`. Per spegnerlo: scrivere `0`.
 
 Attenzione: finisce in pubblico anche il codice non ancora approvato, e chiunque può leggerlo, anche dopo. Il controllo dei dati personali riconosce solo ciò che conosce. Vale solo per il progetto della casa, non per gli altri progetti.
+
+Se il lavoro si scontra con modifiche già entrate nel ramo base (un conflitto), la sessione non viene più interrotta come per un guasto: il controllo risulta non superato, con l’elenco dei file in conflitto, e il messaggio torna a chi sviluppa come un normale giro di correzione. La casa poi unisce lei il ramo base (vedi casa-unisce-base.md).

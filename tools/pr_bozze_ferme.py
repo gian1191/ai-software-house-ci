@@ -9,21 +9,24 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime, timedelta, timezone
 
+from tools import verde_ufficiale
+
 ORE_FERMA = 24
 RIGHE_TOLTE_MINIME = 20
 BUONI = ("SUCCESS", "NEUTRAL", "SKIPPED")
 
 
-def sonar_rosso(pr: dict) -> bool:
-    """Vero se Sonar è fallito o se non c'è nessun controllo con esito."""
-    controlli = pr.get("statusCheckRollup") or []
-    esiti = [c.get("conclusion") or c.get("state") for c in controlli]
+def sonar_rosso(pr: dict, esegui=subprocess.run) -> bool:
+    """Vero se Sonar è fallito o se non c'è nessun controllo con esito; falso se la fonte ufficiale non lo sa."""
+    esiti = verde_ufficiale.esiti_pr(pr, esegui)
+    if esiti is None:
+        return False
     return not esiti or any(e not in BUONI for e in esiti)
 
 
-def bozza_ferma(pr: dict, adesso: datetime | None = None) -> str:
+def bozza_ferma(pr: dict, adesso: datetime | None = None, esegui=subprocess.run) -> str:
     """Il motivo per chiudere una bozza ferma da più di 24 ore con Sonar rosso; vuoto se non vale."""
-    if not pr.get("isDraft") or not sonar_rosso(pr):
+    if not pr.get("isDraft") or not sonar_rosso(pr, esegui):
         return ""
     try:
         ultima = datetime.fromisoformat(str(pr.get("updatedAt", "")).replace("Z", "+00:00"))
