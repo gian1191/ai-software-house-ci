@@ -70,7 +70,7 @@ class ServerRare(unittest.TestCase):
     def test_unioni_e_fila_usano_i_moduli_della_casa(self):
         with mock.patch.object(visual_office.unioni_stato, "leggi_unioni", return_value={"unioni": []}):
             self.assertEqual(self.chiedi("/api/unioni"), (200, {"unioni": []}))
-        with mock.patch.object(visual_office.fila_casa, "con_descrizioni", return_value={"fila": []}):
+        with mock.patch.object(visual_office.fila_vista, "elenco", return_value={"fila": []}):
             self.assertEqual(self.chiedi("/api/fila?session=sess-1"), (200, {"fila": []}))
 
     def test_errore_pagina_con_log_non_scrivibile(self):

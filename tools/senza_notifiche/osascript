@@ -1,0 +1,3 @@
+#!/bin/sh
+# osascript finto: durante le prove sta davanti nel PATH, così non parte nessuna notifica vera.
+exit 0

@@ -12,7 +12,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from tools import limite_claude
+from tools import limite_claude, notifica_mac as invio
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
 
@@ -20,7 +20,7 @@ RUNS = Path(__file__).resolve().parent.parent / "runs"
 def notifica_mac(testo: str, esegui=subprocess.run) -> None:
     script = 'display notification ' + json.dumps(testo) + ' with title "Ai-Software-House"'
     try:
-        esegui(["osascript", "-e", script], capture_output=True, text=True)
+        invio.manda(["osascript", "-e", script], esegui, capture_output=True, text=True)
     except FileNotFoundError:
         pass
 

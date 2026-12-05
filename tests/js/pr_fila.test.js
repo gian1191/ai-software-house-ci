@@ -52,6 +52,11 @@ test("fila_casa: frasi, ordine e messaggi come modulo", () => {
   const lista = [{ stato: "finito", n: 1 }, { stato: "finito", n: 2 }, { stato: "in coda" }, { stato: "in corso" }, { stato: "in attesa" }];
   assert.deepStrictEqual(Array.from(m.ordina(lista, 1)).map((v) => v.stato), ["in corso", "in attesa", "in coda", "finito"]);
   assert.strictEqual(m.ordina(lista)[3].n, 2);
+  assert.strictEqual(m.frase({ stato: "fermo", motivo: "Manca il file" }), "Fermo. Manca il file");
+  assert.strictEqual(m.frase({ stato: "fermo" }), "Fermo.");
+  assert.match(m.frase({ stato: "da riprovare" }), /Da riprovare/);
+  const mista = [{ stato: "fermo" }, { stato: "da riprovare" }, { stato: "in coda" }];
+  assert.deepStrictEqual(Array.from(m.ordina(mista)).map((v) => v.stato), ["da riprovare", "in coda", "fermo"]);
   assert.match(m.messaggioFila(0, true), /vuota/);
   assert.match(m.messaggioFila(2, false), /riprovo/);
   assert.strictEqual(m.messaggioFila(0, false), "");

@@ -28,6 +28,8 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
+from tools import notifica_mac
+
 RADICE = Path(__file__).resolve().parent.parent
 RAPPORTO = RADICE / "runs" / "mutazioni-critici.json"
 ETICHETTA = "com.ai-software-house.mutazioni-critici"
@@ -154,8 +156,8 @@ def avvisa(risultato: dict) -> None:
         return
     testo = f"Prove deboli in {len(risultato['deboli'])} moduli critici: vedi runs/mutazioni-critici.json"
     try:
-        subprocess.run(["osascript", "-e", f'display notification "{testo}" with title "Casa: prove sulle prove"'],
-                       check=False, capture_output=True)
+        notifica_mac.manda(["osascript", "-e", f'display notification "{testo}" with title "Casa: prove sulle prove"'],
+                           check=False, capture_output=True)
     except OSError:
         pass
 

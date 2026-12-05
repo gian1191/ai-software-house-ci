@@ -8,7 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from tools import percorso_sicuro, pulizia_non_pronti
+from tools import notifica_mac as invio, percorso_sicuro, pulizia_non_pronti
 from tools.fila_casa import nome_ordine
 from tools.percorsi_ordini import cartella_ordini
 
@@ -59,8 +59,8 @@ def pr_aperte(cwd: Path, esegui=subprocess.run) -> int | None:
 
 def notifica_mac(testo: str, esegui=subprocess.run) -> None:
     try:
-        esegui(["osascript", "-e", f'display notification {_tra_virgolette(testo)} with title "Ai-Software-House"'],
-               capture_output=True, text=True)
+        invio.manda(["osascript", "-e", f'display notification {_tra_virgolette(testo)} with title "Ai-Software-House"'],
+                    esegui, capture_output=True, text=True)
     except FileNotFoundError:
         pass
 
