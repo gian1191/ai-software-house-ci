@@ -64,6 +64,7 @@ def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:
     tema = tema_pr(numero)
     lavoro = f"{radice}/work/{tema}"
     controllo_sonar = [sys.executable, "-m", "tools.sonar_conteggio", "controlla"]
+    controllo_duplicazione = [sys.executable, "-m", "tools.sonar_duplicazione", "controlla"]
     return [
         {"nome": "crea cartella di lavoro", "comando": ["tools/session_sync.sh", "start", tema], "cartella": radice},
         {"nome": "Sonar prima", "comando": controllo_sonar, "cartella": radice},
@@ -75,8 +76,10 @@ def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:
         {"nome": "documentazione obbligatoria", "comando": ["env", AVVISO_DOCUMENTI, sys.executable, "-m", "tools.doc_obbligatoria", riferimento()], "cartella": lavoro},
         {"nome": "numeri nei documenti", "comando": [sys.executable, "-m", "tools.doc_costanti"], "cartella": lavoro},
         {"nome": "revisione firmata", "comando": [".venv/bin/python", "-m", "tools.revisore_cli", tema, "--richiesta", richiesta], "cartella": lavoro},
+        {"nome": "Duplicazione prima", "comando": controllo_duplicazione, "cartella": radice},
         {"nome": "pubblica", "comando": ["env", AVVISO_DOCUMENTI, *(f"{k}={v}" for k, v in sonar_correzione.ambiente_land(richiesta).items()), "tools/session_sync.sh", "land", tema], "cartella": radice},
         {"nome": "Sonar dopo", "comando": controllo_sonar, "cartella": radice},
+        {"nome": "Duplicazione dopo", "comando": controllo_duplicazione, "cartella": radice},
         {"nome": "documentazione allineata", "comando": [sys.executable, "-m", "tools.doc_allineata"], "cartella": radice},
         {"nome": "chiudi la cartella", "comando": ["tools/session_sync.sh", "finish", tema], "cartella": radice},
         {"nome": "chiudi la richiesta", "comando": ["gh", "pr", "close", str(numero), "-c", f"Unita in {ramo_base()} con revisione firmata."], "cartella": radice},
