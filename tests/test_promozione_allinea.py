@@ -74,7 +74,7 @@ class PromozioneAllineaTest(unittest.TestCase):
 
     def rifiuta(self, comando):
         def esegui(args, **k):
-            if args[1] == comando:
+            if comando in args:
                 return subprocess.CompletedProcess(args, 1, "", "")
             return subprocess.run(args, **k)
         return esegui
