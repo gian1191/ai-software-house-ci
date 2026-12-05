@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import da_spezzare_elenco, percorso_sicuro, trova_eseguibile, spezzatore_prompt, spezzatore_scrivi, spezzatore_tetto
+from tools import da_spezzare_elenco, fila_precedenza, ordine_semplice, percorso_sicuro, trova_eseguibile, spezzatore_prompt, spezzatore_scrivi, spezzatore_tetto
 
 MASSIMO_PER_GIRO = 2
 
@@ -36,6 +36,27 @@ def trova_file(cartella: Path, nome: str) -> Path | None:
 def con_file(nomi: list[str], cartella: Path) -> list[str]:
     """Solo gli ordini che hanno ancora il file: gli altri non devono occupare i posti del giro."""
     return [n for n in nomi if trova_file(cartella, n) is not None]
+
+
+def scegli(nomi: list[str], cartella: Path, righe_stato: list[str]) -> list[str]:
+    """Chi spezzare, in ordine: solo righe ancora attive in fila, chi ha fallito meno e i rifacimenti prima.
+
+    Fuori chi oggi ha già fallito troppe volte (domani si riprova) e chi può ripartire senza essere spezzato.
+    Senza fila.txt non si filtra per fila."""
+    fila = cartella / "fila.txt"
+    if fila.is_file():
+        attivi = {r.strip().removesuffix(".txt").replace("/", "-")
+                  for r in fila.read_text(encoding="utf-8").splitlines() if r.strip() and not r.lstrip().startswith("#")}
+        nomi = [n for n in nomi if n in attivi]
+    tetto = cartella / "spezzatore-tetto"
+    scelti = []
+    for nome in nomi:
+        file = trova_file(cartella, nome)
+        if file and ordine_semplice.riammesso(nome, file.read_text(encoding="utf-8"), righe_stato):
+            continue
+        if spezzatore_tetto.falliti(tetto, nome) < spezzatore_tetto.MASSIMO_FALLITI:
+            scelti.append(nome)
+    return sorted(scelti, key=lambda n: (spezzatore_tetto.falliti(tetto, n), not fila_precedenza.e_rifacimento(n)))
 
 
 def nome_gruppo(nome: str) -> str:
@@ -91,10 +112,12 @@ def main(argv: list[str]) -> int:
     cartella, stato = percorso_sicuro.dentro(args[0]), percorso_sicuro.dentro(args[1])
     righe = stato.read_text(encoding="utf-8").splitlines() if stato.is_file() else []
     gia = {r.split(":", 1)[0] for r in righe if ": spezzato" in r or ": non-spezzabile" in r}
-    nomi = con_file([n for n in da_spezzare_elenco.da_spezzare(stato) if n not in gia], cartella)
+    nomi = scegli(con_file([n for n in da_spezzare_elenco.da_spezzare(stato) if n not in gia], cartella), cartella, righe)
     esiti = giro(nomi, cartella, _motivo(righe), usa, ancora=spezzatore_tetto.rimaste(cartella / "spezzatore-tetto"))
     for nome, esito in esiti:
         print(f"{nome}: {esito}")
+        if esito.startswith("non spezzato"):
+            spezzatore_tetto.registra_fallito(cartella / "spezzatore-tetto", nome)
         if esito.startswith("spezzato"):
             spezzatore_tetto.registra(cartella / "spezzatore-tetto")
             with stato.open("a", encoding="utf-8") as f:

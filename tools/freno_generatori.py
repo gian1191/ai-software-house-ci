@@ -11,6 +11,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from tools import notifica_mac
+
 REGISTRO = "freno-generatori.txt"
 LIMITE = 2
 _VARIABILE = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z?|\b[0-9a-f]{7,64}\b|\d+")
@@ -52,8 +54,9 @@ def frenato(cartella: Path, prefisso: str, segnale: str) -> bool:
 def notifica(testo: str, esegui=subprocess.run) -> None:
     """Notifica del Mac; niente se osascript manca. Il testo passa come argomento, mai dentro lo script."""
     try:
-        esegui(["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Ai-Software-House"',
-                "-e", "end run", testo[:200]], check=False, capture_output=True, timeout=30)
+        notifica_mac.manda(["osascript", "-e", "on run argv", "-e",
+                            'display notification (item 1 of argv) with title "Ai-Software-House"',
+                            "-e", "end run", testo[:200]], esegui, check=False, capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return
 
