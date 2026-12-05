@@ -7,6 +7,7 @@
     "in attesa": "In testa alla fila, in attesa che parta",
     "interrotto": "Interrotto: non ha finito",
     "in coda": "In attesa del suo turno",
+    "da riprovare": "Da riprovare: aspetta il suo turno",
   };
 
   /** L'esito di un ordine finito, in parole semplici. */
@@ -20,12 +21,18 @@
   }
 
   /** Una frase per ogni voce della fila. */
-  const frase = (voce) => (voce.stato === "finito" ? esito(voce.dettaglio) : STATI[voce.stato] || voce.stato);
+  const frase = (voce) => {
+    if (voce.stato === "finito") return esito(voce.dettaglio);
+    if (voce.stato === "fermo") return `Fermo. ${voce.motivo || ""}`.trim();
+    return STATI[voce.stato] || voce.stato;
+  };
 
-  /** Prima quello in corso, poi gli ordini in coda, poi gli ultimi finiti (il più recente per primo). */
+  const aspetta = (voce) => voce.stato === "in coda" || voce.stato === "da riprovare";
+
+  /** Prima quello in corso, poi la coda nell'ordine di lancio, poi i fermi, poi gli ultimi finiti (il più recente per primo). */
   function ordina(lista, ultimiFiniti = 8) {
     const di = (stato) => lista.filter((voce) => voce.stato === stato);
-    return [...di("in corso"), ...di("in attesa"), ...di("in coda"), ...di("finito").slice(-ultimiFiniti).reverse()];
+    return [...di("in corso"), ...di("in attesa"), ...lista.filter(aspetta), ...di("fermo"), ...di("finito").slice(-ultimiFiniti).reverse()];
   }
 
   /** Messaggio per la fila: se vuota dice che è vuota, se ci sono errori consecutivi dice che riprova. */
@@ -94,7 +101,7 @@
 
   function disegna(lista) {
     griglia.replaceChildren(...ordina(lista).map((voce) => {
-      const classe = voce.stato === "in corso" ? "run" : voce.stato === "in coda" || voce.stato === "in attesa" ? "warn" : "";
+      const classe = voce.stato === "in corso" ? "run" : aspetta(voce) || voce.stato === "in attesa" ? "warn" : "";
       const scheda = elemento("div", `tile ${classe}`);
       const testa = elemento("div", "tile-head");
       testa.append(elemento("b", "proj", sanitizza(voce.nome)), elemento("span", "status", frase(voce)));

@@ -45,12 +45,14 @@ from pathlib import Path
 
 from tools import claude_al_lavoro
 from tools import lingua
+from tools import notifica_mac
 from tools import pr_aperte_elenco
 from tools import git_cruscotto_gh
 from tools import ufficio_pr_stato
 from tools import ufficio_pr_stato
 from tools import notifiche_http
 from tools import fila_casa
+from tools import fila_vista
 from tools import revisore_stato
 from tools import rilancio
 from tools import unioni_stato
@@ -1418,7 +1420,7 @@ def make_handler(office: Office, templates: Path):
             if path == "/api/revisioni":
                 return self.send_json(revisore_stato.elenco(office.runs_dir.parent))
             if path == "/api/fila":
-                return self.send_json(fila_casa.con_descrizioni(office.runs_dir))
+                return self.send_json(fila_vista.elenco(office.runs_dir))
             risposta_notifiche = notifiche_http.gestisci("GET", path, office.runs_dir)
             if risposta_notifiche is not None:
                 return self.send_json(risposta_notifiche[1], risposta_notifiche[0])
@@ -1646,7 +1648,7 @@ def mac_notify(title: str, text: str) -> None:
     """Notifica del Mac (Centro notifiche). Non blocca e non solleva mai."""
     script = f"display notification {json.dumps(summarize(text, 200))} with title {json.dumps(title[:80])}"
     try:
-        subprocess.Popen(["osascript", "-e", script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        notifica_mac.manda(["osascript", "-e", script], subprocess.Popen, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         pass
 

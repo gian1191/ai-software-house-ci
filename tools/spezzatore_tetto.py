@@ -32,3 +32,25 @@ def registra(cartella: Path, quante: int = 1, giorno: datetime.date | None = Non
     totale = fatte(cartella, giorno) + max(0, quante)
     _file(cartella, giorno).write_text(str(totale), encoding="utf-8")
     return totale
+
+
+MASSIMO_FALLITI = 3  # tentativi di spezzatura andati male per lo stesso ordine in un giorno
+
+
+def _file_falliti(cartella: Path, giorno: datetime.date) -> Path:
+    return cartella / f"falliti-{giorno.isoformat()}.txt"
+
+
+def falliti(cartella: Path, nome: str, giorno: datetime.date | None = None) -> int:
+    """Quante volte oggi la spezzatura di questo ordine è andata male."""
+    try:
+        righe = _file_falliti(cartella, giorno or datetime.date.today()).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 0
+    return righe.count(nome)
+
+
+def registra_fallito(cartella: Path, nome: str, giorno: datetime.date | None = None) -> None:
+    cartella.mkdir(parents=True, exist_ok=True)
+    with _file_falliti(cartella, giorno or datetime.date.today()).open("a", encoding="utf-8") as uscita:
+        uscita.write(nome + "\n")
