@@ -1,8 +1,20 @@
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from tools import pr_bozze_ferme, pr_superate, pr_superate_giro
+
+_SPENTO = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})  # non dipende da runs/ del Mac
+
+
+def setUpModule():
+    _SPENTO.start()
+
+
+def tearDownModule():
+    _SPENTO.stop()
+
 
 ADESSO = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
 VECCHIA = "2026-11-22T18:00:00Z"
