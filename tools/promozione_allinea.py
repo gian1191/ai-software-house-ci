@@ -17,8 +17,8 @@ MESSAGGIO = "Unisce main in sviluppo (promozioni): tenuta la versione di svilupp
 TENTATIVI = 3
 
 
-def _git(cartella: Path, args: list[str], esegui=subprocess.run):
-    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True)
+def _git(cartella: Path, args: list[str], esegui=subprocess.run, env=None):
+    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True, env=env)
 
 
 def _solo_promozioni(cartella: Path, esegui) -> bool:
@@ -48,7 +48,14 @@ def porta_main_in_sviluppo(cartella: Path, esegui=subprocess.run) -> str:
             if r_main.returncode != 0:
                 return "allineamento non fatto: impossibile leggere origin/main"
             main = r_main.stdout.strip()
-            nuovo = _git(cartella, ["commit-tree", albero, "-p", sviluppo, "-p", main, "-m", MESSAGGIO], esegui)
+            # Prepara ambiente per commit-tree: serve autore (in CI manca la config git locale)
+            import os
+            env = os.environ.copy()
+            env.setdefault("GIT_AUTHOR_NAME", "ci-bot")
+            env.setdefault("GIT_AUTHOR_EMAIL", "ci-bot@example.com")
+            env.setdefault("GIT_COMMITTER_NAME", "ci-bot")
+            env.setdefault("GIT_COMMITTER_EMAIL", "ci-bot@example.com")
+            nuovo = _git(cartella, ["commit-tree", albero, "-p", sviluppo, "-p", main, "-m", MESSAGGIO], esegui, env=env)
             if nuovo.returncode != 0:
                 return "allineamento non fatto: commit di unione non creato"
             commit = nuovo.stdout.strip()
