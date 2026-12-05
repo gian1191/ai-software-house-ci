@@ -29,6 +29,8 @@ def _esito(numero: str, righe: list[str], posto: int) -> str | None:
         return "approvata ma non pubblicata: il Revisore non l'ha approvata"
     if re.search(rf"SALTATA: (merge )?PR {numero}\b", riga):
         return f"approvata ma non pubblicata: {riga.split('SALTATA: ', 1)[1].strip()[:200]}"
+    if re.search(rf"PR {numero} bloccata da Sonar\b", riga):
+        return "approvata ma non pubblicata: bloccata da Sonar"
     return None
 
 
