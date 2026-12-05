@@ -62,11 +62,13 @@ def scrivi(risposta: str, cartella: Path, gruppo: str) -> tuple[bool, list[str]]
 
 
 def accoda(fila: Path, percorsi: list[str]) -> None:
-    """Aggiunge in fondo alla fila gli ordini, con scrittura atomica. Il primo parte subito, gli altri aspettano il precedente."""
+    """Mette in cima alla fila (prima del primo ordine attivo) gli ordini, con scrittura atomica. Il primo parte subito, gli altri aspettano il precedente."""
     fila = percorso_sicuro.dentro(fila, fila.parent)
     righe = fila.read_text(encoding="utf-8").splitlines()
-    for posizione, percorso in enumerate(percorsi):
-        righe.append(percorso if posizione == 0 else f"# {percorso} (IN ATTESA: dopo {percorsi[posizione - 1]} in main; poi togliere il #)")
+    nuove = [percorso if posizione == 0 else f"# {percorso} (IN ATTESA: dopo {percorsi[posizione - 1]} in main; poi togliere il #)"
+             for posizione, percorso in enumerate(percorsi)]
+    cima = next((i for i, riga in enumerate(righe) if riga.strip() and not riga.lstrip().startswith("#")), len(righe))
+    righe[cima:cima] = nuove
     temporaneo = fila.with_suffix(".tmp")
     with open(temporaneo, "w", encoding="utf-8") as uscita:
         uscita.write("\n".join(righe) + "\n")
