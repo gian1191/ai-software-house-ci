@@ -347,17 +347,26 @@ def motivo_land(worktree: Path, base: str, correzione: bool = False, token: str 
     return None
 
 
+def motivo_diff(worktree: Path, base: str) -> str | None:
+    """La parte del controllo che non chiede niente a Sonar: la casa la fa prima di approvare."""
+    if mancanti := senza_test(worktree, base):
+        return "questi file di codice non hanno nessun test che li nomina, la copertura scenderebbe: " + ", ".join(mancanti)
+    return motivo_righe_nuove(worktree, base)
+
+
 def main(argv: list[str]) -> int:
     modo = argv[0] if argv else ""
     if modo == "land":
         base = argv[1] if len(argv) > 1 else "origin/main"
         motivo = motivo_land(Path.cwd(), base, correzione=os.environ.get("SONAR_CORREZIONE") == "1")
         motivo = motivo or motivo_righe_nuove(Path.cwd(), base)
+    elif modo == "righe" and len(argv) > 1:
+        motivo = motivo_diff(Path.cwd(), argv[1])
     elif modo == "promozione":
         commit = subprocess.run(["git", "rev-parse", "origin/sviluppo"], capture_output=True, text=True, check=False).stdout.strip()
         motivo = motivo_promozione(commit)
     else:
-        print("Uso: python -m tools.sonar_copertura land [base] | promozione")
+        print("Uso: python -m tools.sonar_copertura land [base] | righe <base> | promozione")
         return 2
     if motivo:
         print(f"SONAR BLOCCA (non deve peggiorare): {motivo}")
