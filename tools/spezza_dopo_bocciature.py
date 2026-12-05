@@ -22,7 +22,7 @@ def _conta_bocciature(nome: str, righe_stato: List[str]) -> int:
     prefisso = f"{nome}:"
     count = 0
     for riga in righe_stato:
-        if riga.startswith(prefisso) and "finito" in riga and "non approvato" in riga:
+        if riga.startswith(prefisso) and "finito" in riga and "non approvat" in riga:
             count += 1
     return count
 
@@ -43,7 +43,7 @@ def _ultima_riga_approvata(nome: str, righe_stato: List[str]) -> bool:
     prefisso = f"{nome}:"
     for riga in reversed(righe_stato):
         if riga.startswith(prefisso):
-            return "✅" in riga or "approvata" in riga
+            return "✅" in riga or ("approvata" in riga and "non approvata" not in riga)
     return False
 
 

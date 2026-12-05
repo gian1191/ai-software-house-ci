@@ -13,6 +13,7 @@ VECCHI = """archivio_destino archivio_ordini_destino archivio_ordini_spezza arch
 fila_prossimo fila_testa_ordini ordini_fermi pr_rilavorate pulizia_fila pulizia_sessioni_archivia rifacimento_doppio
 rilavora_senza_esito rimetti_non_pronti sblocca_attese smistatore_sessioni spezzatore spezzatore_auto"""
 ECCEZIONI.update({f"{n}.py": "già presente il 5/12: riordina, ritira o rifà una volta sola ordini esistenti" for n in VECCHI.split()})
+ECCEZIONI["fila_ripresa.py"] = "gestisce ordini fermi esistenti: non genera nuovi ordini da segnali"
 
 
 def colpevoli(file: dict[str, str]) -> list[str]:

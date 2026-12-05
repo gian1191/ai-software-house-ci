@@ -6,6 +6,7 @@ from typing import List, Optional
 from tools import fila_scadenze
 
 SERVIZI_NON_PRONTI = "Servizi non pronti"  # la casa non è nemmeno partita: l'ordine non c'entra
+RIPRESA = ": ripresa "  # scritta da fila_ripresa: l'ordine torna in coda e i tentativi ripartono da zero
 
 
 def _senza_provare(riga_finito: str) -> bool:
@@ -20,6 +21,8 @@ def tentativi_veri(righe_ordine: List[str]) -> int:
     """Avvii dell'ordine che hanno davvero provato: quelli finiti con «Servizi non pronti» non contano."""
     conteggio = 0
     for numero, riga in enumerate(righe_ordine):
+        if RIPRESA in riga:
+            conteggio = 0
         if " avviato " not in riga:
             continue
         seguente = righe_ordine[numero + 1] if numero + 1 < len(righe_ordine) else ""
@@ -69,6 +72,9 @@ def da_eseguire(nome: str, righe_stato: List[str], max_tentativi: int = 3, adess
 
     # Trova l'ultima riga per questo ordine
     ultima_riga = righe_ordine[-1]
+
+    if RIPRESA in ultima_riga:
+        return True
 
     # Regola 2: in corso (ultima riga è "avviato")
     if " avviato " in ultima_riga:

@@ -6,6 +6,7 @@ from tools.percorsi_ordini import cartella_ordini
 from tools import spezza_dopo_bocciature
 
 
+ESAURITE = "riprese esaurite"  # scritta da fila_ripresa: riprovato abbastanza, ora si divide
 PERCORSO_PREDEFINITO = cartella_ordini(Path("runs")) / "fila-stato.txt"
 
 
@@ -79,7 +80,8 @@ def da_spezzare(percorso: Path = PERCORSO_PREDEFINITO) -> List[str]:
 
     risultato: List[str] = []
     for nome, righe_nome in righe_per_nome.items():
-        if spezza_dopo_bocciature.azione(nome, righe_nome) == "spezza" or _saltato_per_troppi_file(righe_nome):
+        esaurito = ": SALTATO" in righe_nome[-1] and ESAURITE in righe_nome[-1]
+        if esaurito or spezza_dopo_bocciature.azione(nome, righe_nome) == "spezza" or _saltato_per_troppi_file(righe_nome):
             risultato.append(nome)
     return risultato
 

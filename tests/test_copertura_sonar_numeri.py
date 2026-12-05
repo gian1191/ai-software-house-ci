@@ -4,6 +4,7 @@ import runpy
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,13 @@ def esegui(modulo, argv=()):
     with redirect_stdout(out):
         codice = modulo.main(list(argv))
     return codice, out.getvalue()
+
+
+def setUpModule():
+    # il progetto privato: l'interruttore vero del Mac non deve cambiare l'esito
+    spento = unittest.mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})
+    spento.start()
+    unittest.addModuleCleanup(spento.stop)
 
 
 class Base(unittest.TestCase):

@@ -10,6 +10,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from tools import copia_accesa
+
 BASE = "https://sonarcloud.io/api"
 CASA = Path(__file__).resolve().parent.parent
 PROGETTO = "gian1191_ai-software-house"
@@ -25,7 +27,7 @@ def leggi_percentuale() -> float:
     load_dotenv(CASA / ".env")
     risposta = requests.get(
         f"{BASE}/measures/component",
-        params={"component": PROGETTO, "branch": "main", "metricKeys": "duplicated_lines_density"},
+        params={"component": copia_accesa.progetto_sonar(CASA, PROGETTO), "branch": "main", "metricKeys": "duplicated_lines_density"},
         auth=(os.environ["SONAR_TOKEN"], ""),
         timeout=30,
     )
@@ -34,10 +36,14 @@ def leggi_percentuale() -> float:
     return float(misure[0]["value"]) if misure else 0.0
 
 
+def file_buono() -> Path:
+    return copia_accesa.file_del_valore(CASA, FILE_BUONO)
+
+
 def valore_buono() -> float | None:
-    if not FILE_BUONO.is_file():
+    if not file_buono().is_file():
         return None
-    return float(FILE_BUONO.read_text(encoding="utf-8").strip())
+    return float(file_buono().read_text(encoding="utf-8").strip())
 
 
 def main(argv: list[str]) -> int:
@@ -48,14 +54,14 @@ def main(argv: list[str]) -> int:
         return 1
     prima = valore_buono()
     if prima is None:
-        FILE_BUONO.write_text(f"{adesso}\n", encoding="utf-8")
+        file_buono().write_text(f"{adesso}\n", encoding="utf-8")
         print(f"Nessuna percentuale buona ricordata: ricordo {adesso}% di righe duplicate.")
         return 0
     if peggiorato(prima, adesso):
         print(f"SONAR PEGGIORATO: le righe duplicate sono salite da {prima}% a {adesso}%.")
         return 1
     if adesso < prima:
-        FILE_BUONO.write_text(f"{adesso}\n", encoding="utf-8")
+        file_buono().write_text(f"{adesso}\n", encoding="utf-8")
     print(f"Duplicazione non peggiorata: {adesso}% (prima {prima}%).")
     return 0
 
