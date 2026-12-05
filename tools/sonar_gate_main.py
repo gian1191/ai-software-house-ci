@@ -27,13 +27,15 @@ def motivo_blocco(gate: str, vulnerabilita: int, bloccanti: int) -> str | None:
 
 def leggi_main(token: str, progetto: str = PROGETTO) -> tuple[str, int, int]:
     """Legge lo stato del Quality Gate e i conteggi vulnerabilità/bloccanti su main."""
-    headers: dict[str, str] = {"Accept": "application/json"}
-    auth = (token, "")
+    headers: dict[str, str] = {
+        "Accept": "application/json",
+        "X-Sonar-Token": token,
+    }
 
     # Quality Gate status
     qg_url = f"{BASE}/qualitygates/project_status"
     qg_params: dict[str, str] = {"projectKey": progetto, "branch": "main"}
-    qg_resp = requests.get(qg_url, params=qg_params, auth=auth, headers=headers, timeout=30)
+    qg_resp = requests.get(qg_url, params=qg_params, headers=headers, timeout=30)
     qg_resp.raise_for_status()
     gate_status = qg_resp.json().get("projectStatus", {}).get("status", "ERROR")
 
@@ -45,7 +47,7 @@ def leggi_main(token: str, progetto: str = PROGETTO) -> tuple[str, int, int]:
         "types": "VULNERABILITY",
         "ps": 1,
     }
-    vuln_resp = requests.get(vuln_url, params=vuln_params, auth=auth, headers=headers, timeout=30)
+    vuln_resp = requests.get(vuln_url, params=vuln_params, headers=headers, timeout=30)
     vuln_resp.raise_for_status()
     vulnerabilita = vuln_resp.json().get("total", 0)
 
@@ -56,7 +58,7 @@ def leggi_main(token: str, progetto: str = PROGETTO) -> tuple[str, int, int]:
         "severities": "BLOCKER",
         "ps": 1,
     }
-    blocker_resp = requests.get(vuln_url, params=blocker_params, auth=auth, headers=headers, timeout=30)
+    blocker_resp = requests.get(vuln_url, params=blocker_params, headers=headers, timeout=30)
     blocker_resp.raise_for_status()
     bloccanti = blocker_resp.json().get("total", 0)
 
