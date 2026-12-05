@@ -5,10 +5,13 @@ conosce i commit di promozione di main e GitHub vede un conflitto. Qui si crea i
 ha come genitori sviluppo e main ma TENE L'ALBERO DI SVILUPPO: nessun file cambia, nessuna riga si perde.
 Niente checkout, niente force: si spinge solo in avanti; se sviluppo si è mosso nel frattempo si riprova.
 Se main ha commit che non sono promozioni non si tocca niente (lo dice la riga restituita).
+L'identità dell'autore (GIT_AUTHOR_NAME / GIT_COMMITTER_NAME) viene fornita dal chiamante via env per
+far funzionare commit-tree anche su runner senza configurazione git globale.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -16,9 +19,23 @@ PROMOZIONI = ("Promozione da sviluppo", "Promozione sviluppo")  # i commit che l
 MESSAGGIO = "Unisce main in sviluppo (promozioni): tenuta la versione di sviluppo, nessun file cambia"
 TENTATIVI = 3
 
+# Variabili d'ambiente per l'identità Git usate da commit-tree quando manca la configurazione locale
+GIT_AUTHOR_NAME = "GIT_AUTHOR_NAME"
+GIT_AUTHOR_EMAIL = "GIT_AUTHOR_EMAIL"
+GIT_COMMITTER_NAME = "GIT_COMMITTER_NAME"
+GIT_COMMITTER_EMAIL = "GIT_COMMITTER_EMAIL"
+IDENTITA_GIT = (GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME, GIT_COMMITTER_EMAIL)
+
 
 def _git(cartella: Path, args: list[str], esegui=subprocess.run):
-    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True)
+    """Esegue un comando git nella cartella data, iniettando l'identità per commit-tree se presente nell'env."""
+    ambiente = {**os.environ}
+    if args and args[0] == "commit-tree":
+        for chiave in IDENTITA_GIT:
+            valore = os.environ.get(chiave)
+            if valore:
+                ambiente[chiave] = valore
+    return esegui(["git", *args], cwd=str(cartella), capture_output=True, text=True, env=ambiente)
 
 
 def _solo_promozioni(cartella: Path, esegui) -> bool:

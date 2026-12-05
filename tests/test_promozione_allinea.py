@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -84,6 +85,24 @@ class PromozioneAllineaTest(unittest.TestCase):
     def test_push_sempre_rifiutato(self):
         self.promuovi()
         self.assertIn("riprovo al prossimo giro", promozione_allinea.porta_main_in_sviluppo(self.lavoro, self.rifiuta("push")))
+
+    def test_senza_identita_git_crea_comunque_il_commit(self):
+        """Senza user.name/email locali né globali né variabili d'ambiente, commit-tree deve riuscire grazie all'identità iniettata."""
+        self.promuovi()
+        # Rimuove configurazione locale
+        git(self.lavoro, "config", "--unset", "user.name")
+        git(self.lavoro, "config", "--unset", "user.email")
+
+        def senza_identita(args, **k):
+            # Neutralizza config globale/sistema e variabili d'identità
+            ambiente = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+            for chiave in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
+                ambiente.pop(chiave, None)
+            k["env"] = ambiente
+            return subprocess.run(args, **k)
+
+        esito = promozione_allinea.porta_main_in_sviluppo(self.lavoro, esegui=senza_identita)
+        self.assertIn("main portato in sviluppo", esito)
 
 
 if __name__ == "__main__":
