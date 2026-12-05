@@ -49,6 +49,20 @@ class PromozioneAllineaTest(unittest.TestCase):
         self.assertEqual(git(self.lavoro, "rev-parse", "origin/sviluppo^{tree}"), git(self.lavoro, "rev-parse", "sviluppo^{tree}"))
         self.assertEqual(git(self.lavoro, "show", "origin/sviluppo:doc.txt"), "solo sviluppo")
 
+    def test_porta_main_in_sviluppo_con_commit_di_unione(self):
+        self.promuovi()
+        esito = promozione_allinea.porta_main_in_sviluppo(self.lavoro)
+        self.assertIn("main portato in sviluppo", esito)
+        git(self.lavoro, "fetch", "-q", "origin")
+        git(self.lavoro, "merge-base", "--is-ancestor", "origin/main", "origin/sviluppo")
+        self.assertEqual(git(self.lavoro, "rev-parse", "origin/sviluppo^{tree}"), git(self.lavoro, "rev-parse", "sviluppo^{tree}"))
+        self.assertEqual(git(self.lavoro, "show", "origin/sviluppo:doc.txt"), "solo sviluppo")
+
+    def test_porta_main_in_sviluppo_con_sviluppo_gia_allineato(self):
+        self.promuovi()
+        promozione_allinea.porta_main_in_sviluppo(self.lavoro)
+        self.assertIn("contiene già main", promozione_allinea.porta_main_in_sviluppo(self.lavoro))
+
     def test_se_gia_allineato_non_fa_niente(self):
         self.promuovi()
         promozione_allinea.porta_main_in_sviluppo(self.lavoro)
