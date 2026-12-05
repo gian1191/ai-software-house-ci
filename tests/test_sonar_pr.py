@@ -12,6 +12,12 @@ def _risposta(totale):
 
 
 class TestSonarPr(unittest.TestCase):
+    def setUp(self):
+        # il progetto privato: l'interruttore vero del Mac non deve cambiare l'esito
+        spento = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})
+        spento.start()
+        self.addCleanup(spento.stop)
+
     def test_issue_aperte_pr_restituisce_il_totale(self):
         with mock.patch("tools.sonar_pr.requests.get", return_value=_risposta(3)) as get:
             self.assertEqual(sonar_pr.issue_aperte_pr(7, "tok"), 3)

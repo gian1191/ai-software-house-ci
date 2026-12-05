@@ -8,6 +8,8 @@ from typing import Any
 import requests
 from dotenv import load_dotenv
 
+from tools import copia_accesa
+
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
 
@@ -70,7 +72,7 @@ def main(argv: list[str]) -> int:
         print("SONAR_TOKEN mancante: non posso leggere Sonar")
         return 1
 
-    gate, vuln, blocker = leggi_main(token)
+    gate, vuln, blocker = leggi_main(token, copia_accesa.progetto_sonar(env_path.parent, PROGETTO))
     motivo = motivo_blocco(gate, vuln, blocker)
 
     if motivo is not None:

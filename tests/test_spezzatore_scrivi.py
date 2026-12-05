@@ -38,7 +38,7 @@ class ScriviTest(unittest.TestCase):
             f = Path(d) / "fila.txt"
             f.write_text("z\n", encoding="utf-8")
             s.accoda(f, ["g/1-a.txt", "g/2-b.txt"])
-            self.assertEqual(f.read_text().splitlines()[1:], ["g/1-a.txt", "# g/2-b.txt (IN ATTESA: dopo g/1-a.txt in main; poi togliere il #)"])
+            self.assertEqual(f.read_text().splitlines()[:-1], ["g/1-a.txt", "# g/2-b.txt (IN ATTESA: dopo g/1-a.txt in main; poi togliere il #)"])
 
 
 if __name__ == "__main__":
