@@ -46,10 +46,9 @@ def etichetta(pr_url: str | None, righe: list[str]) -> str | None:
 def annota(sessioni: list[dict], runs_dir: Path) -> list[dict]:
     """Aggiunge «pubblicazione» alle schede approvate; senza registro non dice niente."""
     registro = cartella_ordini(runs_dir) / REGISTRO
-    if not registro.is_file():
-        return sessioni
-    righe = registro.read_text(encoding="utf-8", errors="replace").splitlines()
-    for scheda in sessioni:
-        if scheda.get("status") == "approvata" and (testo := etichetta(scheda.get("pr_url"), righe)):
-            scheda["pubblicazione"] = testo
+    if registro.is_file():
+        righe = registro.read_text(encoding="utf-8", errors="replace").splitlines()
+        for scheda in sessioni:
+            if scheda.get("status") == "approvata" and (testo := etichetta(scheda.get("pr_url"), righe)):
+                scheda["pubblicazione"] = testo
     return sessioni

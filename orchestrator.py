@@ -1793,14 +1793,15 @@ def run(config: dict, task: str | None, thread_id: str) -> dict:
         if task:
             if app.get_state(run_config).values:
                 sys.exit(f"❌ La sessione '{thread_id}' esiste già: per un task nuovo non indicare --thread-id")
-            if mancanti := ordine_dipendenze.file_mancanti(task, Path(config["project"]["path"])):
-                sys.exit("⏸️ Ordine non partito: cita come «già in main» file che in main non ci sono ancora: "
+            ramo = ordine_dipendenze.ramo_di_lavoro(Path(config["project"]["path"]), config.get("github", {}).get("base_branch"))
+            if mancanti := ordine_dipendenze.file_mancanti(task, Path(config["project"]["path"]), ramo):
+                sys.exit("⏸️ Ordine non partito: cita come «già in main» file che sul ramo di lavoro non ci sono ancora: "
                          + ", ".join(mancanti) + ". Parte dopo che l'ordine che li crea è unito.")
-            if mancanti := ordine_import_mancanti.moduli_mancanti(task, Path(config["project"]["path"])):
-                sys.exit("⏸️ Ordine non partito: importa moduli che in main non ci sono ancora e che non crea: "
+            if mancanti := ordine_import_mancanti.moduli_mancanti(task, Path(config["project"]["path"]), ramo):
+                sys.exit("⏸️ Ordine non partito: importa moduli che sul ramo di lavoro non ci sono ancora e che non crea: "
                          + ", ".join(mancanti) + ". Parte dopo che l'ordine che li crea è unito.")
-            if ordine_dipendenze.gia_fatto(task, Path(config["project"]["path"])):
-                sys.exit("✅ Ordine non partito: i file che dovrebbe creare esistono già in main (lavoro già fatto).")
+            if ordine_dipendenze.gia_fatto(task, Path(config["project"]["path"]), ramo):
+                sys.exit("✅ Ordine non partito: i file che dovrebbe creare esistono già (lavoro già fatto).")
             initial = initial_state(task, thread_id)
             for avviso in controllo_ordine.avvisi(task, Path(config["project"]["path"])):
                 print(f"⚠️ Ordine: {avviso}")
