@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 
-from tools import pr_bozze_ferme, pr_chiudi, pr_superate
+from tools import pr_bozze_ferme, pr_bozze_superate, pr_chiudi, pr_superate
 
 
 def elenca(elenco_pr: list[dict], cartella: str, esegui=subprocess.run, rilavorazioni: dict[int, str] | None = None) -> list[tuple[int, str, str]]:
@@ -12,13 +12,14 @@ def elenca(elenco_pr: list[dict], cartella: str, esegui=subprocess.run, rilavora
     trovate = []
     for pr in elenco_pr:
         ramo = str(pr.get("headRefName", ""))
-        if not ramo.startswith(pr_chiudi.PREFISSO):
+        if not ramo.startswith(pr_chiudi.PREFISSO) or pr_bozze_superate.esclusa(pr):
             continue
         if pr_superate.contenuto_in_main(ramo, cartella, esegui):
             motivo = "il suo lavoro è già in main"
         else:
             altra = pr_superate.sostituita_da(pr, elenco_pr)
-            motivo = f"sostituita dalla PR {altra}" if altra else pr_bozze_ferme.bozza_ferma(pr, esegui=esegui)
+            motivo = f"sostituita dalla PR {altra}" if altra else pr_bozze_superate.bozza_superata(pr, cartella, esegui)
+            motivo = motivo or pr_bozze_ferme.bozza_ferma(pr, esegui=esegui)
             motivo = motivo or (rilavorazioni or {}).get(pr["number"], "")
         if motivo:
             trovate.append((pr["number"], ramo, motivo))

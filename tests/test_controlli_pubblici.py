@@ -285,6 +285,7 @@ class CasaTest(Base):
         self.assertEqual(report["pull_request"], 724)
         self.assertIn("a.py", report["note"])
         self.assertIn("origin/sviluppo", report["note"])
+        self.assertEqual(report["conflitto"], "sviluppo")
         self.foto.assert_not_called()
 
 

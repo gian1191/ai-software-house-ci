@@ -51,6 +51,7 @@ import model_gateway
 from model_gateway import AllModelsFailed, call_free_model, call_free_model_with_tools
 from tools import rotazione_modello_dev
 from tools.hooks import copertura_nuovi
+from tools import unisci_base
 from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
 from tools.qa_verdetto import BLOCKING, NO_CHANGE_RE, SEVERITY_RE, declares_no_change, extract_json, extract_list, missing_evidence, parse_verdict, truncated_verdict  # noqa: F401 - spostate in tools/qa_verdetto.py
 from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, seed_design_md, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
@@ -406,6 +407,8 @@ class HouseState(TypedDict, total=False):
     base_sha: str
     head_sha: str          # ultimo commit locale del Developer
     published_sha: str     # ultimo commit locale già pubblicato su GitHub
+    unione_base: str       # commit del ramo base unito dalla casa: su GitHub è il secondo genitore
+    conflitti: dict        # {"unione": commit, "file": [...]} finché il Developer non li risolve e i test passano
     suite_sha: str         # ultimo commit su cui la suite INTERA è passata: da lì si calcolano i test mirati
     suite_parziale: bool   # l'ultimo controllo ha lanciato solo test mirati: prima dell'approvazione serve la suite intera
     green_sha: str         # ultimo commit con i test verdi: la rete di sicurezza ci torna se un ciclo li rompe
@@ -446,7 +449,7 @@ def initial_state(task: str, session: str) -> HouseState:
     """Tutti i campi espliciti: una sessione nuova non eredita niente da quelle precedenti."""
     return {"session": session, "task": task, "conversation": [], "dev_task": "", "selection": {},
             "run_dir": str(HOUSE_DIR / "runs" / session), "worktree": "", "branch": "", "base_sha": "",
-            "head_sha": "", "published_sha": "", "green_sha": "", "suite_sha": "", "suite_parziale": False, "baseline_tests": {}, "baseline_checks": {}, "edit_error": "", "test_report": {},
+            "head_sha": "", "published_sha": "", "unione_base": "", "conflitti": {}, "green_sha": "", "suite_sha": "", "suite_parziale": False, "baseline_tests": {}, "baseline_checks": {}, "edit_error": "", "test_report": {},
             "sonar_report": {}, "checks_failed": False, "visual_report": "", "qa_notes": "", "pentest_report": {}, "pentest_rounds": 0, "notes_rounds": 0, "search_errors": 0, "lessons_given": [], "approved": False,
             "feedback": "", "cycle": 0, "mode": "sviluppo", "report_path": "", "session_errors": [], "sintassi_rotta": [], "firme_errori": [], "famiglie_errori": [], "conteggi_errori": [], "stalled": 0, "qa_seen_sha": "", "pr_number": 0, "pr_url": ""}
 
@@ -745,7 +748,8 @@ class HouseNodes:
                             sintassi_rotta.file_rotti(state.get("feedback", "")) if state.get("checks_failed") else set()]
         firme = errori_ripetuti.da_liste(state.get("firme_errori"))
         conteggi = list(state.get("conteggi_errori") or [])
-        azzerati = sintassi_rotta.azzera(worktree, sintassi_rotta.ripetuti(storico_sintassi, 2),
+        in_conflitto = set((state.get("conflitti") or {}).get("file", []))  # rimetterli dalla base perderebbe il lavoro del ramo
+        azzerati = sintassi_rotta.azzera(worktree, sorted(set(sintassi_rotta.ripetuti(storico_sintassi, 2)) - in_conflitto),
                                       state.get("base_sha") or "origin/main")
         if azzerati:
             storico_sintassi = [set()]
@@ -1081,7 +1085,8 @@ class HouseNodes:
             if not created["ok"]:
                 raise InfraError(f"Branch GitHub non creato: {created['error']}")
         files = workspace.changed_files(Path(state["worktree"]), state["published_sha"])
-        pushed = github_automation_tool(ctx, "push_files", files=files,
+        genitore = unisci_base.secondo_genitore(Path(state["worktree"]), state.get("unione_base"), state["published_sha"])
+        pushed = github_automation_tool(ctx, "push_files", files=files, merged=genitore,
                                         commit_message=f"Ai-Software-House: ciclo {state['cycle']}")
         if not pushed["ok"]:
             raise InfraError(f"Commit non pubblicato: {pushed.get('error') or pushed.get('skipped')}")
@@ -1100,6 +1105,26 @@ class HouseNodes:
             if not waited["ok"]:
                 raise InfraError(waited["error"])
         return ctx
+
+    def merge_base_branch(self, state: HouseState, failed: dict) -> dict:
+        """Conflitto con la base: la casa unisce lei nel worktree e al Developer restano i file da risolvere."""
+        worktree = Path(state["worktree"])
+        ramo = failed["sonar_report"]["conflitto"]
+        try:
+            unione = unisci_base.unisci(worktree, ramo, self.protected_for(state, worktree))
+            if unione is None:
+                return failed
+            testo = unisci_base.istruzione(worktree, ramo, unione)
+        except (workspace.WorkspaceError, OSError, ValueError) as err:
+            raise InfraError(f"Unione di origin/{ramo} non riuscita: {err}") from err
+        visual_office.emit(CHECKS, "say", f"🔀 Ho unito origin/{ramo} nel ramo di lavoro", detail=testo)
+        selezione = state.get("selection") or {}
+        return {**failed, "feedback": testo, "base_sha": unione.base, "head_sha": unione.commit,
+                "green_sha": unione.commit, "suite_sha": "", "unione_base": unione.base,
+                "conflitti": {"unione": unione.commit, "file": unione.file} if unione.file else {},
+                "selection": {"files": list(dict.fromkeys([*unione.file, *selezione.get("files", [])])),
+                              "keywords": [*selezione.get("keywords", []), unisci_base.SEGNO]},
+                "conversation": [{"agent": CHECKS, "content": f"Ciclo bloccato.\n{testo}"}]}
 
     def check_command(self, name: str, worktree: Path) -> tuple[str | None, str]:
         """Comando del controllo `name` (lint o typecheck) e il messaggio per l'ufficio.
@@ -1231,6 +1256,9 @@ class HouseNodes:
             return self.fail(state, "Nessuna modifica al codice: implementa il task.")
 
         worktree = Path(state["worktree"])
+        conflitti = state.get("conflitti") or {}
+        if conflitti and (problem := unisci_base.irrisolti(worktree, conflitti["unione"], conflitti["file"])):
+            return self.fail(state, problem)
         if problem := self.quick_checks(state, worktree):
             return self.fail(state, problem)
         if install := workspace.install_command(worktree, state["base_sha"], config["tests"]):
@@ -1256,6 +1284,8 @@ class HouseNodes:
                              test_report=tests)
         if not tests["passed"]:
             base = state.get("baseline_tests", {})
+            if conflitti:  # tornare al commit di unione butterebbe la risoluzione: si corregge in avanti
+                return self.fail(state, tests_feedback(tests), test_report=tests)
             if copertura_nuovi.solo_copertura(tests):  # prove verdi: non si annulla, si completa
                 return self.fail(state, tests_feedback(tests), test_report=tests, green_sha=state["head_sha"])
             if base.get("passed", True) or copertura_nuovi.vincolato(tests):
@@ -1280,6 +1310,8 @@ class HouseNodes:
                 return self.fail(state, feedback, test_report=tests)
 
         update: dict = {"test_report": tests, "suite_parziale": bool(mirato)}
+        if conflitti and tests["passed"]:
+            update["conflitti"] = {}
         if tests["passed"]:
             update["green_sha"] = state["head_sha"]
             if not mirato and not tests.get("skipped"):
@@ -1293,7 +1325,8 @@ class HouseNodes:
             raise InfraError(report["infra_error"])
         update["sonar_report"] = report
         if not report["passed"]:
-            return self.fail(state, sonar_feedback(report), **update)
+            failed = self.fail(state, sonar_feedback(report), **update)
+            return self.merge_base_branch({**state, **update}, failed) if report.get("conflitto") else failed
         summary = f"{tests_feedback(tests).splitlines()[0]}\n{sonar_feedback(report)}"
         return {**update, "checks_failed": False,
                 "conversation": [{"agent": CHECKS, "content": f"Controlli superati.\n{summary}"}]}
@@ -1317,7 +1350,7 @@ class HouseNodes:
         if not report["passed"]:
             failed = self.fail(state, sonar_feedback(report), sonar_report=report)
             failed["conversation"] = [{"agent": SONAR, "content": f"Sonar non passa.\n{sonar_feedback(report)}"}]
-            return failed
+            return self.merge_base_branch(state, failed) if report.get("conflitto") else failed
         return {"sonar_report": report, "checks_failed": False,
                 "conversation": [{"agent": SONAR, "content": f"Sonar superato.\n{sonar_feedback(report)}"}]}
 

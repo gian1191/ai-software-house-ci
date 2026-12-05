@@ -493,14 +493,15 @@ def _create_branch(repo, ctx: ToolContext, branch: str | None, base_sha: str | N
     return {"ok": True, "branch": branch, "base": base, "created": created}
 
 
-def _push_files(repo, branch: str, files: list[dict], message: str) -> dict:
+def _push_files(repo, branch: str, files: list[dict], message: str, merged: str | None = None) -> dict:
     """Salva i file cambiati nel worktree in un unico commit sul branch, via Git Data API.
 
     Rispetta il modo git (eseguibili, link) e carica i file non testuali in base64.
+    `merged` è il commit del ramo base unito nel worktree: diventa il secondo genitore, così il conflitto sparisce.
     """
     from github import InputGitTreeElement
 
-    if not files:
+    if not files and not merged:
         return {"ok": True, "skipped": "nessun file cambiato"}
     elements = []
     for f in files:
@@ -516,8 +517,9 @@ def _push_files(repo, branch: str, files: list[dict], message: str) -> dict:
 
     ref = repo.get_git_ref(f"heads/{branch}")
     parent = repo.get_git_commit(ref.object.sha)
-    tree = repo.create_git_tree(elements, base_tree=parent.tree)
-    commit = repo.create_git_commit(message, tree, [parent])
+    tree = repo.create_git_tree(elements, base_tree=parent.tree) if elements else parent.tree
+    genitori = [parent, *([repo.get_git_commit(merged)] if merged else [])]
+    commit = repo.create_git_commit(message, tree, genitori)
     ref.edit(commit.sha)
     return {"ok": True, "branch": branch, "commit": commit.sha, "files": [f["path"] for f in files]}
 
@@ -571,10 +573,10 @@ def _esito_copia(ctx: ToolContext, branch: str | None) -> controlli_pubblici.Esi
 
 def _report_conflitto(ctx: ToolContext, esito: controlli_pubblici.Esito, pull_request: int) -> dict:
     """Report non superato (senza infra_error): il conflitto torna al Developer come un ciclo fallito."""
-    nota = (f"{esito.motivo} Unisci origin/{_base_copia(ctx)} nel tuo ramo (git merge) "
-            "e risolvi i conflitti, poi riprova.")
+    base = _base_copia(ctx)
+    nota = f"{esito.motivo} La casa unisce origin/{base} nel ramo di lavoro."
     return {"passed": False, "quality_gate": "conflitto con la base", "bugs": 0, "vulnerabilities": 0,
-            "pull_request": pull_request, "issues": [], "failed_conditions": [], "note": nota}
+            "pull_request": pull_request, "issues": [], "failed_conditions": [], "note": nota, "conflitto": base}
 
 
 def _wait_copia(ctx: ToolContext, branch: str) -> dict:
@@ -648,7 +650,7 @@ def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = N
                            commit_message: str | None = None, title: str | None = None, summary: str = "",
                            sonar_report: dict | None = None, test_report: dict | None = None,
                            visual_report: str | None = None, base_sha: str | None = None,
-                           sha: str | None = None, ready: bool = False) -> dict:
+                           sha: str | None = None, ready: bool = False, merged: str | None = None) -> dict:
     """create_branch | push_files | open_pull_request | wait_sonar_check sul repository del progetto."""
     try:
         repo = _github_repo(ctx)
@@ -660,7 +662,7 @@ def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = N
         if action == "push_files":
             if not ctx.apply_patches:
                 return {"ok": False, "skipped": "apply_patches è false in house-config.json"}
-            return _push_files(repo, branch, files or [], commit_message or "Modifiche del Developer_Agent")
+            return _push_files(repo, branch, files or [], commit_message or "Modifiche del Developer_Agent", merged=merged)
         if action == "open_pull_request":
             import os
             from tools import testo_pr
