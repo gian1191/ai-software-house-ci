@@ -20,3 +20,10 @@ class RegolaNotificaTest(unittest.TestCase):
         finti = {"nuovo.py": 'run(["osascript", "-e", "display notification"])',
                  "buono.py": 'notifica_mac.manda(["display notification"])', "altro.py": "niente"}
         self.assertEqual(colpevoli(finti), ["nuovo.py"])
+
+    def test_nessuno_chiama_il_programma_vero_col_percorso_intero(self):
+        vietato = "/usr/bin/" + "osascript"  # col percorso intero si salterebbe quello finto delle prove
+        radice = TOOLS.parent
+        file = [p for cartella in ("tools", "tests", "scripts") for p in (radice / cartella).rglob("*")
+                if p.suffix in (".py", ".sh")]
+        self.assertEqual([p.name for p in file if vietato in p.read_text(encoding="utf-8")], [])
