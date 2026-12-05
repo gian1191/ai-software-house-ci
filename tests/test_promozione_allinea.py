@@ -67,6 +67,11 @@ class PromozioneAllineaTest(unittest.TestCase):
             raise OSError("git non trovato")
         self.assertIn("non fatto", promozione_allinea.porta_main_in_sviluppo(self.lavoro, esegui=rotto))
 
+    def test_errore_generico_non_solleva(self):
+        def rotto(*a, **k):
+            raise ValueError("argomento non valido")
+        self.assertIn("non fatto", promozione_allinea.porta_main_in_sviluppo(self.lavoro, esegui=rotto))
+
     def rifiuta(self, comando):
         def esegui(args, **k):
             if args[1] == comando:
