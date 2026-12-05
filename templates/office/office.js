@@ -369,7 +369,9 @@ function renderRoom() {
       <div class="tile-stats"></div>
       <div class="tile-models"></div>`;
     el.querySelector(".proj").textContent = s.project || "?";
-    el.querySelector(".status").textContent = s.status;
+    el.querySelector(".status").textContent = (s.pubblicazione || s.status).split(":")[0];
+    el.querySelector(".status").title = s.pubblicazione || "";
+    if (s.pubblicazione) el.querySelector(".tile-head").style.flexWrap = "wrap";
     el.querySelector(".tile-name").textContent = s.session;
     el.querySelector(".tile-thread").textContent = s.thread_claude ? `Thread Claude: ${s.thread_claude}` : "";
     Traduttore.metti(el.querySelector(".tile-task"), s.task || "");
@@ -467,7 +469,7 @@ function setSession(s) {
   if (s.cycle) { $("cycle").hidden = false; $("cycle").textContent = `ciclo ${s.cycle}`; }
   const status = $("status");
   status.hidden = !s.status;
-  status.textContent = s.status || "";
+  status.textContent = s.pubblicazione || s.status || "";
   status.className = `pill status ${STATUS_CLASS[s.status] || ""}`;
   const models = Object.entries(s.models || {}).sort((a, b) => b[1] - a[1]).map(([m, n]) => `${m} ×${n}`).join(" · ");
   $("stats").textContent = s.session

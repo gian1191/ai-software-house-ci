@@ -10,6 +10,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from tools import copia_accesa
+
 BASE = "https://sonarcloud.io/api"
 CASA = Path(__file__).resolve().parent.parent
 PROGETTO = "gian1191_ai-software-house"
@@ -24,7 +26,7 @@ def peggiorato(prima: int, dopo: int) -> bool:
 def conta_aperte() -> int:
     load_dotenv(CASA / ".env")
     params_sonar: dict[str, str | int] = {
-        "componentKeys": PROGETTO,
+        "componentKeys": copia_accesa.progetto_sonar(CASA, PROGETTO),
         "branch": "main",
         "resolved": "false",
         "ps": 1,
@@ -39,29 +41,33 @@ def conta_aperte() -> int:
     return int(risposta.json()["paging"]["total"])
 
 
+def file_buono() -> Path:
+    return copia_accesa.file_del_valore(CASA, FILE_BUONO)
+
+
 def numero_buono() -> int | None:
-    if not FILE_BUONO.is_file():
+    if not file_buono().is_file():
         return None
-    return int(FILE_BUONO.read_text(encoding="utf-8").strip())
+    return int(file_buono().read_text(encoding="utf-8").strip())
 
 
 def main(argv: list[str]) -> int:
     comando = argv[0] if argv else "controlla"
     adesso = conta_aperte()
     if comando == "salva":
-        FILE_BUONO.write_text(f"{adesso}\n", encoding="utf-8")
+        file_buono().write_text(f"{adesso}\n", encoding="utf-8")
         print(f"Ricordato: {adesso} segnalazioni aperte su main.")
         return 0
     prima = numero_buono()
     if prima is None:
-        FILE_BUONO.write_text(f"{adesso}\n", encoding="utf-8")
+        file_buono().write_text(f"{adesso}\n", encoding="utf-8")
         print(f"Nessun numero buono ricordato: ricordo {adesso} segnalazioni aperte.")
         return 0
     if peggiorato(prima, adesso):
         print(f"SONAR PEGGIORATO: da {prima} a {adesso} segnalazioni aperte su main.")
         return 1
     if adesso < prima:
-        FILE_BUONO.write_text(f"{adesso}\n", encoding="utf-8")
+        file_buono().write_text(f"{adesso}\n", encoding="utf-8")
     print(f"Sonar non peggiorato: {adesso} segnalazioni aperte (prima {prima}).")
     return 0
 

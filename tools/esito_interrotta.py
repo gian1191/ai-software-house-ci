@@ -9,14 +9,25 @@ from tools import percorso_sicuro
 INTERROTTO = re.compile(r"^⛔ Interrotto: (?P<motivo>[^\n]{1,300})$", re.MULTILINE)
 RIPRENDI = re.compile(r"--thread-id (?P<id>[A-Za-z0-9][A-Za-z0-9-]{0,80})")
 MOTIVO_MAX = 70
+NON_PARTITO = re.compile(r"^(?P<segno>⏸️|✅) Ordine non partito: (?P<motivo>[^\n]{1,300})$", re.MULTILINE)
 
 
 def riga_esito(testo_log: str) -> str:
-    """«⛔ interrotta: motivo» se nel log c'è un'interruzione, altrimenti stringa vuota."""
+    """«⛔ interrotta: motivo» o «non partito: motivo» secondo il log, altrimenti stringa vuota."""
     trovati = INTERROTTO.findall(testo_log or "")
     if not trovati:
-        return ""
+        return riga_non_partito(testo_log)
     return "⛔ interrotta: " + trovati[-1].strip()[:MOTIVO_MAX]
+
+
+def riga_non_partito(testo_log: str) -> str:
+    """Un ordine mai partito si scrive come tale: «⏸️» aspetta senza consumare tentativi, «✅» era già fatto."""
+    ultimo = None
+    for ultimo in NON_PARTITO.finditer(testo_log or ""):
+        pass
+    if ultimo is None:
+        return ""
+    return f"{ultimo['segno']} non partito: {ultimo['motivo'].strip()[:MOTIVO_MAX]}"
 
 
 def sessione_da_riprendere(testo_log: str) -> str:

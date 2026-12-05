@@ -49,6 +49,7 @@ from tools import notifica_mac
 from tools import pr_aperte_elenco
 from tools import git_cruscotto_gh
 from tools import ufficio_pr_stato
+from tools import ufficio_pubblicazione
 from tools import ufficio_pr_stato
 from tools import notifiche_http
 from tools import fila_casa
@@ -1063,6 +1064,7 @@ class Office:
                 info["shot"] = self.shots.get(info["session"])
                 out.append(info)
         rank = {"in corso": 0, "errore": 1, "ferma?": 2}
+        ufficio_pubblicazione.annota(out, self.runs_dir)
         return sorted(out, key=lambda s: (rank.get(s["status"], 3), -s["last"]))
 
     def since(self, last_id: int, timeout: float) -> list[dict]:

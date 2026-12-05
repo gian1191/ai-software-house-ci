@@ -6,6 +6,8 @@ from typing import List, Optional
 from tools import fila_scadenze
 
 SERVIZI_NON_PRONTI = "Servizi non pronti"  # la casa non è nemmeno partita: l'ordine non c'entra
+NON_PARTITO = "⏸️ non partito"  # mancava qualcosa sul ramo di lavoro: nessun tentativo consumato
+RECUPERO = "RECUPERO non partito"  # gli avvii precedenti si erano fermati sul controllo: si riparte da zero
 
 
 def _senza_provare(riga_finito: str) -> bool:
@@ -13,13 +15,15 @@ def _senza_provare(riga_finito: str) -> bool:
 
     Prima i «non pronti» fino al 23/11 restavano contati: ordini mai provati finivano senza più tentativi,
     senza essere bocciati (quindi nemmeno spezzati) e la fila restava ferma."""
-    return " finito " in riga_finito and SERVIZI_NON_PRONTI in riga_finito
+    return " finito " in riga_finito and (SERVIZI_NON_PRONTI in riga_finito or NON_PARTITO in riga_finito)
 
 
 def tentativi_veri(righe_ordine: List[str]) -> int:
     """Avvii dell'ordine che hanno davvero provato: quelli finiti con «Servizi non pronti» non contano."""
     conteggio = 0
     for numero, riga in enumerate(righe_ordine):
+        if RECUPERO in riga:
+            conteggio = 0
         if " avviato " not in riga:
             continue
         seguente = righe_ordine[numero + 1] if numero + 1 < len(righe_ordine) else ""

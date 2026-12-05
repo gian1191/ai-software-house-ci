@@ -13,12 +13,18 @@ import requests
 from requests.exceptions import HTTPError
 from dotenv import load_dotenv
 
+from tools import copia_accesa
+
 BASE = "https://sonarcloud.io/api"
 CASA = Path(__file__).resolve().parent.parent
 PROGETTO = "gian1191_ai-software-house"
 ORGANIZZAZIONE = "gian1191"
 
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def progetto() -> str:
+    return copia_accesa.progetto_sonar(CASA, PROGETTO)
 
 
 def riassunto(segnalazioni: list[dict], punti_caldi: list[dict]) -> str:
@@ -39,7 +45,7 @@ def _get(percorso: str, token: str, **parametri):
 def riga_copertura(token: str) -> str:
     """Riga informativa sulla copertura dei test; non influisce mai sull'esito."""
     try:
-        dati = _get("measures/component", token, component=PROGETTO, branch="main", metricKeys="coverage")
+        dati = _get("measures/component", token, component=progetto(), branch="main", metricKeys="coverage")
     except (HTTPError, requests.RequestException, ValueError):
         return "Copertura test: non letta (Sonar non risponde)."
     misure = dati.get("component", {}).get("measures", [])
@@ -49,7 +55,7 @@ def riga_copertura(token: str) -> str:
 
 
 def analizzato(token: str, commit: str) -> bool:
-    dati = _get("project_analyses/search", token, project=PROGETTO, branch="main", ps=5)
+    dati = _get("project_analyses/search", token, project=progetto(), branch="main", ps=5)
     return any(a.get("revision") == commit for a in dati.get("analyses", []))
 
 
@@ -63,9 +69,9 @@ def main() -> int:
     fine = time.time() + 600
     while commit and not analizzato(token, commit) and time.time() < fine:
         time.sleep(30)
-    segnalazioni = _get("issues/search", token, componentKeys=PROGETTO, organization=ORGANIZZAZIONE,
+    segnalazioni = _get("issues/search", token, componentKeys=progetto(), organization=ORGANIZZAZIONE,
                         branch="main", resolved="false", ps=100)["issues"]
-    punti_caldi = _get("hotspots/search", token, projectKey=PROGETTO, branch="main", status="TO_REVIEW",
+    punti_caldi = _get("hotspots/search", token, projectKey=progetto(), branch="main", status="TO_REVIEW",
                        ps=100).get("hotspots", [])
     print(riga_copertura(token))
     testo = riassunto(segnalazioni, punti_caldi)
