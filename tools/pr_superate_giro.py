@@ -18,7 +18,7 @@ def elenca(elenco_pr: list[dict], cartella: str, esegui=subprocess.run, rilavora
             motivo = "il suo lavoro è già in main"
         else:
             altra = pr_superate.sostituita_da(pr, elenco_pr)
-            motivo = f"sostituita dalla PR {altra}" if altra else pr_bozze_ferme.bozza_ferma(pr)
+            motivo = f"sostituita dalla PR {altra}" if altra else pr_bozze_ferme.bozza_ferma(pr, esegui=esegui)
             motivo = motivo or (rilavorazioni or {}).get(pr["number"], "")
         if motivo:
             trovate.append((pr["number"], ramo, motivo))

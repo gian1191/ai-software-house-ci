@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tools import sviluppo_rosso as s
+from tools import controlli_pubblici, sviluppo_rosso as s
 
 ROSSO = {"databaseId": 5, "headSha": "abcdef1234", "status": "completed", "conclusion": "failure"}
 
@@ -56,21 +56,39 @@ class SviluppoRossoTest(unittest.TestCase):
         nuovo = dict(ROSSO, headSha="99999999ff")
         self.assertEqual(s.passo(self.radice, finto([nuovo]), sonar), [])
 
-    def test_copia_pubblica_accesa_nessun_ordine(self):
+    def test_copia_pubblica_accesa_conta_solo_la_copia(self):
+        chiamate, indirizzi = [], []
+
+        def esegui(comando):
+            chiamate.append(comando)
+            return finto([ROSSO])(comando)
+
+        def apri(richiesta, timeout):
+            indirizzi.append(richiesta.full_url)
+            return sonar(richiesta, timeout)
+        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "1"}):
+            self.assertEqual(len(s.passo(self.radice, esegui, apri)), 1)
+        for comando in chiamate:
+            self.assertEqual(comando[comando.index("-R") + 1], controlli_pubblici.REPO_COPIA)
+        self.assertEqual(chiamate[0][chiamate[0].index("--event") + 1], "pull_request")
+        self.assertIn(controlli_pubblici.PROGETTO, indirizzi[0])
+        ordine = (self.cartella / "rilavora-sviluppo-abcdef12.txt").read_text(encoding="utf-8")
+        self.assertIn("(commit della copia pubblica)", ordine)
+
+    def test_copia_pubblica_verde_nessun_ordine(self):
+        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "1"}):
+            self.assertEqual(s.passo(self.radice, finto([dict(ROSSO, conclusion="success")]), sonar), [])
+        self.assertEqual(self.fila.read_text(encoding="utf-8"), "altro.txt\n")
+
+    def test_copia_pubblica_spenta_come_prima(self):
         chiamate = []
 
         def esegui(comando):
             chiamate.append(comando)
             return finto([ROSSO])(comando)
-        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "1"}):
-            self.assertEqual(s.passo(self.radice, esegui, sonar), [])
-        self.assertEqual(chiamate, [])
-        self.assertEqual(self.fila.read_text(encoding="utf-8"), "altro.txt\n")
-
-    def test_copia_pubblica_spenta_come_prima(self):
-        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"}):
-            self.assertEqual(s.giro_rosso(finto([ROSSO])), ROSSO)
-            self.assertEqual(len(s.passo(self.radice, finto([ROSSO]), sonar)), 1)
+        self.assertEqual(len(s.passo(self.radice, esegui, sonar)), 1)
+        self.assertNotIn("-R", [parte for comando in chiamate for parte in comando])
+        self.assertEqual(chiamate[0][chiamate[0].index("--event") + 1], "push")
 
     def test_verde_o_in_corso_non_fa_niente(self):
         in_corso = dict(ROSSO, status="in_progress", conclusion="")

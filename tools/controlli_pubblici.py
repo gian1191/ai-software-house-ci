@@ -204,6 +204,19 @@ def pulisci(esegui=subprocess.run) -> list[str]:
     return chiuse
 
 
+def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
+    """Rosso per righe nuove senza prove: la casa si mette in fila da sola l'ordine di test (stdout resta pulito)."""
+    from tools import copertura_pubblico_auto  # qui dentro: evita cicli di import
+
+    if base:  # singolo lavoro: contano solo i file che il ramo cambia rispetto alla base
+        nome = copertura_pubblico_auto.dopo_esame_lavoro(
+            esito, ramo, lambda: _git(["diff", "--name-only", f"origin/{base}...origin/{ramo}"]).splitlines())
+    else:
+        nome = copertura_pubblico_auto.dopo_esame(esito, ramo)
+    if nome:
+        print(f"copertura troppo bassa: messo in fila l'ordine {nome}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     azione, resto = (argv[1] if len(argv) > 1 else ""), argv[2:]
     if azione == "attivi":
@@ -212,11 +225,13 @@ def main(argv: list[str]) -> int:
         esito = per_ramo(resto[0], resto[1])
         print({VERDE: "True", ROSSO: "False"}.get(esito.stato, "Attesa"))
         print(f"copia pubblica, PR {esito.pr or '?'}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        _correggi_copertura(esito, resto[0], resto[1])
         return 0
     if azione == "base" and resto:
         esito = per_base(resto[0], SECONDI_ATTESA if "--aspetta" in resto else 0)
         print({VERDE: "success", ROSSO: "failure"}.get(esito.stato, ""))
         print(f"copia pubblica, {resto[0]}: {esito.stato} - {esito.motivo}", file=sys.stderr)
+        _correggi_copertura(esito, "sviluppo")
         return 0
     if azione == "chiudi" and len(resto) == 1:
         try:
