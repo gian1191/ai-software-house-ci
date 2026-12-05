@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from tools import fila_prossimo, ordine_da_eseguire, percorso_sicuro
+from tools import controlli_pubblici, fila_prossimo, ordine_da_eseguire, percorso_sicuro
 from tools.percorsi_ordini import cartella_ordini
 
 PREFISSO = "rilavora-sviluppo-"
@@ -34,7 +34,13 @@ def _elenco(testo: str) -> list:
 
 
 def giro_rosso(esegui) -> dict | None:
-    """L'ultimo giro di sviluppo, solo se è finito e fallito; con un giro più nuovo in corso si aspetta."""
+    """L'ultimo giro di sviluppo, solo se è finito e fallito; con un giro più nuovo in corso si aspetta.
+
+    Con i controlli sulla copia pubblica accesi la CI privata di sviluppo è spenta (rossa solo perché i minuti sono
+    finiti): non si guarda e non nasce nessun ordine.
+    """
+    if controlli_pubblici.attivi():
+        return None
     giri = _elenco(_uscita(esegui, ["gh", "run", "list", "--branch", "sviluppo", "--event", "push", "--limit", "10",
                                     "--json", "databaseId,headSha,status,conclusion"]))
     giri = [g for g in giri if g.get("conclusion") != "cancelled"]

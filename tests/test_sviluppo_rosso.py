@@ -33,6 +33,9 @@ class SviluppoRossoTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        spento = mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"})  # non dipende da runs/ del Mac
+        spento.start()
+        self.addCleanup(spento.stop)
         self.radice = Path(tmp.name).resolve()
         qui = contextlib.chdir(self.radice)
         qui.__enter__()
@@ -52,6 +55,22 @@ class SviluppoRossoTest(unittest.TestCase):
         self.assertEqual(s.passo(self.radice, finto([ROSSO]), sonar), [])
         nuovo = dict(ROSSO, headSha="99999999ff")
         self.assertEqual(s.passo(self.radice, finto([nuovo]), sonar), [])
+
+    def test_copia_pubblica_accesa_nessun_ordine(self):
+        chiamate = []
+
+        def esegui(comando):
+            chiamate.append(comando)
+            return finto([ROSSO])(comando)
+        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "1"}):
+            self.assertEqual(s.passo(self.radice, esegui, sonar), [])
+        self.assertEqual(chiamate, [])
+        self.assertEqual(self.fila.read_text(encoding="utf-8"), "altro.txt\n")
+
+    def test_copia_pubblica_spenta_come_prima(self):
+        with mock.patch.dict("os.environ", {"CONTROLLI_PUBBLICI": "0"}):
+            self.assertEqual(s.giro_rosso(finto([ROSSO])), ROSSO)
+            self.assertEqual(len(s.passo(self.radice, finto([ROSSO]), sonar)), 1)
 
     def test_verde_o_in_corso_non_fa_niente(self):
         in_corso = dict(ROSSO, status="in_progress", conclusion="")
