@@ -55,5 +55,5 @@ def porta_main_in_sviluppo(cartella: Path, esegui=subprocess.run) -> str:
             if _git(cartella, ["push", "-q", "origin", f"{commit}:refs/heads/sviluppo"], esegui).returncode == 0:
                 return f"main portato in sviluppo ({commit[:8]}): la PR di controllo non va più in conflitto"
         return "allineamento non fatto: sviluppo si muove di continuo, riprovo al prossimo giro"
-    except OSError as errore:
+    except Exception as errore:
         return f"allineamento non fatto: {errore}"
