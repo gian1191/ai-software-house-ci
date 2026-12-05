@@ -8,6 +8,7 @@
 #   tools/session_sync.sh sync-main       porta la cartella condivisa (ramo cartella-condivisa) a origin/main (solo se pulita)
 #   tools/session_sync.sh sync-skills     copia skills/ di origin/main in ~/.claude/skills (si fa già a ogni land)
 #
+# «status» e «land» avvisano se un file lo toccano anche altri temi o PR aperte (tools/sovrapposizioni.py); non blocca.
 # Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
 # Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
@@ -104,6 +105,7 @@ case "$cmd" in
     if [[ -f "$ROOT/runs/sonar-blocco.txt" && "${SONAR_CORREZIONE:-0}" != 1 ]]; then
       die "Sonar è peggiorato dopo l'ultima pubblicazione ($(cat "$ROOT/runs/sonar-blocco.txt")): prima si correggono i problemi (SONAR_CORREZIONE=1 per le correzioni)"
     fi
+    [[ ! -f "$wt/tools/sovrapposizioni.py" ]] || (cd "$wt" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") || true  # solo avviso
     lock
     provata=""  # main su cui sono già passati controlli e suite in un giro precedente
     for _ in 1 2 3; do
@@ -159,6 +161,7 @@ case "$cmd" in
       t="$(basename "$wt")"
       echo "tema $t: $(git -C "$wt" rev-list --left-right --count HEAD...origin/$BASE | awk '{print $1" avanti, "$2" indietro"}')$([[ -n "$(git -C "$wt" status --porcelain)" ]] && echo ', modifiche non committate')"
     done
+    [[ ! -f "$HERE/tools/sovrapposizioni.py" ]] || (cd "$HERE" && "$PY" -m tools.sovrapposizioni --base "$BASE" --radice "$ROOT") || true  # solo avviso
     ;;
   sync-main) lock; sync_main ;;
   sync-skills) git -C "$ROOT" fetch --quiet origin "$BASE"; sync_skills ;;

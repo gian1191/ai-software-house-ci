@@ -17,7 +17,7 @@ def decidi(esiste, eta_ore, gate):
     return ("tieni", "il blocco resta")
 
 
-def leggi_gate():
+def leggi_gate(progetto=None):
     """True se il Gate di main è verde, False se rosso, None se Sonar non risponde."""
     try:
         import os
@@ -27,7 +27,8 @@ def leggi_gate():
         token = os.getenv("SONAR_TOKEN")
         if not token:
             return None
-        gate, vuln, bloccanti = sonar_gate_main.leggi_main(token)
+        scelta = (progetto,) if progetto else ()
+        gate, vuln, bloccanti = sonar_gate_main.leggi_main(token, *scelta)
         return sonar_gate_main.motivo_blocco(gate, vuln, bloccanti) is None
     except Exception:
         return None
@@ -38,7 +39,9 @@ def esegui(radice, gate=None):
     esiste = blocco.is_file()
     eta = (time.time() - blocco.stat().st_mtime) / 3600 if esiste else 0
     if esiste and gate is None:
-        gate = leggi_gate()
+        from tools import copia_accesa, promozione_pubblica
+        # con la copia accesa il main privato su Sonar è fermo: si guarda quello della copia
+        gate = leggi_gate(promozione_pubblica.PROGETTO) if copia_accesa.accesa(radice) else leggi_gate()
     azione, motivo = decidi(esiste, eta, gate)
     if azione == "togli":
         blocco.unlink()

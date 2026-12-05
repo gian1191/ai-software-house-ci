@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from tools import fila_prossimo, ordine_da_eseguire, percorso_sicuro, verde_ufficiale
+from tools import fila_prossimo, freno_generatori, ordine_da_eseguire, percorso_sicuro, verde_ufficiale
 from tools.percorsi_ordini import cartella_ordini
 
 PREFISSO = "rilavora-sviluppo-"
@@ -44,6 +44,13 @@ def giro_rosso(esegui) -> dict | None:
     if not giri or giri[0].get("status") != "completed" or giri[0].get("conclusion") != "failure":
         return None
     return giri[0]
+
+
+def segnale(registro: str, problemi: list[str]) -> str:
+    """Il motivo del rosso: le righe d'errore del registro e le segnalazioni, senza orari né nomi dei job."""
+    errori = [r.rsplit("\t", 1)[-1].partition("Z ")[2] or r.rsplit("\t", 1)[-1] for r in registro.splitlines()]
+    errori = [r for r in errori if r.startswith(("FAIL:", "ERROR:", "##[error]")) or "Error:" in r]
+    return "\n".join(errori + problemi) or "nessun errore leggibile"
 
 
 def gia_in_carico(sha: str, fila: str, stato: list[str]) -> bool:
@@ -111,6 +118,9 @@ def passo(cwd: Path, esegui, apri=urllib.request.urlopen) -> list[str]:
         return []
     if not fila.is_file():
         return []
+    giri = [g for g in verde_ufficiale.giri_ci("sviluppo", esegui) if g.get("conclusion") != "cancelled"]
+    if giri and giri[0].get("conclusion") == "success":
+        freno_generatori.azzera(cartella, PREFISSO)
     giro = giro_rosso(esegui)
     if giro is None:
         return []
@@ -127,7 +137,9 @@ def passo(cwd: Path, esegui, apri=urllib.request.urlopen) -> list[str]:
     problemi = segnalazioni(richieste[0]["number"], token, apri, progetto) if richieste and token else []
     nome = f"{PREFISSO}{sha}.txt"
     destinazione = percorso_sicuro.dentro(cartella / nome, radice)
-    destinazione.write_text(testo_ordine(sha, registro, problemi, " (commit della copia pubblica)" if deposito else ""), encoding="utf-8")
+    ordine = testo_ordine(sha, registro, problemi, " (commit della copia pubblica)" if deposito else "")
+    if not freno_generatori.scrivi_ordine(cartella, destinazione.name, ordine, PREFISSO, segnale(registro, problemi)):
+        return [f"Sviluppo rosso al commit {sha}: freno attivo, nessun nuovo ordine (vedi runs/avvisi)."]
     testo = fila.read_text(encoding="utf-8")  # riletta adesso: nel frattempo può essere cambiata
     fila.write_text(f"{nome}\n{testo}", encoding="utf-8")
     return [f"Sviluppo rosso al commit {sha}: messo in testa alla fila l'ordine {nome}."]

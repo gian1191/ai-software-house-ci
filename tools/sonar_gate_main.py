@@ -23,14 +23,14 @@ def motivo_blocco(gate: str, vulnerabilita: int, bloccanti: int) -> str | None:
     return None
 
 
-def leggi_main(token: str) -> tuple[str, int, int]:
+def leggi_main(token: str, progetto: str = PROGETTO) -> tuple[str, int, int]:
     """Legge lo stato del Quality Gate e i conteggi vulnerabilità/bloccanti su main."""
     headers: dict[str, str] = {"Accept": "application/json"}
     auth = (token, "")
 
     # Quality Gate status
     qg_url = f"{BASE}/qualitygates/project_status"
-    qg_params: dict[str, str] = {"projectKey": PROGETTO, "branch": "main"}
+    qg_params: dict[str, str] = {"projectKey": progetto, "branch": "main"}
     qg_resp = requests.get(qg_url, params=qg_params, auth=auth, headers=headers, timeout=30)
     qg_resp.raise_for_status()
     gate_status = qg_resp.json().get("projectStatus", {}).get("status", "ERROR")
@@ -38,7 +38,7 @@ def leggi_main(token: str) -> tuple[str, int, int]:
     # Vulnerabilità aperte
     vuln_url = f"{BASE}/issues/search"
     vuln_params: dict[str, str | int] = {
-        "projectKeys": PROGETTO,
+        "projectKeys": progetto,
         "resolved": "false",
         "types": "VULNERABILITY",
         "ps": 1,
@@ -49,7 +49,7 @@ def leggi_main(token: str) -> tuple[str, int, int]:
 
     # Bloccanti aperti
     blocker_params: dict[str, str | int] = {
-        "projectKeys": PROGETTO,
+        "projectKeys": progetto,
         "resolved": "false",
         "severities": "BLOCKER",
         "ps": 1,

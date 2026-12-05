@@ -1,7 +1,9 @@
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import promozione_allinea
 
@@ -103,6 +105,18 @@ class PromozioneAllineaTest(unittest.TestCase):
     def test_push_sempre_rifiutato(self):
         self.promuovi()
         self.assertIn("riprovo al prossimo giro", promozione_allinea.porta_main_in_sviluppo(self.lavoro, self.rifiuta("push")))
+
+    def test_senza_identita_git_crea_comunque_il_commit(self):
+        """Come su un runner pulito: nessun autore nel repository, globale o nell'ambiente (ripresa dalla PR 729)."""
+        self.promuovi()
+        git(self.lavoro, "config", "--unset", "user.name")
+        git(self.lavoro, "config", "--unset", "user.email")
+        git(self.lavoro, "config", "user.useConfigOnly", "true")  # git non deve indovinare l'autore dalla macchina
+        senza = {k: v for k, v in os.environ.items()
+                 if not k.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_")) and k != "EMAIL"}
+        senza.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        with mock.patch.dict(os.environ, senza, clear=True):
+            self.assertIn("main portato in sviluppo", promozione_allinea.porta_main_in_sviluppo(self.lavoro))
 
 
 if __name__ == "__main__":
