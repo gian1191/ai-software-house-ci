@@ -88,6 +88,29 @@ class AlberoTest(Base):
         with self.assertRaisesRegex(RuntimeError, "conflitto"):
             cp.albero("sviluppo", esegui=risponde(1, "", "conflitto"))
 
+    def test_il_conflitto_dice_tutti_i_file(self):
+        uscita = (f"{'c' * 40}\n100644 {'d' * 40} 1\ttools/a.py\n100644 {'d' * 40} 2\ttools/a.py\n"
+                  f"100644 {'d' * 40} 1\ttools/tolto.py\n\nCONFLICT (content): Merge conflict in tools/a.py\n"
+                  "CONFLICT (modify/delete): tools/tolto.py deleted\n" + "x" * 400)
+
+        def esegui(cmd, **kw):
+            rotto = cmd[3] == "merge-tree"
+            return subprocess.CompletedProcess(cmd, int(rotto), stdout=uscita if rotto else COMMIT, stderr="")
+        self.toppa(cp, "CASA", new=self.cartella)
+        with self.assertRaises(cp.ConflittoUnione) as preso:
+            cp.albero("sviluppo", "ai-house/X", esegui)
+        self.assertEqual(preso.exception.file, ["tools/a.py", "tools/tolto.py"])
+        self.assertIn("Merge conflict in tools/a.py", str(preso.exception))
+
+    def test_merge_tree_rotto_senza_conflitto_resta_un_guasto(self):
+        def esegui(cmd, **kw):
+            rotto = cmd[3] == "merge-tree"
+            return subprocess.CompletedProcess(cmd, int(rotto), stdout=COMMIT, stderr="oggetto mancante" if rotto else "")
+        self.toppa(cp, "CASA", new=self.cartella)
+        with self.assertRaises(RuntimeError) as preso:
+            cp.albero("sviluppo", "ai-house/X", esegui)
+        self.assertNotIsInstance(preso.exception, cp.ConflittoUnione)
+
 
 class GateTest(Base):
     def test_solo_l_analisi_di_quel_commit(self):
@@ -203,6 +226,13 @@ class AvvioTest(Base):
         self.assertEqual(uscita.exception.code, 2)
         self.assertIn("pulisci", fuori.getvalue())
 
+    def test_il_conflitto_ha_un_esito_suo(self):
+        self.toppa(cp, "albero", side_effect=cp.ConflittoUnione("CONFLICT (content): Merge conflict in tools/a.py"))
+        esito = cp.per_ramo("ai-house/X", "sviluppo")
+        self.assertEqual(esito.stato, cp.CONFLITTO)
+        self.assertIn("sviluppo", esito.motivo)
+        self.assertIn("tools/a.py", esito.motivo)
+
 
 class CasaTest(Base):
     """I due punti della sessione: l'attesa e il report di Sonar."""
@@ -243,6 +273,19 @@ class CasaTest(Base):
         self.copia.return_value = cp.Esito(cp.ATTESA, "lenta")
         self.assertIn("lenta", qa_tools.github_automation_tool(self.ctx, "wait_sonar_check", sha=COMMIT)["error"])
         privata.assert_not_called()
+
+    def test_il_conflitto_torna_al_developer(self):
+        self.copia.return_value = cp.Esito(cp.CONFLITTO, "Il ramo è in conflitto con sviluppo: Merge conflict in a.py.")
+        self.toppa(qa_tools, "_github_repo", return_value=object())
+        attesa = qa_tools.github_automation_tool(self.ctx, "wait_sonar_check", sha=COMMIT)
+        self.assertEqual((attesa["ok"], attesa["conclusion"]), (True, "conflict"))
+        report = qa_tools.test_code_quality_sonar(self.ctx)
+        self.assertFalse(report["passed"])
+        self.assertNotIn("infra_error", report)
+        self.assertEqual(report["pull_request"], 724)
+        self.assertIn("a.py", report["note"])
+        self.assertIn("origin/sviluppo", report["note"])
+        self.foto.assert_not_called()
 
 
 if __name__ == "__main__":

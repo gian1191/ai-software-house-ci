@@ -159,6 +159,8 @@ def test_code_quality_sonar(ctx: ToolContext, branch: str | None = None, pull_re
             numero = pull_request
             if controlli_pubblici.da_usare(ctx.github.get("repo")):
                 copia = _esito_copia(ctx, ctx.branch)
+                if copia.stato == controlli_pubblici.CONFLITTO:  # lavoro del Developer, non un guasto
+                    return _report_conflitto(ctx, copia, pull_request)
                 if not copia.analizzato:
                     return {"passed": False, "infra_error": f"Controlli sulla copia pubblica non disponibili: {copia.motivo}"}
                 numero, project_key = copia.pr, controlli_pubblici.PROGETTO
@@ -558,15 +560,28 @@ def _wait_sonar_check(repo, sha: str, timeout: int, poll: int, name: str = "Sona
         time.sleep(poll)
 
 
+def _base_copia(ctx: ToolContext) -> str:
+    return ramo_base.scelto(ctx.github.get("base_branch"), ctx.project_path) or "main"
+
+
 def _esito_copia(ctx: ToolContext, branch: str | None) -> controlli_pubblici.Esito:
     """Test e Sonar del ramo (unito sulla base) letti dal repo copia pubblico."""
-    base = ramo_base.scelto(ctx.github.get("base_branch"), ctx.project_path) or "main"
-    return controlli_pubblici.per_ramo(branch or "", base)
+    return controlli_pubblici.per_ramo(branch or "", _base_copia(ctx))
+
+
+def _report_conflitto(ctx: ToolContext, esito: controlli_pubblici.Esito, pull_request: int) -> dict:
+    """Report non superato (senza infra_error): il conflitto torna al Developer come un ciclo fallito."""
+    nota = (f"{esito.motivo} Unisci origin/{_base_copia(ctx)} nel tuo ramo (git merge) "
+            "e risolvi i conflitti, poi riprova.")
+    return {"passed": False, "quality_gate": "conflitto con la base", "bugs": 0, "vulnerabilities": 0,
+            "pull_request": pull_request, "issues": [], "failed_conditions": [], "note": nota}
 
 
 def _wait_copia(ctx: ToolContext, branch: str) -> dict:
     """Come _wait_sonar_check, ma sulla copia: bene se c'è un esito che il report di Sonar può spiegare."""
     esito = _esito_copia(ctx, branch)
+    if esito.stato == controlli_pubblici.CONFLITTO:  # lo spiega il report di Sonar: la sessione continua
+        return {"ok": True, "check": "copia pubblica", "conclusion": "conflict"}
     if esito.analizzato:
         return {"ok": True, "check": "copia pubblica",
                 "conclusion": "success" if esito.stato == controlli_pubblici.VERDE else "failure"}

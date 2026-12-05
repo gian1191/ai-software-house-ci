@@ -33,11 +33,23 @@ REPO_PRIVATO = "gian1191/ai-software-house"
 REPO_COPIA = "gian1191/ai-software-house-ci"
 PROGETTO = copia.PROGETTO
 VERDE, ROSSO, ATTESA, FERMO = "verde", "rosso", "attesa", "fermo"
+CONFLITTO = "conflitto"  # il ramo non si unisce alla base: lo deve sistemare chi sviluppa, non è un guasto
 SECONDI_ATTESA = 20 * 60
 PASSO = 60
 RAMO_CASA = re.compile(r"ai-house/([A-Za-z0-9][A-Za-z0-9._-]*)")
 RAMO_COPIA = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
 PR_COPIA = re.compile(r"^pr: (\d+)$", re.MULTILINE)
+# merge-tree elenca i file in conflitto come «modo oggetto stadio<TAB>file», poi li racconta a parole
+STADIO = re.compile(r"^\d{6} [0-9a-f]+ [123]\t(.+)$", re.MULTILINE)
+CONFLITTO_IN = re.compile(r"Merge conflict in (.+)$", re.MULTILINE)
+
+
+class ConflittoUnione(RuntimeError):
+    """L'unione del ramo sulla base ha conflitti."""
+
+    def __init__(self, uscita: str):
+        self.file = sorted({*STADIO.findall(uscita), *CONFLITTO_IN.findall(uscita)})
+        super().__init__(", ".join(f"Merge conflict in {nome}" for nome in self.file) or "conflitto di unione")
 
 
 @dataclass(frozen=True)
@@ -74,6 +86,8 @@ def ramo_copia(ramo: str) -> str:
 def _git(args: list[str], esegui=subprocess.run) -> str:
     r = esegui(["git", "-C", str(CASA), *args], capture_output=True, text=True, timeout=120, check=False)
     if r.returncode != 0:
+        if args[0] == "merge-tree" and "CONFLICT" in r.stdout + r.stderr:
+            raise ConflittoUnione(r.stdout + r.stderr)  # uscita intera: i nomi dei file non vanno tagliati
         raise RuntimeError(f"git {args[0]} non riuscito: {(r.stderr or r.stdout).strip()[-300:]}")
     return r.stdout.strip()
 
@@ -149,6 +163,8 @@ def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
     """Esito per un ramo della casa unito sulla sua base."""
     try:
         return aspetta(albero(base, ramo), ramo_copia(ramo), attesa)
+    except ConflittoUnione as errore:
+        return Esito(CONFLITTO, f"Il ramo è in conflitto con {base}: {errore}.")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, str(errore))
 
