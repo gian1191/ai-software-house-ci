@@ -142,6 +142,15 @@ def forzata(commit: str, controllo) -> None:
         registro.write(riga + "\n")
 
 
+def avvisa(titolo: str, testo: str) -> None:
+    """Esito finale (riuscita o fallita) su Mac e Telegram; mai un errore qui blocca la promozione."""
+    try:
+        from tools import notifica_esito
+        notifica_esito.manda(titolo, testo)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main(argv: list[str]) -> int:
     try:
         pubblica = "--pubblica" in argv
@@ -167,9 +176,14 @@ def main(argv: list[str]) -> int:
             extra["passi"] = promozione_passi.passo
             controllo = promozione_pubblica.motivo_sonar if copia else sonar_copertura.motivo_promozione
             extra["blocco"] = (lambda c: forzata(c, controllo)) if "--accetto-peggioramento" in argv else controllo
-        print(promuovi(pubblica=pubblica, verifica=verifica, ci=ci, **extra))
+        esito = promuovi(pubblica=pubblica, verifica=verifica, ci=ci, **extra)
+        print(esito)
+        if pubblica and esito.startswith(("promosso", "promozione NON")):  # «niente da promuovere» non è un evento
+            avvisa("Casa: promozione", esito)
     except RuntimeError as errore:
         print(f"Promozione non riuscita: {errore}")
+        if "--pubblica" in argv:
+            avvisa("Casa: promozione", f"Promozione non riuscita: {errore}")
         return 1
     return 0
 
