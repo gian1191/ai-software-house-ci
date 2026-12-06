@@ -25,20 +25,6 @@ class DesignTest(unittest.TestCase):
     def test_pagina_con_multilingua_completo(self):
         self.assertEqual(fc.i18n_problem(PAGINA_OK), "")
 
-    def test_design_gia_presente_e_copia_da_riferimento(self):
-        lavoro = self.dir / "lavoro"
-        lavoro.mkdir()
-        casa = self.dir / "casa"
-        cartella = casa / "riferimenti" / "awesome-design-md" / "design-md" / "stripe"
-        cartella.mkdir(parents=True)
-        (cartella / "DESIGN.md").write_text("# stile stripe\n")
-        (lavoro / "DESIGN.md").write_text("già qui")
-        self.assertIsNone(fc.seed_design_md("sito web stile stripe", lavoro, casa))
-        (lavoro / "DESIGN.md").unlink()
-        with mock.patch("builtins.print"):
-            self.assertEqual(fc.seed_design_md("sito web stile stripe", lavoro, casa), "stripe")
-        self.assertEqual((lavoro / "DESIGN.md").read_text(), "# stile stripe\n")
-
 
 class ControlliTest(unittest.TestCase):
     def setUp(self):

@@ -82,7 +82,7 @@ class DesignReadOnlyTest(unittest.TestCase):
     def test_design_md_in_sola_lettura_per_un_frontend(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "DESIGN.md").write_text("colors:\n  primary: '#533afd'\n")
-            state = {"task": "Crea una landing page in stile Stripe", "dev_task": ""}
+            state = {"task": "Crea una landing page per un ristorante", "dev_task": ""}
             self.assertIn("DESIGN.md", self.nodes().protected_for(state, Path(tmp)))
 
     def test_task_che_nomina_design_md_lo_puo_modificare(self):
@@ -132,7 +132,7 @@ class DesignEditsIgnoredTest(unittest.TestCase):
             config = orchestrator.load_config(Path(tmp))
             config["memory"]["enabled"] = False
             nodes = orchestrator.HouseNodes(config)
-            state = {**orchestrator.initial_state("Crea una landing page in stile Stripe", "s"), "worktree": tmp,
+            state = {**orchestrator.initial_state("Crea una landing page per un ristorante", "s"), "worktree": tmp,
                      "dev_task": "Crea la landing page", "selection": {"files": [], "keywords": []}, "cycle": 1}
             with mock.patch.object(orchestrator, "call_free_model", fake), \
                     mock.patch.object(workspace, "commit_all", return_value="abc"):

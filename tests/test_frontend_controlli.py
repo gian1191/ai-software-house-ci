@@ -7,7 +7,7 @@ from unittest import mock
 import orchestrator
 from tools import frontend_controlli
 
-NOMI = ("false_css_claims", "frontend_gaps", "_commit_quietly", "FRONTEND_KEYWORDS", "is_frontend_task", "design_digest", "page_outline", "i18n_problem", "seed_design_md",
+NOMI = ("false_css_claims", "frontend_gaps", "_commit_quietly", "FRONTEND_KEYWORDS", "is_frontend_task", "design_digest", "page_outline", "i18n_problem", 
         "FRONTEND_FILES", "IMAGE_WANTED_RE", "IMAGE_USED_RE", "FAKE_DATA_RE", "PHONE_RE",
         "CARD_WORDS_RE", "FACT_RE", "VAT_RE", "MONOLINGUAL_RE")
 
@@ -42,10 +42,6 @@ class TestFrontendControlli(unittest.TestCase):
         uscita = frontend_controlli.page_outline(radice)
         self.assertIn('sezione id="orari"', uscita)
         self.assertIn("immagine: a.jpg", uscita)
-
-    def test_seed_senza_task_di_interfaccia_non_fa_niente(self):
-        radice = Path(tempfile.mkdtemp())
-        self.assertIsNone(frontend_controlli.seed_design_md("sistema il backend", radice, radice))
 
     def test_frontend_gaps_vive_nel_modulo(self):
         radice = Path(tempfile.mkdtemp())
