@@ -58,6 +58,41 @@ def corpo_pr(cosa: str, perche: str, test_esito: str, log: str = "") -> str:
     return "\n".join(parti)
 
 
+SCOPO_MAX = 110
+_ETICHETTE_SCOPO = ("scopo", "serve a", "per")
+_ETICHETTE_SPIEGAZIONE = ("spiegazione semplice",)
+
+
+def _dopo_etichetta(testo: str, etichette: tuple[str, ...]) -> str:
+    """Il testo dopo «ETICHETTA:» della prima riga che comincia così (maiuscole indifferenti); vuoto se non c'è.
+    Niente espressione regolare: gli spazi variabili attorno ai due punti sono la causa di Sonar S8786."""
+    for riga in (testo or "").splitlines():
+        riga = riga.strip()
+        nome, due_punti, resto = riga.partition(":")
+        if due_punti and " ".join(nome.lower().split()) in etichette and resto.strip():
+            return resto.strip()
+    return ""
+
+
+def scopo_ordine(testo: str) -> str:
+    """A cosa serve il lavoro, in parole semplici, preso dall'ordine: riga «SCOPO:» (o «SERVE A:», «PER:»),
+    altrimenti la «SPIEGAZIONE SEMPLICE:». Vuoto se l'ordine non lo dice (allora i titoli restano come prima)."""
+    for etichette, controlla in ((_ETICHETTE_SCOPO, False), (_ETICHETTE_SPIEGAZIONE, True)):
+        trovato = _dopo_etichetta(testo, etichette)
+        if trovato:
+            frase = re.split(r"(?<=[.?!])\s", re.sub(r"[#*`]", "", trovato).strip(), maxsplit=1)[0].rstrip(". ")
+            frase = re.sub(r"^serve a\s+", "", frase, flags=re.IGNORECASE)
+            if len(frase) >= 8 and (not controlla or sembra_italiano(frase)):
+                return frase if len(frase) <= SCOPO_MAX else frase[:SCOPO_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return ""
+
+
+def titolo_scopo(testo: str, ripiego: str) -> str:
+    """Titolo che dice A COSA SERVE il lavoro («Per: leggere i dati salvati dall'app»); senza scopo, il ripiego."""
+    scopo = scopo_ordine(testo)
+    return f"Per: {scopo[0].lower()}{scopo[1:]}" if scopo else ripiego
+
+
 COSA_RIGHE = 12
 COSA_CARATTERI = 900
 
@@ -67,8 +102,9 @@ def cosa_breve(testo: str, ordine: str | None = None) -> str:
     Se il compito non sembra italiano (es. un ordine di traduzioni) si scrive una frase fissa in italiano."""
     righe = [re.sub(r"^\s*#+\s*", "", r).rstrip() for r in (testo or "").strip().splitlines()]  # titoli markdown: via i «#», sennò «Cosa cambia» risulta vuota
     corto = "\n".join(righe[:COSA_RIGHE]).strip()[:COSA_CARATTERI].rstrip()
+    scopo = scopo_ordine(testo)
     if len(corto) >= COSA_MIN and sembra_italiano(corto):
-        return corto
+        return f"A cosa serve: {scopo}.\n\n{corto}" if scopo else corto
     nome = (ordine or "").replace("/", " ").replace("-", " ").strip() or "della sessione"
     return f"Modifiche fatte dalla casa per l'ordine «{nome}»: il dettaglio è nei file cambiati della PR."
 

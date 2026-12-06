@@ -10,12 +10,13 @@ from __future__ import annotations
 import json
 import sys
 
-from tools import notifica_mac
+from tools import notifica_mac, telegram_testi
 
 
 def manda(titolo: str, testo: str, esegui=None) -> None:
     """Notifica Mac + Telegram. Non solleva mai: un avviso perso non deve rompere chi pubblica."""
-    script = f"display notification {json.dumps(testo[:300], ensure_ascii=False)} with title {json.dumps(titolo[:80], ensure_ascii=False)}"
+    prima, resto = telegram_testi.semplifica(titolo, testo)  # tre righe semplici, uguali su Mac e Telegram
+    script = f"display notification {json.dumps(resto, ensure_ascii=False)} with title {json.dumps(prima, ensure_ascii=False)}"
     try:
         notifica_mac.manda(["osascript", "-e", script], esegui, stdout=-3, stderr=-3, timeout=20, check=False)
     except Exception:  # noqa: BLE001 - mai bloccare la pubblicazione per un avviso
