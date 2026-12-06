@@ -1,5 +1,7 @@
 import importlib.util
+import os
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tools import telegram_testi as t
@@ -76,7 +78,8 @@ class ProveERiepilogo(unittest.TestCase):
     def test_script_telegram_usa_i_testi_semplici(self):
         spec = importlib.util.spec_from_file_location("tg", VERO)
         tg = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(tg)
+        with mock.patch.dict(os.environ, {"TELEGRAM_TESTI": str(Path(t.__file__))}):
+            spec.loader.exec_module(tg)
         if not hasattr(tg, "semplici"):
             self.skipTest("script Telegram non ancora collegato")
         self.assertIn("Cosa devi fare tu", tg.testo_telegram("✅", "Casa: land sviluppo", "Land a pubblicato su sviluppo: abcdef12"))
