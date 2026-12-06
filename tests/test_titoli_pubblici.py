@@ -46,3 +46,15 @@ class DaPrPrivata(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="\n")
             return SimpleNamespace(returncode=0, stdout="Fila più chiara\n", stderr="")
         self.assertEqual(cp.oggetto_di("ai-house/X", "sviluppo", finto), "Fila più chiara")
+
+
+class SenzaGhNeGit(unittest.TestCase):
+    def test_gh_assente_o_in_errore_non_dà_titolo(self):
+        from types import SimpleNamespace
+        from tools import controlli_pubblici as cp
+        def senza_gh(cmd, **kw):
+            raise FileNotFoundError("gh")
+        self.assertEqual(cp.titolo_pr_privata("ai-house/X", senza_gh), "")
+        self.assertEqual(cp.oggetto_di("ai-house/X", "", senza_gh), "")
+        fallito = lambda cmd, **kw: SimpleNamespace(returncode=1, stdout="x", stderr="")
+        self.assertEqual(cp.titolo_pr_privata("ai-house/X", fallito), "")
