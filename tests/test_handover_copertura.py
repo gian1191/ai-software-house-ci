@@ -40,6 +40,10 @@ class ConsegneFine(unittest.TestCase):
                          {"branch": "ai-house/x", "cycle": 2, "motivo": "finita"})
 
 
+    def test_senza_fine_sessione_nessun_dettaglio(self):
+        self.assertEqual(consegne_sessione._extract_end_details([{"phase": "start"}]), {})
+
+
 class ProvaDelVerde(unittest.TestCase):
     def test_main_senza_prova_poi_con_prova(self):
         with tempfile.TemporaryDirectory() as d:
@@ -58,6 +62,14 @@ class ProvaDelVerde(unittest.TestCase):
                 self.assertEqual(verde_pubblico_prova.main(["x", "controlla", "t", "sha"]), 1)
         with mock.patch.object(verde_pubblico_prova, "motivo_blocco", return_value=None):
             self.assertEqual(verde_pubblico_prova.main(["x", "controlla", "t", "sha"]), 0)
+
+
+class ProvaComeScript(unittest.TestCase):
+    def test_come_script_senza_argomenti_esce_con_2(self):
+        with mock.patch("sys.argv", ["verde_pubblico_prova.py"]), mock.patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(SystemExit) as r:
+                runpy.run_path(str(RADICE / "tools" / "verde_pubblico_prova.py"), run_name="__main__")
+        self.assertEqual(r.exception.code, 2)
 
 
 class ScriviProva(unittest.TestCase):
