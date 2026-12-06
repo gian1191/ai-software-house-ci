@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from tools import archivio_ordine_sostituito as sostituito
 from tools import spezzatore
 from tools import pulizia_sessioni_archivia as pa
 from tools.percorsi_ordini import cartella_ordini
@@ -84,7 +85,7 @@ def gia_fatto(cwd: Path, voce: dict, righe_stato: list[str], esegui) -> str:
         return "l'ordine è già stato spezzato"
     if pa.ordine_pubblicato(cartella, ordine, pa._leggi_ramo(cwd, riferimento(), esegui)):
         return "il lavoro dell'ordine è già nel codice"
-    return ""
+    return sostituito.sostituito_in_fila(cartella, ordine)
 
 
 def caso_di(cwd: Path, voce: dict, righe_stato: list[str]) -> dict:

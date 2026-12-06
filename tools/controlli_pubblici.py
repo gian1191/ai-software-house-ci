@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, riferimento_git, sonar_copertura
+from tools import promozione_pubblica as copia, promuovi, riferimento_git, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -116,14 +116,24 @@ def gate_di(numero: int, commit: str) -> str | None:
     return None
 
 
-def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esito:
+def oggetto_di(testa: str, base: str = "", esegui=subprocess.run) -> str:
+    """Oggetto dell'ultimo commit di `testa` che non è già in `base` (vuoto se git non risponde)."""
+    try:
+        intervallo = f"origin/{base}..origin/{testa}" if base else f"origin/{testa}"
+        return _git(["log", "-1", "--no-merges", "--format=%s", intervallo], esegui).strip()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo: str = "") -> Esito:
     """Un controllo solo, senza aspettare: manda l'albero (se è nuovo) e legge CI e Sonar della copia."""
     if not copia.ALBERO.fullmatch(un_albero) or not RAMO_COPIA.fullmatch(ramo):
         return Esito(FERMO, "albero o ramo da copiare non valido")
     if not copia.SCRIPT.is_file():
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
-        r = esegui([str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo],
+        extra = ["--titolo", titolo] if titolo else []
+        r = esegui([str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *extra],
                    capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, f"lo script della copia pubblica non ha risposto ({type(errore).__name__})")
@@ -149,10 +159,10 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esi
 
 
 def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla=esame,
-            dormi=time.sleep, orologio=time.monotonic) -> Esito:
+            dormi=time.sleep, orologio=time.monotonic, titolo: str = "") -> Esito:
     fine = orologio() + attesa
     while True:
-        esito = controlla(un_albero, ramo)
+        esito = controlla(un_albero, ramo, titolo=titolo) if titolo else controlla(un_albero, ramo)
         if esito.stato != ATTESA or orologio() >= fine:
             return esito
         print(f"controlli sulla copia pubblica in corso: {esito.motivo}", file=sys.stderr, flush=True)
@@ -162,7 +172,8 @@ def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla
 def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
     """Esito per un ramo della casa unito sulla sua base."""
     try:
-        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa)
+        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa,
+                       titolo=titoli_pubblici.per_lavoro(oggetto_di(ramo, base)))
     except ConflittoUnione as errore:
         return Esito(CONFLITTO, f"Il ramo è in conflitto con {base}: {errore}.")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
@@ -172,7 +183,8 @@ def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
 def per_base(base: str, attesa: float = 0) -> Esito:
     """Esito per il ramo base com'è adesso (sul ramo sviluppo della copia, lo stesso della promozione)."""
     try:
-        return aspetta(albero(base), "sviluppo", attesa)
+        return aspetta(albero(base), "sviluppo", attesa,
+                       titolo=titoli_pubblici.per_promozione())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, str(errore))
 

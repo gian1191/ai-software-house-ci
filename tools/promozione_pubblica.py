@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import promuovi, sonar_copertura
+from tools import promuovi, sonar_copertura, sonar_segnalazioni, titoli_pubblici
 
 SCRIPT = Path.home() / ".house-notify" / "pubblico-giro" / "sync_pubblico.sh"
 VARIABILE = "PROMOZIONE_VERIFICA_PUBBLICA"
@@ -58,7 +58,7 @@ def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
     if not SCRIPT.is_file():
         return 1, "", f"manca lo script della copia pubblica ({SCRIPT})"
     try:
-        r = esegui([str(SCRIPT), "--candidata", albero], capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
+        r = esegui([str(SCRIPT), "--candidata", albero, "--titolo", titoli_pubblici.PROMOZIONE], capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return 1, "", f"lo script della copia pubblica non ha risposto ({type(errore).__name__})"
     trovata = CANDIDATA.search(r.stdout)
@@ -93,4 +93,6 @@ def motivo_sonar(commit: str, esegui=subprocess.run) -> str | None:
     if esito != VERDE:
         return f"non posso leggere Sonar della copia, i suoi controlli non sono verdi: {dettaglio}"
     with sonar_copertura.su_progetto(PROGETTO):
-        return sonar_copertura.motivo_promozione(pubblico)
+        motivo = sonar_copertura.motivo_promozione(pubblico)
+    sonar_segnalazioni.dopo_lettura(motivo)  # rapporto a 3 file, blocco del land e avviso: nessuna lettura in più
+    return motivo
