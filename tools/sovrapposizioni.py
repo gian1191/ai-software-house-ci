@@ -1,5 +1,4 @@
 """Avviso quando due lavori toccano lo stesso file: temi in work/ e PR aperte. Solo un avviso, non blocca mai.
-Dice anche il thread di chi tocca gli stessi file (dal registro runs/temi) e cosa fare.
 
     python -m tools.sovrapposizioni [--tema <tema>] [--base sviluppo] [--radice <cartella condivisa>]
 
@@ -15,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import registro_temi, riferimento_git
+from tools import riferimento_git
 
 GIORNI = 3
 MASSIMO = 30
@@ -81,35 +80,6 @@ def avvisi(lavori: dict[str, tuple[str, set[str]]], tema: str | None = None) -> 
     return righe
 
 
-def con_dichiarati(lavori: dict[str, tuple[str, set[str]]], dichiarati: dict[str, set[str]]) -> dict[str, tuple[str, set[str]]]:
-    """Aggiunge i file che un tema ha dichiarato all'avvio (runs/temi): così il conflitto si vede prima di toccarli."""
-    unito = dict(lavori)
-    for tema, file in dichiarati.items():
-        nome = f"tema {tema}"
-        ramo, gia = unito.get(nome, (f"ai/{tema}", set()))
-        unito[nome] = (ramo, gia | file)
-    return unito
-
-
-def con_nomi(righe: list[str], radice: Path) -> list[str]:
-    """«tema x» diventa «tema x (thread «Titolo»)» quando il thread è in registro."""
-    chiari = []
-    for riga in righe:
-        for tema in sorted(set(_temi_citati(riga))):
-            riga = riga.replace(f"tema {tema}", registro_temi.chi(tema, radice))
-        chiari.append(riga)
-    return chiari
-
-
-def _temi_citati(riga: str) -> list[str]:
-    parole = riga.replace(",", " ").split()
-    return [parole[i + 1] for i, p in enumerate(parole[:-1]) if p == "tema"]
-
-
-ISTRUZIONE = ("Cosa fare: chi ha cominciato prima pubblica per primo. Tu aspetta il suo land e poi rifai "
-              "'git rebase origin/<base>'; oppure sposta le tue modifiche in file nuovi per non toccare gli stessi.")
-
-
 def main(argv: list[str], esegui=subprocess.run) -> int:
     parser = argparse.ArgumentParser(prog="sovrapposizioni")
     parser.add_argument("--tema")
@@ -121,14 +91,11 @@ def main(argv: list[str], esegui=subprocess.run) -> int:
     aperte = richieste(radice, esegui)
     if aperte is None:
         print("Sovrapposizioni: GitHub non risponde, guardo solo i temi.")
-    lavori = con_dichiarati({**temi(radice, base, esegui), **(aperte or {})}, registro_temi.dichiarati(radice))
-    righe = con_nomi(avvisi(lavori, scelte.tema), radice)
+    righe = avvisi({**temi(radice, base, esegui), **(aperte or {})}, scelte.tema)
     for riga in righe[:MASSIMO]:
         print(riga)
     if len(righe) > MASSIMO:
         print(f"attenzione: altri {len(righe) - MASSIMO} file in comune non elencati")
-    if righe:
-        print(ISTRUZIONE)
     return 0
 
 

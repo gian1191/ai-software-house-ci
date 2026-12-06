@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura, titoli_pubblici
+from tools import promozione_pubblica as copia, promuovi, riferimento_git, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -147,11 +147,8 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
         extra = ["--titolo", titolo] if titolo else []
-        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *extra]
-        if esegui is subprocess.run:  # il vero invio passa dal blocco «un solo push per ramo»; le prove con un finto no
-            r = push_unico.proteggi(esegui, comando, un_albero, ramo)
-        else:
-            r = esegui(comando, capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
+        r = esegui([str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *extra],
+                   capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, f"lo script della copia pubblica non ha risposto ({type(errore).__name__})")
     commit, pr = copia.CANDIDATA.search(r.stdout), PR_COPIA.search(r.stdout)

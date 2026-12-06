@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Lavoro in parallelo senza calpestarsi: ogni thread/sessione ha il suo worktree e il suo ramo.
 #
-#   tools/session_sync.sh start <tema> [file...]  crea work/<tema> (ramo ai/<tema>) da origin/main e ne stampa il percorso;
-#                                         i file che pensi di toccare (e THREAD_TITOLO) vanno nel registro: avviso se altri li toccano
+#   tools/session_sync.sh start <tema>    crea work/<tema> (ramo ai/<tema>) da origin/main e ne stampa il percorso
 #   tools/session_sync.sh land <tema>     rebase su origin/main, test, push su main (solo fast-forward), allinea il main locale
 #   tools/session_sync.sh finish <tema>   toglie worktree e ramo di un tema già pubblicato
 #   tools/session_sync.sh status          main locale vs origin, modifiche non committate, worktree dei temi
 #   tools/session_sync.sh sync-main       porta la cartella condivisa (ramo cartella-condivisa) a origin/main (solo se pulita)
 #   tools/session_sync.sh sync-skills     copia skills/ di origin/main in ~/.claude/skills (si fa già a ogni land)
 #
-# Un solo land alla volta (blocco in .git, con il nome di chi lo tiene); chi arriva dopo aspetta, avvisa (Mac+Telegram) e riparte da solo.
-# «start», «status» e «land» avvisano se un file lo toccano anche altri temi o PR aperte (tools/sovrapposizioni.py); non blocca.
+# «status» e «land» avvisano se un file lo toccano anche altri temi o PR aperte (tools/sovrapposizioni.py); non blocca.
 # Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
 # Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
@@ -37,21 +35,15 @@ die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; avvisa_land "Lan
 tema_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "tema non valido (usa lettere, numeri, - _ .): '${1:-}'"; }
 
 lock() {
-  local tries=0 avvisato=0
+  local tries=0
   until mkdir "$LOCK" 2>/dev/null; do
     local pid; pid="$(cat "$LOCK/pid" 2>/dev/null || true)"
     if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
-    local chi; chi="$(cat "$LOCK/chi" 2>/dev/null || echo 'un altro lavoro')"
-    tries=$((tries + 1)); [[ "$tries" -le 1800 ]] || die "il land di $chi è in corso da troppo (pid ${pid:-?}); riprova"
-    if [[ "$avvisato" -eq 0 ]]; then
-      avvisato=1
-      echo "Aspetto che finisca il land di $chi (uno alla volta); poi riparto da origin/$BASE aggiornato, in automatico."
-      "$PY" -m tools.avviso_attesa "land-${tema:-?}-$chi" "Il land «${tema:-?}»" "il land di «${chi}», uno alla volta su $BASE" \
-        "Riparte da solo con $BASE aggiornato; se c'è un conflitto vero te lo dico." >/dev/null 2>&1 || true
-    fi
+    tries=$((tries + 1)); [[ "$tries" -le 750 ]] || die "un'altra unione su main è in corso da troppo (pid ${pid:-?}); riprova"
+    [[ "$tries" -ne 1 ]] || echo "Aspetto che un'altra sessione finisca di unire su main..."
     sleep 2
   done
-  echo $$ > "$LOCK/pid"; echo "${tema:-?}" > "$LOCK/chi"
+  echo $$ > "$LOCK/pid"
   trap 'rm -rf "$LOCK"' EXIT
 }
 
@@ -105,10 +97,6 @@ case "$cmd" in
     git -C "$ROOT" fetch --quiet origin "$BASE"
     git -C "$ROOT" worktree add --quiet -b "ai/$tema" "$wt" origin/$BASE
     git -C "$wt" branch --unset-upstream 2>/dev/null || true
-    # Registro del tema (thread + file che pensi di toccare) e controllo sovrapposizioni PRIMA di cominciare.
-    if [[ -f "$wt/tools/registro_temi.py" ]]; then
-      (cd "$wt" && "$PY" -m tools.registro_temi scrivi "$tema" "${@:3}" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") >&2 || true
-    fi
     echo "$wt"
     ;;
   land)
@@ -123,7 +111,7 @@ case "$cmd" in
     provata=""  # main su cui sono già passati controlli e suite in un giro precedente
     for _ in 1 2 3; do
       git -C "$wt" fetch --quiet origin "$BASE"
-      git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { conf="$(git -C "$wt" diff --name-only --diff-filter=U | head -5 | tr '\n' ' ')"; git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto vero nel rebase su origin/$BASE (file: ${conf:-?}): risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
+      git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto nel rebase su origin/$BASE: risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
       salta=0
       if [[ -n "$provata" ]] && (cd "$wt" && "$PY" -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
       base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
@@ -175,10 +163,9 @@ case "$cmd" in
       t="$(basename "$wt")"
       echo "tema $t: $(git -C "$wt" rev-list --left-right --count HEAD...origin/$BASE | awk '{print $1" avanti, "$2" indietro"}')$([[ -n "$(git -C "$wt" status --porcelain)" ]] && echo ', modifiche non committate')"
     done
-    [[ ! -d "$LOCK" ]] || echo "land in corso: $(cat "$LOCK/chi" 2>/dev/null || echo '?') (gli altri aspettano in fila)"
     [[ ! -f "$HERE/tools/sovrapposizioni.py" ]] || (cd "$HERE" && "$PY" -m tools.sovrapposizioni --base "$BASE" --radice "$ROOT") || true  # solo avviso
     ;;
   sync-main) lock; sync_main ;;
   sync-skills) git -C "$ROOT" fetch --quiet origin "$BASE"; sync_skills ;;
-  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
