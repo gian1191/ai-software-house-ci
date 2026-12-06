@@ -29,6 +29,13 @@ class Righe(unittest.TestCase):
         r = self.righe("Casa: promozione", "❌ Promozione non fatta, main resta com'è: Sonar")
         self.assertIn("NON riuscito", r[1])
 
+    def test_promozione_in_attesa_non_e_un_fallimento(self):
+        r = self.righe("Casa: promozione", "❌ Promozione non fatta, main resta com'è: CI della copia IN CORSO: https://x.it/run/1): riprova tra poco")
+        self.assertNotIn("NON riuscito", r[1])
+        self.assertIn("in attesa", r[1])
+        self.assertNotIn("http", "\n".join(r))
+        self.assertNotIn("riprova tra poco", "\n".join(r))
+
     def test_promozione_lunga_non_e_tagliata(self):
         voci = "; ".join(f"lavoro numero {n} con un titolo lungo abbastanza" for n in range(1, 11))
         r = self.righe("Casa: promozione", f"✅ Promozione riuscita: in main ora c'è 65e17bc9. Entra: {voci}")

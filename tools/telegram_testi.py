@@ -73,6 +73,9 @@ def _promozione(testo: str) -> tuple[str, str] | None:
         return tre_righe(cosa, "riuscito", commit=_commit_in(pulito.partition("Entra: ")[0]), massimo=MAX_INTERA)
     if pulito.startswith("Promozione non fatta"):
         _, _, motivo = pulito.partition("com'è: ")
+        if "in corso" in motivo.lower() or "non compare" in motivo.lower():  # solo attesa dei controlli: non è un fallimento
+            return tre_righe("La promozione in main aspetta i controlli sulla copia pubblica", "in attesa, main resta com'è",
+                             "niente, riparte da sola appena i controlli finiscono")
         return tre_righe("La promozione in main NON è stata fatta",
                          f"NON riuscito, main resta com'è. Motivo: {_corta(motivo, 90)}",
                          "niente, il giro automatico riprova da solo ogni 10 minuti")
