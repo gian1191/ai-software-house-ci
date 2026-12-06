@@ -92,6 +92,22 @@ def _muto(_nome: str, funzione, controllo: bool = True):
 
 def promuovi(sviluppo: str = "origin/sviluppo", main: str = "origin/main", pubblica: bool = False, verifica=None, ci=None,
              blocco=None, passi=_muto) -> str:
+    """Come `_promuovi`, e con pubblica=True l'esito finale (riuscita o no) arriva su Mac e Telegram e nello storico.
+
+    Passano da qui sia la promozione a mano sia il giro automatico. «Niente da promuovere» non è un evento."""
+    entrate: list[str] = []
+    try:
+        esito = _promuovi(sviluppo, main, pubblica, verifica, ci, blocco, passi, entrate)
+    except RuntimeError as errore:
+        if pubblica:
+            avvisa(f"promozione NON fatta, main resta com'è: {errore}", entrate)
+        raise
+    if pubblica and esito.startswith(("promosso", "promozione NON")):
+        avvisa(esito, entrate)
+    return esito
+
+
+def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, passi, entrate: list[str]) -> str:
     """Esito in parole. Con pubblica=True crea il commit di promozione sopra main e lo spinge.
 
     `passi` riceve ogni passo (nome, funzione o None se saltato): promozione_passi.passo li racconta a schermo."""
@@ -105,6 +121,8 @@ def promuovi(sviluppo: str = "origin/sviluppo", main: str = "origin/main", pubbl
     riassunto = differenze[-1].strip() if differenze else "?"
     if not pubblica:
         return f"da promuovere: {riassunto} (usa --pubblica per scrivere in main)"
+    from tools import promozione_elenco
+    entrate.extend(promozione_elenco.modifiche(sviluppo, main))  # prima del push: dopo, l'«ultima promozione» è questa
     controlli = (
         ("Controlli di GitHub su sviluppo", None if ci is None else lambda: ci(_git(["rev-parse", sviluppo]).strip())),
         ("Analisi Sonar di sviluppo (copertura e sicurezza)",
@@ -117,8 +135,7 @@ def promuovi(sviluppo: str = "origin/sviluppo", main: str = "origin/main", pubbl
 
     def scrivi_main() -> str:
         corto = _git(["rev-parse", "--short", sviluppo]).strip()
-        from tools import promozione_elenco
-        messaggio = promozione_elenco.messaggio_commit(corto, promozione_elenco.modifiche(sviluppo, main))
+        messaggio = promozione_elenco.messaggio_commit(corto, entrate)
         nuovo = _git(["commit-tree", albero, "-p", main, "-m", messaggio]).strip()
         _git(["push", "origin", f"{nuovo}:refs/heads/main"])
         return nuovo
@@ -140,6 +157,15 @@ def forzata(commit: str, controllo) -> None:
     os.makedirs(os.path.dirname(REGISTRO_FORZATE), exist_ok=True)
     with open(REGISTRO_FORZATE, "a", encoding="utf-8") as registro:
         registro.write(riga + "\n")
+
+
+def avvisa(esito: str, titoli: list[str]) -> None:
+    """Esito finale (riuscita o fallita) su Mac e Telegram e nello storico; mai un errore qui blocca la promozione."""
+    try:
+        from tools import promozione_avviso
+        promozione_avviso.manda(esito, titoli)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def main(argv: list[str]) -> int:
