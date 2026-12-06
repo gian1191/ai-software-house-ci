@@ -119,6 +119,21 @@ def _fase_rami_github(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return pulizia_rami_remoti.fase(cwd, oggi, applica, esegui)
 
 
+def _fase_copia_pubblica(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """Le PR «Controlli» della copia pubblica il cui ramo nel privato non c'è più si chiudono (e il ramo gemello si cancella).
+
+    Prima lo faceva solo la fine del giro di allinea-pr.sh, che spesso non arriva a «FINITO»: le PR restavano aperte.
+    Spenta se i controlli pubblici non sono accesi; non tocca la PR di promozione né sviluppo (solo i rami casa/*).
+    """
+    from tools import controlli_pubblici
+    if not applica or not controlli_pubblici.attivi(cwd):
+        return []
+    chiuse = controlli_pubblici.pulisci()
+    righe = [f"Copia pubblica: chiusa la PR del ramo {nome} (il lavoro nel privato non c'è più) e cancellato il ramo." for nome in chiuse]
+    pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
 def _fase_tetto_runs(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return tetto_runs.passo(cwd, oggi, applica=applica)
 
@@ -128,7 +143,7 @@ FASI = [("promozione", _fase_promozione), ("cartella condivisa", _fase_cartella)
         ("cartelle runs/ senza ramo", _fase_cartelle_runs), ("ordini non pronti", _fase_non_pronti),
         ("sessioni superate", _fase_sessioni_superate), ("sessioni inutili", _fase_sessioni_inutili),
         ("sessioni da archiviare", pulizia_sessioni_archivia.fase),
-        ("rami su GitHub", _fase_rami_github),
+        ("rami su GitHub", _fase_rami_github), ("PR della copia pubblica", _fase_copia_pubblica),
         ("cestino vecchio", _fase_cestino),
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
         ("tetto di runs/", _fase_tetto_runs)]
