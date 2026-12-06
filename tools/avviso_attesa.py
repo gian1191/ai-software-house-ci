@@ -58,7 +58,7 @@ def main(argv: list[str]) -> int:
     if len(argv) != 4:
         print(__doc__, file=sys.stderr)
         return 2
-    avvisa(*argv)
+    avvisa(argv[0], argv[1], argv[2], argv[3])
     return 0
 
 
