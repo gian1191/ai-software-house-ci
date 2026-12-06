@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools import skills  # noqa: E402
 
-NAMES = ["ui-brutalista-industriale", "ui-minimalista", "design-md-brand", "frontend-ordine-di-lavoro", "impeccable-completa", "taste-frontend"]
+NAMES = ["ui-brutalista-industriale", "ui-minimalista", "design-md-scopo", "frontend-ordine-di-lavoro", "impeccable-completa", "taste-frontend"]
 
 
 class TestSkillsFrontend(unittest.TestCase):

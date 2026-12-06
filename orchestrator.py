@@ -55,7 +55,7 @@ from tools import unisci_base
 from tools import controlli_diff
 from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
 from tools.qa_verdetto import BLOCKING, NO_CHANGE_RE, SEVERITY_RE, declares_no_change, extract_json, extract_list, missing_evidence, parse_verdict, truncated_verdict  # noqa: F401 - spostate in tools/qa_verdetto.py
-from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, seed_design_md, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
+from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
 from tools.qa_tools import (
     ToolContext,
     close_mobile_session,
@@ -164,7 +164,7 @@ def seed_house_lessons(config: dict) -> None:
             log.warning("lezione di default non salvata: %s", err)
 
 
-FRONTEND_SKILLS = ["design-md-brand", "taste-frontend", "frontend-design-anthropic", "impeccable-completa", "immagini-per-frontend",
+FRONTEND_SKILLS = ["design-md-scopo", "taste-frontend", "frontend-design-anthropic", "impeccable-completa", "immagini-per-frontend",
                    "regole-sito-controllate", "multilingua-predisposto"]
 
 # Skill di sola interfaccia: per un task che non parla di interfaccia non si danno mai (rumore nel prompt del modello)
@@ -622,7 +622,7 @@ class HouseNodes:
         if worktree is not None and is_frontend_task(query):
             has_design = (Path(worktree) / "DESIGN.md").is_file()
             pinned = [self.skills[n] for n in FRONTEND_SKILLS if n in self.skills
-                      and skills.for_role(self.skills[n], role) and (has_design or n != "design-md-brand")
+                      and skills.for_role(self.skills[n], role)
                       and (role == DEV or n not in ("immagini-per-frontend", "regole-sito-controllate"))]
             digest = design_digest(worktree) if has_design else ""
             max_chars = max(max_chars, 9000 + len(digest))
@@ -711,7 +711,6 @@ class HouseNodes:
                                                          config["checks"].get("timeout", 300))["passed"]
                                for name in COMMAND_CHECKS}
             seed_house_lessons(config)
-            seed_design_md(state["task"], worktree, HOUSE_DIR)
             update = {"worktree": str(worktree), "branch": branch, "base_sha": info["base_sha"],
                       "head_sha": info["base_sha"], "published_sha": info["base_sha"], "baseline_tests": baseline,
                       "baseline_checks": baseline_checks, "green_sha": info["base_sha"]}
