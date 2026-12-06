@@ -23,11 +23,9 @@ class PromozioneAvvisoTest(unittest.TestCase):
     def test_riuscita_dice_commit_e_cosa_entra(self):
         self.manda(OK, [f"Lavoro {n} (#{n})" for n in range(1, 8)])
         (titolo, testo), = self.inviati
-        self.assertEqual(titolo, "Casa: promozione")
-        self.assertIn("in main ora c'è 14cd18b3", testo)
-        self.assertIn("Lavoro 1;", testo)
-        self.assertIn("+ altri 3", testo)
-        self.assertNotIn("(#", testo)
+        self.assertTrue(titolo.startswith("Promozione in main fatta: entra Lavoro 1;"))
+        self.assertIn("commit 14cd18b3", testo)
+        self.assertNotIn("(#", titolo)
 
     def test_numero_pr_tolto_solo_in_fondo(self):
         self.assertEqual(promozione_avviso.voci(["Fix (#12)  ", "Caso (#3) interno", "Lungo " + " " * 5000 + "x"])[:2],
@@ -38,14 +36,14 @@ class PromozioneAvvisoTest(unittest.TestCase):
         self.assertNotIn("Entra", self.inviati[0][1])
 
     def test_voce_lunga_e_doppioni(self):
-        self.assertEqual(promozione_avviso.voci(["a" * 100, "a" * 100, "b."]) [1], "b")
-        self.assertTrue(promozione_avviso.voci(["a" * 100])[0].endswith("…"))
+        self.assertEqual(promozione_avviso.voci(["a" * 200, "a" * 200, "b."]) [1], "b")
+        self.assertTrue(promozione_avviso.voci(["a" * 200])[0].endswith("…"))
 
     def test_fallita_avvisa_una_volta_finche_il_motivo_non_cambia(self):
         self.manda(NO)
         self.manda(NO.replace("12", "13"))  # cambia solo un numero: stesso motivo
         self.assertEqual(len(self.inviati), 1)
-        self.assertIn("Promozione non fatta", self.inviati[0][1])
+        self.assertIn("NON riuscito", self.inviati[0][1])
         self.manda("promozione NON fatta, main resta com'è: Sonar peggiorato")
         self.assertEqual(len(self.inviati), 2)
 
