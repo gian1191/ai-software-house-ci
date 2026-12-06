@@ -104,9 +104,17 @@ def confronto(candidata: float, di_main: float, nome: str, tolleranza: float = 0
     return f"la copertura di {nome} ({candidata:.2f}%) è più bassa di quella di main ({di_main:.2f}%): aggiungi i test mancanti"
 
 
+def _dove(voci) -> str:
+    """File, riga e regola delle segnalazioni, così si sa subito cosa correggere."""
+    try:
+        return _elenco([f"{v['component'].split(':', 1)[-1]}:{v.get('line', '?')} {v['rule']}" for v in voci or []])
+    except (KeyError, TypeError, AttributeError):
+        return ""
+
+
 def nuovi_problemi(token: str, numero: str) -> str | None:
     """Segnalazioni aperte e punti di sicurezza da rivedere che la PR porta in più rispetto a main."""
-    segnalazioni = _chiedi(token, "issues/search", componentKeys=PROGETTO, pullRequest=numero, resolved="false", ps=1)
+    segnalazioni = _chiedi(token, "issues/search", componentKeys=PROGETTO, pullRequest=numero, resolved="false", ps=ELENCO_MASSIMO)
     punti = _chiedi(token, "hotspots/search", projectKey=PROGETTO, pullRequest=numero, status="TO_REVIEW", ps=1)
     try:
         quante, da_rivedere = int(segnalazioni["total"]), int(punti["paging"]["total"])
@@ -114,7 +122,9 @@ def nuovi_problemi(token: str, numero: str) -> str | None:
         raise CoperturaNonLetta("Sonar ha risposto con segnalazioni che non capisco") from errore
     if quante == 0 and da_rivedere == 0:
         return None
-    return f"sviluppo porta {quante} segnalazioni nuove e {da_rivedere} punti di sicurezza da rivedere su Sonar: correggili"
+    dove = _dove(segnalazioni.get("issues"))
+    return (f"sviluppo porta {quante} segnalazioni nuove e {da_rivedere} punti di sicurezza da rivedere su Sonar: correggili"
+            + (f" ({dove})" if dove else ""))
 
 
 def peggioramenti(token: str, numero: str, di_main: float) -> str | None:
