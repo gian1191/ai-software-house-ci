@@ -30,7 +30,8 @@ CHECK_CMD="${CHECK_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.land_c
 TEST_CMD="${TEST_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
 
 esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?}: $*" >> "$ROOT/runs/land-esiti.log" || true; }
-die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; exit 1; }
+avvisa_land() { [[ "${cmd:-}" == land ]] && (cd "${wt:-$ROOT}" && "${PY:-python3}" -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*") >/dev/null 2>&1 || true; }
+die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; avvisa_land "Land ${tema:-?} NON pubblicato: $*"; exit 1; }
 tema_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "tema non valido (usa lettere, numeri, - _ .): '${1:-}'"; }
 
 lock() {
@@ -134,6 +135,7 @@ case "$cmd" in
       if git -C "$wt" push --quiet origin HEAD:$BASE 2>/dev/null; then
         echo "Pubblicato su origin/$BASE: $(git -C "$wt" rev-parse --short HEAD)."
         esito_land "pubblicato $(git -C "$wt" rev-parse --short HEAD)"
+        avvisa_land "Land ${tema:-?} pubblicato su ${BASE:-main}: $(git -C "$wt" rev-parse --short HEAD)"
         sync_main
         sync_skills
         if [[ "$BASE" != main && "${SONAR_SU_SVILUPPO:-0}" != 1 ]]; then echo "Sonar: su $BASE non c'è analisi (solo main e PR); resta il controllo sulle righe nuove di land_checks."; elif "$PY" -m tools.sonar_dopo_land "$(git -C "$wt" rev-parse HEAD)"; then rm -f "$ROOT/runs/sonar-blocco.txt"; else echo "Sonar peggiorato dopo questa pubblicazione: servono nuovi ordini di correzione prima di unire altro" > "$ROOT/runs/sonar-blocco.txt"; fi

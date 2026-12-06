@@ -46,3 +46,12 @@ tools/promozione_pubblica.py
 # 4/12: Titolare ha scritto nel thread «Sì: autorizzo a mano tools/controlli_pubblici.py, tools/qa_tools.py, runs/cotti-ordini/allinea-pr.sh e ~/.house-notify/pubblico-giro/giro.py»
 tools/controlli_pubblici.py
 tools/qa_tools.py
+# 6/12: Titolare ha scritto nel thread «sì» a fare a mano le notifiche cliccabili (terminal-notifier)
+tools/notifica_cliccabile.py
+tools/notifica_mac.py
+tests/test_notifica_cliccabile.py
+# 6/12: Titolare ha scritto nel thread «sì» a fare a mano i messaggi Telegram semplici (tre righe)
+tools/telegram_testi.py
+tests/test_telegram_testi.py
+tools/notifica_esito.py
+tests/test_notifica_esito.py
