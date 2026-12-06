@@ -237,7 +237,10 @@ def _scrivi_prova(ramo: str) -> None:
     """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py)."""
     from tools import verde_pubblico_prova
     try:
-        sha = _git(["rev-parse", ramo]).strip()
+        try:  # il ramo che i controlli hanno letto è quello su origin: nel checkout condiviso il ramo locale spesso non c'è
+            sha = _git(["rev-parse", f"origin/{ramo}"]).strip()
+        except RuntimeError:
+            sha = _git(["rev-parse", ramo]).strip()
         trovato = RAMO_CASA.fullmatch(ramo)
         if sha and trovato:
             verde_pubblico_prova.scrivi(CASA, trovato[1], sha)
