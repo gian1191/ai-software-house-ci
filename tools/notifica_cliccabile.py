@@ -116,8 +116,8 @@ def sostituisci(comando: list[str], cartella: Path | None = None, adesso: dateti
                 notifier: str | None = None) -> list[str] | None:
     """Il comando terminal-notifier al posto di un osascript di notifica; None se non si può (resta il vecchio)."""
     notifier = notifier or shutil.which("terminal-notifier")
-    dati = voce(comando) if notifier else None
-    if not dati:
+    dati = voce(comando)
+    if not notifier or not dati:
         return None
     try:
         file = scrivi(*dati, cartella=cartella, adesso=adesso)
