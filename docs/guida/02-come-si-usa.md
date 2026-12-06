@@ -74,3 +74,5 @@ file si può cambiare. Restano protetti solo i file elencati come divieto, prima
 rimette in fila il lavoro con un passaggio di consegne: cosa manca e in quali file nuovi scriverlo.
 
 **Design dei siti e delle pagine.** La casa non copia più lo stile di un marchio: anche se nel task c'è scritto «in stile» un nome noto, il design si decide dallo scopo del progetto (per chi è, cosa deve far fare, con che tono) usando le skill frontend. Se il progetto non ha un DESIGN.md lo scrive il Developer prima della pagina, con colori, font e spaziature adatti a quello scopo.
+
+Se la promozione si ferma per «segnalazioni nuove su Sonar», il messaggio ora dice in quale file, a quale riga e con quale regola: si corregge quella e si rilancia.
