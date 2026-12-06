@@ -25,21 +25,25 @@ class NotificaEsitoTest(unittest.TestCase):
             notifica_esito.manda("t", "x")
         corri.assert_not_called()
 
-    def test_promozione_riuscita_e_fallita_avvisano_una_volta(self):
-        with mock.patch.object(promuovi, "promuovi", return_value="promosso in main: abc12345 (1 file)"), \
-                mock.patch.object(promuovi, "avvisa") as avvisa, mock.patch("tools.promozione_pubblica.attiva", return_value=False):
-            promuovi.main(["--pubblica", "--senza-prove", "--senza-ci"])
+    def test_promuovi_avvisa_riuscita_e_fallita_una_volta(self):
+        with mock.patch.object(promuovi, "_promuovi", return_value="promosso in main: abc12345 (1 file)"), \
+                mock.patch.object(promuovi, "avvisa") as avvisa:
+            promuovi.promuovi(pubblica=True)
         avvisa.assert_called_once()
-        with mock.patch.object(promuovi, "promuovi", side_effect=RuntimeError("rete")), \
-                mock.patch.object(promuovi, "avvisa") as avvisa, mock.patch("tools.promozione_pubblica.attiva", return_value=False):
-            self.assertEqual(promuovi.main(["--pubblica", "--senza-prove", "--senza-ci"]), 1)
-        avvisa.assert_called_once()
+        with mock.patch.object(promuovi, "_promuovi", side_effect=RuntimeError("rete")), \
+                mock.patch.object(promuovi, "avvisa") as avvisa, self.assertRaises(RuntimeError):
+            promuovi.promuovi(pubblica=True)
+        self.assertIn("rete", avvisa.call_args.args[0])
 
-    def test_niente_da_promuovere_non_avvisa(self):
-        with mock.patch.object(promuovi, "promuovi", return_value="main è già uguale a sviluppo"), \
-                mock.patch.object(promuovi, "avvisa") as avvisa, mock.patch("tools.promozione_pubblica.attiva", return_value=False):
-            promuovi.main(["--pubblica", "--senza-prove", "--senza-ci"])
+    def test_niente_da_promuovere_e_senza_pubblica_non_avvisano(self):
+        with mock.patch.object(promuovi, "_promuovi", return_value="main è già uguale a sviluppo"), \
+                mock.patch.object(promuovi, "avvisa") as avvisa:
+            promuovi.promuovi(pubblica=True)
+        with mock.patch.object(promuovi, "_promuovi", return_value="promosso in main: abc12345 (1 file)"), \
+                mock.patch.object(promuovi, "avvisa") as avvisa2:
+            promuovi.promuovi(pubblica=False)
         avvisa.assert_not_called()
+        avvisa2.assert_not_called()
 
     def test_riga_di_comando(self):
         with mock.patch.object(notifica_esito, "manda") as manda, mock.patch("builtins.print"):
@@ -50,12 +54,12 @@ class NotificaEsitoTest(unittest.TestCase):
             runpy.run_module("tools.notifica_esito", run_name="__main__")  # dentro le prove non parte nulla
         self.assertEqual(uscita.exception.code, 0)
 
-    def test_avvisa_di_promuovi_passa_da_notifica_esito_e_non_solleva(self):
-        with mock.patch.object(notifica_esito, "manda") as manda:
-            promuovi.avvisa("T", "x")
-        manda.assert_called_once_with("T", "x")
-        with mock.patch.object(notifica_esito, "manda", side_effect=RuntimeError):
-            promuovi.avvisa("T", "x")
+    def test_avvisa_di_promuovi_passa_da_promozione_avviso_e_non_solleva(self):
+        with mock.patch("tools.promozione_avviso.manda") as manda:
+            promuovi.avvisa("promosso in main: abc12345 (1 file)", ["x"])
+        manda.assert_called_once_with("promosso in main: abc12345 (1 file)", ["x"])
+        with mock.patch("tools.promozione_avviso.manda", side_effect=RuntimeError):
+            promuovi.avvisa("e", [])
 
     @unittest.skipUnless(VERO.exists(), "script Telegram non installato")
     def test_filtro_telegram_tratta_gli_esiti_come_importanti(self):
