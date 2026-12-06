@@ -104,7 +104,7 @@ def _pubblicazione_main(titolo: str, testo: str) -> tuple[str, str] | None:
         return None
     resto = testo.partition("In main ora c'è ")[2]
     commit, _, cosa = resto.partition(": ")
-    return tre_righe(f"Pubblicato in main: {_corta(cosa, 100)}", "riuscito", commit=commit.strip())
+    return tre_righe(f"Pubblicato in main: {_corta(cosa, MAX_INTERA)}", "riuscito", commit=commit.strip(), massimo=MAX_INTERA)
 
 
 _SERVE = ("serve il tuo", "serve un tuo", "serve il sì", "serve il si", "attende il tuo", "in attesa del tuo", "permesso", "conferma")
