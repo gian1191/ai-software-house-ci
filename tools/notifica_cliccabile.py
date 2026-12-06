@@ -135,7 +135,7 @@ def inoltra_telegram(comando: list[str], esegui=subprocess.run) -> bool:
     if not dati or not TELEGRAM.exists():
         return False
     try:
-        esegui([str(TELEGRAM), "invia", dati[0], dati[1][:230]], check=False, timeout=10, capture_output=True)
+        esegui([str(TELEGRAM), "invia", dati[0], dati[1][:3500]], check=False, timeout=10, capture_output=True)
     except (OSError, subprocess.SubprocessError):
         return False
     return True

@@ -163,9 +163,9 @@ class AttesaTest(Base):
         self.toppa(cp, "albero", return_value=ALBERO)
         finto = self.toppa(cp, "aspetta", return_value=cp.Esito(cp.VERDE, "ok"))
         self.assertEqual(cp.per_ramo("ai-house/X", "sviluppo").stato, cp.VERDE)
-        finto.assert_called_with(ALBERO, "casa/X", cp.SECONDI_ATTESA)
+        finto.assert_called_with(ALBERO, "casa/X", cp.SECONDI_ATTESA, titolo="Verde per: un lavoro della casa")
         cp.per_base("sviluppo")
-        finto.assert_called_with(ALBERO, "sviluppo", 0)
+        finto.assert_called_with(ALBERO, "sviluppo", 0, titolo="Promozione in main (automatica)")
 
     def test_un_errore_di_git_ferma(self):
         self.toppa(cp, "albero", side_effect=RuntimeError("conflitto"))
