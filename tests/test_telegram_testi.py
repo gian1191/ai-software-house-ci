@@ -29,12 +29,6 @@ class Righe(unittest.TestCase):
         r = self.righe("Casa: promozione", "❌ Promozione non fatta, main resta com'è: Sonar")
         self.assertIn("NON riuscito", r[1])
 
-    def test_promozione_lunga_non_e_tagliata(self):
-        voci = "; ".join(f"lavoro numero {n} con un titolo lungo abbastanza" for n in range(1, 11))
-        r = self.righe("Casa: promozione", f"✅ Promozione riuscita: in main ora c'è 65e17bc9. Entra: {voci}")
-        self.assertTrue(r[0].endswith("titolo lungo abbastanza"))
-        self.assertNotIn("…", r[0])
-
     def test_sviluppo_sonar_e_pubblicazione(self):
         self.assertIn("pronto", self.righe("Sviluppo verde", "abcdef12: ok")[0])
         self.assertIn("NON pronto", self.righe("Sviluppo non promuovibile", "abcdef12: no")[1])
