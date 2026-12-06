@@ -50,3 +50,8 @@ tools/qa_tools.py
 tools/notifica_cliccabile.py
 tools/notifica_mac.py
 tests/test_notifica_cliccabile.py
+# 6/12: Titolare ha scritto nel thread «sì» a fare a mano i messaggi Telegram semplici (tre righe)
+tools/telegram_testi.py
+tests/test_telegram_testi.py
+tools/notifica_esito.py
+tests/test_notifica_esito.py

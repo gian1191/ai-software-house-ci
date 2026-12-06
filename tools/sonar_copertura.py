@@ -99,7 +99,8 @@ def copertura(token: str, **ramo) -> float:
 
 def confronto(candidata: float, di_main: float, nome: str, tolleranza: float = 0.0) -> str | None:
     """None se la copertura regge; altrimenti il motivo del blocco."""
-    if candidata + tolleranza + 1e-9 >= di_main:
+    # Si confronta alla precisione mostrata (due decimali): 99.996 e 99.998 sono entrambi «100.00%».
+    if round(candidata, 2) + tolleranza + 1e-9 >= round(di_main, 2):
         return None
     return f"la copertura di {nome} ({candidata:.2f}%) è più bassa di quella di main ({di_main:.2f}%): aggiungi i test mancanti"
 
