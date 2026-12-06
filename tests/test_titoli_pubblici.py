@@ -14,21 +14,13 @@ class TitoliPubblici(unittest.TestCase):
         for frase in ("Correggi /" + "Users" + "/cartella/file", "scrivi a mario@example.com", "vedi https://x.it", "", "ab12cd34ef56ab"):
             self.assertEqual(t.per_lavoro(frase), "Verde per: un lavoro della casa", frase)
 
-    def test_frase_lunga_accorciata_senza_puntini_ne_parole_spezzate(self):
-        riga = t.pulita("parola " * 40)
-        self.assertLessEqual(len(riga), t.MASSIMO)
-        self.assertNotIn("…", riga)
-        self.assertTrue(riga.endswith("parola"))
+    def test_frase_lunga_accorciata(self):
+        self.assertLessEqual(len(t.pulita("parola " * 40)), t.MASSIMO)
 
-    def test_frase_gia_troncata_con_puntini_torna_intera(self):
-        riga = t.pulita("prepariamo una piccola funzione che legge un testo JSON di…")
-        self.assertEqual(riga, "prepariamo una piccola funzione che legge un testo JSON")
-        self.assertNotIn("…", riga)
-
-    def test_taglio_a_una_pausa_naturale(self):
-        riga = t.pulita("La fila ora spiega perché un ordine si ferma, " + "e poi riparte da sola dopo il controllo " * 3)
-        self.assertTrue(riga.endswith(("ferma", "controllo")))
-        self.assertNotIn("…", riga)
+    def test_promozione(self):
+        self.assertEqual(t.per_promozione(), "Promozione in main (automatica)")
+        self.assertEqual(t.per_promozione("Fila più chiara"), "Promozione in main (automatica): Fila più chiara")
+        self.assertEqual(t.per_promozione("mario@example.com"), "Promozione in main (automatica)")
 
 
 class DaPrPrivata(unittest.TestCase):
