@@ -38,6 +38,19 @@ def attiva(cartella: Path) -> bool:
     return scelta.strip() == "1"
 
 
+def casi_scanner(elenco: Path = SCRIPT.parent / "scansione-candidata.txt", massimo: int = 5) -> str:
+    """File e riga dei casi che hanno fermato lo scanner (mai i segreti: il file li ha già mascherati)."""
+    try:
+        righe = [r.split("\t") for r in elenco.read_text(encoding="utf-8").splitlines() if r.strip()]
+    except OSError:
+        return ""
+    voci = [f"{r[1]} ({r[0]}: {r[2]})" for r in righe if len(r) >= 3][:massimo]
+    if not voci:
+        return ""
+    return (". Casi: " + "; ".join(voci) + ". Nei test e nei documenti usa percorsi neutri "
+            "(/home/u/ al posto di /Users/<nome>/), poi rifai land")
+
+
 def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
     """(esito, commit sul repo copia, ultima riga dello script) per l'albero da promuovere."""
     if not ALBERO.fullmatch(albero):
@@ -51,6 +64,8 @@ def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
     trovata = CANDIDATA.search(r.stdout)
     righe = (r.stdout.strip() or r.stderr.strip()).splitlines()
     dettaglio = righe[-1] if righe else "nessuna spiegazione"
+    if r.returncode == 2:
+        dettaglio += casi_scanner()
     if r.returncode == VERDE and not trovata:
         return 1, "", "lo script dice verde ma non quale commit ha controllato"
     return r.returncode, trovata[1] if trovata else "", dettaglio

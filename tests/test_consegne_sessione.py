@@ -60,6 +60,19 @@ class TestConsegneSessione(unittest.TestCase):
         self.assertEqual(outcome, "not_approved")
         self.assertEqual(pr_url, "https://github.com/.../pull/1")
 
+    def test_extract_outcome_and_pr_senza_fine_sessione(self):
+        self.assertEqual(_extract_outcome_and_pr([{"type": "session_start", "task": "test"}]), (None, None))
+
+    def test_consegna_con_eventi_ma_senza_dettagli(self):
+        """Eventi presenti ma nessun lavoro, esito, ramo o errore: lo dice, non lascia un handoff vuoto."""
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp)
+            session_dir = runs_dir / "sessione-muta"
+            session_dir.mkdir()
+            (session_dir / "events.jsonl").write_text(json.dumps({"type": "altro"}), encoding="utf-8")
+            content = consegna(runs_dir, "sessione-muta").read_text(encoding="utf-8")
+            self.assertIn("Eventi assenti/illeggibili", content)
+
     def test_consegna_minimal_handoff(self):
         """Se events.jsonl manca, scrive handoff minimo senza sollevare."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -109,6 +122,32 @@ class TestConsegneSessione(unittest.TestCase):
             handoff_path = consegna(runs_dir, "sessione-senza-wt")
             content = handoff_path.read_text(encoding="utf-8")
             self.assertNotIn("**Ramo:**", content)
+
+    def test_consegna_formato_vero_della_casa(self):
+        """Gli eventi veri usano «phase»: l'handoff deve riportare esito, errori, parere e ramo."""
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp)
+            sd = runs_dir / "s-vera"
+            sd.mkdir()
+            eventi = [
+                {"phase": "session_start", "task": "Scrivi tools/x.py"},
+                {"phase": "say", "node": "Controlli_Automatici", "text": "🧩 Analisi statica: 1 errori",
+                 "check": "static", "passed": False, "detail": "tests/t.py:12: Voce non esiste"},
+                {"phase": "end", "node": "Controlli_Automatici", "text": "❌ Controlli falliti", "approved": False,
+                 "cycle": 2, "detail": "Ciclo bloccato. Voce non esiste"},
+                {"phase": "end", "node": "Reviewer", "text": "boccia", "approved": False, "detail": "Manca il test del freno"},
+                {"phase": "session_end", "outcome": "rejected", "pr_url": "https://github.com/u/r/pull/9",
+                 "branch": "ai-house/s-vera", "text": "Non approvata entro i cicli massimi (11)"},
+            ]
+            (sd / "events.jsonl").write_text("\n".join(json.dumps(e) for e in eventi), encoding="utf-8")
+            contenuto = consegna(runs_dir, "s-vera").read_text(encoding="utf-8")
+            self.assertIn("**Lavoro:** Scrivi tools/x.py", contenuto)
+            self.assertIn("**Esito:** rejected", contenuto)
+            self.assertIn("`ai-house/s-vera`", contenuto)
+            self.assertIn("Non approvata entro i cicli massimi", contenuto)
+            self.assertIn("Voce non esiste", contenuto)
+            self.assertIn("**Parere del Revisore:** Manca il test del freno", contenuto)
+            self.assertIn("Da dove ripartire", contenuto)
 
 
 if __name__ == "__main__":

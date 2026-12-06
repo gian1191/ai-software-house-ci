@@ -36,31 +36,65 @@ def _read_events(session_dir: Path) -> list[dict]:
     return events
 
 
+def _kind(ev: dict) -> str:
+    """Tipo dell'evento: il vecchio formato usa «type», quello vero della casa usa «phase»."""
+    return str(ev.get("type") or ev.get("phase") or "")
+
+
 def _extract_task(events: list[dict]) -> str | None:
     for ev in events:
-        if ev.get("type") == "session_start":
+        if _kind(ev) == "session_start":
             return ev.get("task")
     return None
 
 
+def _short(text: object, limit: int = 600) -> str:
+    testo = " ".join(str(text or "").split())
+    return testo if len(testo) <= limit else testo[: limit - 1] + "…"
+
+
 def _extract_failed_checks(events: list[dict]) -> list[str]:
-    """Raccoglie i messaggi di errore dai say degli agenti di controllo."""
+    """Raccoglie gli errori: messaggi dei controlli falliti, delle bocciature e del vecchio formato «say»."""
     errors: list[str] = []
     for ev in events:
-        if ev.get("type") == "say":
-            agent = ev.get("agent", "")
-            content = ev.get("content", "")
-            # Consideriamo errori i say che contengono segnali di fallimento
-            if any(kw in content.lower() for kw in ("❌", "fallit", "error", "failed", "blocc")):
-                errors.append(f"[{agent}] {content}")
-    return errors
+        kind = _kind(ev)
+        agent = ev.get("agent") or ev.get("node") or ""
+        content = str(ev.get("content") or ev.get("text") or "")
+        if kind == "say":
+            if ev.get("passed") is False or any(kw in content.lower() for kw in ("❌", "fallit", "error", "failed", "blocc")):
+                dettaglio = _short(ev.get("detail")) if ev.get("passed") is False and ev.get("detail") else ""
+                errors.append(f"[{agent}] {content}" + (f" — {dettaglio}" if dettaglio else ""))
+        elif kind == "end" and ev.get("approved") is False:
+            dettaglio = _short(ev.get("detail") or content)
+            errors.append(f"[{agent}] (ciclo {ev.get('cycle', '?')}) {dettaglio}")
+    unici = list(dict.fromkeys(errors))
+    return unici[-8:]
 
 
 def _extract_outcome_and_pr(events: list[dict]) -> tuple[str | None, str | None]:
     for ev in events:
-        if ev.get("type") == "session_end":
+        if _kind(ev) == "session_end":
             return ev.get("outcome"), ev.get("pr_url")
     return None, None
+
+
+def _extract_end_details(events: list[dict]) -> dict:
+    """Ramo, cicli fatti e motivo della fine, se la sessione è finita."""
+    for ev in events:
+        if _kind(ev) == "session_end":
+            return {"branch": ev.get("branch"), "cycle": ev.get("cycle"), "motivo": ev.get("text")}
+    return {}
+
+
+def _extract_reviewer_feedback(events: list[dict]) -> str | None:
+    """Ultimo parere di bocciatura del Revisore, se c'è."""
+    parere = None
+    for ev in events:
+        nodo = str(ev.get("node") or ev.get("agent") or "").lower()
+        if _kind(ev) in ("say", "end") and ("revisor" in nodo or "review" in nodo):
+            if ev.get("approved") is False or "boccia" in str(ev.get("text") or "").lower():
+                parere = _short(ev.get("detail") or ev.get("text"), 900)
+    return parere
 
 
 def _get_branch_from_worktree(worktree: Path) -> str | None:
@@ -111,7 +145,9 @@ def consegna(runs_dir: Path, session: str) -> Path:
     outcome, pr_url = _extract_outcome_and_pr(events)
 
     worktree = session_dir / "worktree"
-    branch = _get_branch_from_worktree(worktree)
+    fine = _extract_end_details(events)
+    branch = _get_branch_from_worktree(worktree) or fine.get("branch")
+    parere = _extract_reviewer_feedback(events)
 
     lines: list[str] = [f"# Handoff — {session}", ""]
 
@@ -131,11 +167,24 @@ def consegna(runs_dir: Path, session: str) -> Path:
         lines.append(f"**Ramo:** `{branch}`")
         lines.append("")
 
+    if fine.get("motivo"):
+        lines.append(f"**Com'è finita:** {fine['motivo']}")
+        lines.append("")
+
+    if parere:
+        lines.append(f"**Parere del Revisore:** {parere}")
+        lines.append("")
+
     if errors:
         lines.append("**Errori che hanno fermato i controlli:**")
         lines.append("")
         for err in errors:
             lines.append(f"- {err}")
+        lines.append("")
+
+    if branch or pr_url:
+        lines.append("**Da dove ripartire:** non rifare il lavoro da zero. Parti dal ramo/PR qui sopra, "
+                     "guarda cosa c'è già e correggi solo gli errori elencati.")
         lines.append("")
 
     if not task and not outcome and not pr_url and not branch and not errors:
