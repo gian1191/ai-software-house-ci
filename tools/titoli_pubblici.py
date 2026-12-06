@@ -7,7 +7,7 @@ import re
 
 PROMOZIONE = "Promozione in main (automatica)"
 GENERICO = "un lavoro della casa"
-MASSIMO = 70
+MASSIMO = 100
 _TITOLARE = re.compile(r"\bTitolare\b", re.IGNORECASE)
 _PERSONALE = re.compile(
     r"/Users/|/home/|~/|@\S+\.\S+|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.ts\.net|\b[0-9a-f]{12,}\b|https?://", re.IGNORECASE)
@@ -18,7 +18,37 @@ def pulita(frase: str, massimo: int = MASSIMO) -> str:
     riga = _TITOLARE.sub("Titolare", " ".join((frase or "").split()))
     if not riga or _PERSONALE.search(riga):
         return ""
-    return riga if len(riga) <= massimo else riga[: massimo - 1].rstrip() + "…"
+    return _intera(riga, massimo)
+
+
+def _intera(riga: str, massimo: int) -> str:
+    """Mai «…» né parole spezzate: se la frase è troncata o troppo lunga si torna all'ultimo punto, virgola o parola intera."""
+    troncata = riga.endswith(("…", "..."))
+    riga = riga.rstrip("….").rstrip()
+    if len(riga) <= massimo and not troncata:
+        return riga
+    if len(riga) <= massimo:
+        return _senza_coda(riga)
+    taglio = riga[:massimo] if len(riga) > massimo else riga
+    if len(riga) > massimo and riga[massimo] != " ":
+        taglio = taglio.rsplit(" ", 1)[0]  # niente parola a metà
+    for sep in (". ", "; ", ": ", ", ", " - "):  # meglio finire a una pausa naturale se resta una frase di senso
+        testa, trovato, _ = taglio.rpartition(sep)
+        if trovato and len(testa) >= massimo // 3:
+            return testa.rstrip()
+    return _senza_coda(taglio)
+
+
+_CODA = {"di", "a", "da", "in", "con", "su", "per", "tra", "fra", "e", "o", "che", "un", "una", "uno", "il", "lo", "la",
+         "i", "gli", "le", "del", "della", "dello", "dei", "delle", "al", "alla", "nel", "nella", "sul", "sulla", "come"}
+
+
+def _senza_coda(riga: str) -> str:
+    """Toglie le parole che da sole lasciano la frase a metà («…un testo JSON di»)."""
+    parole = riga.rstrip(" ,;:-").split(" ")
+    while len(parole) > 3 and parole[-1].lower() in _CODA:
+        parole.pop()
+    return " ".join(parole).rstrip(" ,;:-")
 
 
 def per_lavoro(oggetto: str) -> str:
