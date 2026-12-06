@@ -14,6 +14,20 @@ class TitoloETesto(unittest.TestCase):
     def test_forma_con_script(self):
         self.assertEqual(notifica_mac.titolo_e_testo(NOTIFICA), ("b", "a"))
 
+    def test_forma_con_script_senza_virgolette_sul_testo(self):
+        c = ["osascript", "-e", 'display notification (item 1 of argv) with title "T"']
+        self.assertEqual(notifica_mac.titolo_e_testo(c), ("T", "(item 1 of argv)"))
+
+    def test_script_incompleto(self):
+        for script in ('display notification "a"', 'display notification "a" with title "b', 'display notification  with title "b"',
+                       'display notification  x with title "b"', 'display notification with title "b"'):
+            with self.subTest(script=script):
+                self.assertIsNone(notifica_mac.titolo_e_testo(["osascript", "-e", script]))
+
+    def test_testo_lungo_senza_titolo_resta_veloce(self):
+        script = 'display notification "' + 'a " ' * 20000
+        self.assertIsNone(notifica_mac.titolo_e_testo(["osascript", "-e", script]))
+
     def test_comando_non_di_notifica(self):
         self.assertIsNone(notifica_mac.titolo_e_testo(["ls", "-l"]))
 
