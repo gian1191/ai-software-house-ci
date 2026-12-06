@@ -174,8 +174,21 @@ class AttesaTest(Base):
 
 
 class PuliziaTest(Base):
+    def test_elenco_rami_privati_vuoto_non_chiude_niente(self):
+        chiusi = []
+
+        def esegui(cmd, **kw):
+            if cmd[:3] == ["gh", "pr", "close"]:
+                chiusi.append(cmd[3])
+            uscita = '[{"headRefName":"casa/a","createdAt":"2020-01-01T00:00:00Z"}]' if cmd[:3] == ["gh", "pr", "list"] else ""
+            return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
+        self.assertEqual(cp.pulisci(esegui, adesso=1893456000), [])
+        self.assertEqual(chiusi, [])
+
     def test_chiude_solo_le_pr_dei_rami_spariti(self):
-        elenco = '[{"headRefName":"sviluppo"},{"headRefName":"casa/vivo"},{"headRefName":"casa/morto"}]'
+        elenco = ('[{"headRefName":"sviluppo","createdAt":"2020-01-01T00:00:00Z"},{"headRefName":"casa/vivo","createdAt":"2020-01-01T00:00:00Z"},'
+                  '{"headRefName":"casa/morto","createdAt":"2020-01-01T00:00:00Z"},{"headRefName":"casa/nuovo","createdAt":"2020-01-01T01:50:00Z"},'
+                  '{"headRefName":"casa/senzadata"}]')
         chiusi = []
 
         def esegui(cmd, **kw):
@@ -183,7 +196,8 @@ class PuliziaTest(Base):
                 chiusi.append(cmd[3])
             uscita = elenco if cmd[:3] == ["gh", "pr", "list"] else f"{COMMIT}\trefs/heads/ai-house/vivo"
             return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
-        self.assertEqual(cp.pulisci(esegui), ["casa/morto"])
+        adesso = 1577844000  # 2020-01-01 02:00 UTC: «nuovo» ha 10 minuti, «senzadata» non ha data: restano aperte
+        self.assertEqual(cp.pulisci(esegui, adesso=adesso), ["casa/morto"])
         self.assertEqual(chiusi, ["casa/morto"])
         self.assertEqual(cp.pulisci(risponde(1)), [])
 
