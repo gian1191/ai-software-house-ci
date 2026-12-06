@@ -29,6 +29,7 @@
 .sala-pagine button:disabled { opacity: 0.4; cursor: default; }
 
 @media (max-width: 760px) {
+  .sala-filtri select, .sala-filtri input[type=date], .sala-filtri button,
   #claude-room select, #claude-room input[type=search], .room-bar select { min-height: 40px; }
   .sala-filtri select, .sala-filtri input[type=date], #claude-room select, #claude-room input[type=search] { flex: 1 1 100%; }
 }

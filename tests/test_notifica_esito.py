@@ -14,7 +14,8 @@ class NotificaEsitoTest(unittest.TestCase):
         chiamate = []
         notifica_esito.manda("Casa: promozione", "promosso in main: abc12345", lambda c, **o: chiamate.append(c))
         self.assertEqual(len(chiamate), 1)
-        self.assertEqual(notifica_mac.titolo_e_testo(chiamate[0]), ("Casa: promozione", "promosso in main: abc12345"))
+        self.assertEqual(notifica_mac.titolo_e_testo(chiamate[0]),
+                         ("promosso in main: abc12345", "Esito: riuscito\\nCosa devi fare tu: niente"))
 
     def test_un_errore_non_blocca(self):
         notifica_esito.manda("t", "x", mock.Mock(side_effect=OSError))
