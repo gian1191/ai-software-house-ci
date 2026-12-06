@@ -80,6 +80,25 @@ class ScriviProva(unittest.TestCase):
             scrivi.assert_called_once()
             self.assertEqual(scrivi.call_args[0][1:], ("tema", "abc123"))
 
+    def test_senza_ramo_locale_usa_quello_di_origin(self):
+        visti = []
+
+        def git(args, esegui=None):
+            visti.append(args[1])
+            return "abc123\n"
+        with mock.patch.object(controlli_pubblici, "_git", side_effect=git), mock.patch.object(verde_pubblico_prova, "scrivi"):
+            controlli_pubblici._scrivi_prova("ai-house/tema")
+        self.assertEqual(visti, ["origin/ai-house/tema"])
+
+    def test_se_origin_manca_prova_il_ramo_locale(self):
+        def git(args, esegui=None):
+            if args[1].startswith("origin/"):
+                raise RuntimeError("no")
+            return "def456\n"
+        with mock.patch.object(controlli_pubblici, "_git", side_effect=git), mock.patch.object(verde_pubblico_prova, "scrivi") as scrivi:
+            controlli_pubblici._scrivi_prova("ai-house/tema")
+        self.assertEqual(scrivi.call_args[0][1:], ("tema", "def456"))
+
     def test_errore_di_git_non_rompe(self):
         with mock.patch.object(controlli_pubblici, "_git", side_effect=RuntimeError("no")):
             controlli_pubblici._scrivi_prova("ai-house/tema")
