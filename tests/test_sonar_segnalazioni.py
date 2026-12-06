@@ -57,6 +57,11 @@ class SonarSegnalazioniTest(unittest.TestCase):
         self.assertFalse(ss.registra(self.radice, MOTIVO, self.manda))
         ss.dopo_lettura(MOTIVO, self.radice, self.manda)
 
+    def test_un_avviso_che_si_rompe_non_blocca(self):
+        def rotto(titolo, testo):
+            raise RuntimeError("avviso rotto")
+        ss.dopo_lettura(MOTIVO, self.radice, rotto)
+
     def test_sotto_prova_la_casa_vera_non_si_tocca(self):
-        ss.dopo_lettura(MOTIVO)  # radice vera: dentro le prove non scrive
-        self.assertFalse(ss.CASA.joinpath("runs", "sonar-segnalazioni-1.txt").exists() and self.avvisi)
+        ss.dopo_lettura(MOTIVO, manda=self.manda)
+        self.assertEqual(self.avvisi, [])
