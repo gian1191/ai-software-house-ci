@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura
+from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -117,14 +117,37 @@ def gate_di(numero: int, commit: str) -> str | None:
     return None
 
 
-def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esito:
+def titolo_pr_privata(testa: str, esegui=subprocess.run) -> str:
+    """Titolo in italiano della PR del lavoro sul repo privato, senza «nome ordine · sessione … · » davanti."""
+    try:
+        r = esegui(["gh", "pr", "list", "-R", REPO_PRIVATO, "--head", testa, "--state", "all", "-L", "1",
+                    "--json", "title", "--jq", ".[0].title"], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().split(" · ")[-1].strip() if r.returncode == 0 else ""
+
+
+def oggetto_di(testa: str, base: str = "", esegui=subprocess.run) -> str:
+    """Cosa fa il lavoro: titolo della sua PR, se c'è; altrimenti oggetto dell'ultimo commit non già in `base`."""
+    titolo = titolo_pr_privata(testa, esegui)
+    if titolo:
+        return titolo
+    try:
+        intervallo = f"origin/{base}..origin/{testa}" if base else f"origin/{testa}"
+        return _git(["log", "-1", "--no-merges", "--format=%s", intervallo], esegui).strip()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo: str = "") -> Esito:
     """Un controllo solo, senza aspettare: manda l'albero (se è nuovo) e legge CI e Sonar della copia."""
     if not copia.ALBERO.fullmatch(un_albero) or not RAMO_COPIA.fullmatch(ramo):
         return Esito(FERMO, "albero o ramo da copiare non valido")
     if not copia.SCRIPT.is_file():
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
-        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo]
+        extra = ["--titolo", titolo] if titolo else []
+        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *extra]
         if esegui is subprocess.run:  # il vero invio passa dal blocco «un solo push per ramo»; le prove con un finto no
             r = push_unico.proteggi(esegui, comando, un_albero, ramo)
         else:
@@ -153,10 +176,10 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esi
 
 
 def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla=esame,
-            dormi=time.sleep, orologio=time.monotonic) -> Esito:
+            dormi=time.sleep, orologio=time.monotonic, titolo: str = "") -> Esito:
     fine = orologio() + attesa
     while True:
-        esito = controlla(un_albero, ramo)
+        esito = controlla(un_albero, ramo, titolo=titolo) if titolo else controlla(un_albero, ramo)
         if esito.stato != ATTESA or orologio() >= fine:
             return esito
         print(f"controlli sulla copia pubblica in corso: {esito.motivo}", file=sys.stderr, flush=True)
@@ -166,7 +189,8 @@ def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla
 def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
     """Esito per un ramo della casa unito sulla sua base."""
     try:
-        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa)
+        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa,
+                       titolo=titoli_pubblici.per_lavoro(oggetto_di(ramo, base)))
     except ConflittoUnione as errore:
         return Esito(CONFLITTO, f"Il ramo è in conflitto con {base}: {errore}.")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
@@ -176,7 +200,8 @@ def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
 def per_base(base: str, attesa: float = 0) -> Esito:
     """Esito per il ramo base com'è adesso (sul ramo sviluppo della copia, lo stesso della promozione)."""
     try:
-        return aspetta(albero(base), "sviluppo", attesa)
+        return aspetta(albero(base), "sviluppo", attesa,
+                       titolo=titoli_pubblici.per_promozione())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, str(errore))
 
