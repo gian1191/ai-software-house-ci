@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import promuovi, sonar_copertura, sonar_segnalazioni
+from tools import promuovi, sonar_copertura, sonar_segnalazioni, titoli_pubblici
 
 SCRIPT = Path.home() / ".house-notify" / "pubblico-giro" / "sync_pubblico.sh"
 VARIABILE = "PROMOZIONE_VERIFICA_PUBBLICA"
@@ -58,7 +58,7 @@ def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
     if not SCRIPT.is_file():
         return 1, "", f"manca lo script della copia pubblica ({SCRIPT})"
     try:
-        r = esegui([str(SCRIPT), "--candidata", albero], capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
+        r = esegui([str(SCRIPT), "--candidata", albero, "--titolo", titoli_pubblici.PROMOZIONE], capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return 1, "", f"lo script della copia pubblica non ha risposto ({type(errore).__name__})"
     trovata = CANDIDATA.search(r.stdout)
