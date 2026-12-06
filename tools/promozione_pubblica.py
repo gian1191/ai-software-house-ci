@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import promuovi, sonar_copertura
+from tools import promuovi, sonar_copertura, sonar_segnalazioni
 
 SCRIPT = Path.home() / ".house-notify" / "pubblico-giro" / "sync_pubblico.sh"
 VARIABILE = "PROMOZIONE_VERIFICA_PUBBLICA"
@@ -93,4 +93,6 @@ def motivo_sonar(commit: str, esegui=subprocess.run) -> str | None:
     if esito != VERDE:
         return f"non posso leggere Sonar della copia, i suoi controlli non sono verdi: {dettaglio}"
     with sonar_copertura.su_progetto(PROGETTO):
-        return sonar_copertura.motivo_promozione(pubblico)
+        motivo = sonar_copertura.motivo_promozione(pubblico)
+    sonar_segnalazioni.dopo_lettura(motivo)  # rapporto a 3 file, blocco del land e avviso: nessuna lettura in più
+    return motivo
