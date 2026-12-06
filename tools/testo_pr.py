@@ -58,30 +58,6 @@ def corpo_pr(cosa: str, perche: str, test_esito: str, log: str = "") -> str:
     return "\n".join(parti)
 
 
-SCOPO_MAX = 110
-_SCOPO_RIGA = re.compile(r"^\s*(?:SCOPO|SERVE A|PER)\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
-_SCOPO_SPIEGAZIONE = re.compile(r"^\s*SPIEGAZIONE SEMPLICE\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
-
-
-def scopo_ordine(testo: str) -> str:
-    """A cosa serve il lavoro, in parole semplici, preso dall'ordine: riga «SCOPO:» (o «SERVE A:», «PER:»),
-    altrimenti la «SPIEGAZIONE SEMPLICE:». Vuoto se l'ordine non lo dice (allora i titoli restano come prima)."""
-    for modello, controlla in ((_SCOPO_RIGA, False), (_SCOPO_SPIEGAZIONE, True)):
-        trovato = modello.search(testo or "")
-        if trovato:
-            frase = re.split(r"(?<=[.?!])\s", re.sub(r"[#*`]", "", trovato.group(1)).strip(), maxsplit=1)[0].rstrip(". ")
-            frase = re.sub(r"^serve a\s+", "", frase, flags=re.IGNORECASE)
-            if len(frase) >= 8 and (not controlla or sembra_italiano(frase)):
-                return frase if len(frase) <= SCOPO_MAX else frase[:SCOPO_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-")
-    return ""
-
-
-def titolo_scopo(testo: str, ripiego: str) -> str:
-    """Titolo che dice A COSA SERVE il lavoro («Per: leggere i dati salvati dall'app»); senza scopo, il ripiego."""
-    scopo = scopo_ordine(testo)
-    return f"Per: {scopo[0].lower()}{scopo[1:]}" if scopo else ripiego
-
-
 COSA_RIGHE = 12
 COSA_CARATTERI = 900
 
@@ -91,9 +67,8 @@ def cosa_breve(testo: str, ordine: str | None = None) -> str:
     Se il compito non sembra italiano (es. un ordine di traduzioni) si scrive una frase fissa in italiano."""
     righe = [re.sub(r"^\s*#+\s*", "", r).rstrip() for r in (testo or "").strip().splitlines()]  # titoli markdown: via i «#», sennò «Cosa cambia» risulta vuota
     corto = "\n".join(righe[:COSA_RIGHE]).strip()[:COSA_CARATTERI].rstrip()
-    scopo = scopo_ordine(testo)
     if len(corto) >= COSA_MIN and sembra_italiano(corto):
-        return f"A cosa serve: {scopo}.\n\n{corto}" if scopo else corto
+        return corto
     nome = (ordine or "").replace("/", " ").replace("-", " ").strip() or "della sessione"
     return f"Modifiche fatte dalla casa per l'ordine «{nome}»: il dettaglio è nei file cambiati della PR."
 

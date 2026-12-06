@@ -16,6 +16,3 @@ Test: `.venv/bin/python -m unittest discover -s tests`.
 
 ## Carico del Mac
 Lavori pesanti (sessioni della casa, ricerche con whisper/ffmpeg, suite di test) passano da `tools/load_guard.py`: una ricerca alla volta, al massimo due sessioni di sviluppo, una suite alla volta; se il Mac è carico aspettano e lo dicono. Per una suite a mano: `.venv/bin/python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests`. `session_sync.sh land` lo fa già. Mai lanciare più suite o più ricerche in parallelo saltando la coda.
-
-## Titolo delle PR: a cosa serve
-Il titolo di ogni PR (anche per i thread Claude) dice **a cosa serve** il lavoro, in parole semplici, non il gesto tecnico: «Per: leggere i dati salvati dall'app», non «prepariamo una funzione che legge un testo JSON». La casa lo prende dalla riga `SCOPO:` dell'ordine (o dalla «SPIEGAZIONE SEMPLICE:»); lo stesso scopo apre «Cosa cambia» e diventa «Verde per: …» sul repo pubblico.
