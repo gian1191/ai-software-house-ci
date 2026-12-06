@@ -117,6 +117,21 @@ class TestSessionSyncScenari(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Aspetto che finisca il land di altro-tema", r.stdout)
 
+    def test_start_scrive_il_registro_del_tema_e_controlla_le_sovrapposizioni(self):
+        """Con registro_temi e sovrapposizioni nel repo, «start» li lancia con tema e file dichiarati (riga del registro)."""
+        (self.root / "tools" / "registro_temi.py").write_text(
+            "import sys\nfrom pathlib import Path\nPath('registrato.txt').write_text(' '.join(sys.argv[1:]))\n", encoding="utf-8")
+        (self.root / "tools" / "sovrapposizioni.py").write_text(
+            "import sys\nfrom pathlib import Path\nPath('controllato.txt').write_text(' '.join(sys.argv[1:]))\n", encoding="utf-8")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "registro finto")
+        git(self.root, "push", "-q", "origin", "HEAD:main")
+        r = self.sync("start", "t9", "a.py", "b.py")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        wt = self.root / "work" / "t9"
+        self.assertEqual((wt / "registrato.txt").read_text(encoding="utf-8"), "scrivi t9 a.py b.py")
+        self.assertIn("--tema t9", (wt / "controllato.txt").read_text(encoding="utf-8"))
+
     def test_stato_con_un_tema_e_sync_skills(self):
         self._tema()
         r = self.sync("status")
