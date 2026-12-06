@@ -63,6 +63,17 @@ class NotificaCliccabileTest(unittest.TestCase):
             notifica_mac.manda(DIRETTO, corri)
             self.assertEqual(corri.call_args_list[1].args[0], DIRETTO)
 
+    def test_telegram_in_ogni_forma(self):
+        corri = mock.Mock()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(nc, "TELEGRAM", Path(d) / "tg.py"):
+            self.assertEqual(nc.principale(["--telegram", *ARGV], corri), nc.NON_DISPONIBILE)
+            (Path(d) / "tg.py").write_text("")
+            self.assertEqual(nc.principale(["--telegram", *ARGV], corri), 0)
+            self.assertEqual(corri.call_args[0][0][1:], ["invia", "Ordine in attesa", "riga: manca x"])
+            self.assertEqual(nc.principale(["--telegram", "osascript", "-e", "tell app x"], corri), nc.NON_DISPONIBILE)
+            corri.side_effect = OSError
+            self.assertFalse(nc.inoltra_telegram(DIRETTO, corri))
+
 
 if __name__ == "__main__":
     unittest.main()

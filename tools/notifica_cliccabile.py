@@ -126,8 +126,27 @@ def sostituisci(comando: list[str], cartella: Path | None = None, adesso: dateti
     return comando_notifier(notifier, dati[0], dati[1], file)
 
 
+TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"
+
+
+def inoltra_telegram(comando: list[str], esegui=subprocess.run) -> bool:
+    """Gira la notifica allo script Telegram (che filtra e fa i riepiloghi), in ogni forma di osascript."""
+    dati = voce(comando)
+    if not dati or not TELEGRAM.exists():
+        return False
+    try:
+        esegui([str(TELEGRAM), "invia", dati[0], dati[1][:230]], check=False, timeout=10, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def principale(argomenti: list[str], esegui=subprocess.run) -> int:
-    """Da riga di comando (per gli script fuori dal repo): invia con terminal-notifier o esce con 3."""
+    """Da riga di comando (per gli script fuori dal repo): invia con terminal-notifier o esce con 3.
+
+    Con `--telegram` come primo argomento gira soltanto la notifica a Telegram (esce 0 se l'ha girata)."""
+    if argomenti[:1] == ["--telegram"]:
+        return 0 if inoltra_telegram(argomenti[1:], esegui) else NON_DISPONIBILE
     nuovo = sostituisci(argomenti)
     if not nuovo:
         return NON_DISPONIBILE

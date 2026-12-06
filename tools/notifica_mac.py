@@ -55,7 +55,9 @@ def _da_script(script: str) -> tuple[str, str] | None:
 
 def verso_telegram(comando: list[str], esegui=subprocess.run) -> None:
     """Gira la stessa notifica allo script Telegram (che filtra e raggruppa). Mai un errore verso chi chiama."""
-    voce = titolo_e_testo(comando)
+    from tools import notifica_cliccabile
+
+    voce = notifica_cliccabile.voce(comando) or titolo_e_testo(comando)
     if not voce or not TELEGRAM.exists() or sotto_prova():
         return
     try:
