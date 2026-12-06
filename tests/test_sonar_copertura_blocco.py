@@ -26,6 +26,10 @@ class Risposta:
 
 
 class Lettura(unittest.TestCase):
+    def test_stessa_precisione_mostrata_non_blocca(self):
+        self.assertIsNone(sc.confronto(99.996, 99.998, "sviluppo"))
+        self.assertIn("più bassa", sc.confronto(99.98, 99.998, "sviluppo"))
+
     def test_calcola_la_percentuale_dalle_righe(self):
         with mock.patch.object(sc.requests, "get", return_value=Risposta(misure(1000, 100))):
             self.assertAlmostEqual(sc.copertura("t", branch="main"), 90.0)
