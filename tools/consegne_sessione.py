@@ -67,8 +67,7 @@ def _extract_failed_checks(events: list[dict]) -> list[str]:
         elif kind == "end" and ev.get("approved") is False:
             dettaglio = _short(ev.get("detail") or content)
             errors.append(f"[{agent}] (ciclo {ev.get('cycle', '?')}) {dettaglio}")
-    visti: set[str] = set()
-    unici = [e for e in errors if not (e in visti or visti.add(e))]
+    unici = list(dict.fromkeys(errors))
     return unici[-8:]
 
 

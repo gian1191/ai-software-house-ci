@@ -222,8 +222,9 @@ def _scrivi_prova(ramo: str) -> None:
     from tools import verde_pubblico_prova
     try:
         sha = _git(["rev-parse", ramo]).strip()
-        if sha:
-            verde_pubblico_prova.scrivi(CASA, RAMO_CASA.fullmatch(ramo)[1], sha)
+        trovato = RAMO_CASA.fullmatch(ramo)
+        if sha and trovato:
+            verde_pubblico_prova.scrivi(CASA, trovato[1], sha)
     except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
         pass
 

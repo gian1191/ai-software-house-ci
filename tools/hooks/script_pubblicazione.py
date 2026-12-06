@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 
 CARTELLE = re.compile(r"(?:\.house-notify|house-rilanci|Application Support/[^/\s]*avviso|\.house-rilanci)")
-LAND = re.compile(r"session_sync\.sh\s+(?:\S+\s+)*?land\b")
+LAND = re.compile(r"session_sync\.sh\b[^\n;|&]*\bland\b")
 GUARDIE = (
     (re.compile(r"verde_pubblico_prova\s+controlla"), "il controllo `python -m tools.verde_pubblico_prova controlla <tema> <sha> <radice>` prima del land"),
     (re.compile(r"\bTEST_CMD="), "TEST_CMD con i soli moduli toccati (python a percorso completo)"),
