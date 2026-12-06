@@ -23,6 +23,15 @@ class ScopoTitoliPr(unittest.TestCase):
         cosa = testo_pr.cosa_breve("SCOPO: leggere i dati salvati dall'app\nPrepara una funzione che legge un testo JSON e lo salva.")
         self.assertTrue(cosa.startswith("A cosa serve: leggere i dati salvati dall'app."))
 
+    def test_etichette_senza_espressioni_regolari(self):
+        """Stesse righe di prima (maiuscole e spazi attorno ai due punti indifferenti), ma lette senza regex (Sonar S8786)."""
+        self.assertEqual(testo_pr._dopo_etichetta("x\n  serve   a :  fare una cosa\ny", ("serve a",)), "fare una cosa")
+        self.assertEqual(testo_pr._dopo_etichetta("PER: leggere i dati", ("scopo", "per")), "leggere i dati")
+        self.assertEqual(testo_pr._dopo_etichetta("SCOPO:   \naltro", ("scopo",)), "")
+        self.assertEqual(testo_pr._dopo_etichetta("Perché: no\nsenza due punti", ("per",)), "")
+        self.assertEqual(testo_pr._dopo_etichetta("", ("per",)), "")
+        self.assertEqual(testo_pr._dopo_etichetta(None, ("per",)), "")  # type: ignore[arg-type]
+
     def test_titolo_pubblico_senza_per_doppio(self):
         self.assertEqual(titoli_pubblici.per_lavoro("Per: leggere i dati salvati dall'app"),
                          "Verde per: leggere i dati salvati dall'app")

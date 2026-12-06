@@ -59,17 +59,28 @@ def corpo_pr(cosa: str, perche: str, test_esito: str, log: str = "") -> str:
 
 
 SCOPO_MAX = 110
-_SCOPO_RIGA = re.compile(r"^\s*(?:SCOPO|SERVE A|PER)\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
-_SCOPO_SPIEGAZIONE = re.compile(r"^\s*SPIEGAZIONE SEMPLICE\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_ETICHETTE_SCOPO = ("scopo", "serve a", "per")
+_ETICHETTE_SPIEGAZIONE = ("spiegazione semplice",)
+
+
+def _dopo_etichetta(testo: str, etichette: tuple[str, ...]) -> str:
+    """Il testo dopo «ETICHETTA:» della prima riga che comincia così (maiuscole indifferenti); vuoto se non c'è.
+    Niente espressione regolare: gli spazi variabili attorno ai due punti sono la causa di Sonar S8786."""
+    for riga in (testo or "").splitlines():
+        riga = riga.strip()
+        nome, due_punti, resto = riga.partition(":")
+        if due_punti and " ".join(nome.lower().split()) in etichette and resto.strip():
+            return resto.strip()
+    return ""
 
 
 def scopo_ordine(testo: str) -> str:
     """A cosa serve il lavoro, in parole semplici, preso dall'ordine: riga «SCOPO:» (o «SERVE A:», «PER:»),
     altrimenti la «SPIEGAZIONE SEMPLICE:». Vuoto se l'ordine non lo dice (allora i titoli restano come prima)."""
-    for modello, controlla in ((_SCOPO_RIGA, False), (_SCOPO_SPIEGAZIONE, True)):
-        trovato = modello.search(testo or "")
+    for etichette, controlla in ((_ETICHETTE_SCOPO, False), (_ETICHETTE_SPIEGAZIONE, True)):
+        trovato = _dopo_etichetta(testo, etichette)
         if trovato:
-            frase = re.split(r"(?<=[.?!])\s", re.sub(r"[#*`]", "", trovato.group(1)).strip(), maxsplit=1)[0].rstrip(". ")
+            frase = re.split(r"(?<=[.?!])\s", re.sub(r"[#*`]", "", trovato).strip(), maxsplit=1)[0].rstrip(". ")
             frase = re.sub(r"^serve a\s+", "", frase, flags=re.IGNORECASE)
             if len(frase) >= 8 and (not controlla or sembra_italiano(frase)):
                 return frase if len(frase) <= SCOPO_MAX else frase[:SCOPO_MAX].rsplit(" ", 1)[0].rstrip(" ,;:-")
