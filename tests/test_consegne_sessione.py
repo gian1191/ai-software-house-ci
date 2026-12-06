@@ -110,6 +110,32 @@ class TestConsegneSessione(unittest.TestCase):
             content = handoff_path.read_text(encoding="utf-8")
             self.assertNotIn("**Ramo:**", content)
 
+    def test_consegna_formato_vero_della_casa(self):
+        """Gli eventi veri usano «phase»: l'handoff deve riportare esito, errori, parere e ramo."""
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp)
+            sd = runs_dir / "s-vera"
+            sd.mkdir()
+            eventi = [
+                {"phase": "session_start", "task": "Scrivi tools/x.py"},
+                {"phase": "say", "node": "Controlli_Automatici", "text": "🧩 Analisi statica: 1 errori",
+                 "check": "static", "passed": False, "detail": "tests/t.py:12: Voce non esiste"},
+                {"phase": "end", "node": "Controlli_Automatici", "text": "❌ Controlli falliti", "approved": False,
+                 "cycle": 2, "detail": "Ciclo bloccato. Voce non esiste"},
+                {"phase": "end", "node": "Reviewer", "text": "boccia", "approved": False, "detail": "Manca il test del freno"},
+                {"phase": "session_end", "outcome": "rejected", "pr_url": "https://github.com/u/r/pull/9",
+                 "branch": "ai-house/s-vera", "text": "Non approvata entro i cicli massimi (11)"},
+            ]
+            (sd / "events.jsonl").write_text("\n".join(json.dumps(e) for e in eventi), encoding="utf-8")
+            contenuto = consegna(runs_dir, "s-vera").read_text(encoding="utf-8")
+            self.assertIn("**Lavoro:** Scrivi tools/x.py", contenuto)
+            self.assertIn("**Esito:** rejected", contenuto)
+            self.assertIn("`ai-house/s-vera`", contenuto)
+            self.assertIn("Non approvata entro i cicli massimi", contenuto)
+            self.assertIn("Voce non esiste", contenuto)
+            self.assertIn("**Parere del Revisore:** Manca il test del freno", contenuto)
+            self.assertIn("Da dove ripartire", contenuto)
+
 
 if __name__ == "__main__":
     unittest.main()
