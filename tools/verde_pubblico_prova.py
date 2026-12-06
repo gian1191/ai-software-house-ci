@@ -3,7 +3,7 @@
 `tools.controlli_pubblici pr ai-house/<tema> <base>` scrive runs/verde-pubblico/<tema>.ok con lo sha del ramo
 quando la copia pubblica è verde. `land` e l'hook `land_verde_pubblico` controllano che la prova ci sia e sia
 dello stesso commit (un commit nuovo dopo il verde la invalida). Vale solo con l'interruttore acceso
-(runs/controlli-pubblici.txt = 1). Uso: python -m tools.verde_pubblico_prova controlla <tema> <sha> [radice]
+(runs/controlli-pubblici.txt = 1). Uso: python -m tools.verde_pubblico_prova controlla <tema> <sha>
 """
 from __future__ import annotations
 
@@ -53,7 +53,9 @@ def main(argv: list[str]) -> int:
     if len(argv) < 4 or argv[1] != "controlla":
         print(__doc__, file=sys.stderr)
         return 2
-    radice = Path(argv[4]) if len(argv) > 4 else Path(__file__).resolve().parent.parent
+    # la radice non arriva dalla riga di comando (path traversal): è la casa, anche se si lavora in work/<tema>
+    qui = Path(__file__).resolve().parent.parent
+    radice = qui.parent.parent if qui.parent.name == "work" else qui
     motivo = motivo_blocco(radice, argv[2], argv[3])
     if motivo:
         print(motivo, file=sys.stderr)
