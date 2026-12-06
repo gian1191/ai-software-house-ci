@@ -102,7 +102,9 @@ def passo(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run,
     """Un giro sulle voci «scartata» ancora senza destino."""
     runs = cwd / "runs"
     destini = lavoro.leggi_destini(runs)
-    voci = [v for v in pa.leggi_registro(runs) if v["tipo"] == pa.SCARTATA and v["stato"] == pa.IN_ARCHIVIO
+    # «in fila» all'archiviazione: se l'ordine nel frattempo è uscito dalla fila, va deciso come una scartata
+    # (se è ancora in fila, la regola «in attesa» più sotto lo lascia fermo).
+    voci = [v for v in pa.leggi_registro(runs) if v["tipo"] in (pa.SCARTATA, pa.IN_FILA) and v["stato"] == pa.IN_ARCHIVIO
             and not destini.get(v["sessione"], {}).get("chiuso")]
     if not voci:
         return []

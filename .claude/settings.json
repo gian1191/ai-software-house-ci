@@ -8,6 +8,14 @@
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/sessione_troppo_lunga.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/ci_rossa_notifica.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -47,6 +55,10 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/nomi_ordine.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/dati_privati.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       },
@@ -56,6 +68,10 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/tetto_pr_aperte.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/verde_repo_pubblico.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       },
@@ -117,6 +133,10 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/copertura_nuovi.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/land_verde_pubblico.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       },
@@ -135,6 +155,24 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/doc_nei_messaggi.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*device_bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/rete_mac_vm.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|Bash|mcp__.*device_bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/script_pubblicazione.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       }
