@@ -15,9 +15,8 @@ class TestEccezioneCi(unittest.TestCase):
             self.assertIsNotNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED), percorso)
 
     def test_nessun_codice_dopo_un_return_in_workspace(self):
-        # Uso inspect.getfile per ottenere il percorso sorgente del modulo workspace
-        modulo_path = Path(inspect.getfile(workspace))
-        albero = ast.parse(modulo_path.read_text(encoding="utf-8"))
+        workspace_path = Path(inspect.getfile(workspace))
+        albero = ast.parse(workspace_path.read_text(encoding="utf-8"))
         for nodo in ast.walk(albero):
             for campo in ("body", "orelse", "finalbody"):
                 blocco = getattr(nodo, campo, None)
