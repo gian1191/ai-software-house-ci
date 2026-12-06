@@ -49,6 +49,15 @@ class GiroTest(Base):
         self.assertEqual(self.fila()[1], "rilavora-arch-20261201-094622.txt")
         self.assertEqual(self.giro(), [])
 
+    def test_in_fila_uscito_dalla_fila_viene_deciso(self):
+        self.voce(tipo=pa.IN_FILA)
+        self.assertIn("rilavorazione", self.giro()[0])
+
+    def test_in_fila_ancora_in_fila_resta_fermo(self):
+        self.voce(tipo=pa.IN_FILA)
+        (self.ordini / "fila.txt").write_text("ordine-a.txt\n", encoding="utf-8")
+        self.assertEqual(self.giro(), [])
+
     def test_prova_a_vuoto_non_scrive(self):
         self.voce()
         self.assertIn("sarebbe", self.giro(applica=False)[0])

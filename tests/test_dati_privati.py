@@ -83,8 +83,12 @@ class CasiScannerTest(unittest.TestCase):
 
     def test_candidata_bloccata_porta_i_casi(self):
         r = mock.Mock(returncode=2, stdout="blocco", stderr="")
-        with mock.patch.object(promozione_pubblica, "casi_scanner", return_value=". Casi: x"):
-            esito, _, dettaglio = promozione_pubblica.candidata("a" * 40, esegui=lambda *a, **k: r)
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "sync_pubblico.sh"
+            script.write_text("#!/bin/sh\n", encoding="utf-8")  # sul runner della CI lo script vero non c'è
+            with mock.patch.object(promozione_pubblica, "SCRIPT", script), \
+                    mock.patch.object(promozione_pubblica, "casi_scanner", return_value=". Casi: x"):
+                esito, _, dettaglio = promozione_pubblica.candidata("a" * 40, esegui=lambda *a, **k: r)
         self.assertEqual((esito, dettaglio), (2, "blocco. Casi: x"))
 
 
