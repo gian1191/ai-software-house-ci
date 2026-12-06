@@ -13,6 +13,7 @@ Uso (dallo script allinea-pr.sh della casa):
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import json
 import os
@@ -23,7 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, riferimento_git, sonar_copertura
+from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -123,8 +124,11 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di) -> Esi
     if not copia.SCRIPT.is_file():
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
-        r = esegui([str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo],
-                   capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
+        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo]
+        if esegui is subprocess.run:  # il vero invio passa dal blocco «un solo push per ramo»; le prove con un finto no
+            r = push_unico.proteggi(esegui, comando, un_albero, ramo)
+        else:
+            r = esegui(comando, capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return Esito(FERMO, f"lo script della copia pubblica non ha risposto ({type(errore).__name__})")
     commit, pr = copia.CANDIDATA.search(r.stdout), PR_COPIA.search(r.stdout)
@@ -185,18 +189,33 @@ def chiudi(ramo: str, esegui=subprocess.run) -> bool:
     return r.returncode == 0
 
 
-def pulisci(esegui=subprocess.run) -> list[str]:
-    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più."""
-    r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName"],
+ETA_MINIMA = 3600  # secondi: una PR della copia più giovane può servire a una pubblicazione in corso
+
+
+def _abbastanza_vecchia(pr: dict, adesso: float, minima: int) -> bool:
+    """Senza data leggibile la PR conta come giovane: nel dubbio resta aperta."""
+    try:
+        aperta = calendar.timegm(time.strptime(str(pr.get("createdAt", "")), "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return False
+    return adesso - aperta >= minima
+
+
+def pulisci(esegui=subprocess.run, adesso: float | None = None, eta_minima: int = ETA_MINIMA) -> list[str]:
+    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più (e aperte da almeno un'ora)."""
+    adesso = time.time() if adesso is None else adesso
+    r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName,createdAt"],
                capture_output=True, text=True, timeout=60, check=False)
     if r.returncode != 0:
         return []
     vivi = _git(["ls-remote", "--heads", "origin", "ai-house/*"], esegui)
     presenti = {riga.split("refs/heads/", 1)[1] for riga in vivi.splitlines() if "refs/heads/" in riga}
+    if not presenti:  # elenco vuoto: più probabile un errore di rete che «nessun lavoro»
+        return []
     chiuse = []
     for pr in json.loads(r.stdout or "[]"):
         nome = pr.get("headRefName", "")
-        if not nome.startswith("casa/"):
+        if not nome.startswith("casa/") or not _abbastanza_vecchia(pr, adesso, eta_minima):
             continue
         privato = "ai-house/" + nome.removeprefix("casa/")
         if privato not in presenti and RAMO_CASA.fullmatch(privato) and chiudi(privato, esegui):
@@ -221,7 +240,10 @@ def _scrivi_prova(ramo: str) -> None:
     """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py)."""
     from tools import verde_pubblico_prova
     try:
-        sha = _git(["rev-parse", ramo]).strip()
+        try:  # il ramo che i controlli hanno letto è quello su origin: nel checkout condiviso il ramo locale spesso non c'è
+            sha = _git(["rev-parse", f"origin/{ramo}"]).strip()
+        except RuntimeError:
+            sha = _git(["rev-parse", ramo]).strip()
         trovato = RAMO_CASA.fullmatch(ramo)
         if sha and trovato:
             verde_pubblico_prova.scrivi(CASA, trovato[1], sha)

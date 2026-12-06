@@ -111,10 +111,11 @@ class TestSessionSyncScenari(unittest.TestCase):
         self.addCleanup(attesa.kill)
         lock.mkdir()
         (lock / "pid").write_text(f"{attesa.pid}\n")
+        (lock / "chi").write_text("altro-tema\n")
         threading.Timer(1.0, lambda: (attesa.kill(), attesa.wait())).start()
         r = self.sync("sync-main")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("Aspetto che un'altra sessione", r.stdout)
+        self.assertIn("Aspetto che finisca il land di altro-tema", r.stdout)
 
     def test_stato_con_un_tema_e_sync_skills(self):
         self._tema()
