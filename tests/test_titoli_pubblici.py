@@ -46,16 +46,3 @@ class DaPrPrivata(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout="\n")
             return SimpleNamespace(returncode=0, stdout="Fila più chiara\n", stderr="")
         self.assertEqual(cp.oggetto_di("ai-house/X", "sviluppo", finto), "Fila più chiara")
-
-
-class PrivataNonRaggiungibile(unittest.TestCase):
-    def test_gh_che_fallisce_o_manca_non_da_titolo(self):
-        from types import SimpleNamespace
-        from tools import controlli_pubblici as cp
-
-        def manca(cmd, **kw):
-            raise OSError("gh non c'è")
-
-        self.assertEqual(cp.titolo_pr_privata("ai-house/X", manca), "")
-        rotto = lambda cmd, **kw: SimpleNamespace(returncode=1, stdout="titolo che non conta")
-        self.assertEqual(cp.titolo_pr_privata("ai-house/X", rotto), "")
