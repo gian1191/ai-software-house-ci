@@ -21,14 +21,14 @@ MAX_RIGHE = 4  # cosa è entrato: al massimo quattro voci nell'avviso
 MAX_VOCE = 60
 _COMMIT = re.compile(r"promosso in main: ([0-9a-f]{7,40})")
 MOTIVO = "promozione NON fatta, main resta com'è: "
-_NUMERO_PR = re.compile(r"\s*\(#\d+\)\s*$")
+_NUMERO_PR = re.compile(r"\(#\d{1,9}\)$")  # niente spazi ripetuti: Sonar S8786 (tempo non lineare)
 
 
 def voci(titoli: list[str]) -> list[str]:
     """Titoli dei lavori entrati, senza numero di PR e accorciati, al massimo MAX_RIGHE (poi «+ altri N»)."""
     pulite: list[str] = []
     for titolo in titoli:
-        voce = _NUMERO_PR.sub("", titolo).strip().rstrip(".")
+        voce = _NUMERO_PR.sub("", titolo.rstrip()).strip().rstrip(".")
         if len(voce) > MAX_VOCE:
             voce = voce[: MAX_VOCE - 1].rstrip(" ,;:") + "…"
         if voce and voce not in pulite:

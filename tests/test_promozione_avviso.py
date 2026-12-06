@@ -29,6 +29,10 @@ class PromozioneAvvisoTest(unittest.TestCase):
         self.assertIn("+ altri 3", testo)
         self.assertNotIn("(#", testo)
 
+    def test_numero_pr_tolto_solo_in_fondo(self):
+        self.assertEqual(promozione_avviso.voci(["Fix (#12)  ", "Caso (#3) interno", "Lungo " + " " * 5000 + "x"])[:2],
+                         ["Fix", "Caso (#3) interno"])
+
     def test_riuscita_senza_elenco_dice_solo_il_commit(self):
         self.manda(OK)
         self.assertNotIn("Entra", self.inviati[0][1])

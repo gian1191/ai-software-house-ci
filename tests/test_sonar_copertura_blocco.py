@@ -169,6 +169,16 @@ class Sicurezza(unittest.TestCase):
             with mock.patch.object(sc, "_chiedi", side_effect=self.chiedi(quante, punti)):
                 self.assertIn("segnalazioni nuove", sc.nuovi_problemi("t", "5"))
 
+    def test_dice_file_riga_e_regola(self):
+        voci = [{"component": "p:tools/a.py", "line": 24, "rule": "python:S8786"}, {"component": "p:b.py", "rule": "python:S1"}]
+        def chiedi(t, percorso, **k):
+            return {"total": 2, "issues": voci} if percorso == "issues/search" else {"paging": {"total": 0}}
+        with mock.patch.object(sc, "_chiedi", side_effect=chiedi):
+            testo = sc.nuovi_problemi("t", "5")
+        self.assertIn("tools/a.py:24 python:S8786", testo)
+        self.assertIn("b.py:? python:S1", testo)
+        self.assertEqual(sc._dove([{"x": 1}]), "")
+
     def test_risposta_strana_blocca(self):
         with mock.patch.object(sc, "_chiedi", return_value={}):
             with self.assertRaises(sc.CoperturaNonLetta):

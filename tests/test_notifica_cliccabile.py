@@ -1,3 +1,5 @@
+import runpy
+import sys
 import tempfile
 import unittest
 from datetime import datetime
@@ -73,6 +75,29 @@ class NotificaCliccabileTest(unittest.TestCase):
             self.assertEqual(nc.principale(["--telegram", "osascript", "-e", "tell app x"], corri), nc.NON_DISPONIBILE)
             corri.side_effect = OSError
             self.assertFalse(nc.inoltra_telegram(DIRETTO, corri))
+
+    def test_testo_senza_virgolette_e_errori_di_disco(self):
+        self.assertEqual(nc.voce(["osascript", "-e", "display notification ciao with title T"]), ("T", "ciao"))
+        with tempfile.TemporaryDirectory() as d:
+            cartella = Path(d)
+            (cartella / "a.txt").write_text("x")
+            with mock.patch.object(Path, "unlink", side_effect=OSError):
+                self.assertEqual(nc.pulisci(cartella, datetime(2030, 1, 1).timestamp()), 0)
+            with mock.patch.object(nc, "scrivi", side_effect=OSError):
+                self.assertIsNone(nc.sostituisci(DIRETTO, cartella, notifier="/x/tn"))
+
+    def test_da_riga_di_comando(self):
+        with mock.patch.object(sys, "argv", ["notifica_cliccabile.py", "ls"]), \
+                mock.patch("shutil.which", return_value=None), self.assertRaises(SystemExit) as uscita:
+            runpy.run_module("tools.notifica_cliccabile", run_name="__main__")
+        self.assertEqual(uscita.exception.code, nc.NON_DISPONIBILE)
+
+    def test_gli_script_shell_del_repo_non_chiamano_osascript_da_soli(self):
+        tools = Path(__file__).resolve().parent.parent / "tools"
+        da_soli = [f"{p.name}: {riga.strip()}" for p in tools.rglob("*.sh")
+                   for riga in p.read_text(encoding="utf-8").splitlines()
+                   if "osascript" in riga and not riga.lstrip().startswith("#") and "shim/osascript" not in riga]
+        self.assertEqual(da_soli, [], "avvisa passando da ~/.house-notify/shim/osascript (terminal-notifier + Telegram)")
 
 
 if __name__ == "__main__":
