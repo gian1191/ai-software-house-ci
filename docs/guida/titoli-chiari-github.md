@@ -8,3 +8,7 @@ Sul repo pubblico di copia vedi un elenco di esecuzioni (run). Ora i nomi dicono
 Se il titolo conterrebbe dati personali (cartelle del computer, email, indirizzi, link), al suo posto c'è «Verde per: un lavoro della casa». Il tuo nome diventa «Titolare». I titoli non finiscono mai con «…».
 
 Tu non devi fare nulla: i nomi si scrivono da soli.
+
+## Avvisi su Telegram
+
+Ogni avviso ha tre righe: cosa è successo, come è andata e cosa devi fare tu (di solito niente). L'etichetta dice la verità: «In main» solo se è davvero in main, «In sviluppo» se è solo in sviluppo, «In attesa» quando i controlli non sono finiti (non è un errore e riparte da solo, ti arriva un solo avviso).
