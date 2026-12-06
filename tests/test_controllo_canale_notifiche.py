@@ -61,6 +61,15 @@ class CanaleUnicoTest(unittest.TestCase):
         with mock.patch.object(c, "trova", return_value=[]):
             self.assertEqual(c.main([]), 0)
 
+    def test_avvio_da_riga_di_comando(self):
+        import runpy
+        import sys
+        from unittest import mock
+        with mock.patch.object(sys, "argv", ["controllo_canale_notifiche"]), mock.patch("pathlib.Path.rglob", return_value=[]):
+            with self.assertRaises(SystemExit) as e:
+                runpy.run_module("tools.controllo_canale_notifiche", run_name="__main__")
+        self.assertEqual(e.exception.code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
