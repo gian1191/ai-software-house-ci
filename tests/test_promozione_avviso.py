@@ -36,8 +36,8 @@ class PromozioneAvvisoTest(unittest.TestCase):
         self.assertNotIn("Entra", self.inviati[0][1])
 
     def test_voce_lunga_e_doppioni(self):
-        self.assertEqual(promozione_avviso.voci(["a" * 100, "a" * 100, "b."]) [1], "b")
-        self.assertTrue(promozione_avviso.voci(["a" * 100])[0].endswith("…"))
+        self.assertEqual(promozione_avviso.voci(["a" * 200, "a" * 200, "b."]) [1], "b")
+        self.assertTrue(promozione_avviso.voci(["a" * 200])[0].endswith("…"))
 
     def test_fallita_avvisa_una_volta_finche_il_motivo_non_cambia(self):
         self.manda(NO)
