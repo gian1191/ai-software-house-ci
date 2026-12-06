@@ -1091,7 +1091,7 @@ class HouseNodes:
         if not pushed["ok"]:
             raise InfraError(f"Commit non pubblicato: {pushed.get('error') or pushed.get('skipped')}")
         update["published_sha"] = state["head_sha"]
-        pr = github_automation_tool(ctx, "open_pull_request", title=f"Ai-Software-House: {state['task']}",
+        pr = github_automation_tool(ctx, "open_pull_request", title=testo_pr.titolo_scopo(state["task"], f"Ai-Software-House: {state['task']}"),
                                     summary=testo_pr.cosa_breve(state.get("dev_task", ""), os.environ.get("HOUSE_ORDINE")),
                                     test_report=update.get("test_report"))
         if not pr["ok"]:
@@ -1655,7 +1655,7 @@ class HouseNodes:
         summary = testo_pr.cosa_breve(state.get("dev_task", ""), os.environ.get("HOUSE_ORDINE"))
         if state.get("qa_notes"):
             summary += f"\n\n## Note del QA (non bloccanti)\n\n{state['qa_notes'][:600]}"
-        result = github_automation_tool(ctx, "open_pull_request", title=f"Ai-Software-House: {state['task']}",
+        result = github_automation_tool(ctx, "open_pull_request", title=testo_pr.titolo_scopo(state["task"], f"Ai-Software-House: {state['task']}"),
                                         summary=summary, sonar_report=state.get("sonar_report"),
                                         test_report=state.get("test_report"), visual_report=visual, ready=True)
         text = (f"Pull Request pronta per la revisione: {result['url']}" if result["ok"]

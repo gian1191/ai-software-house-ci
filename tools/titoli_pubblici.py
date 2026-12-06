@@ -53,7 +53,10 @@ def _senza_coda(riga: str) -> str:
 
 def per_lavoro(oggetto: str) -> str:
     """«Verde per: …» con l'oggetto dell'ultimo commit del lavoro."""
-    return f"Verde per: {pulita(oggetto) or GENERICO}"
+    frase = pulita(oggetto)
+    if frase[:5].lower() == "per: ":  # il titolo della PR privata dice già lo scopo: «Verde per: leggere i dati…»
+        frase = frase[5:]
+    return f"Verde per: {frase or GENERICO}"
 
 
 def per_promozione(oggetto: str = "") -> str:
