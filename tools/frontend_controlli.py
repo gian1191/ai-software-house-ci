@@ -84,35 +84,6 @@ def i18n_problem(text: str) -> str:
             + ". Regola della casa: ogni pagina nasce con italiano e inglese e un selettore di lingua (skill multilingua-predisposto).")
 
 
-def seed_design_md(task: str, worktree: Path, house_dir: Path) -> str | None:
-    """Copia il file DESIGN.md nella radice del worktree se non esiste e il task contiene una parola chiave frontend."""
-    task_lower = task.lower()
-    if not is_frontend_task(task_lower):
-        return None
-    design_md_path = worktree / "DESIGN.md"
-    if design_md_path.exists():
-        return None
-    design_md_dir = house_dir / "riferimenti" / "awesome-design-md" / "design-md"
-    if not design_md_dir.exists():
-        return None
-    for folder in design_md_dir.iterdir():
-        if folder.is_dir():
-            folder_name = folder.name.replace(".app", "").replace("-", "").replace(".", "").lower()
-            if folder_name and re.search(rf"\b{re.escape(folder_name)}\b", task_lower):
-                try:
-                    design_md_file = folder / "DESIGN.md"
-                    if design_md_file.exists():
-                        with open(design_md_file, "r") as f:
-                            content = f.read()
-                        with open(design_md_path, "w") as f:
-                            f.write(content)
-                        print(f"🎨 DESIGN.md di {folder.name} copiato nel progetto")
-                        return folder.name
-                except Exception as e:
-                    log.warning(f"Errore durante la copia di DESIGN.md: {e}")
-    return None
-
-
 def _commit_quietly(root: Path, message: str) -> None:
     """Commit delle riparazioni automatiche: fuori da un repository (o se git fallisce) non è un errore."""
     try:
