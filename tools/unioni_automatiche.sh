@@ -10,7 +10,7 @@ LOG=$D/unioni-automatiche.log
 STOP=$D/STOP-UNIONI.txt
 LOCK="${UNIONI_LOCK:-/tmp/unioni-automatiche.lock}"  # UNIONI_LOCK: solo per i test, per non toccare il lock vero
 say(){ echo "$(date '+%F %T') $*" >> "$LOG"; }
-notifica(){ osascript -e "display notification \"$1\" with title \"Casa: unioni\"" >/dev/null 2>&1 || true
+notifica(){ "$HOME/.house-notify/shim/osascript" -e "display notification \"$1\" with title \"Casa: unioni\"" >/dev/null 2>&1 || true
   [[ -z "${UNIONI_LOCK:-}" && -x "$HOME/.house-notify/telegram_notifica.py" ]] && "$HOME/.house-notify/telegram_notifica.py" invia "Casa: unioni" "$1" >/dev/null 2>&1 || true; }
 PREFISSO="${UNIONI_PREFISSO-/opt/homebrew/bin:/usr/local/bin}"  # UNIONI_PREFISSO: solo per i test (comandi finti davanti a tutto)
 [[ -n "$PREFISSO" ]] && export PATH="$PREFISSO:$PATH"

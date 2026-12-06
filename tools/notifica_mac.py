@@ -69,6 +69,22 @@ def manda(comando: list[str], esegui=None, **opzioni) -> None:
     esegui = esegui or subprocess.run
     if esegui in _VERI and sotto_prova():
         return
-    esegui(comando, **opzioni)
     if esegui in _VERI:
+        _manda_cliccabile(comando, esegui, **opzioni)
         verso_telegram(comando)
+    else:
+        esegui(comando, **opzioni)
+
+
+def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> None:
+    """Con terminal-notifier il clic apre il testo completo in Visual Studio Code; senza, il vecchio osascript."""
+    from tools import notifica_cliccabile
+
+    nuovo = notifica_cliccabile.sostituisci(comando)
+    if nuovo:
+        try:
+            esegui(nuovo, **opzioni)
+            return
+        except OSError:
+            pass
+    esegui(comando, **opzioni)
