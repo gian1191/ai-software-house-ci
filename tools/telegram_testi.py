@@ -13,6 +13,7 @@ from __future__ import annotations
 NIENTE = "Cosa devi fare tu: niente"
 FARE = "Cosa devi fare tu:"
 MAX_RIGA = 140
+MAX_INTERA = 1500  # promozione: l'elenco di cosa è entrato va detto tutto
 _MARCA = "\nCosa devi fare tu:"
 
 
@@ -34,11 +35,11 @@ def gia_semplice(testo: str) -> bool:
     return _MARCA in _a_capo(testo)
 
 
-def tre_righe(cosa: str, esito: str, fare: str = NIENTE, commit: str = "") -> tuple[str, str]:
+def tre_righe(cosa: str, esito: str, fare: str = NIENTE, commit: str = "", massimo: int = MAX_RIGA) -> tuple[str, str]:
     """(riga 1, righe 2 e 3). Il commit, se c'è, sta solo in fondo alla riga dell'esito."""
     riga_esito = f"Esito: {esito}" + (f" (commit {commit[:8]})" if commit else "")
     riga_fare = fare if fare.startswith(FARE) else f"{FARE} {fare}"
-    return _corta(cosa), f"{riga_esito}\n{riga_fare}"
+    return _corta(cosa, massimo), f"{riga_esito}\n{riga_fare}"
 
 
 def _land(testo: str) -> tuple[str, str] | None:
@@ -69,7 +70,7 @@ def _promozione(testo: str) -> tuple[str, str] | None:
     if pulito.startswith("Promozione riuscita"):
         _, _, entrato = pulito.partition("Entra: ")
         cosa = "Promozione in main fatta" + (f": entra {entrato.strip()}" if entrato else "")
-        return tre_righe(cosa, "riuscito", commit=_commit_in(pulito.partition("Entra: ")[0]))
+        return tre_righe(cosa, "riuscito", commit=_commit_in(pulito.partition("Entra: ")[0]), massimo=MAX_INTERA)
     if pulito.startswith("Promozione non fatta"):
         _, _, motivo = pulito.partition("com'è: ")
         return tre_righe("La promozione in main NON è stata fatta",
