@@ -13,6 +13,7 @@ Uso (dallo script allinea-pr.sh della casa):
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import json
 import os
@@ -185,18 +186,33 @@ def chiudi(ramo: str, esegui=subprocess.run) -> bool:
     return r.returncode == 0
 
 
-def pulisci(esegui=subprocess.run) -> list[str]:
-    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più."""
-    r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName"],
+ETA_MINIMA = 3600  # secondi: una PR della copia più giovane può servire a una pubblicazione in corso
+
+
+def _abbastanza_vecchia(pr: dict, adesso: float, minima: int) -> bool:
+    """Senza data leggibile la PR conta come giovane: nel dubbio resta aperta."""
+    try:
+        aperta = calendar.timegm(time.strptime(str(pr.get("createdAt", "")), "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return False
+    return adesso - aperta >= minima
+
+
+def pulisci(esegui=subprocess.run, adesso: float | None = None, eta_minima: int = ETA_MINIMA) -> list[str]:
+    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più (e aperte da almeno un'ora)."""
+    adesso = time.time() if adesso is None else adesso
+    r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName,createdAt"],
                capture_output=True, text=True, timeout=60, check=False)
     if r.returncode != 0:
         return []
     vivi = _git(["ls-remote", "--heads", "origin", "ai-house/*"], esegui)
     presenti = {riga.split("refs/heads/", 1)[1] for riga in vivi.splitlines() if "refs/heads/" in riga}
+    if not presenti:  # elenco vuoto: più probabile un errore di rete che «nessun lavoro»
+        return []
     chiuse = []
     for pr in json.loads(r.stdout or "[]"):
         nome = pr.get("headRefName", "")
-        if not nome.startswith("casa/"):
+        if not nome.startswith("casa/") or not _abbastanza_vecchia(pr, adesso, eta_minima):
             continue
         privato = "ai-house/" + nome.removeprefix("casa/")
         if privato not in presenti and RAMO_CASA.fullmatch(privato) and chiudi(privato, esegui):
