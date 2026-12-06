@@ -16,7 +16,14 @@ def numeri_pr(testo: str) -> list[int]:
 
 def pr_finita(sessione: dict[str, Any], pr_stato: dict[int, str]) -> bool:
     """Vero se titolo o richiesta citano una PR unita o chiusa."""
-    testo = f"{sessione.get('titolo') or ''} {sessione.get('richiesta') or ''}"
+    titolo = sessione.get('titolo')
+    richiesta = sessione.get('richiesta')
+    parti = []
+    if isinstance(titolo, str):
+        parti.append(titolo)
+    if isinstance(richiesta, str):
+        parti.append(richiesta)
+    testo = ' '.join(parti)
     return any(pr_stato.get(numero) in STATI_CHIUSI for numero in numeri_pr(testo))
 
 
