@@ -154,6 +154,15 @@
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/rete_mac_vm.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
+      },
+      {
+        "matcher": "Write|Edit|Bash|mcp__.*device_bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/script_pubblicazione.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
