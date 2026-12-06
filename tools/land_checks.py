@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import controllo_utf8, fix_con_prova
+from tools import controllo_utf8, dati_privati, fix_con_prova
 from tools.ramo_base import riferimento
 
 WAIVER = "land-ok"
@@ -170,6 +170,16 @@ def utf8_findings(files: list[str]) -> list[tuple[str, int, str]]:
     return found
 
 
+def privacy_findings(added: dict[str, dict[int, str]]) -> list[tuple[str, int, str]]:
+    """Dati privati (cartelle di utente vere ecc.) nelle righe nuove: li fermerebbe lo scanner pubblico."""
+    found: list[tuple[str, int, str]] = []
+    for path, righe in added.items():
+        for numero, testo in righe.items():
+            for _, categoria, valore in dati_privati.casi(testo, path):
+                found.append((path, numero, f"dati privati ({categoria}: {valore}): usa percorsi neutri come /home/u/"))
+    return found
+
+
 def main(base: str | None = None) -> int:
     base = base or riferimento()
     added = added_lines(base)
@@ -177,7 +187,7 @@ def main(base: str | None = None) -> int:
     if not files:
         print("Controlli di qualità: nessun file modificato.")
         return 0
-    problems = tool_findings(files, added) + utf8_findings(files)
+    problems = tool_findings(files, added) + utf8_findings(files) + privacy_findings(added)
     messaggi = git("log", "--format=%B%x00", f"{base}..HEAD").split("\x00")
     problems += [("(commit)", 0, f"correzione senza prova in tests/: {t}") for t in fix_con_prova.controlla(messaggi, files)]
     for path in files:

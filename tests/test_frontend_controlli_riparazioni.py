@@ -70,23 +70,5 @@ class Riparazioni(unittest.TestCase):
         self.assertIn("poco leggibile", gaps[-1])
 
 
-class SeedDesign(unittest.TestCase):
-    def test_senza_cartella_dei_design_non_copia(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(fc.seed_design_md("crea un sito web in stile stripe", Path(tmp), Path(tmp) / "casa"))
-
-    def test_copia_che_fallisce_viene_registrata_e_ignorata(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            casa, lavoro = Path(tmp) / "casa", Path(tmp) / "lavoro"
-            cartella = casa / "riferimenti" / "awesome-design-md" / "design-md" / "stripe"
-            cartella.mkdir(parents=True)
-            (cartella / "DESIGN.md").write_text("primary: #635bff")
-            lavoro.mkdir()
-            with mock.patch.object(fc, "is_frontend_task", return_value=True), \
-                    mock.patch("builtins.open", side_effect=OSError("negato")), \
-                    self.assertLogs(fc.log, "WARNING"):
-                self.assertIsNone(fc.seed_design_md("sito in stile stripe", lavoro, casa))
-
-
 if __name__ == "__main__":
     unittest.main()

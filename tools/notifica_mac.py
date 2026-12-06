@@ -7,7 +7,6 @@ prove `osascript` nel PATH è quello finto di tools/senza_notifiche (lo ereditan
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +27,8 @@ def zittisci(ambiente=os.environ) -> None:
     ambiente["PATH"] = os.pathsep.join([str(FINTI), *(p for p in parti if p != str(FINTI))])
 
 
+_NOTIFICA = "display notification "
+_CON_TITOLO = ' with title "'
 TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"
 
 
@@ -35,13 +36,28 @@ def titolo_e_testo(comando: list[str]) -> tuple[str, str] | None:
     """(titolo, testo) di un comando osascript di notifica, nella forma con argomenti o con lo script dentro."""
     if "on run argv" in comando and len(comando) >= 2:
         return comando[-1], comando[-2]
-    trovato = re.search(r'display notification (?:"(.*?)"|(\S.*?)) with title "(.*?)"', " ".join(comando[2:3]))
-    return (trovato.group(3), trovato.group(1) or trovato.group(2)) if trovato else None
+    return _da_script(" ".join(comando[2:3]))
+
+
+def _da_script(script: str) -> tuple[str, str] | None:
+    """(titolo, testo) dallo script «display notification TESTO with title "TITOLO"», letto senza espressioni regolari."""
+    inizio = script.find(_NOTIFICA)
+    if inizio < 0:
+        return None
+    testo, trovato, dopo = script[inizio + len(_NOTIFICA):].partition(_CON_TITOLO)
+    titolo, chiuso, _ = dopo.partition('"')
+    if not trovato or not chiuso or not testo or testo[0].isspace():
+        return None
+    if len(testo) >= 2 and testo[0] == testo[-1] == '"':
+        testo = testo[1:-1]
+    return titolo, testo
 
 
 def verso_telegram(comando: list[str], esegui=subprocess.run) -> None:
     """Gira la stessa notifica allo script Telegram (che filtra e raggruppa). Mai un errore verso chi chiama."""
-    voce = titolo_e_testo(comando)
+    from tools import notifica_cliccabile
+
+    voce = notifica_cliccabile.voce(comando) or titolo_e_testo(comando)
     if not voce or not TELEGRAM.exists() or sotto_prova():
         return
     try:
@@ -55,6 +71,22 @@ def manda(comando: list[str], esegui=None, **opzioni) -> None:
     esegui = esegui or subprocess.run
     if esegui in _VERI and sotto_prova():
         return
-    esegui(comando, **opzioni)
     if esegui in _VERI:
+        _manda_cliccabile(comando, esegui, **opzioni)
         verso_telegram(comando)
+    else:
+        esegui(comando, **opzioni)
+
+
+def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> None:
+    """Con terminal-notifier il clic apre il testo completo in Visual Studio Code; senza, il vecchio osascript."""
+    from tools import notifica_cliccabile
+
+    nuovo = notifica_cliccabile.sostituisci(comando)
+    if nuovo:
+        try:
+            esegui(nuovo, **opzioni)
+            return
+        except OSError:
+            pass
+    esegui(comando, **opzioni)

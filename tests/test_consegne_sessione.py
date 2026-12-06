@@ -60,6 +60,19 @@ class TestConsegneSessione(unittest.TestCase):
         self.assertEqual(outcome, "not_approved")
         self.assertEqual(pr_url, "https://github.com/.../pull/1")
 
+    def test_extract_outcome_and_pr_senza_fine_sessione(self):
+        self.assertEqual(_extract_outcome_and_pr([{"type": "session_start", "task": "test"}]), (None, None))
+
+    def test_consegna_con_eventi_ma_senza_dettagli(self):
+        """Eventi presenti ma nessun lavoro, esito, ramo o errore: lo dice, non lascia un handoff vuoto."""
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp)
+            session_dir = runs_dir / "sessione-muta"
+            session_dir.mkdir()
+            (session_dir / "events.jsonl").write_text(json.dumps({"type": "altro"}), encoding="utf-8")
+            content = consegna(runs_dir, "sessione-muta").read_text(encoding="utf-8")
+            self.assertIn("Eventi assenti/illeggibili", content)
+
     def test_consegna_minimal_handoff(self):
         """Se events.jsonl manca, scrive handoff minimo senza sollevare."""
         with tempfile.TemporaryDirectory() as tmp:
