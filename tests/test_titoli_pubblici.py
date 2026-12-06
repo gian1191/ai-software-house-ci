@@ -21,3 +21,20 @@ class TitoliPubblici(unittest.TestCase):
         self.assertEqual(t.per_promozione(), "Promozione in main (automatica)")
         self.assertEqual(t.per_promozione("Fila più chiara"), "Promozione in main (automatica): Fila più chiara")
         self.assertEqual(t.per_promozione("mario@example.com"), "Promozione in main (automatica)")
+
+
+class DaPrPrivata(unittest.TestCase):
+    def test_titolo_della_pr_senza_nome_ordine_e_sessione(self):
+        from types import SimpleNamespace
+        from tools import controlli_pubblici as cp
+        finto = lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="chrome iphone · sessione 06/12 16:36 · Funzione che legge un testo JSON\n")
+        self.assertEqual(cp.oggetto_di("ai-house/X", "sviluppo", finto), "Funzione che legge un testo JSON")
+
+    def test_senza_pr_si_usa_il_commit(self):
+        from types import SimpleNamespace
+        from tools import controlli_pubblici as cp
+        def finto(cmd, **kw):
+            if cmd[0] == "gh":
+                return SimpleNamespace(returncode=0, stdout="\n")
+            return SimpleNamespace(returncode=0, stdout="Fila più chiara\n", stderr="")
+        self.assertEqual(cp.oggetto_di("ai-house/X", "sviluppo", finto), "Fila più chiara")

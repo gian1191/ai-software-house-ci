@@ -116,8 +116,21 @@ def gate_di(numero: int, commit: str) -> str | None:
     return None
 
 
+def titolo_pr_privata(testa: str, esegui=subprocess.run) -> str:
+    """Titolo in italiano della PR del lavoro sul repo privato, senza «nome ordine · sessione … · » davanti."""
+    try:
+        r = esegui(["gh", "pr", "list", "-R", REPO_PRIVATO, "--head", testa, "--state", "all", "-L", "1",
+                    "--json", "title", "--jq", ".[0].title"], capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().split(" · ")[-1].strip() if r.returncode == 0 else ""
+
+
 def oggetto_di(testa: str, base: str = "", esegui=subprocess.run) -> str:
-    """Oggetto dell'ultimo commit di `testa` che non è già in `base` (vuoto se git non risponde)."""
+    """Cosa fa il lavoro: titolo della sua PR, se c'è; altrimenti oggetto dell'ultimo commit non già in `base`."""
+    titolo = titolo_pr_privata(testa, esegui)
+    if titolo:
+        return titolo
     try:
         intervallo = f"origin/{base}..origin/{testa}" if base else f"origin/{testa}"
         return _git(["log", "-1", "--no-merges", "--format=%s", intervallo], esegui).strip()
