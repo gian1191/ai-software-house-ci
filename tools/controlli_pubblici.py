@@ -217,12 +217,26 @@ def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
         print(f"copertura troppo bassa: messo in fila l'ordine {nome}", file=sys.stderr)
 
 
+def _scrivi_prova(ramo: str) -> None:
+    """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py)."""
+    from tools import verde_pubblico_prova
+    try:
+        sha = _git(["rev-parse", ramo]).strip()
+        trovato = RAMO_CASA.fullmatch(ramo)
+        if sha and trovato:
+            verde_pubblico_prova.scrivi(CASA, trovato[1], sha)
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
+        pass
+
+
 def main(argv: list[str]) -> int:
     azione, resto = (argv[1] if len(argv) > 1 else ""), argv[2:]
     if azione == "attivi":
         return 0 if attivi() else 1
     if azione == "pr" and len(resto) == 2:
         esito = per_ramo(resto[0], resto[1])
+        if esito.stato == VERDE:
+            _scrivi_prova(resto[0])
         print({VERDE: "True", ROSSO: "False"}.get(esito.stato, "Attesa"))
         print(f"copia pubblica, PR {esito.pr or '?'}: {esito.stato} - {esito.motivo}", file=sys.stderr)
         _correggi_copertura(esito, resto[0], resto[1])
