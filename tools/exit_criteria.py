@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Tuple
 
+from tools import recinto
 from tools.ambiente_pulito import ambiente
 
 
@@ -43,12 +44,16 @@ def run_exit_criteria(
 
     for cmd in commands:
         try:
+            # Il codice dei modelli gira nel recinto: niente rete, niente chiavi (K03).
+            argv = recinto.comando(cmd, worktree_path)
+        except recinto.RecintoMancante as errore:
+            return False, f"Comando non eseguito: {cmd}\n{errore}"
+        try:
             # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
             with tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:
                 result = subprocess.run(
-                    cmd,
+                    argv,
                     cwd=worktree,
-                    shell=True,
                     capture_output=True,
                     text=True,
                     timeout=timeout,

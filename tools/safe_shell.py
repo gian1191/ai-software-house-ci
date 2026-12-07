@@ -2,8 +2,11 @@ import logging
 import os
 import shlex
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Dict, Any
+
+from tools import recinto
 
 _logger = logging.getLogger(__name__)
 
@@ -86,17 +89,25 @@ def run_allowed(worktree: Path, command: str, timeout: int = 30, tail: int = 300
                 _logger.warning("Comando rifiutato: percorso fuori dal worktree %s", arg)
                 return {'ok': False, 'output': f'Comando rifiutato: percorso fuori dal worktree {arg}'}
 
-    # Regola 5: ambiente ridotto
+    # Regola 5: ambiente ridotto (TMPDIR: la cartella temporanea è l'unica scrivibile fuori dal lavoro)
     env = {
         'PATH': os.environ.get('PATH', ''),
         'HOME': str(worktree),
+        'TMPDIR': tempfile.gettempdir(),
         'CI': '1'
     }
+
+    # Regola 7: il comando gira nel recinto, niente rete e niente chiavi (K03)
+    try:
+        argv = recinto.comando(args, worktree)
+    except recinto.RecintoMancante as e:
+        _logger.warning("Comando non eseguito: %s", e)
+        return {'ok': False, 'output': f'Comando rifiutato: {e}'}
 
     # Regola 2 (continua): esecuzione
     try:
         result = subprocess.run(
-            args,
+            argv,
             cwd=str(worktree),
             env=env,
             capture_output=True,

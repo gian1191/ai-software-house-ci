@@ -1,7 +1,7 @@
 """Mette più programmi della pagina in un pacco solo (U02).
 
 Sul telefono 15 richieste separate potevano perdersi a metà e la pagina partiva a pezzi:
-con un pacco solo o arriva tutto, o non arriva niente e il browser riprova tutto.
+con un pacco solo o arriva tutto, o non arriva niente e a riprovare è templates/office/pacco_riprova.js, fino a 2 volte, poi un avviso.
 """
 
 import hashlib

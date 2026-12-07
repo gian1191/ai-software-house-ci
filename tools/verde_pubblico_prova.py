@@ -1,7 +1,7 @@
 """Prova scritta del verde sul repo pubblico: senza, `session_sync.sh land` non pubblica (casa e Claude).
 
 `tools.controlli_pubblici pr <ramo> <base>` scrive runs/verde-pubblico/<tema>.ok con lo sha provato quando la copia
-pubblica è verde: <ramo> è ai/<tema> per una sessione di Claude, ai-house/<tema> per la casa. `land` e l'hook `land_verde_pubblico` controllano che la prova ci sia e sia
+pubblica è verde: <ramo> è ai/<tema> per una sessione di Claude. `land` e l'hook `land_verde_pubblico` controllano che la prova ci sia e sia
 dello stesso commit (un commit nuovo dopo il verde la invalida). Vale solo con l'interruttore acceso
 (runs/controlli-pubblici.txt = 1). Uso: python -m tools.verde_pubblico_prova controlla <tema> <sha>
 """

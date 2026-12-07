@@ -74,7 +74,6 @@ tests/test_agenti.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L04, ordini K01 e K02)
 tools/ambiente_pulito.py
 tools/controlli_pubblici.py
-tools/esempio.py
 tools/exit_criteria.py
 tools/land_automatico.py
 tools/land_checks.py
@@ -151,3 +150,21 @@ templates/office/diagnosi.js
 templates/office/office.css
 templates/office/pacco_riprova.js
 tools/visual_office.py
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L60, ordine C19: righe morte nel foglio dei permessi)
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L60, ordine C25: testi delle guide e dei commenti rimasti indietro)
+tools/static_unico.py
+tools/verde_pubblico_prova.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L63, ordini C28, C29, C30)
+tools/rifacimento_solo_doc.py
+tools/rilavora_senza_esito.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivili» sulla scheda (sessione L32, ordine K03)
+tools/recinto.py
+tools/exit_criteria.py
+tools/revisore_controlli.py
+tools/safe_shell.py
+tools/workspace.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L64, ordini K36, K37, K38, K39)
+tools/controlli_pubblici.py
+tools/land_automatico.py

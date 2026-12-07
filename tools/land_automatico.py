@@ -13,13 +13,17 @@ il rebase cambia il commit e il verde va rifatto. Qui si fa da soli, fino a 4 gi
    mossa, nuovo giro;
 5. `session_sync.sh land`, solo con TEST_CMD mirato (senza, non parte: mai la suite intera).
 Esito su stdout: fatto | conflitto | rosso | attesa | land-fallito. Un solo avviso Mac (osascript) a fine lavoro.
+Un solo avvio per tema alla volta (K38): il secondo risponde subito «attesa» e non tocca niente.
 Uso, sempre dalla cartella della casa, mai dal worktree (da lì Python caricherebbe i file del lavoro stesso):
     cd <casa> && TEST_CMD="<python> -m unittest tests.test_x" python -m tools.land_automatico <tema> [base]
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -56,9 +60,13 @@ def base_ferma(wt: Path, base: str, esegui=subprocess.run) -> bool:
 
 
 def _richiesta_aperta(wt: Path, ramo: str, esegui=subprocess.run) -> bool:
-    """Vero se c'è una richiesta di unione aperta che parte da `ramo`, o se gh non sa dirlo (nel dubbio: sì)."""
-    r = esegui(["gh", "pr", "list", "--head", ramo, "--state", "open", "--json", "number"], capture_output=True,
-               text=True, cwd=str(wt), check=False)
+    """Vero se c'è una richiesta di unione aperta che parte da `ramo`, o se gh non sa dirlo (nel dubbio: sì).
+
+    gh guarda sempre il progetto privato (K36): senza -R sceglierebbe da solo, e potrebbe guardare quello sbagliato."""
+    from tools.controlli_pubblici import REPO_PRIVATO  # qui, non in cima: prima del controllo di K30 niente in più
+
+    r = esegui(["gh", "pr", "list", "--head", ramo, "--state", "open", "--json", "number", "-R", REPO_PRIVATO],
+               capture_output=True, text=True, cwd=str(wt), check=False)
     if r.returncode != 0:
         return True
     try:
@@ -67,17 +75,42 @@ def _richiesta_aperta(wt: Path, ramo: str, esegui=subprocess.run) -> bool:
         return True
 
 
+def _remoto(wt: Path, ramo: str, esegui=subprocess.run) -> str | None:
+    """Il numero (sha) di `ramo` su GitHub; "" se il ramo non c'è, None se git non sa dirlo."""
+    r = _git(wt, "ls-remote", "origin", f"refs/heads/{ramo}", esegui=esegui)
+    if r.returncode != 0:
+        return None
+    parti = (r.stdout or "").split()
+    return parti[0] if parti else ""
+
+
+class CambiatoDaUnAltro(RuntimeError):
+    """Su GitHub il ramo non ha più il commit mandato da questo avvio: qualcun altro l'ha cambiato (K36)."""
+
+
 def togli_se_mio(wt: Path, ramo: str, mio: str, esegui=subprocess.run) -> bool:
     """K31: toglie il ramo remoto solo se ha ancora il commit mandato da noi in questo avvio e nessuna richiesta
-    di unione aperta parte da lì. Una cancellazione normale, mai un invio forzato. Vero se l'ha tolto."""
-    r = _git(wt, "ls-remote", "origin", f"refs/heads/{ramo}", esegui=esegui)
-    remoto = (r.stdout or "").split()[0] if r.returncode == 0 and (r.stdout or "").split() else ""
-    if not mio or remoto != mio or _richiesta_aperta(wt, ramo, esegui):
+    di unione aperta parte da lì. Una cancellazione normale, mai un invio forzato. Vero se l'ha tolto.
+
+    Se su GitHub c'è un altro commit, lo dice con CambiatoDaUnAltro (K36): rimandare il lavoro non basterebbe."""
+    if not mio:
+        return False
+    remoto = _remoto(wt, ramo, esegui)
+    if remoto is not None and remoto != mio:
+        raise CambiatoDaUnAltro(ramo)
+    if remoto is None or _richiesta_aperta(wt, ramo, esegui):
+        return False
+    adesso = _remoto(wt, ramo, esegui)  # K38: si rilegge subito prima di cancellare, dopo la domanda a gh
+    if adesso is not None and adesso != mio:
+        raise CambiatoDaUnAltro(ramo)
+    if adesso != mio:
         return False
     return _git(wt, "push", "--quiet", "origin", "--delete", ramo, esegui=esegui).returncode == 0
 
 
 MOSSO = "sviluppo si è mosso: il lavoro va rimandato"
+CAMBIATO = "su GitHub il ramo {ramo} l'ha cambiato un altro: va guardato a mano"
+TOLTO = "il ramo {ramo} su GitHub è stato tolto e non rimandato: il lavoro è nella cartella work/{tema}"
 
 
 def spiega_rifiuto(testo: str) -> str:
@@ -97,8 +130,8 @@ def spiega_rifiuto(testo: str) -> str:
 class InvioRifiutato(RuntimeError):
     """Invio rifiutato: `frase` va nell'avviso, il testo intero di git resta nel messaggio (registro)."""
 
-    def __init__(self, ramo: str, testo: str):
-        self.frase = spiega_rifiuto(testo)
+    def __init__(self, ramo: str, testo: str, frase: str = ""):
+        self.frase = frase or spiega_rifiuto(testo)
         super().__init__(f"invio su {ramo} non riuscito: {self.frase} | git: {testo.strip()}")
 
 
@@ -106,14 +139,30 @@ def invia(wt: Path, tema: str, esegui=subprocess.run, mio: str = "") -> str:
     """Invio normale (mai forzato) del commit attuale col nome vero ai/<tema>; ritorna il nome del ramo.
 
     `mio` è il commit che questo stesso avvio ha già mandato su quel nome: se l'invio è rifiutato perché nel
-    frattempo sviluppo si è mosso, quel ramo si toglie e si rimanda (K31). In ogni altro caso ci si ferma."""
+    frattempo sviluppo si è mosso, quel ramo si toglie e si rimanda (K31). In ogni altro caso ci si ferma.
+    K36: se su GitHub il ramo l'ha cambiato un altro lo si dice; se è stato tolto e il nuovo invio fallisce si
+    riprova una volta sola, poi si dice che su GitHub non c'è più e che il lavoro è nella sua cartella."""
     ramo = f"ai/{tema}"
-    r = _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
-    if r.returncode != 0 and spiega_rifiuto(r.stderr or "") == MOSSO and togli_se_mio(wt, ramo, mio, esegui):
-        r = _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
-    if r.returncode != 0:
+
+    def manda() -> subprocess.CompletedProcess:
+        return _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
+
+    r = manda()
+    if r.returncode == 0 or spiega_rifiuto(r.stderr or "") != MOSSO:
+        if r.returncode != 0:
+            raise InvioRifiutato(ramo, r.stderr or "")
+        return ramo
+    try:
+        tolto = togli_se_mio(wt, ramo, mio, esegui)
+    except CambiatoDaUnAltro:
+        raise InvioRifiutato(ramo, r.stderr or "", CAMBIATO.format(ramo=ramo)) from None
+    if not tolto:
         raise InvioRifiutato(ramo, r.stderr or "")
-    return ramo
+    for _ in range(2):  # il nuovo invio, più un solo nuovo tentativo
+        r = manda()
+        if r.returncode == 0:
+            return ramo
+    raise InvioRifiutato(ramo, r.stderr or "", TOLTO.format(ramo=ramo, tema=tema))
 
 
 def controlla(ramo: str, base: str, wt: Path, esegui=subprocess.run, dormi=time.sleep) -> str:
@@ -223,8 +272,66 @@ def da_un_worktree(qui: Path | None = None, cartella: Path | None = None) -> Pat
     return qui if cartella.is_relative_to(qui / "work") else None
 
 
+class NonSoDove(RuntimeError):
+    """git non ha saputo dire se il programma è stato caricato dalla cartella della casa o da un worktree (K39)."""
+
+
+# Variabili che farebbero rispondere git su un'altra cartella da quella chiesta con -C.
+_GIT_ALTROVE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+
+
+def worktree_per_git(qui: Path | None = None) -> Path | None:
+    """K39: la cartella della casa se il programma è stato caricato da un worktree, ovunque sia; None se no.
+
+    Non guarda i nomi delle cartelle: chiede a git. In un worktree --git-dir (la sua cartella git) e
+    --git-common-dir (quella condivisa, della casa) sono diverse; nella cartella principale sono la stessa.
+    Se git non risponde alza NonSoDove: meglio fermarsi che partire senza sapere da dove."""
+    qui = Path(qui or _QUI)
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_ALTROVE}
+    try:
+        r = subprocess.run(["git", "-C", str(qui), "rev-parse", "--git-dir", "--git-common-dir"],
+                           capture_output=True, text=True, env=env, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as errore:
+        raise NonSoDove(str(errore)) from errore
+    righe = (r.stdout or "").splitlines()
+    if r.returncode != 0 or len(righe) != 2:
+        raise NonSoDove((r.stderr or "").strip()[-200:])
+    propria, comune = ((qui / riga).resolve() for riga in righe)
+    return None if propria == comune else comune.parent
+
+
+TEMA = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # come tema_ok di session_sync.sh: niente barre né «..»
+
+
+@contextlib.contextmanager
+def una_alla_volta(tema: str):
+    """K38: il cartello «occupato» per `tema` (runs/land-automatico/<tema>.lock nella cartella della casa).
+
+    Vero se l'ha preso questo avvio, falso se ce l'ha già un altro. È un lucchetto del sistema (flock, c'è sul Mac e
+    su Linux): si libera da solo quando il programma finisce, anche se muore, quindi niente da pulire a mano."""
+    cartella = RADICE / "runs" / "land-automatico"
+    cartella.mkdir(parents=True, exist_ok=True)
+    with open(cartella / f"{tema}.lock", "a", encoding="utf-8") as cartello:
+        try:
+            fcntl.flock(cartello, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(cartello, fcntl.LOCK_UN)
+
+
 def main(argv: list[str]) -> int:
-    casa = da_un_worktree()
+    casa = da_un_worktree()  # prima difesa (K30): il nome work/ e la cartella di chi lancia
+    if casa is None:
+        try:
+            casa = worktree_per_git()  # K39: lo chiede a git, così vale anche fuori da work/
+        except NonSoDove as errore:
+            print(f"non so dove mi trovo: git non sa dire se questa è la cartella della casa ({errore}). "
+                  "Non parto.", file=sys.stderr)
+            return 2
     if casa is not None:
         tema = argv[1] if len(argv) > 1 else "<tema>"
         print(f"lanciami dalla cartella della casa: cd {casa} && python -m tools.land_automatico {tema}",
@@ -234,7 +341,15 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     tema, base = argv[1], (argv[2] if len(argv) == 3 else "sviluppo")
-    esito = lavora(tema, base, avvisa=avviso_mac(tema, base))
+    if not TEMA.fullmatch(tema):
+        print(f"tema non valido (usa lettere, numeri, - _ .): {tema!r}", file=sys.stderr)
+        return 2
+    with una_alla_volta(tema) as mio:
+        if not mio:
+            print(f"c'è già una pubblicazione in corso per {tema}", file=sys.stderr)
+            print("attesa")
+            return 1
+        esito = lavora(tema, base, avvisa=avviso_mac(tema, base))
     print(esito)
     return 0 if esito == "fatto" else 1
 

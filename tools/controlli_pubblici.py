@@ -89,12 +89,20 @@ def ramo_copia(ramo: str) -> str:
     raise ValueError(f"il ramo {ramo!r} non è un lavoro della casa né di una sessione: non lo copio nel repo pubblico")
 
 
+class ErroreGit(RuntimeError):
+    """git non è riuscito: il messaggio è tagliato per il registro, `testo` è l'errore intero (K37)."""
+
+    def __init__(self, comando: str, testo: str):
+        self.testo = testo
+        super().__init__(f"git {comando} non riuscito: {testo.strip()[-300:]}")
+
+
 def _git(args: list[str], esegui=subprocess.run) -> str:
     r = esegui(["git", "-C", str(CASA), *args], capture_output=True, text=True, timeout=120, check=False)
     if r.returncode != 0:
         if args[0] == "merge-tree" and "CONFLICT" in r.stdout + r.stderr:
             raise ConflittoUnione(r.stdout + r.stderr)  # uscita intera: i nomi dei file non vanno tagliati
-        raise RuntimeError(f"git {args[0]} non riuscito: {(r.stderr or r.stdout).strip()[-300:]}")
+        raise ErroreGit(args[0], r.stderr or r.stdout)
     return r.stdout.strip()
 
 
@@ -135,7 +143,7 @@ def _scarica(ramo: str, esegui) -> str:
     try:
         _git(comando, esegui)
     except RuntimeError as errore:
-        if not _bloccato(str(errore)):
+        if not _bloccato(getattr(errore, "testo", str(errore))):  # K37: il testo intero, non quello tagliato
             raise
         _aspetta(ATTESA_LUCCHETTO)
         _git(comando, esegui)

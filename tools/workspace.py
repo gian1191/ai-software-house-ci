@@ -17,6 +17,7 @@ import difflib
 import fnmatch
 import functools
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -31,7 +32,7 @@ from pathlib import Path, PurePosixPath
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import ambiente_pulito, cache_controlli
+from tools import ambiente_pulito, cache_controlli, recinto
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
@@ -954,14 +955,24 @@ def auto_check(worktree: Path, name: str) -> dict:
     return {"missing": None}
 
 
+class Installazione(str):
+    """Un comando che installa le dipendenze, preparato dalla casa (install_command): è l'unico
+    che nel recinto ha la rete, verso i registri dei pacchetti, per scaricarli (K03)."""
+
+
 def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int = 3000) -> dict:
     if not command:
         return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
     try:
+        # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, scrive solo qui (K03).
+        argv = recinto.comando(command, worktree, rete=isinstance(command, Installazione))
+    except recinto.RecintoMancante as errore:
+        return {"passed": False, "command": command, "exit_code": None, "output": str(errore)}
+    try:
         with load_guard.slot("suite", label="test del progetto"), \
                 tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:  # una suite alla volta sul Mac
             # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
-            res = subprocess.run(command, shell=True, cwd=worktree, capture_output=True, text=True,
+            res = subprocess.run(argv, cwd=worktree, capture_output=True, text=True,
                                  timeout=timeout, env=ambiente_pulito.ambiente(Path(casa_finta)))
     except subprocess.TimeoutExpired:
         return {"passed": False, "command": command, "exit_code": None,
@@ -1101,6 +1112,89 @@ def static_problems(worktree: Path, since: str) -> list[str]:
     return sorted(set(problems))
 
 
+_OPZIONE_AMMESSA_PIP = ("--hash=",)
+PYPI = "https://pypi.org/simple/"
+NPM_REGISTRO = "https://registry.npmjs.org/"
+_DIPENDENZE_NPM = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides")
+
+
+_NOME_PIP = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_VERSIONE_PIP = r"(?:===|==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!-]+"
+# Solo «nome[extra] versioni ; condizioni --hash=...»: tutto il resto (file:, cartelle, archivi,
+# indirizzi, opzioni) pip potrebbe prenderlo come un pacchetto da costruire (K03).
+RIGA_PIP_AMMESSA = re.compile(
+    rf"(?P<nome>{_NOME_PIP})\s*(?:\[\s*{_NOME_PIP}(?:\s*,\s*{_NOME_PIP})*\s*\])?"
+    rf"\s*(?:{_VERSIONE_PIP}(?:\s*,\s*{_VERSIONE_PIP})*)?"
+    r"\s*(?:;[A-Za-z0-9_.'\" <>=!~(),-]+)?"
+    r"(?:\s+--hash=[A-Za-z0-9]+:[0-9a-fA-F]+)*")
+ARCHIVI_PIP = (".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tar.xz", ".txz", ".tlz",
+               ".tar.lz", ".tar.lzma")
+
+
+def _riga_pip_non_ammessa(riga: str, cartelle: tuple[Path, ...] = ()) -> bool:
+    """Vero se la riga non è solo nome, extra, versioni, condizioni e --hash, se il nome sembra un
+    archivio o se esiste come file o cartella dove gira pip (lo prenderebbe come percorso)."""
+    trovata = RIGA_PIP_AMMESSA.fullmatch(riga)
+    # pip divide la riga sugli spazi e da un pezzo che inizia con «-» in poi legge opzioni (--no-binary...).
+    opzioni = any(pezzo.startswith("-") and not pezzo.startswith(_OPZIONE_AMMESSA_PIP) for pezzo in riga.split())
+    if not trovata or opzioni:
+        return True
+    nome = trovata.group("nome")
+    return nome.lower().endswith(ARCHIVI_PIP) or any((cartella / nome).exists() for cartella in cartelle)
+
+
+def _codifica_pip_non_ammessa(dati: bytes) -> str | None:
+    """pip legge i requirements a modo suo (toglie il BOM, capisce UTF-16 e «# coding: ...»): un file
+    che non è testo semplice potrebbe dire a pip cose che questo controllo non vede (K03)."""
+    if any(b not in b"\t\n\r" and not 0x20 <= b <= 0x7e for b in dati):
+        return "contiene caratteri invisibili o non semplici (BOM, UTF-16, accenti)"
+    if any(re.search(r"coding[:=]", riga) for riga in dati.decode("ascii").splitlines()[:2]):
+        return "dichiara una codifica («coding:») nelle prime righe"
+    return None
+
+
+def _versione_npm_non_ammessa(valore) -> bool:
+    """Una dipendenza npm che non viene dal registro: git+, github:, utente/repo, file:, link:, http(s):."""
+    if isinstance(valore, dict):
+        return any(_versione_npm_non_ammessa(v) for v in valore.values())
+    if not isinstance(valore, str):
+        return True
+    testo = valore.strip()
+    if testo.startswith("npm:"):  # alias verso un altro pacchetto del registro: npm:nome@versione
+        nome, _, versione = testo[4:].lstrip("@").partition("@")
+        return not nome or _versione_npm_non_ammessa(versione)
+    return ":" in testo or "/" in testo or testo.startswith((".", "~/"))
+
+
+def dipendenze_non_ammesse(worktree: Path, changed: list[str]) -> str | None:
+    """Perché i file delle dipendenze non si possono installare, oppure None. Con opzioni o indirizzi
+    al posto dei nomi, pip e npm farebbero girare codice dei pacchetti con la rete aperta (K03)."""
+    for name in changed:
+        path = worktree / name
+        if path.name.endswith(".txt"):
+            if motivo := _codifica_pip_non_ammessa(path.read_bytes()):
+                return f"{name}: {motivo}. Scrivi il file in testo semplice (solo lettere senza accenti, numeri e segni)"
+            testo = path.read_text(encoding="ascii")
+            if "\\" in testo:
+                return f"{name}: contiene «\\» (righe spezzate): scrivi ogni pacchetto su una riga sola"
+            for riga in testo.splitlines():
+                riga = re.sub(r"(^|\s)#.*", "", riga).strip()
+                if riga and _riga_pip_non_ammessa(riga, (worktree, path.parent)):
+                    return (f"{name}: riga non ammessa «{riga}». Scrivi solo nomi e versioni dei pacchetti "
+                            "(niente opzioni, indirizzi, percorsi o git)")
+        elif path.name == "package.json":
+            try:
+                dati = json.loads(path.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                return f"{name}: non è un JSON valido"
+            for sezione in _DIPENDENZE_NPM:
+                for pacchetto, versione in (dati.get(sezione) or {}).items() if isinstance(dati, dict) else ():
+                    if _versione_npm_non_ammessa(versione):
+                        return (f"{name}: la dipendenza «{pacchetto}» in {sezione} non viene dal registro npm "
+                                "(git, github, file, link o indirizzo): usa un nome e una versione del registro")
+    return None
+
+
 def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
     """Comando che installa le dipendenze cambiate da `since`, oppure None se non serve.
 
@@ -1114,17 +1208,25 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
     if not changed:
         return None
     if tests_cfg.get("install"):
-        return tests_cfg["install"]
+        return Installazione(tests_cfg["install"])
+    if motivo := dipendenze_non_ammesse(worktree, changed):
+        # Niente rete e niente installazione: il comando dice solo perché (K03).
+        return f"printf '%s\\n' {shlex.quote(motivo)} >&2; exit 1"
     words = shlex.split(tests_cfg.get("command") or "")
     python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
     commands = []
     for name in changed:
         path = PurePosixPath(name)
         if path.name.endswith(".txt") and python:
-            commands.append(f"{shlex.quote(python)} -m pip install -q -r {shlex.quote(name)}")
+            # Solo pacchetti già pronti (wheel): installarli non fa girare codice dei pacchetti (K03).
+            commands.append(f"{shlex.quote(python)} -m pip install -q --only-binary=:all: "
+                            f"--index-url {PYPI} -r {shlex.quote(name)}")
         elif path.name == "package.json":
-            commands.append(f"(cd {shlex.quote(str(path.parent))} && npm install --no-audit --no-fund)")
-    return " && ".join(commands) or None
+            # Niente script dei pacchetti (preinstall, postinstall...), niente dipendenze da git, anche
+            # nascoste dentro altri pacchetti o chieste da un .npmrc del lavoro: solo il registro npm (K03).
+            commands.append(f"(cd {shlex.quote(str(path.parent))} && npm install --ignore-scripts "
+                            f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund)")
+    return Installazione(" && ".join(commands)) if commands else None
 
 
 def reset_to(worktree: Path, sha: str) -> str:

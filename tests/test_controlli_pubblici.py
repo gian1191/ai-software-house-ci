@@ -342,6 +342,14 @@ LUCCHETTO = ("error: cannot lock ref 'refs/remotes/origin/sviluppo': is at 11111
 LUCCHETTO_FILE = ("error: Unable to create '/casa/.git/refs/remotes/origin/sviluppo.lock': File exists.\n"
                   "Another git process seems to be running in this repository\n")
 
+CONSIGLI = ("\nAnother git process seems to be running in this repository, e.g.\n"
+            "an editor opened by 'git commit'. Please make sure all processes\n"
+            "are terminated then try again. If it still fails, a git process\n"
+            "may have crashed in this repository earlier:\n"
+            "remove the file manually to continue.\n")
+CONSIGLI = (CONSIGLI * 2)[:400]  # 400 caratteri di consigli, come quelli veri di git e anche di più
+LUCCHETTO_LUNGO = "Unable to create '/x/y.lock': File exists.\n" + CONSIGLI
+
 
 class FetchInsiemeTest(Base):
     """Ordine K33: due controlli partiti insieme non si fermano perché git ha la base «bloccata»."""
@@ -405,6 +413,27 @@ class FetchInsiemeTest(Base):
         self.assertEqual(len(self.fetch(esegui)), 4)
         for comando in self.fetch(esegui):
             self.assertIn("--no-write-fetch-head", comando)
+
+    def test_lucchetto_con_tanti_consigli_si_riprova_una_volta(self):
+        """Ordine K37: «porta occupata» si decide sul testo intero di git, prima del taglio a 300 caratteri."""
+        self.assertEqual(len(CONSIGLI), 400)
+        esegui = self.git_finto([LUCCHETTO_LUNGO])
+        self.assertEqual(cp.albero("sviluppo", "ai/x", esegui), ALBERO)
+        self.assertEqual(self.dormito, [2])
+        self.assertEqual(len(self.fetch(esegui)), 3)  # base due volte, poi il ramo
+
+    def test_solo_i_consigli_non_si_riprova(self):
+        esegui = self.git_finto([CONSIGLI])
+        with self.assertRaises(RuntimeError):
+            cp.albero("sviluppo", "ai/x", esegui)
+        self.assertEqual(self.dormito, [])
+        self.assertEqual(len(self.fetch(esegui)), 1)
+
+    def test_nel_messaggio_resta_il_taglio(self):
+        esegui = self.git_finto([LUCCHETTO_LUNGO, LUCCHETTO_LUNGO])
+        with self.assertRaises(RuntimeError) as errore:
+            cp.albero("sviluppo", "ai/x", esegui)
+        self.assertLessEqual(len(str(errore.exception)), len("git fetch non riuscito: ") + 300)
 
 
 class ElencoApprovatoTest(Base):

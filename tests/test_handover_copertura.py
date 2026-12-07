@@ -73,7 +73,7 @@ class ProvaComeScript(unittest.TestCase):
 
 
 class ScriviProva(unittest.TestCase):
-    """Ordine K19: la prova usa solo lo sha ricordato da `albero` (FETCH_HEAD); git non si richiede più."""
+    """Ordine K19: la prova usa solo lo sha ricordato da `albero` (il numero si legge da `refs/remotes/origin/<ramo>`); git non si richiede più."""
 
     def setUp(self):
         toppa = mock.patch.dict(controlli_pubblici._PROVATI, clear=True)

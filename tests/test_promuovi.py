@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from tools import promuovi
 
@@ -22,7 +23,7 @@ class TestRegole(unittest.TestCase):
         self.assertFalse(promuovi.e_di_produzione("tools/__pycache__/a.pyc", ["tools/"], ["**/__pycache__/*"]))
 
     def test_manifesto_vero_tiene_fuori_il_lavoro(self):
-        testo = open(promuovi.MANIFESTO, encoding="utf-8").read()
+        testo = Path(promuovi.MANIFESTO).read_text(encoding="utf-8")
         self.assertEqual(promuovi.filtra(["analisi/x.md", "skills-sorgenti/a/SKILL.md", "regole/non-approvate-1.md"], testo), [])
         self.assertEqual(promuovi.filtra(["tools/promuovi.py", "tests/test_promuovi.py"], testo), ["tools/promuovi.py", "tests/test_promuovi.py"])
 
@@ -37,9 +38,9 @@ class TestPromozione(unittest.TestCase):
         self.g("config", "user.name", "t")
         os.makedirs("tools")
         os.makedirs("analisi")
-        open(promuovi.MANIFESTO, "w").write(MANIFESTO)
-        open("tools/a.py", "w").write("x = 1\n")
-        open("analisi/piano.md", "w").write("lavoro\n")
+        Path(promuovi.MANIFESTO).write_text(MANIFESTO, encoding="utf-8")
+        Path("tools/a.py").write_text("x = 1\n", encoding="utf-8")
+        Path("analisi/piano.md").write_text("lavoro\n", encoding="utf-8")
         self.g("add", "-A")
         self.g("commit", "-qm", "base")
         self.g("branch", "main")
@@ -82,7 +83,7 @@ class TestCollegamentiFuori(unittest.TestCase):
         return self.g("ls-tree", "-r", "--name-only", albero).split(), errori.getvalue()
 
     def test_collegamento_lasciato_fuori_e_detto(self):
-        open(promuovi.MANIFESTO, "w").write("tools/\n")
+        Path(promuovi.MANIFESTO).write_text("tools/\n", encoding="utf-8")
         os.symlink("/tmp/x", "tools/segreto.py")
         self.g("add", "-A")
         self.g("commit", "-qm", "collegamento")

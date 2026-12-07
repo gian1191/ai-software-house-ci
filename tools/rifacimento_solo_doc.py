@@ -29,22 +29,30 @@ FRASI_NOTE = (
     "manca la documentazione",  # come la casa riassume il blocco (docs/guida/hook-doc-messaggi.md)
     "documentazione mancante",  # titolo del blocco nella guida (docs/guida/02-come-si-usa.md)
     "manca la guida",  # forma breve della seconda pagina che doc_obbligatoria chiede
+    # le due pagine insieme, come si dice a voce (elenco chiuso: qualunque altra combinazione dà falso)
+    "manca la documentazione e la guida",
+    "manca la guida e la documentazione",
+    "manca la documentazione tecnica e la guida",
+    "manca la guida e la documentazione tecnica",
 )
 # le più lunghe per prime, così «manca la documentazione tecnica» non viene letta come «manca la documentazione»
-_FRASI = sorted({_pulito(f) for f in FRASI_NOTE}, key=len, reverse=True)
+# senza il punto finale: la frase intera vale con o senza (il punto resta come segno di punteggiatura)
+_FRASI = sorted({_pulito(f).rstrip(".") for f in FRASI_NOTE}, key=len, reverse=True)
+_SEGNO = "\x00"  # al posto di ogni frase nota
 # quello che può restare tra una frase nota e l'altra: segni di punteggiatura, «e», «ed», spazi
-_COLLANTE = re.compile(r"(?:[\s.,;:!+]|\be\b|\bed\b)*")
+_SEP = r"(?:[\s.,;:!+]|\be\b|\bed\b)"
+# frasi note, con prima e dopo solo collante, e tra due frasi almeno un pezzetto di collante (mai attaccate)
+_SOLO_NOTE = re.compile(rf"{_SEP}*{_SEGNO}(?:{_SEP}+{_SEGNO})*{_SEP}*")
 
 
 def solo_documentazione(motivo: str) -> bool:
     """Vero solo se il motivo è fatto soltanto di frasi note di FRASI_NOTE; tutto il resto è falso."""
     if not isinstance(motivo, str):
         return False
-    resto, trovate = _pulito(motivo), 0
+    resto = _pulito(motivo).replace(_SEGNO, " ")
     for frase in _FRASI:
-        trovate += resto.count(frase)
-        resto = resto.replace(frase, ";")
-    return trovate > 0 and _COLLANTE.fullmatch(resto) is not None
+        resto = resto.replace(frase, _SEGNO)
+    return _SOLO_NOTE.fullmatch(resto) is not None
 
 
 def nome_ordine(numero_pr: int) -> str:
@@ -60,8 +68,10 @@ def pagine_mancanti(numero_pr: int, file_cambiati: list[str]) -> list[str]:
             if not mancano or any(nome in frase for frase in mancano)]
 
 
-def ordine_doc(numero_pr: int, file_cambiati: list[str]) -> str:
-    """Testo di un ordine che crea solo le pagine di documentazione che mancano, sul ramo della PR."""
+def ordine_doc(numero_pr: int, file_cambiati: list[str], nominati: bool = False) -> str:
+    """Testo di un ordine che crea solo le pagine di documentazione che mancano, sul ramo della PR.
+
+    `nominati` è vero quando i file non sono quelli cambiati davvero dalla PR ma solo quelli nominati nell'ordine di partenza."""
     numero = int(numero_pr)
     file_cambiati = list(file_cambiati)
     pagine = pagine_mancanti(numero, file_cambiati)
@@ -71,14 +81,15 @@ def ordine_doc(numero_pr: int, file_cambiati: list[str]) -> str:
     elenco_pagine = ("esiste " if len(pagine) == 1 else "esistono ") + " e ".join(pagine)
     codice = [f for f in file_cambiati if doc_obbligatoria.e_codice(f)]
     elenco = "\n".join(f"- {f}" for f in codice) or "- (nessun file di codice)"
+    cosa_sono = "nominati nell'ordine di partenza" if nominati else "cambiati dalla PR"
     return (
         f"SCOPO: la PR {numero} entra in sviluppo con la sua documentazione.\n"
         "AGENTE: costruttore\n"
         f"SPIEGAZIONE SEMPLICE: La PR {numero} è rimasta bloccata solo perché manca la documentazione. "
         "Il lavoro è buono: scrivi solo le pagine che mancano, senza rifare il resto.\n"
-        f"QUANDO È FATTO, LO VEDI COSÌ: {elenco_pagine.capitalize()} e la PR non è più bloccata per la documentazione.\n"
+        f"QUANDO È FATTO, LO VEDI COSÌ: {elenco_pagine[:1].upper() + elenco_pagine[1:]} e la PR non è più bloccata per la documentazione.\n"
         f"PARTE TECNICA: lavora sul ramo della PR {numero}.\n"
-        f"File di codice cambiati dalla PR (solo da leggere, non toccarli):\n{elenco}\n"
+        f"File di codice {cosa_sono} (solo da leggere, non toccarli):\n{elenco}\n"
         f"Crea solo questi file nuovi (blocco FILE con SEARCH vuoto):\n{da_scrivere}\n"
         f"Criterio di accettazione: {elenco_pagine} e nient'altro è cambiato.\n"
         "Non modificare altri file.\n"

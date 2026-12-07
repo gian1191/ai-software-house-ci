@@ -12,6 +12,18 @@ from unittest import mock
 from tools import land_automatico as la
 
 WT = Path("/finto/work/tema")
+_CASA_FINTA = tempfile.TemporaryDirectory()
+_TOPPA_CASA = mock.patch.object(la, "RADICE", Path(_CASA_FINTA.name))
+
+
+def setUpModule():
+    """K38: `main` scrive il suo cartello in RADICE/runs/: nelle prove va in una cartella temporanea."""
+    _TOPPA_CASA.start()
+
+
+def tearDownModule():
+    _TOPPA_CASA.stop()
+    _CASA_FINTA.cleanup()
 
 
 def finto(risposte):
@@ -192,7 +204,10 @@ class AvvisoEAvvio(unittest.TestCase):
         lav.assert_not_called()
 
     def test_main_esito(self):
-        with mock.patch.dict("os.environ", {"TEST_CMD": "true"}):
+        # da dove girano le prove (anche un worktree) non conta qui: lo provano SoloDallaCasa e CartellaDiLavoroOvunque
+        with mock.patch.dict("os.environ", {"TEST_CMD": "true"}), \
+                mock.patch.object(la, "da_un_worktree", return_value=None), \
+                mock.patch.object(la, "worktree_per_git", return_value=None):
             with mock.patch.object(la, "lavora", return_value="fatto") as lav:
                 self.assertEqual(la.main(["x", "t"]), 0)
             self.assertEqual(lav.call_args.args, ("t", "sviluppo"))
@@ -214,7 +229,8 @@ class SoloDallaCasa(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.object(la, "_QUI", qui), mock.patch.object(Path, "cwd", return_value=cartella), \
                 mock.patch.dict("os.environ", {"TEST_CMD": "true"}), mock.patch.object(la, "lavora") as lav, \
-                mock.patch("subprocess.run") as esegui, redirect_stderr(err):
+                mock.patch.object(la, "worktree_per_git", return_value=None), \
+                mock.patch("subprocess.run") as esegui, redirect_stderr(err):  # git vero: CartellaDiLavoroOvunque
             codice = la.main(["x", "tema"])
         return codice, err.getvalue(), lav, esegui
 
@@ -352,7 +368,8 @@ class RiprovaQuandoSviluppoSiMuove(unittest.TestCase):
         esito, comandi = self.giro(gh=(0, '[{"number": 7}]\n', ""), mentre_si_aspetta=[self.entra_un_altro_lavoro])
         self.assertEqual(esito, "land-fallito")
         self.assertFalse([c for c in comandi if "--delete" in c])
-        self.assertIn("gh pr list --head ai/x --state open --json number", comandi)
+        self.assertIn("gh pr list --head ai/x --state open --json number -R gian1191/ai-software-house",
+                      comandi)  # K36: con il progetto privato
 
     def test_rifiuto_per_un_altro_motivo_non_si_cancella(self):
         """Correzione K31 (controllore PR 830): si toglie il ramo solo se il rifiuto dice che sviluppo si è mosso."""
@@ -448,6 +465,268 @@ class RifiutoSpiegato(unittest.TestCase):
         self.assertIn("sviluppo si è mosso", avviso)
         self.assertNotIn("hint", avviso)
         self.assertIn("hint: use 'git pull'", err.getvalue())  # il testo intero va nel registro
+
+
+def in_fila(risposte, invii):
+    """Come `finto`, ma gli invii (push HEAD:...) rispondono uno per volta da `invii`; poi riescono."""
+    invii = list(invii)
+    base = finto(risposte)
+
+    def esegui(cmd, **kw):
+        testo = " ".join(str(c) for c in cmd)
+        if " push --quiet origin HEAD:" in testo:
+            base.chiamate.append(testo)
+            return subprocess.CompletedProcess(cmd, *(invii.pop(0) if invii else OK))
+        return base(cmd, **kw)
+
+    esegui.chiamate = base.chiamate
+    return esegui
+
+
+class AvvisiPrecisi(unittest.TestCase):
+    """Ordine K36: progetto giusto per gh, e avvisi che dicono dov'è il lavoro quando l'invio si ferma."""
+
+    RIFIUTO = (1, "", NON_FAST_FORWARD)
+
+    def avviso(self, esegui, mio="abc"):
+        with self.assertRaises(RuntimeError) as errore:
+            la.invia(WT, "t", esegui, mio=mio)
+        with mock.patch.object(la.notifica_mac, "manda") as manda:
+            la.avviso_mac("t", "sviluppo")("land-fallito", errore.exception.frase)
+        return manda.call_args.args[0][-1], esegui
+
+    def test_gh_guarda_il_progetto_privato(self):
+        from tools import controlli_pubblici
+        e = finto([("gh ", (0, "[]\n", ""))])
+        la._richiesta_aperta(WT, "ai/t", e)
+        gh = e.chiamate[0].split()
+        self.assertEqual(gh[gh.index("-R") + 1], controlli_pubblici.REPO_PRIVATO)
+
+    def test_ramo_cambiato_da_un_altro_va_guardato_a_mano(self):
+        avviso, e = self.avviso(in_fila([("ls-remote", (0, "zzz\trefs/heads/ai/t\n", ""))], [self.RIFIUTO]))
+        self.assertIn("su GitHub il ramo ai/t l'ha cambiato un altro: va guardato a mano", avviso)
+        self.assertNotIn("va rimandato", avviso)
+        self.assertFalse([c for c in e.chiamate if "--delete" in c or c.startswith("gh ")])
+
+    def test_ramo_tolto_e_non_rimandato_lo_dice(self):
+        risposte = [("ls-remote", (0, "abc\trefs/heads/ai/t\n", "")), ("gh ", (0, "[]\n", ""))]
+        avviso, e = self.avviso(in_fila(risposte, [self.RIFIUTO, (1, "", "fatal: rete giù\n"),
+                                                   (1, "", "fatal: rete giù\n")]))
+        self.assertIn("il ramo ai/t su GitHub è stato tolto e non rimandato: il lavoro è nella cartella work/t",
+                      avviso)
+        self.assertIn("work/", avviso)
+        invii = [c for c in e.chiamate if " push --quiet origin HEAD:" in c]
+        self.assertEqual(len(invii), 3)  # il primo, rifiutato; il nuovo invio; un solo nuovo tentativo
+        self.assertTrue([c for c in e.chiamate if "--delete ai/t" in c])
+
+    def test_ramo_tolto_rimandato_al_secondo_tentativo(self):
+        risposte = [("ls-remote", (0, "abc\trefs/heads/ai/t\n", "")), ("gh ", (0, "[]\n", ""))]
+        e = in_fila(risposte, [self.RIFIUTO, (1, "", "fatal: rete giù\n")])
+        self.assertEqual(la.invia(WT, "t", e, mio="abc"), "ai/t")
+
+    def test_nessun_comando_forzato(self):
+        risposte = [("ls-remote", (0, "abc\trefs/heads/ai/t\n", "")), ("gh ", (0, "[]\n", ""))]
+        for invii in ([self.RIFIUTO], [self.RIFIUTO, (1, "", "x"), (1, "", "x")]):
+            e = in_fila(risposte, invii)
+            try:
+                la.invia(WT, "t", e, mio="abc")
+            except RuntimeError:
+                pass
+            self.assertFalse([c for c in e.chiamate if "--force" in c])
+
+    def test_nel_giro_vero_il_ramo_cambiato_lo_dice(self):
+        """Su un git vero (K31): sviluppo si muove e un altro cambia ai/x → l'avviso non dice «va rimandato»."""
+        prova = RiprovaQuandoSviluppoSiMuove("test_ramo_cambiato_da_un_altro_non_si_cancella")
+        prova.setUp()
+        self.addCleanup(prova.tearDown)
+
+        def entrambi():
+            prova.entra_un_altro_lavoro()
+            prova.qualcuno_cambia_il_ramo()
+
+        avvisi = []
+        azioni = [entrambi]
+
+        def esegui(cmd, **kw):
+            if cmd[0] == "git":
+                return subprocess.run(cmd, **kw)
+            if cmd[0] == "gh":
+                return subprocess.CompletedProcess(cmd, 0, "[]\n", "")
+            if "tools.controlli_pubblici" in " ".join(map(str, cmd)) and azioni:
+                azioni.pop(0)()
+            return subprocess.CompletedProcess(cmd, 0, "True\n", "")
+
+        with redirect_stderr(io.StringIO()):
+            esito = la.lavora("x", "sviluppo", prova.wt, esegui, lambda s: None, lambda *a: avvisi.append(a))
+        self.assertEqual(esito, "land-fallito")
+        self.assertIn("l'ha cambiato un altro", avvisi[0][1])
+        self.assertNotIn("va rimandato", avvisi[0][1])
+
+
+class UnaPubblicazioneAllaVolta(unittest.TestCase):
+    """Ordine K38: due avvii dello stesso tema non si pestano i piedi; il ramo si toglie solo se è ancora nostro."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.casa = Path(cartella.name)
+        for toppa in (mock.patch.object(la, "RADICE", self.casa), mock.patch.object(la, "_QUI", self.casa),
+                      mock.patch.object(Path, "cwd", return_value=self.casa),
+                      mock.patch.object(la, "worktree_per_git", return_value=None),
+                      mock.patch.dict("os.environ", {"TEST_CMD": "true"})):
+            toppa.start()
+            self.addCleanup(toppa.stop)
+        self.file = self.casa / "runs" / "land-automatico" / "tema.lock"
+
+    def prendi(self):
+        import fcntl
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        f = open(self.file, "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            return None
+        return f
+
+    def avvia(self, esito="fatto"):
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch.object(la, "lavora", return_value=esito) as lav, mock.patch("subprocess.run") as esegui, \
+                redirect_stderr(err), mock.patch("sys.stdout", out):
+            codice = la.main(["x", "tema"])
+        return codice, out.getvalue(), err.getvalue(), lav, esegui
+
+    def test_lucchetto_occupato_esce_con_attesa_senza_toccare_niente(self):
+        altro = self.prendi()
+        self.addCleanup(altro.close)
+        codice, out, err, lav, esegui = self.avvia()
+        self.assertEqual((codice, out.strip()), (1, "attesa"))
+        self.assertIn("c'è già una pubblicazione in corso per tema", err)
+        lav.assert_not_called()
+        esegui.assert_not_called()
+
+    def test_lucchetto_libero_come_oggi_e_poi_si_riprende(self):
+        codice, out, _, lav, _ = self.avvia()
+        self.assertEqual((codice, out.strip()), (0, "fatto"))
+        lav.assert_called_once()
+        self.assertEqual(lav.call_args.args, ("tema", "sviluppo"))
+        dopo = self.prendi()
+        self.assertIsNotNone(dopo)  # finito il lavoro, il cartello non c'è più
+        dopo.close()
+
+    def test_durante_il_lavoro_il_lucchetto_e_preso(self):
+        visto = []
+        with mock.patch.object(la, "lavora", side_effect=lambda *a, **k: visto.append(self.prendi()) or "fatto"), \
+                mock.patch("sys.stdout", io.StringIO()):
+            la.main(["x", "tema"])
+        self.assertEqual(visto, [None])
+
+    def test_lucchetto_si_libera_anche_se_il_lavoro_si_rompe(self):
+        with mock.patch.object(la, "lavora", side_effect=OSError("rotto")), self.assertRaises(OSError):
+            la.main(["x", "tema"])
+        dopo = self.prendi()
+        self.assertIsNotNone(dopo)
+        dopo.close()
+
+    def test_tema_con_barre_non_esce_dalla_cartella(self):
+        with mock.patch.object(la, "lavora") as lav, redirect_stderr(io.StringIO()):
+            self.assertEqual(la.main(["x", "../fuori"]), 2)
+        lav.assert_not_called()
+        self.assertFalse((self.casa / "runs" / "fuori.lock").exists())
+
+    def test_numero_cambiato_prima_della_cancellazione_non_cancella(self):
+        letture = iter([(0, "abc\trefs/heads/ai/t\n", ""), (0, "zzz\trefs/heads/ai/t\n", "")])
+        chiamate = []
+
+        def esegui(cmd, **kw):
+            testo = " ".join(str(c) for c in cmd)
+            chiamate.append(testo)
+            if "ls-remote" in testo:
+                return subprocess.CompletedProcess(cmd, *next(letture))
+            if cmd[0] == "gh":
+                return subprocess.CompletedProcess(cmd, 0, "[]\n", "")
+            if " push --quiet origin HEAD:" in testo:
+                return subprocess.CompletedProcess(cmd, 1, "", NON_FAST_FORWARD)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with self.assertRaises(RuntimeError) as errore:
+            la.invia(WT, "t", esegui, mio="abc")
+        self.assertFalse([c for c in chiamate if "--delete" in c])
+        self.assertEqual(len([c for c in chiamate if "ls-remote" in c]), 2)
+        self.assertIn("l'ha cambiato un altro", errore.exception.frase)
+
+
+class CartellaDiLavoroOvunque(unittest.TestCase):
+    """Ordine K39: su un git vero, una cartella di lavoro (worktree) fuori da work/ viene riconosciuta lo stesso."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        base = Path(cartella.name).resolve()
+        self.casa, self.altrove = base / "casa", base / "posto-insolito" / "copia"
+        subprocess.run(["git", "init", "-q", str(self.casa)], check=True)
+        _g(self.casa, "config", "user.email", "prova@localhost")
+        _g(self.casa, "config", "user.name", "Prova")
+        (self.casa / "a.txt").write_text("a\n", encoding="utf-8")
+        _g(self.casa, "add", "-A")
+        _g(self.casa, "commit", "-q", "-m", "inizio")
+        _g(self.casa, "worktree", "add", "-q", "-b", "ai/x", str(self.altrove))
+
+    def avvia(self, qui):
+        comandi = []
+        vero = subprocess.run
+
+        def spia(cmd, *a, **kw):
+            comandi.append(" ".join(str(c) for c in cmd))
+            return vero(cmd, *a, **kw)
+
+        err = io.StringIO()
+        with mock.patch.object(la, "_QUI", qui), mock.patch.object(Path, "cwd", return_value=qui), \
+                mock.patch.dict("os.environ", {"TEST_CMD": "true"}), mock.patch.object(la, "lavora",
+                                                                                     return_value="fatto") as lav, \
+                mock.patch("subprocess.run", side_effect=spia), redirect_stderr(err), \
+                mock.patch("sys.stdout", io.StringIO()):
+            codice = la.main(["x", "tema"])
+        return codice, err.getvalue(), lav, comandi
+
+    def test_worktree_fuori_da_work_si_ferma(self):
+        self.assertNotIn("work", self.altrove.parts)
+        codice, err, lav, comandi = self.avvia(self.altrove)
+        self.assertEqual(codice, 2)
+        self.assertIn("lanciami dalla cartella della casa", err)
+        self.assertIn(f"cd {self.casa} && python -m tools.land_automatico tema", err)
+        lav.assert_not_called()
+        self.assertEqual([c for c in comandi if "rev-parse --git-dir --git-common-dir" not in c], [])
+
+    def test_dalla_cartella_principale_come_oggi(self):
+        codice, err, lav, _ = self.avvia(self.casa)
+        self.assertEqual(codice, 0)
+        self.assertNotIn("lanciami", err)
+        self.assertEqual(lav.call_args.args, ("tema", "sviluppo"))
+
+    def test_git_che_da_errore_ferma_tutto(self):
+        fuori = self.casa.parent / "non-git"
+        fuori.mkdir()
+        with mock.patch.dict("os.environ", {"GIT_CEILING_DIRECTORIES": str(self.casa.parent)}):
+            codice, err, lav, _ = self.avvia(fuori)
+        self.assertEqual(codice, 2)
+        self.assertIn("non so dove mi trovo", err)
+        lav.assert_not_called()
+
+    def test_git_che_non_si_trova_ferma_tutto(self):
+        with mock.patch.object(la, "_QUI", self.casa), mock.patch("subprocess.run", side_effect=OSError("manca")), \
+                mock.patch.dict("os.environ", {"TEST_CMD": "true"}), mock.patch.object(la, "lavora") as lav, \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(la.main(["x", "tema"]), 2)
+        self.assertIn("non so dove mi trovo", err.getvalue())
+        lav.assert_not_called()
+
+    def test_il_nome_work_resta_la_prima_difesa(self):
+        with mock.patch.object(la, "_QUI", self.casa / "work" / "t"), mock.patch("subprocess.run") as esegui, \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(la.main(["x", "t"]), 2)
+        self.assertIn("lanciami dalla cartella della casa", err.getvalue())
+        esegui.assert_not_called()
 
 
 if __name__ == "__main__":
