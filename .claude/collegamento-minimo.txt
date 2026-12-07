@@ -55,3 +55,6 @@ tools/telegram_testi.py
 tests/test_telegram_testi.py
 tools/notifica_esito.py
 tests/test_notifica_esito.py
+# 7/12: Titolare ha scritto «Vai» alla proposta di scrivere a mano tools/land_automatico.py con le prove in un file nuovo
+tools/land_automatico.py
+tests/test_land_automatico.py
