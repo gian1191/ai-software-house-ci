@@ -21,7 +21,8 @@ STATO = CASA / ".house-notify" / "canale-notifiche-stato.txt"
 
 def cartelle() -> list[Path]:
     return [CASA / ".house-notify", CASA / "house-rilanci", CASA / "Library" / "Application Support" / "ai-software-house-avviso",
-            CASA / "Library" / "LaunchAgents", RADICE / "tools", RADICE / "scripts", RADICE / "runs" / "avvisi"]
+            CASA / "Library" / "LaunchAgents", RADICE / "tools", RADICE / "scripts", RADICE / "runs" / "avvisi",
+            RADICE / "runs" / "cotti-ordini", CASA / "Library" / "Application Support" / "AiSoftwareHouse"]
 
 
 def colpevole(testo: str) -> bool:
