@@ -1,7 +1,7 @@
 """Prova scritta del verde sul repo pubblico: senza, `session_sync.sh land` non pubblica (casa e Claude).
 
-`tools.controlli_pubblici pr ai-house/<tema> <base>` scrive runs/verde-pubblico/<tema>.ok con lo sha del ramo
-quando la copia pubblica è verde. `land` e l'hook `land_verde_pubblico` controllano che la prova ci sia e sia
+`tools.controlli_pubblici pr <ramo> <base>` scrive runs/verde-pubblico/<tema>.ok con lo sha provato quando la copia
+pubblica è verde: <ramo> è ai/<tema> per una sessione di Claude, ai-house/<tema> per la casa. `land` e l'hook `land_verde_pubblico` controllano che la prova ci sia e sia
 dello stesso commit (un commit nuovo dopo il verde la invalida). Vale solo con l'interruttore acceso
 (runs/controlli-pubblici.txt = 1). Uso: python -m tools.verde_pubblico_prova controlla <tema> <sha>
 """
@@ -46,7 +46,8 @@ def motivo_blocco(radice: Path, tema: str, sha: str) -> str | None:
     if not acceso(radice) or valida(radice, tema, sha):
         return None
     return (f"manca il verde sul repo pubblico per '{tema}' al commit {sha[:8]}: lancia "
-            f"`.venv/bin/python -m tools.controlli_pubblici pr ai-house/{tema} <base>` dal Mac con rete e pubblica solo se stampa True")
+            f"`.venv/bin/python -m tools.controlli_pubblici pr ai/{tema} <base>` dal Mac con rete (per un lavoro "
+            f"della casa il ramo è ai-house/{tema}) e pubblica solo se stampa True")
 
 
 def main(argv: list[str]) -> int:

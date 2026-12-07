@@ -64,9 +64,11 @@ def _git(args: list[str], env: dict | None = None, input_: str | None = None) ->
     return r.stdout
 
 
-def albero_filtrato(sviluppo: str) -> str:
-    """Id dell'albero git con solo i file di produzione di `sviluppo`."""
-    manifesto = _git(["show", f"{sviluppo}:{MANIFESTO}"])
+def albero_filtrato(sviluppo: str, manifesto_da: str | None = None) -> str:
+    """Id dell'albero git con solo i file di produzione di `sviluppo`.
+
+    L'elenco dei file si legge da `manifesto_da` quando è dato (la base già approvata), altrimenti da `sviluppo`."""
+    manifesto = _git(["show", f"{manifesto_da or sviluppo}:{MANIFESTO}"])
     righe = _git(["ls-tree", "-r", "-z", sviluppo]).split("\0")
     scelte = []
     for riga in righe:

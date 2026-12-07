@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import runpy
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import controlli_pubblici as cp, promozione_pubblica, qa_tools, sonar_copertura
+from tools import promuovi as promuovi_mod
 
 ALBERO = "a" * 40
 COMMIT = "b" * 40
@@ -36,7 +38,8 @@ class Base(unittest.TestCase):
         script.write_text("")
         senza = {k: v for k, v in os.environ.items() if k != cp.VARIABILE}
         for toppa in (mock.patch.object(promozione_pubblica, "SCRIPT", script),
-                      mock.patch.dict(os.environ, senza, clear=True)):
+                      mock.patch.dict(os.environ, senza, clear=True),
+                      mock.patch.dict(cp._PROVATI, clear=True)):
             toppa.start()
             self.addCleanup(toppa.stop)
 
@@ -79,7 +82,7 @@ class AlberoTest(Base):
         filtro = self.toppa(cp.promuovi, "albero_filtrato", return_value=ALBERO)
         self.toppa(cp, "CASA", new=self.cartella)
         self.assertEqual(cp.albero("sviluppo", "ai-house/X", esegui), ALBERO)
-        filtro.assert_called_with("c" * 40)
+        filtro.assert_called_with("c" * 40, manifesto_da="origin/sviluppo")  # K18: l'elenco dalla base approvata
         self.assertIn(["merge-tree", "--write-tree", "origin/sviluppo", COMMIT], comandi)
         cp.albero("sviluppo", esegui=esegui)
         filtro.assert_called_with("origin/sviluppo")
@@ -243,7 +246,7 @@ class SessioniClaudeTest(Base):
 
     def test_la_prova_del_verde_si_scrive_anche_per_un_ramo_di_sessione(self):
         self.toppa(cp, "CASA", new=self.cartella)
-        self.toppa(cp, "_git", return_value=COMMIT)
+        cp._PROVATI.update({"ai/l01-colori-ruoli": COMMIT, "ai-house/x": COMMIT, "main": COMMIT})  # K19: sha provato
         cp._scrivi_prova("ai/l01-colori-ruoli")
         cp._scrivi_prova("ai-house/x")
         cp._scrivi_prova("main")
@@ -271,6 +274,142 @@ class SessioniClaudeTest(Base):
         self.toppa(cp.promuovi, "albero_filtrato", return_value="filtrato")
         self.assertEqual(cp.albero("sviluppo", "ai/l01-colori-ruoli", esegui), "filtrato")
         self.assertTrue(any(c[-1] == "ai/l01-colori-ruoli" and "fetch" in c for c in comandi))
+
+class NumeroProvatoTest(Base):
+    """Ordine K19: il foglietto del verde porta lo sha scaricato e provato (FETCH_HEAD), mai quello del ramo locale."""
+
+    PROVATO, LOCALE = "e" * 40, "f" * 40
+
+    def git_finto(self, origin_risponde=True):
+        def esegui(cmd, **kw):
+            args = cmd[3:]
+            if args[:2] == ["rev-parse", "FETCH_HEAD"]:
+                uscita = self.PROVATO
+            elif args[0] == "rev-parse" and args[1] == "origin/ai/x":
+                if not origin_risponde:
+                    return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="unknown revision")
+                uscita = self.PROVATO
+            elif args[0] == "rev-parse" and args[1] == "ai/x":
+                uscita = self.LOCALE
+            elif args[0] == "merge-tree":
+                uscita = "c" * 40
+            else:
+                uscita = "d" * 40
+            return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
+        return esegui
+
+    def setUp(self):
+        super().setUp()
+        self.toppa(cp, "CASA", new=self.cartella)
+        self.toppa(cp.promuovi, "albero_filtrato", return_value=ALBERO)
+        self.prove = self.cartella / "runs" / "verde-pubblico"
+
+    def test_con_origin_muto_e_ramo_locale_diverso_vale_lo_sha_provato(self):
+        cp.albero("sviluppo", "ai/x", self.git_finto(origin_risponde=False))
+        cp._scrivi_prova("ai/x")
+        self.assertEqual((self.prove / "x.ok").read_text(encoding="utf-8").strip(), self.PROVATO)
+
+    def test_senza_sha_ricordato_nessuna_prova(self):
+        cp._scrivi_prova("ai/x")
+        self.assertFalse(self.prove.exists())
+
+    def test_caso_normale_come_oggi(self):
+        cp.albero("sviluppo", "ai/x", self.git_finto())
+        cp._scrivi_prova("ai/x")
+        self.assertEqual((self.prove / "x.ok").read_text(encoding="utf-8").strip(), self.PROVATO)
+
+
+class ElencoApprovatoTest(Base):
+    """Ordine K18: l'elenco dei file pubblici lo decide la base già approvata, mai il lavoro da provare."""
+
+    FRASE = "questo lavoro cambia l'elenco dei file pubblici: uso quello approvato"
+
+    def g(self, cartella, *argomenti):
+        return subprocess.run(["git", "-C", str(cartella), "-c", "user.name=t", "-c", "user.email=t@t.t", *argomenti],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def scrivi(self, nome, testo):
+        percorso = self.casa / nome
+        percorso.parent.mkdir(parents=True, exist_ok=True)
+        percorso.write_text(testo, encoding="utf-8")
+
+    def setUp(self):
+        super().setUp()
+        origine, self.casa = self.cartella / "origine.git", self.cartella / "casa"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "sviluppo", str(origine)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "sviluppo", str(self.casa)], check=True)
+        self.g(self.casa, "remote", "add", "origin", str(origine))
+        self.scrivi(promuovi_mod.MANIFESTO, "tools/\n")
+        self.scrivi("tools/a.py", "x = 1\n")
+        self.g(self.casa, "add", "-A")
+        self.g(self.casa, "commit", "-qm", "base")
+        self.g(self.casa, "push", "-q", "origin", "sviluppo")
+        self.g(self.casa, "checkout", "-qb", "ai/allarga")
+        self.scrivi("segreto.txt", "chiave\n")
+        self.scrivi(promuovi_mod.MANIFESTO, "tools/\nsegreto.txt\n")
+        self.g(self.casa, "add", "-A")
+        self.g(self.casa, "commit", "-qm", "allarga l'elenco")
+        self.g(self.casa, "push", "-q", "origin", "ai/allarga")
+        self.g(self.casa, "checkout", "-q", "sviluppo")
+        self.g(self.casa, "checkout", "-qb", "ai/normale")
+        self.scrivi("tools/b.py", "y = 2\n")
+        self.g(self.casa, "add", "-A")
+        self.g(self.casa, "commit", "-qm", "normale")
+        self.g(self.casa, "push", "-q", "origin", "ai/normale")
+        self.g(self.casa, "checkout", "-q", "sviluppo")
+        self.toppa(cp, "CASA", new=self.casa)
+
+    def albero(self, *argomenti):
+        errori = io.StringIO()
+        with redirect_stderr(errori):
+            risultato = cp.albero(*argomenti)
+        return risultato, errori.getvalue()
+
+    def come_oggi(self, ramo=None):
+        """Il risultato di prima dell'ordine: l'elenco letto dall'albero stesso."""
+        intero = "origin/sviluppo"
+        if ramo:
+            intero = self.g(self.casa, "merge-tree", "--write-tree", intero, f"origin/{ramo}").splitlines()[0]
+        with contextlib.chdir(self.casa):
+            return promuovi_mod.albero_filtrato(intero)
+
+    def test_un_lavoro_che_allarga_l_elenco_non_manda_il_file_in_pubblico(self):
+        risultato, errori = self.albero("sviluppo", "ai/allarga")
+        self.assertNotIn("segreto.txt", self.g(self.casa, "ls-tree", "-r", "--name-only", risultato).split())
+        self.assertIn(self.FRASE, errori)
+
+    def test_un_lavoro_normale_resta_come_oggi(self):
+        risultato, errori = self.albero("sviluppo", "ai/normale")
+        self.assertEqual(risultato, self.come_oggi("ai/normale"))
+        self.assertIn("tools/b.py", self.g(self.casa, "ls-tree", "-r", "--name-only", risultato).split())
+        self.assertNotIn(self.FRASE, errori)
+
+    def test_senza_ramo_resta_come_oggi(self):
+        risultato, errori = self.albero("sviluppo")
+        self.assertEqual(risultato, self.come_oggi())
+        self.assertNotIn(self.FRASE, errori)
+
+    def test_la_base_puo_essere_solo_un_ramo_approvato(self):
+        """Correzione del controllore (PR 823): con base = un altro lavoro l'elenco tornerebbe a deciderlo un lavoro."""
+        for base, ramo in (("ai/allarga", "ai/normale"), ("ai/allarga", "ai/allarga"), ("ai/allarga", None),
+                           ("ai-house/x", "ai/normale")):
+            with self.subTest(base=base, ramo=ramo), self.assertRaisesRegex(ValueError, "base"):
+                cp.albero(base, ramo, esegui=solleva)  # si ferma prima di chiedere qualunque cosa a git
+        self.assertEqual(cp.per_ramo("ai/normale", "ai/allarga", attesa=0).stato, cp.FERMO)
+        self.assertEqual(cp.per_base("ai/allarga").stato, cp.FERMO)
+        for base in cp.BASI_APPROVATE:
+            self.g(self.casa, "push", "-q", "origin", "sviluppo:" + base)
+            self.assertNotIn("segreto.txt", self.g(self.casa, "ls-tree", "-r", "--name-only",
+                                                   self.albero(base, "ai/allarga")[0]).split())
+
+    def test_promuovi_legge_l_elenco_da_dove_gli_si_dice(self):
+        intero = self.g(self.casa, "merge-tree", "--write-tree", "origin/sviluppo", "origin/ai/allarga").splitlines()[0]
+        with contextlib.chdir(self.casa):
+            stretto = promuovi_mod.albero_filtrato(intero, manifesto_da="origin/sviluppo")
+            largo = promuovi_mod.albero_filtrato(intero)
+        self.assertNotIn("segreto.txt", self.g(self.casa, "ls-tree", "-r", "--name-only", stretto).split())
+        self.assertIn("segreto.txt", self.g(self.casa, "ls-tree", "-r", "--name-only", largo).split())
+
 
 class ComandoTest(Base):
     def lancia(self, *argomenti):

@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura, titoli_pubblici
+from tools import promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -98,18 +98,40 @@ def _git(args: list[str], esegui=subprocess.run) -> str:
     return r.stdout.strip()
 
 
+BASI_APPROVATE = ("sviluppo", "main")  # solo da qui si legge l'elenco dei file pubblici: mai da un altro lavoro
+_PROVATI: dict[str, str] = {}  # ramo → sha scaricato da `albero` (FETCH_HEAD): è quello che la copia prova davvero
+CAMBIA_ELENCO = "questo lavoro cambia l'elenco dei file pubblici: uso quello approvato"
+
+
+def _elenco_di(un_albero: str, esegui) -> str | None:
+    """Id dell'elenco dei file pubblici dentro `un_albero`; None se l'elenco lì non c'è."""
+    try:
+        return _git(["rev-parse", f"{un_albero}:{promuovi.MANIFESTO}"], esegui)
+    except RuntimeError:
+        return None
+
+
 def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
-    """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe)."""
-    base = riferimento_git.sicuro(base)
+    """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe).
+
+    Con un ramo l'elenco dei file pubblici si legge sempre da origin/base, già approvata: un lavoro non può
+    allargarlo da solo. Se ci prova, lo dice sull'uscita degli errori."""
+    if base not in BASI_APPROVATE:  # un altro ramo non è approvato: l'elenco tornerebbe a deciderlo un lavoro
+        raise ValueError(f"la base {base!r} non è un ramo approvato ({' o '.join(BASI_APPROVATE)})")
     _git(["fetch", "--quiet", "origin", base], esegui)
-    intero = f"origin/{base}"
-    if ramo:
-        ramo_copia(ramo)  # solo rami della casa o delle sessioni, e nessun nome che sembri un'opzione
-        _git(["fetch", "--quiet", "origin", ramo], esegui)
-        testa = _git(["rev-parse", "FETCH_HEAD"], esegui)
-        intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
+    approvato = intero = f"origin/{base}"
+    if not ramo:
+        with contextlib.chdir(CASA):
+            return promuovi.albero_filtrato(intero)
+    ramo_copia(ramo)  # solo rami della casa o delle sessioni, e nessun nome che sembri un'opzione
+    _git(["fetch", "--quiet", "origin", ramo], esegui)
+    testa = _git(["rev-parse", "FETCH_HEAD"], esegui)
+    _PROVATI[ramo] = testa  # il foglietto del verde userà proprio questo numero (_scrivi_prova)
+    intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
+    if _elenco_di(intero, esegui) != _elenco_di(approvato, esegui):
+        print(CAMBIA_ELENCO, file=sys.stderr, flush=True)
     with contextlib.chdir(CASA):
-        return promuovi.albero_filtrato(intero)
+        return promuovi.albero_filtrato(intero, manifesto_da=approvato)
 
 
 def gate_di(numero: int, commit: str) -> str | None:
@@ -277,13 +299,12 @@ def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
 
 
 def _scrivi_prova(ramo: str) -> None:
-    """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py)."""
+    """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py).
+
+    Lo sha è quello scaricato e provato da `albero`; se non c'è, niente prova (mai il ramo locale con lo stesso nome)."""
     from tools import verde_pubblico_prova
     try:
-        try:  # il ramo che i controlli hanno letto è quello su origin: nel checkout condiviso il ramo locale spesso non c'è
-            sha = _git(["rev-parse", f"origin/{ramo}"]).strip()
-        except RuntimeError:
-            sha = _git(["rev-parse", ramo]).strip()
+        sha = _PROVATI.get(ramo, "").strip()
         trovato = RAMO_CASA.fullmatch(ramo) or RAMO_SESSIONE.fullmatch(ramo)  # ai/<tema>: la prova è <tema>.ok
         if sha and trovato:
             verde_pubblico_prova.scrivi(CASA, trovato[1], sha)
