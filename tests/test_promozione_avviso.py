@@ -20,18 +20,18 @@ class PromozioneAvvisoTest(unittest.TestCase):
         promozione_avviso.manda(esito, list(titoli), cartella or self.cartella,
                                 lambda c, **o: self.inviati.append(notifica_mac.titolo_e_testo(c)))
 
-    def test_riuscita_dice_commit_e_cosa_entra(self):
+    def test_riuscita_dice_cosa_entra(self):
         self.manda(OK, [f"Lavoro {n} (#{n})" for n in range(1, 8)])
         (titolo, testo), = self.inviati
-        self.assertTrue(titolo.startswith("Promozione in main fatta: entra Lavoro 1;"))
-        self.assertIn("commit 14cd18b3", testo)
+        self.assertTrue(titolo.startswith("Pubblicato in main: Lavoro 1;"))
+        self.assertEqual(testo, "La promozione è finita\\nTu: niente")
         self.assertNotIn("(#", titolo)
 
     def test_numero_pr_tolto_solo_in_fondo(self):
         self.assertEqual(promozione_avviso.voci(["Fix (#12)  ", "Caso (#3) interno", "Lungo " + " " * 5000 + "x"])[:2],
                          ["Fix", "Caso (#3) interno"])
 
-    def test_riuscita_senza_elenco_dice_solo_il_commit(self):
+    def test_riuscita_senza_elenco(self):
         self.manda(OK)
         self.assertNotIn("Entra", self.inviati[0][1])
 
@@ -43,7 +43,7 @@ class PromozioneAvvisoTest(unittest.TestCase):
         self.manda(NO)
         self.manda(NO.replace("12", "13"))  # cambia solo un numero: stesso motivo
         self.assertEqual(len(self.inviati), 1)
-        self.assertIn("NON riuscito", self.inviati[0][1])
+        self.assertEqual(self.inviati[0][0], "NON pubblicato in main")
         self.manda("promozione NON fatta, main resta com'è: Sonar peggiorato")
         self.assertEqual(len(self.inviati), 2)
 
