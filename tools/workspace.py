@@ -32,7 +32,7 @@ from pathlib import Path, PurePosixPath
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import ambiente_pulito, cache_controlli, recinto
+from tools import ambiente_pulito, cache_controlli, recinto, scarico_pacchetti
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
@@ -956,8 +956,14 @@ def auto_check(worktree: Path, name: str) -> dict:
 
 
 class Installazione(str):
-    """Un comando che installa le dipendenze, preparato dalla casa (install_command): è l'unico
-    che nel recinto ha la rete, verso i registri dei pacchetti, per scaricarli (K03)."""
+    """Un comando che installa le dipendenze, preparato dalla casa (install_command). Nel recinto
+    non ha la rete: installa dalla scorta che la casa ha scaricato da fuori, e il recinto può
+    leggerla (K40)."""
+
+    def __new__(cls, testo: str, scorta: Path | None = None):
+        comando = super().__new__(cls, testo)
+        comando.scorta = scorta
+        return comando
 
 
 def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int = 3000) -> dict:
@@ -965,7 +971,8 @@ def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int
         return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
     try:
         # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, scrive solo qui (K03).
-        argv = recinto.comando(command, worktree, rete=isinstance(command, Installazione))
+        # Nemmeno l'installazione ha la rete: legge solo la scorta scaricata dalla casa (K40).
+        argv = recinto.comando(command, worktree, scorta=getattr(command, "scorta", None))
     except recinto.RecintoMancante as errore:
         return {"passed": False, "command": command, "exit_code": None, "output": str(errore)}
     try:
@@ -1168,31 +1175,57 @@ def _versione_npm_non_ammessa(valore) -> bool:
 
 def dipendenze_non_ammesse(worktree: Path, changed: list[str]) -> str | None:
     """Perché i file delle dipendenze non si possono installare, oppure None. Con opzioni o indirizzi
-    al posto dei nomi, pip e npm farebbero girare codice dei pacchetti con la rete aperta (K03)."""
+    al posto dei nomi, pip e npm farebbero girare codice dei pacchetti (K03). Ogni file si legge
+    una volta sola e senza seguire collegamenti: un collegamento a un segreto non si apre (K40)."""
     for name in changed:
-        path = worktree / name
-        if path.name.endswith(".txt"):
-            if motivo := _codifica_pip_non_ammessa(path.read_bytes()):
-                return f"{name}: {motivo}. Scrivi il file in testo semplice (solo lettere senza accenti, numeri e segni)"
-            testo = path.read_text(encoding="ascii")
-            if "\\" in testo:
-                return f"{name}: contiene «\\» (righe spezzate): scrivi ogni pacchetto su una riga sola"
-            for riga in testo.splitlines():
-                riga = re.sub(r"(^|\s)#.*", "", riga).strip()
-                if riga and _riga_pip_non_ammessa(riga, (worktree, path.parent)):
-                    return (f"{name}: riga non ammessa «{riga}». Scrivi solo nomi e versioni dei pacchetti "
-                            "(niente opzioni, indirizzi, percorsi o git)")
-        elif path.name == "package.json":
-            try:
-                dati = json.loads(path.read_text(encoding="utf-8"))
-            except (ValueError, OSError):
-                return f"{name}: non è un JSON valido"
-            for sezione in _DIPENDENZE_NPM:
-                for pacchetto, versione in (dati.get(sezione) or {}).items() if isinstance(dati, dict) else ():
-                    if _versione_npm_non_ammessa(versione):
-                        return (f"{name}: la dipendenza «{pacchetto}» in {sezione} non viene dal registro npm "
-                                "(git, github, file, link o indirizzo): usa un nome e una versione del registro")
+        try:
+            dati = scarico_pacchetti.leggi_una_volta(worktree, name)
+        except scarico_pacchetti.ScaricoNonRiuscito as errore:
+            return str(errore)
+        if motivo := dipendenze_non_ammesse_nei_dati(worktree, name, dati):
+            return motivo
     return None
+
+
+def dipendenze_non_ammesse_nei_dati(worktree: Path, name: str, dati: bytes) -> str | None:
+    """Il controllo di dipendenze_non_ammesse sui byte già letti di un file (K40: si controlla
+    proprio quello che poi si scarica, non il file del lavoro che può cambiare)."""
+    path = worktree / name
+    if path.name.endswith(".txt"):
+        if motivo := _codifica_pip_non_ammessa(dati):
+            return f"{name}: {motivo}. Scrivi il file in testo semplice (solo lettere senza accenti, numeri e segni)"
+        testo = dati.decode("ascii")
+        if "\\" in testo:
+            return f"{name}: contiene «\\» (righe spezzate): scrivi ogni pacchetto su una riga sola"
+        for riga in testo.splitlines():
+            riga = re.sub(r"(^|\s)#.*", "", riga).strip()
+            if riga and _riga_pip_non_ammessa(riga, (worktree, path.parent)):
+                return (f"{name}: riga non ammessa «{riga}». Scrivi solo nomi e versioni dei pacchetti "
+                        "(niente opzioni, indirizzi, percorsi o git)")
+    elif path.name == "package.json":
+        try:
+            contenuto = json.loads(dati.decode("utf-8"))
+        except ValueError:
+            return f"{name}: non è un JSON valido"
+        for sezione in _DIPENDENZE_NPM:
+            for pacchetto, versione in (contenuto.get(sezione) or {}).items() if isinstance(contenuto, dict) else ():
+                if _versione_npm_non_ammessa(versione):
+                    return (f"{name}: la dipendenza «{pacchetto}» in {sezione} non viene dal registro npm "
+                            "(git, github, file, link o indirizzo): usa un nome e una versione del registro")
+    return None
+
+
+def _rifiuto(motivo: str) -> str:
+    """Un comando che non installa niente: dice solo perché, ed esce con errore."""
+    return f"printf '%s\\n' {shlex.quote(motivo)} >&2; exit 1"
+
+
+def _verso_la_scorta(scorta: Path) -> str:
+    """Per un comando scritto a mano (tests.install): pip e npm prendono i pacchetti solo dalla scorta."""
+    voci = {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(scorta / "pip"), "PIP_ONLY_BINARY": ":all:",
+            "npm_config_offline": "true", "npm_config_cache": str(scorta / "npm"),
+            "npm_config_ignore_scripts": "true"}
+    return "export " + " ".join(f"{nome}={shlex.quote(valore)}" for nome, valore in voci.items()) + "; "
 
 
 def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
@@ -1200,6 +1233,9 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
 
     Senza, un requirements.txt nuovo fa fallire i test con ModuleNotFoundError: un errore che
     il Developer non può correggere, e i cicli finiscono a vuoto.
+
+    I pacchetti li scarica qui la casa, fuori dal recinto (scarico_pacchetti); il comando che
+    restituisce gira nel recinto e installa solo da quella scorta, senza rete (K40).
     """
     names = git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines()
     changed = [n for n in names if (worktree / n).is_file() and (
@@ -1207,26 +1243,41 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         or PurePosixPath(n).name in ("pyproject.toml", "package.json"))]
     if not changed:
         return None
-    if tests_cfg.get("install"):
-        return Installazione(tests_cfg["install"])
     if motivo := dipendenze_non_ammesse(worktree, changed):
-        # Niente rete e niente installazione: il comando dice solo perché (K03).
-        return f"printf '%s\\n' {shlex.quote(motivo)} >&2; exit 1"
+        # Niente scaricamento e niente installazione: il comando dice solo perché (K03, K40).
+        return _rifiuto(motivo)
     words = shlex.split(tests_cfg.get("command") or "")
     python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
+    a_mano = tests_cfg.get("install")
+    da_scaricare = [n for n in changed if PurePosixPath(n).name == "package.json"
+                    or (n.endswith(".txt") and (python or a_mano))]
+    if not da_scaricare and not a_mano:
+        return None
+    try:
+        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python)
+    except scarico_pacchetti.ScaricoNonRiuscito as errore:
+        return _rifiuto(str(errore))
+    if a_mano:
+        return Installazione(_verso_la_scorta(scorta) + a_mano, scorta)
     commands = []
-    for name in changed:
+    for name in da_scaricare:
         path = PurePosixPath(name)
-        if path.name.endswith(".txt") and python:
-            # Solo pacchetti già pronti (wheel): installarli non fa girare codice dei pacchetti (K03).
-            commands.append(f"{shlex.quote(python)} -m pip install -q --only-binary=:all: "
-                            f"--index-url {PYPI} -r {shlex.quote(name)}")
-        elif path.name == "package.json":
-            # Niente script dei pacchetti (preinstall, postinstall...), niente dipendenze da git, anche
-            # nascoste dentro altri pacchetti o chieste da un .npmrc del lavoro: solo il registro npm (K03).
-            commands.append(f"(cd {shlex.quote(str(path.parent))} && npm install --ignore-scripts "
-                            f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund)")
-    return Installazione(" && ".join(commands)) if commands else None
+        if path.name.endswith(".txt"):
+            # Solo dalla scorta (niente indice, niente rete) e solo pacchetti già pronti (wheel).
+            # -r: la copia controllata nella scorta, non il file del lavoro (K40).
+            commands.append(f"{shlex.quote(python)} -m pip install -q --isolated --no-index "
+                            f"--find-links {shlex.quote(str(scorta / 'pip'))} --only-binary=:all: "
+                            f"-r {shlex.quote(str(scarico_pacchetti.copia_del_foglio(scorta, name)))}")
+        else:
+            # Solo dalla memoria di npm scaricata nella scorta; niente script, niente git (K03, K40).
+            # La scorta nel recinto si legge e basta, e npm senza lockfile scrive nella sua memoria:
+            # la si copia nella temporanea (che il recinto lascia scrivere) e la si toglie alla fine.
+            commands.append(f"(cd {shlex.quote(str(path.parent))} && m=$(mktemp -d) && "
+                            f"cp -R {shlex.quote(str(scorta / 'npm'))} \"$m/npm\" && "
+                            f"npm install --offline --cache \"$m/npm\" --ignore-scripts "
+                            f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund; "
+                            "e=$?; [ -n \"$m\" ] && rm -rf \"$m\"; exit $e)")
+    return Installazione(" && ".join(commands), scorta)
 
 
 def reset_to(worktree: Path, sha: str) -> str:

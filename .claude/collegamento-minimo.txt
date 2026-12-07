@@ -197,3 +197,7 @@ tools/rami_protetti.py
 tools/sessioni_superate_giro.py
 tools/unione_pr.py
 tools/hooks/main_protetto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L68, ordine K40)
+tools/recinto.py
+tools/scarico_pacchetti.py
+tools/workspace.py

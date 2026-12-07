@@ -11,7 +11,7 @@ from unittest import mock
 from tools import recinto
 
 
-def _passante(cmd, worktree, rete=False):
+def _passante(cmd, worktree, piattaforma=None, *, scorta=None):
     return ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
 
 

@@ -66,19 +66,22 @@ def _ha_sandbox_exec() -> bool:
     return os.path.exists(PROGRAMMA_MAC)
 
 
-def comando(cmd: str | list[str], worktree: Path | str, rete: bool = False,
-            piattaforma: str = sys.platform) -> list[str]:
+def comando(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.platform, *,
+            scorta: Path | str | None = None) -> list[str]:
     """Il comando avvolto nel recinto. Un testo gira con /bin/sh -c, una lista così com'è.
 
-    rete=True solo per installare le dipendenze: apre l'uscita verso internet sulla porta 443
-    (i registri dei pacchetti), tutto il resto del recinto resta uguale.
+    Nessun comando ha la rete, nemmeno l'installazione dei pacchetti: i pacchetti li scarica la
+    casa da fuori (tools/scarico_pacchetti.py) e `scorta` è la cartella dove li ha messi, che il
+    recinto può solo leggere (K40).
     """
     argv = ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else [str(parte) for parte in cmd]
     _controlla_lavoro(Path(worktree))
+    if scorta is not None:
+        _controlla_lavoro(Path(scorta))  # la scorta non può aprire la casa, la cartella personale o le chiavi
     if sistema.nome(piattaforma) == "mac":
         if not _ha_sandbox_exec():
             raise RecintoMancante(f"recinto mancante: {PROGRAMMA_MAC} non c'è, il codice dei modelli non si fa girare")
-        return [PROGRAMMA_MAC, "-p", _profilo_mac(Path(worktree), rete=rete), *argv]
+        return [PROGRAMMA_MAC, "-p", _profilo_mac(Path(worktree), scorta=scorta), *argv]
     raise RecintoMancante(f"recinto mancante: su questo computer ({sistema.nome(piattaforma)}) il recinto non c'è "
                           "ancora (arriva con l'ordine O05), il codice dei modelli non si fa girare")
 
@@ -128,8 +131,8 @@ def _sottocartelle(percorsi) -> str:
     return " ".join(f"(subpath {_stringa(p)})" for p in percorsi)
 
 
-def _profilo_mac(worktree: Path, rete: bool = False, casa_utente: Path | None = None,
-                 casa: Path | None = None, temporanea: Path | str | None = None) -> str:
+def _profilo_mac(worktree: Path, casa_utente: Path | None = None, casa: Path | None = None,
+                 temporanea: Path | str | None = None, scorta: Path | str | None = None) -> str:
     """Le regole del recinto del Mac. Nel profilo vince l'ultima regola che combacia:
     per questo i divieti sulle chiavi stanno dopo i permessi di scrittura."""
     lavoro = _vero(worktree)
@@ -142,11 +145,6 @@ def _profilo_mac(worktree: Path, rete: bool = False, casa_utente: Path | None = 
         "(allow default)",
         # Niente rete: né internet né i servizi accesi sul computer.
         "(deny network*)",
-    ]
-    if rete:
-        righe += ['(allow network-outbound (remote tcp "*:443"))',
-                  '(deny network-outbound (remote ip "localhost:*"))']
-    righe += [
         # Niente citofono verso i programmi del Mac che stanno fuori dal recinto.
         f"(deny mach-lookup {' '.join(f'(global-name {_stringa(nome)})' for nome in SERVIZI_CITOFONO)})",
         f"(deny process-exec {' '.join(f'(literal {_stringa(p)})' for p in PROGRAMMI_CITOFONO)})",
@@ -157,6 +155,8 @@ def _profilo_mac(worktree: Path, rete: bool = False, casa_utente: Path | None = 
         # Si scrive solo nel lavoro, nella temporanea e nella memoria dei controlli (mypy).
         "(deny file-write*)",
         f"(allow file-read* file-write* {_sottocartelle((lavoro, temp, cache))})",
+        # La scorta dei pacchetti scaricati dalla casa (in runs/<sessione>): si legge e basta (K40).
+        *([f"(allow file-read* {_sottocartelle((_vero(scorta),))})"] if scorta is not None else []),
         '(allow file-write* (subpath "/dev"))',
         # La macchina di git del lavoro resta della casa: niente ganci piantati da dentro.
         f"(deny file-write* (subpath {_stringa(lavoro / '.git')}))",
