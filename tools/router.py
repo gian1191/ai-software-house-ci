@@ -1,9 +1,16 @@
 """Router economico per classificare i task e scegliere la catena di modelli appropriata."""
 
 import logging
+import re
 from typing import Literal
 
 from model_gateway import call_free_model
+
+# Come PERCORSO di tools/ordine_semplice.py, ma conta ogni nome di file, non solo quelli in tools/, tests/,
+# templates/ e docs/: anche orchestrator.py, .github/…, .claude/…, skills/…, agenti/… e i nomi senza cartella.
+# Con il solo PERCORSO un ordine con 6 file, di cui uno in tools/, contava 1 ed era «semplice».
+PERCORSO_FILE = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*[\w-]+\.(?:py|js|css|html|json|md|sh|ya?ml|toml|txt|swift|plist)\b")
+CREA_SOLO_IL_FILE = re.compile(r"(?<![«\"“'])crea solo il file")
 
 log = logging.getLogger("router")
 
@@ -36,6 +43,13 @@ def classify(task: str, config: dict | None = None) -> Literal["semplice", "comp
 
     task_lower = task.lower()
     task_len = len(task)
+
+    # Regola 0: un ordine che crea un solo file, o che cita uno o due file, è semplice anche se è lungo.
+    # Senza nessun percorso valgono le regole di sotto (un testo lungo e basta resta complesso).
+    # La frase conta solo se è un comando, non se è citata tra virgolette (come in «crea SOLO il file»).
+    if CREA_SOLO_IL_FILE.search(task_lower) or 1 <= len(set(PERCORSO_FILE.findall(task))) <= 2:
+        log.debug("classify: un solo file o pochi percorsi -> semplice")
+        return "semplice"
 
     # Regola 1: task molto lunghi => complesso
     if task_len > 500:

@@ -48,5 +48,11 @@ class AutoCheckTest(unittest.TestCase):
             self.assertEqual(workspace.auto_check(Path(tmp), "lint"), {"missing": None})
 
 
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 if __name__ == "__main__":
     unittest.main()

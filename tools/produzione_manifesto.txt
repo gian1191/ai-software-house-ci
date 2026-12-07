@@ -5,6 +5,7 @@
 tools/
 tests/
 skills/
+agenti/
 templates/
 docs/guida/
 youtube_tool/

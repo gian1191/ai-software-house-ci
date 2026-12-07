@@ -1,7 +1,8 @@
 """Controlli dei lavori della casa letti dal repo copia pubblico, al posto delle Actions del repo privato.
 
 Spento di default: si accende scrivendo 1 in runs/controlli-pubblici.txt (o CONTROLLI_PUBBLICI=1) e vale solo per il
-repo della casa. Ogni ramo ai-house/* ha il suo ramo casa/* e la sua PR nella copia. «verde» vuol dire CI verde e
+repo della casa. Ogni ramo ai-house/<nome> ha il suo ramo casa/<nome> e la sua PR nella copia; ogni ramo ai/<nome>
+di una sessione di Claude ha casa/claude-<nome>. «verde» vuol dire CI verde e
 Quality Gate di Sonar OK proprio su quel commit. Non scrive niente su GitHub privato: qualunque dubbio ferma.
 
 Uso (dallo script allinea-pr.sh della casa):
@@ -24,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, push_unico, riferimento_git, sonar_copertura, titoli_pubblici
+from tools import promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -38,6 +39,8 @@ CONFLITTO = "conflitto"  # il ramo non si unisce alla base: lo deve sistemare ch
 SECONDI_ATTESA = 20 * 60
 PASSO = 60
 RAMO_CASA = re.compile(r"ai-house/([A-Za-z0-9][A-Za-z0-9._-]*)")
+RAMO_SESSIONE = re.compile(r"ai/([A-Za-z0-9][A-Za-z0-9._-]*)")  # lavori delle sessioni di Claude
+SESSIONE_IN_COPIA = "claude-"  # casa/claude-<nome>: non si scontra con i casa/<nome> della casa
 RAMO_COPIA = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
 PR_COPIA = re.compile(r"^pr: (\d+)$", re.MULTILINE)
 # merge-tree elenca i file in conflitto come «modo oggetto stadio<TAB>file», poi li racconta a parole
@@ -78,10 +81,20 @@ def da_usare(repo: str | None) -> bool:
 
 
 def ramo_copia(ramo: str) -> str:
-    trovato = RAMO_CASA.fullmatch(ramo)
-    if not trovato:
-        raise ValueError(f"il ramo {ramo!r} non è un lavoro della casa: non lo copio nel repo pubblico")
-    return f"casa/{trovato[1]}"
+    """ai-house/<nome> → casa/<nome>; ai/<nome> (sessione di Claude) → casa/claude-<nome>; altro: rifiutato."""
+    if trovato := RAMO_CASA.fullmatch(ramo):
+        return f"casa/{trovato[1]}"
+    if trovato := RAMO_SESSIONE.fullmatch(ramo):
+        return f"casa/{SESSIONE_IN_COPIA}{trovato[1]}"
+    raise ValueError(f"il ramo {ramo!r} non è un lavoro della casa né di una sessione: non lo copio nel repo pubblico")
+
+
+class ErroreGit(RuntimeError):
+    """git non è riuscito: il messaggio è tagliato per il registro, `testo` è l'errore intero (K37)."""
+
+    def __init__(self, comando: str, testo: str):
+        self.testo = testo
+        super().__init__(f"git {comando} non riuscito: {testo.strip()[-300:]}")
 
 
 def _git(args: list[str], esegui=subprocess.run) -> str:
@@ -89,22 +102,73 @@ def _git(args: list[str], esegui=subprocess.run) -> str:
     if r.returncode != 0:
         if args[0] == "merge-tree" and "CONFLICT" in r.stdout + r.stderr:
             raise ConflittoUnione(r.stdout + r.stderr)  # uscita intera: i nomi dei file non vanno tagliati
-        raise RuntimeError(f"git {args[0]} non riuscito: {(r.stderr or r.stdout).strip()[-300:]}")
+        raise ErroreGit(args[0], r.stderr or r.stdout)
     return r.stdout.strip()
 
 
+BASI_APPROVATE = ("sviluppo", "main")  # solo da qui si legge l'elenco dei file pubblici: mai da un altro lavoro
+_PROVATI: dict[str, str] = {}  # ramo → sha scaricato da `albero`: è quello che la copia prova davvero
+CAMBIA_ELENCO = "questo lavoro cambia l'elenco dei file pubblici: uso quello approvato"
+
+
+def _elenco_di(un_albero: str, esegui) -> str | None:
+    """Id dell'elenco dei file pubblici dentro `un_albero`; None se l'elenco lì non c'è."""
+    try:
+        return _git(["rev-parse", f"{un_albero}:{promuovi.MANIFESTO}"], esegui)
+    except RuntimeError:
+        return None
+
+
+ATTESA_LUCCHETTO = 2  # secondi prima di riprovare un fetch trovato «bloccato» da un altro controllo
+
+
+def _aspetta(secondi: float) -> None:
+    """L'attesa prima del secondo tentativo: nelle prove si sostituisce."""
+    time.sleep(secondi)
+
+
+def _bloccato(errore: str) -> bool:
+    """Vero se git ha trovato il riferimento occupato da un altro fetch partito nello stesso istante (K33)."""
+    return "cannot lock ref" in errore or ("Unable to create" in errore and ".lock" in errore)
+
+
+def _scarica(ramo: str, esegui) -> str:
+    """Scarica `ramo` nel suo riferimento (refs/remotes/origin/<ramo>) e ne dà lo sha.
+
+    Mai FETCH_HEAD: è un appunto unico per tutta la cartella, e due controlli lanciati insieme se lo scambierebbero;
+    con --no-write-fetch-head nessuno lo scrive più. Se un altro controllo tiene occupato il riferimento, si
+    riprova una volta dopo due secondi (K33); un secondo errore, o un errore diverso, vale come prima."""
+    riferimento = f"refs/remotes/origin/{ramo}"
+    comando = ["fetch", "--quiet", "--no-write-fetch-head", "origin", f"+refs/heads/{ramo}:{riferimento}"]
+    try:
+        _git(comando, esegui)
+    except RuntimeError as errore:
+        if not _bloccato(getattr(errore, "testo", str(errore))):  # K37: il testo intero, non quello tagliato
+            raise
+        _aspetta(ATTESA_LUCCHETTO)
+        _git(comando, esegui)
+    return _git(["rev-parse", riferimento], esegui)
+
+
 def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
-    """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe)."""
-    base = riferimento_git.sicuro(base)
-    _git(["fetch", "--quiet", "origin", base], esegui)
-    intero = f"origin/{base}"
-    if ramo:
-        ramo_copia(ramo)  # solo rami della casa, e nessun nome che sembri un'opzione
-        _git(["fetch", "--quiet", "origin", ramo], esegui)
-        testa = _git(["rev-parse", "FETCH_HEAD"], esegui)
-        intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
+    """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe).
+
+    Con un ramo l'elenco dei file pubblici si legge sempre da origin/base, già approvata: un lavoro non può
+    allargarlo da solo. Se ci prova, lo dice sull'uscita degli errori."""
+    if base not in BASI_APPROVATE:  # un altro ramo non è approvato: l'elenco tornerebbe a deciderlo un lavoro
+        raise ValueError(f"la base {base!r} non è un ramo approvato ({' o '.join(BASI_APPROVATE)})")
+    approvato = intero = _scarica(base, esegui)  # sha fisso: base e elenco restano gli stessi per tutto il controllo
+    if not ramo:
+        with contextlib.chdir(CASA):
+            return promuovi.albero_filtrato(intero)
+    ramo_copia(ramo)  # solo rami della casa o delle sessioni, e nessun nome che sembri un'opzione
+    testa = _scarica(ramo, esegui)
+    _PROVATI[ramo] = testa  # il foglietto del verde userà proprio questo numero (_scrivi_prova)
+    intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
+    if _elenco_di(intero, esegui) != _elenco_di(approvato, esegui):
+        print(CAMBIA_ELENCO, file=sys.stderr, flush=True)
     with contextlib.chdir(CASA):
-        return promuovi.albero_filtrato(intero)
+        return promuovi.albero_filtrato(intero, manifesto_da=approvato)
 
 
 def gate_di(numero: int, commit: str) -> str | None:
@@ -187,7 +251,7 @@ def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla
 
 
 def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
-    """Esito per un ramo della casa unito sulla sua base."""
+    """Esito per un ramo della casa (o di una sessione di Claude) unito sulla sua base."""
     try:
         return aspetta(albero(base, ramo), ramo_copia(ramo), attesa,
                        titolo=titoli_pubblici.per_lavoro(oggetto_di(ramo, base)))
@@ -207,7 +271,7 @@ def per_base(base: str, attesa: float = 0) -> Esito:
 
 
 def chiudi(ramo: str, esegui=subprocess.run) -> bool:
-    """Chiude la PR della copia per un ramo della casa e cancella il ramo casa/* (mai altri rami)."""
+    """Chiude la PR della copia per un ramo della casa o di sessione e cancella il ramo casa/* (mai altri rami)."""
     nome = ramo_copia(ramo)
     r = esegui(["gh", "pr", "close", nome, "-R", REPO_COPIA, "--delete-branch"],
                capture_output=True, text=True, timeout=60, check=False)
@@ -227,13 +291,17 @@ def _abbastanza_vecchia(pr: dict, adesso: float, minima: int) -> bool:
 
 
 def pulisci(esegui=subprocess.run, adesso: float | None = None, eta_minima: int = ETA_MINIMA) -> list[str]:
-    """Chiude le PR casa/* della copia il cui ramo ai-house/* nel privato non esiste più (e aperte da almeno un'ora)."""
+    """Chiude le PR casa/* della copia il cui ramo nel privato non esiste più (e aperte da almeno un'ora).
+
+    casa/<nome> viene da ai-house/<nome>; casa/claude-<nome> viene da ai/<nome> (sessione di Claude): resta aperta
+    finché c'è ancora ai/<nome> (o un ai-house/claude-<nome>, che nella copia ha lo stesso nome).
+    """
     adesso = time.time() if adesso is None else adesso
     r = esegui(["gh", "pr", "list", "-R", REPO_COPIA, "--state", "open", "--limit", "100", "--json", "headRefName,createdAt"],
                capture_output=True, text=True, timeout=60, check=False)
     if r.returncode != 0:
         return []
-    vivi = _git(["ls-remote", "--heads", "origin", "ai-house/*"], esegui)
+    vivi = _git(["ls-remote", "--heads", "origin", "ai-house/*", "ai/*"], esegui)
     presenti = {riga.split("refs/heads/", 1)[1] for riga in vivi.splitlines() if "refs/heads/" in riga}
     if not presenti:  # elenco vuoto: più probabile un errore di rete che «nessun lavoro»
         return []
@@ -242,8 +310,14 @@ def pulisci(esegui=subprocess.run, adesso: float | None = None, eta_minima: int 
         nome = pr.get("headRefName", "")
         if not nome.startswith("casa/") or not _abbastanza_vecchia(pr, adesso, eta_minima):
             continue
-        privato = "ai-house/" + nome.removeprefix("casa/")
-        if privato not in presenti and RAMO_CASA.fullmatch(privato) and chiudi(privato, esegui):
+        resto = nome.removeprefix("casa/")
+        privati = ["ai-house/" + resto]
+        sessione = "ai/" + resto.removeprefix(SESSIONE_IN_COPIA)
+        if resto.startswith(SESSIONE_IN_COPIA) and RAMO_SESSIONE.fullmatch(sessione):
+            privati.append(sessione)
+        privato = privati[-1]
+        valido = RAMO_CASA.fullmatch(privato) or RAMO_SESSIONE.fullmatch(privato)
+        if presenti.isdisjoint(privati) and valido and chiudi(privato, esegui):
             chiuse.append(nome)
     return chiuse
 
@@ -262,14 +336,13 @@ def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
 
 
 def _scrivi_prova(ramo: str) -> None:
-    """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py)."""
+    """Il verde è letto: lo ricorda, con lo sha del ramo, per `land` e per l'hook (tools/verde_pubblico_prova.py).
+
+    Lo sha è quello scaricato e provato da `albero`; se non c'è, niente prova (mai il ramo locale con lo stesso nome)."""
     from tools import verde_pubblico_prova
     try:
-        try:  # il ramo che i controlli hanno letto è quello su origin: nel checkout condiviso il ramo locale spesso non c'è
-            sha = _git(["rev-parse", f"origin/{ramo}"]).strip()
-        except RuntimeError:
-            sha = _git(["rev-parse", ramo]).strip()
-        trovato = RAMO_CASA.fullmatch(ramo)
+        sha = _PROVATI.get(ramo, "").strip()
+        trovato = RAMO_CASA.fullmatch(ramo) or RAMO_SESSIONE.fullmatch(ramo)  # ai/<tema>: la prova è <tema>.ok
         if sha and trovato:
             verde_pubblico_prova.scrivi(CASA, trovato[1], sha)
     except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
