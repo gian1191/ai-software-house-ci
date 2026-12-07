@@ -56,21 +56,38 @@
   }
 
   const CHIAVE_PACCO = "paccoNonArrivato"; // la scrive pacco_riprova.js quando il pacco non arriva
+  const CHIAVE_INVIO = "paccoNonArrivatoInvio"; // «sto mandando»: l'ora in cui una scheda ha cominciato a raccontare
+  const ATTESA_INVIO = 30000; // millisecondi: un «sto mandando» più giovane di così vuol dire che un'altra scheda sta già lavorando
 
-  /** Dalle voci salvate dal telefono alle righe da mandare: «pacco non arrivato alle 16:02: <cosa>». */
-  function righePacco(testo) {
+  /** Giorno e ora di una voce, «07/12/2026 alle 16:02» (se il momento non si legge: «giorno e ora sconosciuti»). */
+  function quando(valore) {
+    const data = new Date(valore);
+    if (Number.isNaN(data.getTime())) return "giorno e ora sconosciuti";
+    const due = (n) => String(n).padStart(2, "0");
+    return `${due(data.getDate())}/${due(data.getMonth() + 1)}/${data.getFullYear()} alle ${due(data.getHours())}:${due(data.getMinutes())}`;
+  }
+
+  /** Da una voce salvata dal telefono alla riga da mandare: «pacco non arrivato il 07/12/2026 alle 16:02: <cosa>». */
+  function rigaPacco(voce) {
+    const momento = quando(voce.quando);
+    const frase = momento.startsWith("giorno") ? momento : `il ${momento}`;
+    return { messaggio: `pacco non arrivato ${frase}: ${voce.cosa}`, file: "pacco_riprova.js", riga: "" };
+  }
+
+  /** Le voci salvate (solo quelle valide, al massimo le ultime 10), da un testo JSON. */
+  function vociPacco(testo) {
     let voci;
     try { voci = JSON.parse(testo || "[]"); } catch { return []; }
     if (!Array.isArray(voci)) return [];
-    return voci.filter((v) => v && typeof v.cosa === "string").slice(-10).map((v) => {
-      const data = new Date(v.quando);
-      const ora = Number.isNaN(data.getTime()) ? "ora sconosciuta"
-        : `${String(data.getHours()).padStart(2, "0")}:${String(data.getMinutes()).padStart(2, "0")}`;
-      return { messaggio: `pacco non arrivato alle ${ora}: ${v.cosa}`, file: "pacco_riprova.js", riga: "" };
-    });
+    return voci.filter((v) => v && typeof v.cosa === "string").slice(-10);
   }
 
-  const api = { descrivi, stato, nonCaricato, fogliMancanti, righePacco };
+  /** Dalle voci salvate dal telefono alle righe da mandare. */
+  function righePacco(testo) {
+    return vociPacco(testo).map(rigaPacco);
+  }
+
+  const api = { descrivi, stato, nonCaricato, fogliMancanti, righePacco, rigaPacco, vociPacco, quando };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
 
   let inviati = 0;
@@ -90,17 +107,39 @@
     return null;
   }
 
-  /** Le volte che il pacco non è arrivato (segnate dal telefono quando la rete era giù): ora che si riesce, si raccontano e si cancella il segno. */
-  function raccontaPaccoPerso() {
+  /** Toglie dall'elenco salvato una sola voce (si riconosce dal momento e dalla frase), rileggendo l'elenco com'è adesso. */
+  function togliVoce(voce) {
+    try {
+      const rimaste = vociPacco(root.localStorage.getItem(CHIAVE_PACCO)).filter((v) => !(v.quando === voce.quando && v.cosa === voce.cosa));
+      if (rimaste.length) root.localStorage.setItem(CHIAVE_PACCO, JSON.stringify(rimaste));
+      else root.localStorage.removeItem(CHIAVE_PACCO);
+    } catch { /* pazienza */ }
+  }
+
+  /**
+   * Le volte che il pacco non è arrivato (segnate dal telefono quando la rete era giù): ora che si riesce, si raccontano una alla volta.
+   * Una voce si toglie solo dopo una risposta buona; a una risposta cattiva ci si ferma e il resto aspetta la prossima volta.
+   * Le voci con «diagnosi già partita» sono già state raccontate al momento: si tolgono senza mandarle.
+   */
+  async function raccontaPaccoPerso() {
     let testo = null;
     try { testo = root.localStorage.getItem(CHIAVE_PACCO); } catch { return; } // localStorage spento
     if (!testo) return;
-    const richieste = righePacco(testo).map((riga) => invia(riga, true));
-    // Il segno si cancella solo se la rete ha risposto: se è ancora giù, resta per la prossima volta.
-    Promise.all(richieste).then((esiti) => {
-      if (esiti.length && esiti.some((esito) => !esito)) return;
-      try { root.localStorage.removeItem(CHIAVE_PACCO); } catch { /* pazienza */ }
-    });
+    try {
+      const marchio = Number(root.localStorage.getItem(CHIAVE_INVIO));
+      if (marchio && Date.now() - marchio < ATTESA_INVIO) return; // un'altra scheda sta già raccontando
+      root.localStorage.setItem(CHIAVE_INVIO, String(Date.now()));
+    } catch { return; }
+    try {
+      for (const voce of vociPacco(testo)) {
+        if (voce.diagnosiPartita) { togliVoce(voce); continue; }
+        const risposta = await invia(rigaPacco(voce), true);
+        if (!risposta || !risposta.ok) break; // rete giù o casa che risponde male: la voce resta
+        togliVoce(voce);
+      }
+    } finally {
+      try { root.localStorage.removeItem(CHIAVE_INVIO); } catch { /* pazienza */ }
+    }
   }
 
   // Fase di cattura: gli errori di caricamento di script e fogli di stile non risalgono, si vedono solo così.

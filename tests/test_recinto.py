@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import recinto, safe_shell, revisore_controlli, workspace
+from tools import recinto, safe_shell, revisore_controlli, scarico_pacchetti, workspace
 from tools.exit_criteria import run_exit_criteria
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
@@ -81,19 +81,61 @@ class ProfiloTest(unittest.TestCase):
                          "com.apple.pasteboard.1", "com.apple.coreservices.appleevents"):
             self.assertIn(f'(global-name "{servizio}")', self.profilo)
         self.assertIn("(deny mach-lookup ", self.profilo)
-        for programma in ("/usr/bin/open", "/usr/bin/osascript", "/bin/launchctl", "/usr/bin/security", "/usr/bin/pbpaste"):
+        for programma in ("/usr/bin/open", "/usr/bin/" + "osascript", "/bin/launchctl", "/usr/bin/security", "/usr/bin/pbpaste"):
             self.assertIn(f'(literal "{programma}")', self.profilo)
         self.assertIn("(deny process-exec ", self.profilo)
         self.assertIn("(deny job-creation)", self.profilo)  # anche una copia di launchctl
 
-    def test_rete_verso_il_registro_solo_per_le_installazioni(self):
-        profilo = recinto._profilo_mac(self.lavoro, rete=True, casa_utente=self.casa_utente, casa=self.casa,
-                                       temporanea=self.tmp / "temp")
-        self.assertIn('(allow network-outbound (remote tcp "*:443"))', profilo)
-        # i servizi del Mac in ascolto sulla 443 di localhost restano chiusi
-        self.assertGreater(profilo.index('(deny network-outbound (remote ip "localhost:*"))'),
-                           profilo.index('(allow network-outbound (remote tcp "*:443"))'))
-        self.assertNotIn("unix", profilo)
+    def test_nessuna_regola_apre_la_rete_neanche_per_le_installazioni(self):
+        # K40: i pacchetti li scarica la casa da fuori; nel recinto la porta di internet non si apre mai.
+        scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
+        profilo = recinto._profilo_mac(self.lavoro, casa_utente=self.casa_utente, casa=self.casa,
+                                       temporanea=self.tmp / "temp", scorta=scorta)
+        for testo in (self.profilo, profilo):
+            self.assertIn("(deny network*)", testo)
+            self.assertNotIn("(allow network", testo)
+            self.assertNotIn("443", testo)
+
+    def test_la_scorta_si_legge_ma_non_si_scrive(self):
+        scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
+        profilo = recinto._profilo_mac(self.lavoro, casa_utente=self.casa_utente, casa=self.casa,
+                                       temporanea=self.tmp / "temp", scorta=scorta)
+        regola = f'(allow file-read* (subpath "{scorta.resolve()}"))'
+        self.assertIn(regola, profilo)
+        # dopo il divieto sulle parti private della casa (runs), che altrimenti la nasconderebbe
+        self.assertGreater(profilo.index(regola), profilo.index("(deny file-read* (subpath"))
+        self.assertNotIn(f'file-write* (subpath "{scorta.resolve()}")', profilo)
+
+    def test_il_parametro_rete_non_esiste_piu(self):
+        with self.assertRaises(TypeError):
+            recinto.comando("true", self.lavoro, rete=True)
+        with self.assertRaises(TypeError):
+            recinto._profilo_mac(self.lavoro, rete=True)
+
+
+class ProfiloIdenticoTest(unittest.TestCase):
+    """S10: il profilo del Mac resta identico, lettera per lettera, a quello di prima della modifica.
+
+    Le impronte sono state prese dal profilo di `sviluppo` 888d69e (prima di S10), con le stesse cartelle finte.
+    Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
+
+    # K40 (sessione L68): senza scorta il profilo è identico a quello di prima (stessa impronta di
+    # «senza rete»); il profilo che apriva la porta 443 non c'è più, al suo posto quello con la scorta
+    # dei pacchetti in sola lettura.
+    SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
+    PRIMA = {None: "a4d9bb0ad53aca4dd2068ead2e2448aedaa2cfb8972d05710051e65d266aa3d6",
+             SCORTA: "8336e28ea6910422559f40858d8ffa5f787f50322701edf5e56e48aabc635f03"}
+
+    def test_il_profilo_del_mac_non_cambia(self):
+        import hashlib
+        from tools import cache_controlli
+        finta = Path("/recinto-prova")  # cartelle che non esistono: lo stesso testo sul Mac e su Linux
+        with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"):
+            for scorta, impronta in self.PRIMA.items():
+                profilo = recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", scorta=scorta,
+                                               casa_utente=finta / "utente", casa=finta / "casa",
+                                               temporanea=finta / "temp")
+                self.assertEqual(hashlib.sha256(profilo.encode()).hexdigest(), impronta, profilo)
 
 
 class ComandoTest(unittest.TestCase):
@@ -195,11 +237,15 @@ class SenzaRecintoNonSiParteTest(unittest.TestCase):
 
 
 class InstallazioneTest(unittest.TestCase):
-    """Le dipendenze si installano senza far girare gli script dei pacchetti, e solo loro hanno la rete."""
+    """Le dipendenze si installano senza far girare gli script dei pacchetti, e senza rete (K40)."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # Lo scaricamento vero (fuori dal recinto) ha le sue prove in test_scarico_pacchetti.
+        toppa = mock.patch.object(scarico_pacchetti, "scarica", return_value=self.tmp / "scorta")
+        toppa.start()
+        self.addCleanup(toppa.stop)
 
     def comando(self, file_cambiato):
         with mock.patch.object(workspace, "git", return_value=file_cambiato + "\n"):
@@ -285,17 +331,18 @@ class InstallazioneTest(unittest.TestCase):
                 "devDependencies": {"e": ">=1 <2", "f": "1.x"}}
         self.assertIsInstance(self.scrivi("package.json", json.dumps(dati)), workspace.Installazione)
 
-    def test_solo_l_installazione_chiede_la_rete(self):
+    def test_nessun_comando_chiede_la_rete(self):
         chiamate = []
 
-        def finto(cmd, wt, rete=False):
-            chiamate.append(rete)
+        def finto(cmd, wt, **opzioni):
+            chiamate.append(opzioni)
             return ["/bin/sh", "-c", "true"]
 
         with mock.patch.object(recinto, "comando", side_effect=finto):
             workspace.run_tests(self.tmp, "echo prove")
-            workspace.run_tests(self.tmp, workspace.Installazione("npm install --ignore-scripts"))
-        self.assertEqual(chiamate, [False, True])
+            workspace.run_tests(self.tmp, workspace.Installazione("npm install --offline", self.tmp / "scorta"))
+        self.assertTrue(all("rete" not in opzioni for opzioni in chiamate))
+        self.assertEqual(chiamate[1]["scorta"], self.tmp / "scorta")
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
@@ -416,9 +463,18 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.assertNotIn(segreto, esito.stdout)
         self.assertNotIn(segreto, copia.stdout)
 
-    def test_il_profilo_con_la_rete_per_le_installazioni_e_valido(self):
-        esito = self.gira("true", rete=True)
-        self.assertEqual(esito.returncode, 0, esito.stderr)
+    def test_il_profilo_con_la_scorta_e_valido(self):
+        # La scorta vera sta in runs/<sessione>: qui una cartella fuori dalla temporanea, che il recinto
+        # lascerebbe scrivere comunque.
+        scorta = Path(tempfile.mkdtemp(dir="/tmp", prefix="scorta-prova-")).resolve()
+        self.addCleanup(shutil.rmtree, scorta, ignore_errors=True)
+        if Path(tempfile.gettempdir()).resolve() in (scorta, *scorta.parents):
+            self.skipTest("la temporanea è /tmp: lì il recinto lascia scrivere")
+        (scorta / "pacco.txt").write_text("dalla scorta")
+        esito = self.gira(f"cat {scorta / 'pacco.txt'} && touch {scorta / 'scritto'}", scorta=scorta)
+        self.assertIn("dalla scorta", esito.stdout)
+        self.assertNotEqual(esito.returncode, 0)  # leggere sì, scrivere no
+        self.assertFalse((scorta / "scritto").exists())
 
 
 if __name__ == "__main__":

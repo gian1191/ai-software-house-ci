@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 import orchestrator as orch
+from tests.blocco_sorgente import blocco_finale
 from tests.test_orchestrator_developer_rami import EDIT, SEARCH_SBAGLIATO, Base
 from tests.test_copertura_orchestrator_riscrittura import sviluppa as sviluppa_py
 from tools import workspace
@@ -112,11 +113,6 @@ class ArcoDopoSonarTest(unittest.TestCase):
 
 class AvvioDaScriptTest(unittest.TestCase):
     def test_blocco_main_chiama_main(self):
-        from pathlib import Path
-        sorgente = Path(orch.__file__)
-        righe = sorgente.read_text().splitlines()
-        n = next(i for i in range(len(righe) - 1, 0, -1) if righe[i - 1].startswith('if __name__ == "__main__"'))
         chiamato = mock.Mock()
-        codice = compile("\n" * (n - 1) + 'if __name__ == "__main__":\n    main()\n', str(sorgente), "exec")
-        exec(codice, {"__name__": "__main__", "main": chiamato})
+        exec(blocco_finale(orch.__file__), {"__name__": "__main__", "main": chiamato})
         chiamato.assert_called_once()

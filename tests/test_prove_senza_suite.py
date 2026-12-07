@@ -58,5 +58,82 @@ class Scegli(unittest.TestCase):
         self.assertIn("lasciate a GitHub", "\n".join(s.righe()))
 
 
+class ProveDeiVicini(unittest.TestCase):
+    """Se cambia un pezzo, partono anche le prove dei moduli che lo importano."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.wt = Path(cartella.name)
+        self.scrivi("tools/__init__.py", "")
+        self.scrivi("tools/base.py", "X = 1\n")
+        self.scrivi("tools/usa_base.py", "from tools import base\n")
+        self.scrivi("tools/usa_punto.py", "import tools.base as b\n")
+        self.scrivi("tools/usa_da.py", "from tools.base import X\n")
+        self.scrivi("tools/estraneo.py", "BASE = 'tools.base'\n")
+        self.scrivi("tools/rotto.py", "def (:\n")
+        self.scrivi("tools/hooks/comune.py", "")
+        self.scrivi("tools/hooks/aggancio.py", "import comune\n")
+        self.scrivi("tests/test_base.py", "from tools import base\n")
+        for nome in ("usa_base", "usa_punto", "usa_da", "estraneo", "aggancio"):
+            self.scrivi(f"tests/test_{nome}.py", f"from tools import {nome}\n")
+
+    def scrivi(self, nome, testo):
+        file = self.wt / nome
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(testo)
+
+    def test_chi_importa_il_file(self):
+        self.assertEqual(ps.importatori(self.wt, "tools/base.py"),
+                         ["tools/usa_base.py", "tools/usa_da.py", "tools/usa_punto.py"])
+        self.assertEqual(ps.importatori(self.wt, "tools/hooks/comune.py"), ["tools/hooks/aggancio.py"])
+        self.assertEqual(ps.importatori(self.wt, "tools/avvia.sh"), [])
+
+    def test_partono_anche_le_prove_di_chi_lo_usa(self):
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(s.moduli, ["test_base", "test_usa_base", "test_usa_da", "test_usa_punto"])
+        self.assertEqual(s.dai_vicini, ["test_usa_base", "test_usa_da", "test_usa_punto"])
+        self.assertIn("Prove di chi lo usa (3)", "\n".join(s.righe()))
+
+    def test_le_prove_dirette_hanno_la_precedenza(self):
+        for i in range(ps.MASSIMO + 5):
+            self.scrivi(f"tests/test_m{i:03}.py", "from tools import base\n")
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(len(s.moduli), ps.MASSIMO)
+        self.assertEqual(s.dai_vicini, [])
+        self.assertEqual(s.tagliate, 9)  # 6 dirette e 3 dei vicini lasciate a GitHub
+
+    def test_init_e_main_che_importano_non_contano_come_vicini(self):
+        self.scrivi("tools/__init__.py", "from tools import base\n")
+        self.scrivi("tools/__main__.py", "import tools.base\n")
+        self.scrivi("tests/test_qualunque.py", "from tools import estraneo  # tools, __main__\n")
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertNotIn("test_qualunque", s.moduli)
+        self.assertEqual(s.dai_vicini, ["test_usa_base", "test_usa_da", "test_usa_punto"])
+
+    def test_prima_la_prova_che_porta_il_nome_del_vicino(self):
+        # Tante prove nominano per caso un vicino molto citato: la prova col suo nome passa davanti, a giro.
+        for i in range(ps.MASSIMO):
+            self.scrivi(f"tests/test_a{i:03}.py", "import tools.usa_da  # usa_base usa_punto\n")
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(len(s.moduli), ps.MASSIMO)
+        self.assertTrue({"test_usa_base", "test_usa_da", "test_usa_punto"} <= set(s.dai_vicini))
+
+    def test_un_file_che_non_si_legge_viene_saltato(self):
+        (self.wt / "tools" / "rotto_link.py").symlink_to("/non/esiste")
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(s.dai_vicini, ["test_usa_base", "test_usa_da", "test_usa_punto"])
+        self.assertEqual(s.illeggibili, ["tools/rotto_link.py"])
+        self.assertIn("File saltati perché non si leggono: tools/rotto_link.py", "\n".join(s.righe()))
+
+    def test_un_file_senza_prove_dirette_ferma_lo_stesso(self):
+        self.scrivi("tools/solo.py", "")
+        self.scrivi("tools/usa_solo.py", "from tools import solo\n")
+        self.scrivi("tests/test_usa_solo.py", "from tools import usa_solo\n")
+        s = ps.scegli(self.wt, ["tools/solo.py"])
+        self.assertEqual(s.bloccanti, ["tools/solo.py"])
+        self.assertEqual(s.dai_vicini, ["test_usa_solo"])
+
+
 if __name__ == "__main__":
     unittest.main()

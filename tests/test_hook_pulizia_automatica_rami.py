@@ -42,7 +42,9 @@ class HookPulizia(unittest.TestCase):
         with self.con_git(), mock.patch("tools.pulizia_automatica.piano", return_value=[]) as piano:
             self.assertIsNone(hook.da_evento(EVENTO))
         piano.assert_called_once()
-        with self.con_git(), mock.patch.object(Path, "stat", side_effect=OSError), \
+        # Con Python 3.13 exists() chiama stat(): va finto anche lui, se no l'errore esce da exists().
+        with self.con_git(), mock.patch.object(Path, "exists", return_value=True), \
+                mock.patch.object(Path, "stat", side_effect=OSError), \
                 mock.patch("tools.pulizia_automatica.piano", return_value=[]) as piano:
             hook.da_evento(EVENTO)
         piano.assert_called_once()
