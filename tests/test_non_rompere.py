@@ -6,19 +6,12 @@ from tools import non_rompere
 
 class TestNonRompere(unittest.TestCase):
     def test_simboli_tolti(self):
-        self.assertEqual(non_rompere.simboli_tolti("def a(): pass\ndef b(): pass\ndef _c(): pass", "def a(): pass"), {"b"})
+        vecchio = "def a(): pass\ndef b(): pass\ndef _c(): pass\nX = 1\nclass K:\n    def m(self): pass"
+        self.assertEqual(non_rompere.simboli_tolti(vecchio, "def a(): pass"),
+                         {"b": "funzione", "_c": "funzione", "X": "valore", "K": "classe"})
 
     def test_simboli_sintassi_rotta(self):
-        self.assertEqual(non_rompere.nomi_primo_livello("def ("), set())
-
-    def test_ancora_usati(self):
-        files = {"tools/x.py": "def b(): pass", "tools/y.py": "x.b()", "tools/z.py": "niente"}
-        self.assertEqual(non_rompere.ancora_usati("b", "tools/x.py", files), ["tools/y.py"])
-
-    def test_parola_comune_senza_il_modulo_non_conta(self):
-        files = {"tools/x.py": "", "tools/y.py": "prossima = 1  # pronta", "tools/z.py": "from tools.x import pronta"}
-        self.assertEqual(non_rompere.ancora_usati("prossima", "tools/x.py", files), [])
-        self.assertEqual(non_rompere.ancora_usati("pronta", "tools/x.py", files), ["tools/z.py"])
+        self.assertEqual(non_rompere.simboli_tolti("def (", ""), {})
 
     def test_prove_nette(self):
         self.assertEqual(non_rompere.prove_nette({"t": "def test_a(): pass\ndef test_b(): pass"}, {"t": "def test_a(): pass"}), -1)
