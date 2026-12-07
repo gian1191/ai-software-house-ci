@@ -17,26 +17,34 @@
     return tag === "SCRIPT" && el.hasAttribute && el.hasAttribute("data-pezzi") ? el : null;
   }
 
-  /** Si segna nel telefono che il pacco non è arrivato (ora e frase, niente altro): a rete caduta non si può avvisare la casa subito. */
-  function ricorda(frase) {
+  /**
+   * Si segna nel telefono che il pacco non è arrivato (momento intero in formato ISO, frase, e se la diagnosi è già stata avvisata):
+   * a rete caduta non si può avvisare la casa subito. Se la diagnosi è già partita, alla riapertura non si ripete.
+   */
+  function ricorda(frase, diagnosiPartita = false) {
     try { // localStorage può essere spento
       let voci = [];
       try {
         const letto = JSON.parse(root.localStorage.getItem(CHIAVE) || "[]");
         if (Array.isArray(letto)) voci = letto;
       } catch { /* elenco rovinato: si riparte da capo */ }
-      voci.push({ quando: new Date().toISOString(), cosa: String(frase) });
+      voci.push({ quando: new Date().toISOString(), cosa: String(frase), diagnosiPartita: !!diagnosiPartita });
       root.localStorage.setItem(CHIAVE, JSON.stringify(voci.slice(-MASSIMO_VOCI)));
     } catch { /* pazienza: l'avviso sulla pagina c'è lo stesso */ }
   }
 
-  /** Il riquadro in cima alla pagina, con il pulsante che ricarica. Uno solo. Lo stile sta in office.css (.pacco-avviso). */
-  function mostra(frase) {
+  /** Il riquadro in cima alla pagina, con il pulsante che ricarica. Uno solo. Lo stile bello sta in office.css (.pacco-avviso); qui sotto ci sono le regole di scorta, il minimo per leggerlo anche se il foglio non arriva. */
+  function mostra(frase, diagnosiPartita = false) {
     const doc = root.document;
     if (!doc || !doc.body || doc.getElementById("pacco-avviso")) return;
     const riquadro = doc.createElement("div");
     riquadro.id = "pacco-avviso";
     riquadro.className = "pacco-avviso";
+    // Scorta (proprietà style, non un tag <style>): il foglio di stile viaggia sulla stessa rete e può non arrivare proprio ora.
+    Object.assign(riquadro.style, {
+      position: "fixed", top: "0", left: "0", right: "0", zIndex: "99999", // in cima, a tutta larghezza, sopra il resto
+      background: "#fff3cd", color: "#3b2f00", // sfondo chiaro e testo scuro: si legge
+    });
     riquadro.setAttribute("role", "alert");
     const testo = doc.createElement("span");
     testo.textContent = frase + " ";
@@ -45,7 +53,7 @@
     pulsante.addEventListener("click", () => root.location.reload());
     riquadro.append(testo, pulsante);
     doc.body.prepend(riquadro);
-    ricorda(frase);
+    ricorda(frase, diagnosiPartita);
     // Il riquadro è fisso in alto: la pagina scende della sua altezza, così non copre niente.
     spostamentoPrima = doc.body.style.paddingTop || "";
     const altezza = riquadro.offsetHeight || (riquadro.getBoundingClientRect && riquadro.getBoundingClientRect().height) || 0;
@@ -101,7 +109,9 @@
     if (!mancanti.length) { togli(); return; } // tutto partito (anche se in ritardo): l'avviso non serve più
     // Nessun pezzo partito = il pacco stesso è arrivato rotto (o al suo posto è arrivata un'altra pagina): non è colpa del primo pezzo.
     const frase = mancanti.length === nomi.length ? FRASE_ROTTO : `Un pezzo della pagina non è partito: ${mancanti[0]}`;
-    mostra(frase);
+    // La diagnosi riceve subito la stessa frase (qui sotto) solo se è davvero partita: se il pacco è rotto non c'è nessuno ad ascoltare,
+    // e la voce deve restare da raccontare alla prossima apertura.
+    mostra(frase, partiti.includes("diagnosi.js"));
     try { // la diagnosi ascolta gli errori della finestra: le passiamo la stessa frase come un errore
       root.dispatchEvent(new root.ErrorEvent("error", { message: frase, filename: "pacco_riprova.js" }));
     } catch { /* se la diagnosi non c'è, pazienza */ }

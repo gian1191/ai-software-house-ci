@@ -6,6 +6,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import Any, Callable, Optional
 from unittest import mock
 
 from tools import (fila_pubblicazione, rilancio_non_approvata, safe_shell, skills, squad_pm, stato_db, static_lookup,
@@ -85,8 +86,9 @@ class RamiTest(unittest.TestCase):
     def test_moduli_youtube_opzionali_mancanti(self):
         from youtube_tool import visual
         with mock.patch.dict(sys.modules, {"youtube_tool.transcript": None, "youtube_tool.navigate": None}):
+            # I nomi di typing servono con Python 3.13: lì le annotazioni si calcolano subito (dalla 3.14 no).
             esegui_righe(visual, cerca_riga(visual, "get_transcript:"), cerca_riga(visual, "    from youtube_tool.navigate") + 2,
-                         {})
+                         {"Any": Any, "Callable": Callable, "Optional": Optional})
         with mock.patch.dict(sys.modules, {"mlx_whisper": None}):
             spazio = esegui_righe(transcript, cerca_riga(transcript, "# 2. mlx-whisper") + 1,
                                   cerca_riga(transcript, "    mlx_whisper = None"), {})

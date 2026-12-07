@@ -126,7 +126,7 @@ test("pacco_riprova (U28): con un solo pezzo mancante dice il nome di quel pezzo
   assert.doesNotMatch(avviso(f).textContent, /arrivato rotto/);
 });
 
-test("pacco_riprova (U28): il riquadro usa la classe del foglio di stile e sposta in giù la pagina della sua altezza", () => {
+test("pacco_riprova (U28): il riquadro usa la classe del foglio di stile (e U33: ha le regole di scorta) e sposta in giù la pagina della sua altezza", () => {
   const { f, pacco } = pagina("a.js");
   const originale = f.document.createElement;
   f.document.createElement = (t) => { const el = originale(t); if (t === "div") el.offsetHeight = 80; return el; };
@@ -134,7 +134,7 @@ test("pacco_riprova (U28): il riquadro usa la classe del foglio di stile e spost
   f.document.dispatchEvent(new Evento("load", { target: pacco }));
   const riquadro = avviso(f);
   assert.ok(riquadro.classList.contains("pacco-avviso"));
-  assert.strictEqual(riquadro.style.position, undefined, "lo stile non è scritto nel codice");
+  assert.strictEqual(riquadro.style.position, "fixed", "U33: le regole di scorta sono nel codice");
   assert.strictEqual(f.document.body.style.paddingTop, "83px", "3px di prima + 80 del riquadro");
 });
 
@@ -206,13 +206,31 @@ test("pacco_riprova (U30): al terzo errore il riquadro compare e nel localStorag
   assert.strictEqual(voci.length, 1);
   assert.match(voci[0].cosa, /La pagina non è arrivata tutta/);
   assert.ok(!Number.isNaN(Date.parse(voci[0].quando)), "quando è un'ora leggibile");
+  assert.match(voci[0].quando, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/, "quando è il momento intero (giorno e ora) in formato ISO");
+  assert.strictEqual(voci[0].diagnosiPartita, false, "al terzo errore la diagnosi non è stata avvisata");
 });
 
 test("pacco_riprova (U30): anche un pezzo non partito lascia una voce", () => {
   const { f, pacco } = pagina("a.js b.js");
-  f.pezziPartiti = ["a.js"];
+  f.pezziPartiti = ["diagnosi.js", "a.js"];
   f.document.dispatchEvent(new Evento("load", { target: pacco }));
   assert.match(salvate(f)[0].cosa, /non è partito: b\.js/);
+  assert.strictEqual(salvate(f)[0].diagnosiPartita, true, "la diagnosi è partita e ha già ricevuto la frase subito: alla riapertura non va ripetuta");
+});
+
+test("pacco_riprova (U32): pacco arrivato rotto, senza diagnosi.js partita: la voce resta da mandare", () => {
+  const { f, pacco } = pagina("diagnosi.js a.js");
+  f.pezziPartiti = [];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(salvate(f).length, 1);
+  assert.strictEqual(salvate(f)[0].diagnosiPartita, false, "nessuno ascoltava: alla riapertura va raccontata");
+});
+
+test("pacco_riprova (U32): se diagnosi.js non è partita ma gli altri sì, la voce resta da mandare", () => {
+  const { f, pacco } = pagina("diagnosi.js a.js");
+  f.pezziPartiti = ["a.js"];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(salvate(f)[0].diagnosiPartita, false);
 });
 
 test("pacco_riprova (U30): se localStorage dà errore non si rompe niente e il riquadro compare lo stesso", () => {
@@ -238,4 +256,38 @@ test("pacco_riprova (U30): un elenco rovinato nel localStorage non rompe niente"
   f.localStorage.setItem(CHIAVE, "{non è un elenco");
   f.document.dispatchEvent(new Evento("load", { target: pacco }));
   assert.strictEqual(salvate(f).length, 1);
+});
+
+test("pacco_riprova (U33): il riquadro ha nel suo style le regole di scorta: fisso in cima, a tutta larghezza, con sfondo e colore", () => {
+  const { f, pacco } = pagina("a.js");
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  const riquadro = avviso(f);
+  assert.ok(riquadro.classList.contains("pacco-avviso"), "la classe del foglio c'è ancora");
+  assert.strictEqual(riquadro.style.position, "fixed");
+  assert.strictEqual(riquadro.style.top, "0");
+  assert.strictEqual(riquadro.style.left, "0");
+  assert.strictEqual(riquadro.style.right, "0");
+  assert.ok(riquadro.style.background, "ha uno sfondo");
+  assert.ok(riquadro.style.color, "ha un colore del testo");
+  assert.ok(Number(riquadro.style.zIndex) >= 1000, "sta sopra il resto");
+});
+
+test("pacco_riprova (U33): niente tag <style> aggiunto alla pagina: le regole stanno nell'elemento", () => {
+  const { f, pacco } = pagina("a.js");
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(f.document.querySelectorAll("style").length, 0);
+});
+
+test("pacco_riprova (U33): lo spostamento della pagina usa l'altezza vera misurata del riquadro già fisso", () => {
+  const { f, pacco } = pagina("a.js");
+  const originale = f.document.createElement;
+  let posizioneAlMomentoDellaMisura = null;
+  f.document.createElement = (t) => {
+    const el = originale(t);
+    if (t === "div") Object.defineProperty(el, "offsetHeight", { get() { posizioneAlMomentoDellaMisura = el.style.position; return 64; } });
+    return el;
+  };
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(posizioneAlMomentoDellaMisura, "fixed", "si misura quando il riquadro è già fisso e dentro la pagina");
+  assert.strictEqual(f.document.body.style.paddingTop, "64px");
 });

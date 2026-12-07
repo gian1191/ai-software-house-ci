@@ -165,6 +165,17 @@ tools/exit_criteria.py
 tools/revisore_controlli.py
 tools/safe_shell.py
 tools/workspace.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L45, ordine C13: prove che non si rompono per caso)
+tools/prove_ballerine.py
+tools/prove_senza_suite.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L64, ordini K36, K37, K38, K39)
 tools/controlli_pubblici.py
 tools/land_automatico.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L50, ordine C18)
+tools/controlli_qui.py
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L65, ordini U31, U32, U33)
+templates/office/diagnosi.js
+templates/office/index.html
+templates/office/office.css
+templates/office/pacco_riprova.js
