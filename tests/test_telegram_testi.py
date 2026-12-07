@@ -82,6 +82,18 @@ class Righe(unittest.TestCase):
         self.assertIsNone(t._pubblicazione_main("T", "x"))
 
 
+class PubblicatoInMain(unittest.TestCase):
+    def test_parole_rosse_nei_titoli_dei_lavori_non_sono_un_fallimento(self):
+        elenco = "Promozione da sviluppo 31f62561: Per: non far cancellare per errore qualcosa che serve ancora"
+        for titolo in ("Pubblicato in main", "2 pubblicazioni in main"):
+            messaggio = t.messaggio("❌", titolo, elenco)
+            self.assertTrue(messaggio.startswith("✅ Pubblicato in main: Promozione da sviluppo 31f62561"), messaggio)
+            self.assertNotIn("NON", messaggio)
+
+    def test_un_fallimento_vero_resta_rosso(self):
+        self.assertTrue(t.messaggio("❌", "NON pubblicato in main", "errore nei controlli").startswith("❌ NON"))
+
+
 class ProveERiepilogo(unittest.TestCase):
     def test_prove_non_arrivano(self):
         for titolo in ("Casa: prova 2", "prova", "Titolo", "Casa: prova pubblicato", "Riuscito: prova vera"):
