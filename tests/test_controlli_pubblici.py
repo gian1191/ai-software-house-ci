@@ -202,6 +202,76 @@ class PuliziaTest(Base):
         self.assertEqual(cp.pulisci(risponde(1)), [])
 
 
+class SessioniClaudeTest(Base):
+    """Ordine S06: anche i rami ai/<nome> delle sessioni di Claude ricevono il verde della copia pubblica."""
+
+    def test_ramo_di_sessione_ha_il_suo_ramo_nella_copia(self):
+        self.assertEqual(cp.ramo_copia("ai/l01-colori-ruoli"), "casa/claude-l01-colori-ruoli")
+        self.assertEqual(cp.ramo_copia("ai-house/x"), "casa/x")
+        for strano in ("main", "sviluppo", "ai/", "ai/-x", "ai/a/b", "ai/a b", "claude/x", "ai"):
+            with self.assertRaises(ValueError):
+                cp.ramo_copia(strano)
+
+    def _pulizia(self, vivi):
+        elenco = ('[{"headRefName":"casa/claude-x","createdAt":"2020-01-01T00:00:00Z"},'
+                  '{"headRefName":"casa/vecchio","createdAt":"2020-01-01T00:00:00Z"},'
+                  '{"headRefName":"casa/a/b","createdAt":"2020-01-01T00:00:00Z"}]')  # nomi strani: saltati, mai errore
+        chiusi, chiesti = [], []
+
+        def esegui(cmd, **kw):
+            if cmd[:3] == ["gh", "pr", "close"]:
+                chiusi.append(cmd[3])
+            if "ls-remote" in cmd:
+                chiesti.append(cmd)
+            uscita = elenco if cmd[:3] == ["gh", "pr", "list"] else "\n".join(f"{COMMIT}\trefs/heads/{r}" for r in vivi)
+            return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
+        return cp.pulisci(esegui, adesso=1577844000), chiusi, chiesti
+
+    def test_pulisci_lascia_aperta_la_pr_finche_il_ramo_di_sessione_esiste(self):
+        chiuse, chiusi, chiesti = self._pulizia(["ai/x", "ai-house/vecchio"])
+        self.assertEqual((chiuse, chiusi), ([], []))
+        self.assertIn("ai/*", chiesti[0])
+        self.assertIn("ai-house/*", chiesti[0])
+
+    def test_pulisci_chiude_la_pr_quando_il_ramo_di_sessione_non_c_e_piu(self):
+        chiuse, chiusi, _ = self._pulizia(["ai-house/vecchio"])
+        self.assertEqual((chiuse, chiusi), (["casa/claude-x"], ["casa/claude-x"]))
+
+    def test_pulisci_non_chiude_se_c_e_un_ramo_della_casa_con_lo_stesso_nome_nella_copia(self):
+        chiuse, chiusi, _ = self._pulizia(["ai-house/claude-x", "ai-house/vecchio"])
+        self.assertEqual((chiuse, chiusi), ([], []))
+
+    def test_la_prova_del_verde_si_scrive_anche_per_un_ramo_di_sessione(self):
+        self.toppa(cp, "CASA", new=self.cartella)
+        self.toppa(cp, "_git", return_value=COMMIT)
+        cp._scrivi_prova("ai/l01-colori-ruoli")
+        cp._scrivi_prova("ai-house/x")
+        cp._scrivi_prova("main")
+        cartella = self.cartella / "runs" / "verde-pubblico"
+        self.assertEqual((cartella / "l01-colori-ruoli.ok").read_text(encoding="utf-8").strip(), COMMIT)
+        self.assertEqual((cartella / "x.ok").read_text(encoding="utf-8").strip(), COMMIT)
+        self.assertEqual(sorted(p.name for p in cartella.iterdir()), ["l01-colori-ruoli.ok", "x.ok"])
+
+    def test_il_comando_pr_risponde_anche_per_un_ramo_di_sessione(self):
+        self.toppa(cp, "per_ramo", return_value=cp.Esito(cp.VERDE, "ok", 7))
+        scrive = self.toppa(cp, "_scrivi_prova")
+        self.toppa(cp, "_correggi_copertura")
+        fuori = io.StringIO()
+        with redirect_stdout(fuori), redirect_stderr(io.StringIO()):
+            self.assertEqual(cp.main(["x", "pr", "ai/l01-colori-ruoli", "sviluppo"]), 0)
+        self.assertEqual(fuori.getvalue().strip(), "True")
+        scrive.assert_called_once_with("ai/l01-colori-ruoli")
+
+    def test_albero_accetta_un_ramo_di_sessione(self):
+        comandi = []
+
+        def esegui(cmd, **kw):
+            comandi.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=ALBERO + "\n", stderr="")
+        self.toppa(cp.promuovi, "albero_filtrato", return_value="filtrato")
+        self.assertEqual(cp.albero("sviluppo", "ai/l01-colori-ruoli", esegui), "filtrato")
+        self.assertTrue(any(c[-1] == "ai/l01-colori-ruoli" and "fetch" in c for c in comandi))
+
 class ComandoTest(Base):
     def lancia(self, *argomenti):
         fuori = io.StringIO()

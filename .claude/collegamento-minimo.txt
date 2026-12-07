@@ -89,3 +89,5 @@ templates/office/diagnosi.js
 templates/office/fila_casa.js
 # 7/12: Titolare ha scelto «Sì, aggiungila e unisci» sulla scheda «Mandare anche la cartella degli agenti nel progetto pubblico e in main?»
 tools/produzione_manifesto.txt
+# 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S06, sessione L49)
+tools/controlli_pubblici.py
