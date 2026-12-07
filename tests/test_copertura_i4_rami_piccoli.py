@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.blocco_sorgente import blocco_finale
 from tools import revisore_revisiona, squad, tetto_runs
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -12,11 +13,7 @@ RADICE = Path(__file__).resolve().parent.parent
 
 def esegui_blocco_main(nome, globali):
     """Esegue il blocco `if __name__ == "__main__"` del file con i numeri di riga veri."""
-    percorso = RADICE / nome
-    righe = percorso.read_text().splitlines(keepends=True)
-    prima = next(i for i, r in enumerate(righe, 1) if r.startswith('if __name__ == "__main__"'))
-    exec(compile("\n" * (prima - 1) + "".join(righe[prima - 1:]), str(percorso), "exec"),
-         {"__name__": "__main__", **globali})
+    exec(blocco_finale(RADICE / nome), {"__name__": "__main__", **globali})
 
 
 class AvviiTest(unittest.TestCase):

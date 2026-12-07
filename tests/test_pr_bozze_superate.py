@@ -50,7 +50,7 @@ class BozzeSuperateTest(unittest.TestCase):
     def test_il_giro_applica_la_regola_e_cancella_il_ramo(self):
         chiamate = []
         pr_superate_giro.giro([PR], self.cartella, chiudere=True, esegui=finto(chiamate=chiamate))
-        self.assertIn(["git", "push", "origin", "--delete", RAMO], chiamate)
+        self.assertIn(["git", "push", "origin", "--delete", f"refs/heads/{RAMO}"], chiamate)
         self.assertEqual(pr_superate_giro.elenca([PR], self.cartella, finto()),
                          [(5, RAMO, "superata dall'unione della PR 9")])
 

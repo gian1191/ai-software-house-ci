@@ -20,6 +20,14 @@ class TestVerdeRepoPubblico(unittest.TestCase):
         self.assertEqual(esito[0], "blocca")
         self.assertIn("controlli_pubblici", esito[1])
 
+    def test_l_avviso_dice_la_strada_nuova_senza_rami_gemelli(self):
+        """Ordine S07: con S06 anche i rami ai/<nome> delle sessioni hanno il verde: niente più gemelli."""
+        esito = hook.da_evento(_bash("gh pr create --base sviluppo --title x"))
+        self.assertIn("ai/<nome>", esito[1])
+        self.assertIn("ai-house/<nome>", esito[1])
+        self.assertNotIn("gemell", esito[1].lower())
+        self.assertNotIn("gemell", hook.__doc__.lower())
+
     def test_avvisa_su_strumento_github(self):
         evento = {"tool_name": "mcp__github__create_pull_request", "tool_input": {"base": "sviluppo", "head": "a"}, "cwd": "/tmp"}
         self.assertEqual(hook.da_evento(evento)[0], "blocca")

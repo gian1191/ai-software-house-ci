@@ -7,8 +7,11 @@ from tools import controlli_pubblici as cp
 from tools import git_cruscotto_gh as cruscotto
 
 PRIVATE = [{"number": 1, "headRefName": "ai-house/x", "statusCheckRollup": [{"name": "CI", "conclusion": "FAILURE"}]},
-           {"number": 2, "headRefName": "altro", "statusCheckRollup": [{"name": "CI", "conclusion": "FAILURE"}]}]
-COPIA = [{"headRefName": "casa/x", "statusCheckRollup": [{"name": "CI", "conclusion": "SUCCESS"}]}]
+           {"number": 2, "headRefName": "altro", "statusCheckRollup": [{"name": "CI", "conclusion": "FAILURE"}]},
+           {"number": 3, "headRefName": "ai/x", "statusCheckRollup": [{"name": "CI", "conclusion": "FAILURE"}]},
+           {"number": 4, "headRefName": "ai/a/b", "statusCheckRollup": [{"name": "CI", "conclusion": "FAILURE"}]}]
+COPIA = [{"headRefName": "casa/x", "statusCheckRollup": [{"name": "CI", "conclusion": "SUCCESS"}]},
+         {"headRefName": "casa/claude-x", "statusCheckRollup": [{"name": "CI", "conclusion": "SUCCESS"}]}]
 
 
 class TestCruscotto(unittest.TestCase):
@@ -28,7 +31,8 @@ class TestCruscotto(unittest.TestCase):
         with self.con("1"):
             elenco = cruscotto.pr_aperte(self.esegui, repo=cp.REPO_PRIVATO)
             cruscotto.esecuzioni_ci(self.esegui, repo=cp.REPO_PRIVATO)
-        self.assertEqual([p["ci"] for p in elenco], ["verde", "rosso"])
+        # ai/x (sessione di Claude, S07) prende il verde di casa/claude-x; «altro» e «ai/a/b» restano come sono
+        self.assertEqual([p["ci"] for p in elenco], ["verde", "rosso", "verde", "rosso"])
         self.assertEqual(self.chiesti, [cp.REPO_PRIVATO, cp.REPO_COPIA, cp.REPO_COPIA])
 
     def test_spenta_o_altro_repo_restano_come_prima(self):

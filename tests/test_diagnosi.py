@@ -27,11 +27,11 @@ class TestDiagnosi(unittest.TestCase):
 
     def test_stato_con_tutto_acceso(self):
         frase = esegui("t.stato({Traduttore: {}, SalaPagine: {}, document: {getElementById: () => ({children: [1]})}})")
-        self.assertEqual(frase, "stato pagina: Traduttore=sì, SalaPagine=sì, scheda Claude costruita=sì, barra=no, stanza=sì, script=?")
+        self.assertEqual(frase, "stato pagina: Traduttore=sì, SalaPagine=sì, ClaudeSala=no, FilaCasa=no, scheda Claude costruita=sì, barra=no, stanza=sì, script=?")
 
     def test_stato_con_pezzi_mancanti(self):
         frase = esegui("t.stato({document: {getElementById: () => ({children: []})}})")
-        self.assertEqual(frase, "stato pagina: Traduttore=no, SalaPagine=no, scheda Claude costruita=no, barra=no, stanza=sì, script=?")
+        self.assertEqual(frase, "stato pagina: Traduttore=no, SalaPagine=no, ClaudeSala=no, FilaCasa=no, scheda Claude costruita=no, barra=no, stanza=sì, script=?")
 
 
 if __name__ == "__main__":

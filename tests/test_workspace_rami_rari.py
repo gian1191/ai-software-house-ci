@@ -318,13 +318,26 @@ class StaticiTest(unittest.TestCase):
             (repo / "web" / "package.json").write_text("{}")
             g(repo, "add", "-A")
             g(repo, "commit", "-qm", "dip")
+            scorta = Path(t) / "scorta"
+            # K40: la casa scarica da fuori (qui finta), il recinto installa dalla scorta senza rete.
+            toppa = mock.patch.object(ws.scarico_pacchetti, "scarica", return_value=scorta)
+            toppa.start()
+            self.addCleanup(toppa.stop)
             comando = ws.install_command(repo, base, {"command": "python3 -m unittest"})
-            self.assertIn("pip install -q -r requirements.txt", comando)
-            self.assertIn("npm install", comando)
-            self.assertEqual(ws.install_command(repo, base, {"install": "make dip"}), "make dip")
+            self.assertIn(f"pip install -q --isolated --no-index --find-links {scorta / 'pip'} "
+                          f"--only-binary=:all: -r {scorta / 'fogli' / 'requirements.txt'}", comando)
+            self.assertIn("--ignore-scripts", comando)
+            self.assertIn("npm install --offline", comando)
+            self.assertTrue(ws.install_command(repo, base, {"install": "make dip"}).endswith("; make dip"))
             solo_js = ws.install_command(repo, base, {"command": "npm test"})
             self.assertNotIn("pip", solo_js)
             self.assertIsNone(ws.install_command(repo, g(repo, "rev-parse", "HEAD").strip(), {}))
+
+
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
 
 
 if __name__ == "__main__":
