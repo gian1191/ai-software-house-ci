@@ -67,6 +67,43 @@ class TestOrdineGiaFatto(unittest.TestCase):
         self.assertFalse(ordine_dipendenze.gia_fatto("Modifica tools/a.py.", Path(".")))
 
 
+class TestFileNuoviScrittiInAltriModi(unittest.TestCase):
+    # Frasi come le scrivono gli ordini ux (ux/3 e ux/5): il testo intero degli ordini non è nel repo.
+    UX5 = (
+        "PARTE TECNICA: file NUOVI templates/office/app_nav.js e templates/office/app_nav.css; "
+        "poi nuovo file tests/js/app_nav.test.js"
+    )
+
+    def test_ux5_dice_i_due_file(self):
+        nuovi = ordine_dipendenze.file_nuovi(self.UX5)
+        self.assertEqual(nuovi[:2], ["templates/office/app_nav.js", "templates/office/app_nav.css"])
+        self.assertIn("tests/js/app_nav.test.js", nuovi)
+
+    def test_file_nuovo_minuscolo_con_spazio(self):
+        self.assertEqual(ordine_dipendenze.file_nuovi("Crea file NUOVO tools/a.py."), ["tools/a.py"])
+
+    def test_elenco_con_virgole_e_apici(self):
+        self.assertEqual(
+            ordine_dipendenze.file_nuovi("file NUOVI `a/x.css`, `a/y.svg` e `a/z.js`"),
+            ["a/x.css", "a/y.svg", "a/z.js"],
+        )
+
+    def test_css_e_svg_contano_come_percorsi_gia_in_main(self):
+        testo = "Usa templates/office/app.css e img/x.svg (già in main)."
+        self.assertEqual(ordine_dipendenze.percorsi_dati_per_presenti(testo), ["templates/office/app.css", "img/x.svg"])
+
+    def test_un_ordine_con_file_nuovi_in_altro_modo_e_gia_fatto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            radice = Path(tmp)
+            for p in ("templates/office/app_nav.js", "templates/office/app_nav.css", "tests/js/app_nav.test.js"):
+                (radice / p).parent.mkdir(parents=True, exist_ok=True)
+                (radice / p).write_text("x\n")
+            self.assertTrue(ordine_dipendenze.gia_fatto(self.UX5, radice))
+
+    def test_nuovo_file_minuscolo_non_taglia_la_frase(self):
+        testo = "Il nuovo file tools/x.py usa tools/y.py (già in main)."
+        self.assertIn("tools/y.py", ordine_dipendenze.percorsi_dati_per_presenti(testo))
+
 
 if __name__ == "__main__":
     unittest.main()

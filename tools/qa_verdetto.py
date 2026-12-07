@@ -17,6 +17,24 @@ PROMEMORIA = (
 )
 
 
+BLOCCO_JSON_RE = re.compile(r"\A```(?:json)?[ \t]*\n(.*)\n```\Z", re.S)
+
+
+def json_intero(testo: str | None) -> dict | None:
+    """L'oggetto JSON se la risposta è tutta e solo quello (al più dentro un unico blocco ```json), altrimenti None.
+
+    Un JSON in mezzo alla prosa non conta (K06): il testo intorno potrebbe venire dal lavoro rivisto.
+    """
+    pulito = (testo or "").strip()
+    if blocco := BLOCCO_JSON_RE.match(pulito):
+        pulito = blocco.group(1).strip()
+    try:
+        data = json.loads(pulito)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def ha_verdetto(testo: str) -> bool:
     """Vero se nel testo c'è il campo approved con true o false."""
     return bool(APPROVED_RE.search(testo or ""))

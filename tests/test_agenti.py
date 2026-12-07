@@ -18,6 +18,11 @@ def foglio(cartella: Path, nome: str, **campi) -> None:
 
 
 class RegistroVero(unittest.TestCase):
+    def test_i_fogli_vanno_in_main_e_nel_progetto_pubblico(self):
+        # senza questa riga le prove sui fogli veri restano rosse nel pubblico e main resta senza agenti
+        manifesto = (RADICE / "tools" / "produzione_manifesto.txt").read_text(encoding="utf-8")
+        self.assertIn("agenti/", manifesto.splitlines())
+
     def test_nove_fogli_si_caricano_e_controlla_non_trova_niente(self):
         reg = agenti.carica(RADICE / "agenti")
         self.assertEqual(sorted(reg), sorted(

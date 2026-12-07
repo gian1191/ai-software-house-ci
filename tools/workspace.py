@@ -17,6 +17,7 @@ import difflib
 import fnmatch
 import functools
 import importlib.util
+import logging
 import os
 import re
 import shlex
@@ -43,10 +44,16 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/session_sync.sh", "tools/test_mirati*.py", "tools/non_rompere.py",
                      "tools/land_automatico.py", "tools/controlli_pubblici.py", "tools/revisione_*.py",
                      "tools/revisore*.py", "tools/sync_skills_globali.py", "tools/produzione_manifesto.txt",
-                     ".sonarcloud.properties"]
+                     ".sonarcloud.properties",
+                     # K17: anche gli attrezzi che fanno rispettare il lucchetto, e la guardia dell'ufficio.
+                     "tools/workspace.py", "tools/uscita_protetta.py", "tools/ambiente_pulito.py",
+                     "tools/exit_criteria.py", "tools/file_vietati.py", "orchestrator.py",
+                     "tests/test_office_ux_nonperdita.py"]
 # Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
 # potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
 ECCEZIONI_PROTETTI: frozenset[str] = frozenset()
+
+log = logging.getLogger(__name__)
 
 
 class WorkspaceError(RuntimeError):
@@ -487,14 +494,40 @@ def normalize_path(path: str, worktree: Path) -> str:
                 parts.append(part)
         relative = "/".join(parts)
     else:
-        try:
-            relative = Path(raw).resolve().relative_to(root).as_posix()
-        except ValueError:
-            raise ValueError(f"percorso assoluto fuori dal progetto: {raw}. Usa percorsi relativi alla "
-                             f"radice del progetto ({root})") from None
+        relative = _relativo_assoluto(raw, worktree, root)
     if relative in ("", "."):
         raise ValueError(f"percorso vuoto o uguale alla radice del progetto: {raw!r}. Indica un file")
+    _senza_link(relative, root)
     return relative
+
+
+def _relativo_assoluto(raw: str, worktree: Path, root: Path) -> str:
+    """Un percorso assoluto letto così com'è, senza seguire i link che contiene."""
+    pulito = Path(os.path.normpath(raw))
+    for radice in (root, worktree.absolute()):
+        try:
+            return pulito.relative_to(radice).as_posix()
+        except ValueError:
+            continue
+    try:  # la radice stessa passa da un link (es. /tmp e /private/tmp sul Mac): si segue solo quello
+        return (Path(os.path.realpath(pulito.parent)) / pulito.name).relative_to(root).as_posix()
+    except ValueError:
+        raise ValueError(f"percorso assoluto fuori dal progetto: {raw}. Usa percorsi relativi alla "
+                         f"radice del progetto ({root})") from None
+
+
+def _senza_link(relative: str, root: Path) -> None:
+    """ValueError se il percorso attraversa un link simbolico o finisce fuori dalla radice (K09)."""
+    corrente = root
+    for parte in PurePosixPath(relative).parts:
+        corrente = corrente / parte
+        if corrente.is_symlink():
+            raise ValueError(f"percorso con link simbolico: {relative}. I collegamenti verso altre cartelle "
+                             "non sono ammessi")
+    try:
+        (root / relative).resolve().relative_to(root)
+    except ValueError:
+        raise ValueError(f"percorso con link simbolico: {relative} porta fuori dal progetto") from None
 
 
 def guess_requests(reply: str, worktree: Path, limit: int = 3) -> list[tuple]:
@@ -541,8 +574,11 @@ def check_path(path: str, protected: list[str]) -> str | None:
         return f"percorso non ammesso: {path}"
     if path in ECCEZIONI_PROTETTI:
         return None
+    # Sul Mac «TOOLS/x.py» e «tools/x.py» sono lo stesso file: il confronto ignora le maiuscole.
+    basso = path.lower()
     for pattern in protected:
-        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path + "/", pattern):
+        modello = pattern.lower()
+        if fnmatch.fnmatchcase(basso, modello) or fnmatch.fnmatchcase(basso + "/", modello):
             return f"percorso protetto ({pattern}): {path}"
     return None
 
@@ -763,6 +799,8 @@ def _apply_funzione_ancora(edit: Edit, current: str | None, pending: dict[str, s
 
 
 def _write(worktree: Path, pending: dict[str, str]) -> list[str]:
+    for path in pending:  # K09: un link comparso dopo i controlli non deve far scrivere fuori dal progetto
+        normalize_path(path, worktree)
     for path, text in pending.items():
         full = worktree / path
         full.parent.mkdir(parents=True, exist_ok=True)
@@ -814,17 +852,43 @@ def apply_rewrites(worktree: Path, edits: list[Edit], paths: set[str], protected
     return _write(worktree, pending)
 
 
-def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
-    """Riserva per i modelli che rispondono comunque con un diff unificato."""
+_NOME_PATCH = r'"(?:[^"\\]|\\.)*"'  # un nome che git ha scritto tra virgolette, con i codici \NNN
+PATCH_VIETATA_RE = re.compile(r"^(?:(?:new file |old |new |deleted file )?mode 120000|index \S+ 120000"
+                              r"|(?:rename|copy) (?:from|to) )")
+PATCH_RIGA_FILE_RE = re.compile(rf"^(?:---|\+\+\+) ({_NOME_PATCH}|\S+)")
+PATCH_DIFF_GIT_RE = re.compile(rf"^diff --git ({_NOME_PATCH}|a/.*?) ({_NOME_PATCH}|b/.*)$")
+
+
+def _nome_in_patch(nome: str) -> str:
+    """Il nome vero di un file in una patch: tolte le virgolette e i codici, e il prefisso a/ o b/."""
+    if nome.startswith('"') and nome.endswith('"') and len(nome) > 1:
+        nome = nome[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape") \
+            .encode("latin-1").decode("utf-8", "replace")
+    return nome[2:] if nome[:2] in ("a/", "b/") else nome
+
+
+def _percorsi_patch(patch: str) -> set[str]:
+    """I file nominati nella patch, ValueError per link simbolici, rinomine e copie (K09)."""
     paths = set()
     for line in patch.splitlines():
-        match = re.match(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", line)
-        if match and match.group(1) != "/dev/null":
-            paths.add(match.group(1))
+        if PATCH_VIETATA_RE.match(line):
+            motivo = "link simbolico" if "120000" in line else "rinomina o copia di file"
+            raise ValueError(f"patch non ammessa ({motivo}): {line.strip()}. Scrivi il contenuto dei file")
+        if match := PATCH_DIFF_GIT_RE.match(line):
+            paths.update(_nome_in_patch(n) for n in match.groups())
+        elif (match := PATCH_RIGA_FILE_RE.match(line)) and match.group(1) != "/dev/null":
+            paths.add(_nome_in_patch(match.group(1)))
+    return paths
+
+
+def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
+    """Riserva per i modelli che rispondono comunque con un diff unificato."""
+    paths = _percorsi_patch(patch)
     for path in paths:
         reason = check_path(path, protected)
         if reason:
             raise ValueError(reason)
+        normalize_path(path, worktree)
     res = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, text=True,
                          cwd=worktree, capture_output=True)
     if res.returncode != 0:
@@ -1105,8 +1169,19 @@ def is_ancestor(worktree: Path, older: str, newer: str) -> bool:
                           capture_output=True).returncode == 0
 
 
-def commit_all(worktree: Path, message: str) -> str | None:
-    """Commit locale di tutto ciò che è cambiato; None se non c'è niente da salvare."""
+def commit_all(worktree: Path, message: str, protected: list[str] | None = None) -> str | None:
+    """Commit locale di tutto ciò che è cambiato; None se non c'è niente da salvare.
+
+    Prima si chiede a git l'elenco vero dei file cambiati: un file protetto torna com'era (K17),
+    da qualunque strada sia stato cambiato (rinomina, nome strano, prove che lo riscrivono).
+    `protected` aggiunge pattern a DEFAULT_PROTECTED, non li sostituisce.
+    """
+    from tools import uscita_protetta
+    toccati = uscita_protetta.protetti_toccati(uscita_protetta.cambiati(worktree),
+                                               DEFAULT_PROTECTED + list(protected or []))
+    for frase in uscita_protetta.rimetti(worktree, toccati):
+        log.warning(frase)
+        print(f"   ↩️  {frase}")
     git(worktree, "add", "-A")
     if not git(worktree, "status", "--porcelain").strip():
         return None

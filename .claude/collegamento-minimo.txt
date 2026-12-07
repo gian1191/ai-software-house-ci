@@ -83,7 +83,34 @@ tools/revisore_controlli.py
 tools/session_sync.sh
 tools/sync_skills_globali.py
 tools/workspace.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L03, ordini S03 e C17)
+tools/fila_precedenza.py
+tools/fila_prossimo.py
+tools/pagella.py
 # 7/12: Titolare ha scritto «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine U01, sessione L02)
 templates/office/claude_sala.js
 templates/office/diagnosi.js
 templates/office/fila_casa.js
+# 7/12: Titolare ha scelto «Sì, aggiungila e unisci» sulla scheda «Mandare anche la cartella degli agenti nel progetto pubblico e in main?»
+tools/produzione_manifesto.txt
+# 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S06, sessione L49)
+tools/controlli_pubblici.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L20, ordini X01, O01, O02)
+tools/ordine_dipendenze.py
+tools/sistema.py
+tools/solo_mac_elenco.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L07, ordine S05)
+orchestrator.py
+tools/ordine_semplice.py
+tools/router.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L08, ordini K17, K09, K06)
+tools/qa_tools.py
+tools/qa_verdetto.py
+tools/revisore_testo.py
+tools/uscita_protetta.py
+tools/workspace.py
+# 7/12/2026: Titolare ha scelto «Sì, cambia anche quel file» nella scheda del thread (sessione L08, ordine K06: il blocco dei lavori troppo lunghi sta in revisore_revisiona.py)
+tools/revisore_revisiona.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L52, ordine S08)
+orchestrator.py
+tools/squad_pm.py
