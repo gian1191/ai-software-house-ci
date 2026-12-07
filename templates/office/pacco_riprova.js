@@ -57,7 +57,7 @@
     // Il riquadro è fisso in alto: la pagina scende della sua altezza, così non copre niente.
     spostamentoPrima = doc.body.style.paddingTop || "";
     const altezza = riquadro.offsetHeight || (riquadro.getBoundingClientRect && riquadro.getBoundingClientRect().height) || 0;
-    doc.body.style.paddingTop = `${(parseFloat(spostamentoPrima) || 0) + altezza}px`;
+    doc.body.style.paddingTop = `${(Number.parseFloat(spostamentoPrima) || 0) + altezza}px`;
   }
 
   /** Toglie il riquadro (se c'è) e rimette la pagina dov'era. */

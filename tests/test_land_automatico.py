@@ -266,8 +266,10 @@ class SoloDallaCasa(unittest.TestCase):
         self.assertIn("mai dal worktree", la.__doc__)
 
     def test_la_guida_non_dice_piu_dal_worktree(self):
-        guida = (Path(__file__).resolve().parent.parent / "docs" / "architettura" / "land-automatico.md").read_text(
-            encoding="utf-8")
+        pagina = Path(__file__).resolve().parent.parent / "docs" / "architettura" / "land-automatico.md"
+        if not pagina.exists():
+            self.skipTest("la guida tecnica non viaggia nella copia pubblica")
+        guida = pagina.read_text(encoding="utf-8")
         self.assertNotIn("dal worktree del tema", guida)
         self.assertIn("dalla cartella della casa, mai dal worktree", guida)
 

@@ -262,3 +262,46 @@ test("diagnosi (U32): la riga contiene il giorno e l'ora", () => {
   assert.strictEqual(riga, "pacco non arrivato il 07/12/2026 alle 16:02: x");
   assert.match(righePacco(JSON.stringify([{ quando: "boh", cosa: "y" }]))[0].messaggio, /^pacco non arrivato giorno e ora sconosciuti: y$/);
 });
+
+/** Documento finto con tre fogli di stile, nessuno arrivato. */
+function treFogliMancanti(doc) {
+  for (const nome of ["a.css", "b.css", "c.css"]) {
+    const link = doc.createElement("link");
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", `/static/${nome}`);
+    link.sheet = null;
+    doc.head.append(link);
+  }
+}
+
+test("diagnosi (S13): tre fogli mancanti contano tre nel limite dei 12, ognuno con un solo argomento", async () => {
+  const f = carica("diagnosi.js", { prepara: treFogliMancanti });
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 3);
+  assert.deepStrictEqual(f.chiamate.map((c) => JSON.parse(c.opzioni.body).file), ["a.css", "b.css", "c.css"]);
+  for (let i = 0; i < 20; i++) f.dispatchEvent(new Evento("error", { message: "x" }));
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 12, "i fogli mancanti devono consumare il limite come gli altri messaggi");
+});
+
+test("diagnosi (S13): un invio che fallisce non produce unhandledrejection né un secondo invio", async () => {
+  const rifiuti = [];
+  const segna = (motivo) => rifiuti.push(motivo);
+  process.on("unhandledRejection", segna);
+  try {
+    let invii = 0;
+    const f = browser({ prepara: treFogliMancanti, extra: { fetch: () => { invii += 1; return Promise.reject(new Error("rete giù")); } } });
+    const rifiutiPagina = [];
+    const originale = f.addEventListener;
+    f.addEventListener = (t, fn, cattura) => { if (t === "unhandledrejection") rifiutiPagina.push(fn); originale(t, fn, cattura); };
+    f.localStorage.setItem("paccoNonArrivato", JSON.stringify([{ quando: "2026-12-07T16:02:00", cosa: "x" }]));
+    esegui(f, "diagnosi.js");
+    f.dispatchEvent(new Evento("error", { message: "boom" }));
+    f.timer[0].f();
+    await pausa(); await pausa(); await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(rifiuti, []);
+    assert.strictEqual(invii, 6, "tre fogli, la voce del pacco, l'errore e lo stato: nessun invio in più");
+  } finally {
+    process.off("unhandledRejection", segna);
+  }
+});

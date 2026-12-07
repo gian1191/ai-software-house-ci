@@ -99,22 +99,37 @@ def elenco_md(trovate: list[Sospetta]) -> str:
     return "\n".join(righe + [""])
 
 
+def _uscita_dentro(radice, uscita) -> Path:
+    """Il file di uscita, risolto; ValueError se la radice non ha `tests` o se l'uscita cade fuori dalla radice."""
+    radice = Path(radice).resolve()
+    if not (radice / "tests").is_dir():
+        raise ValueError(f"in {radice} non c'è la cartella tests: indica la radice del progetto")
+    pieno = Path(uscita).resolve()
+    if not pieno.is_relative_to(radice):
+        raise ValueError(f"l'elenco andrebbe in {pieno}, fuori dal progetto {radice}: non lo scrivo")
+    return pieno
+
+
 def scrivi_elenco(cartella_tests, uscita) -> list[Sospetta]:
-    """Scrive l'elenco in `uscita` e restituisce le sospette trovate."""
+    """Scrive l'elenco in `uscita` (solo dentro la radice del progetto) e restituisce le sospette trovate."""
+    cartella_tests = Path(cartella_tests)
+    pieno = _uscita_dentro(cartella_tests.parent, uscita)
     trovate = sospette(cartella_tests)
-    uscita = Path(uscita)
-    uscita.parent.mkdir(parents=True, exist_ok=True)
-    uscita.write_text(elenco_md(trovate), encoding="utf-8")
+    pieno.parent.mkdir(parents=True, exist_ok=True)
+    pieno.write_text(elenco_md(trovate), encoding="utf-8")
     return trovate
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    radice = Path(argv[0]) if argv else Path.cwd()
-    trovate = scrivi_elenco(radice / "tests", radice / USCITA)
+    radice = Path(argv[0] if argv else Path.cwd()).resolve()
+    try:
+        trovate = scrivi_elenco(radice / "tests", radice / USCITA)
+    except ValueError as errore:
+        print(f"prove_ballerine: {errore}", file=sys.stderr)
+        return 2
     print(f"Prove sospette: {len({s.file for s in trovate})} file, {len(trovate)} punti. Elenco in {USCITA}.")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

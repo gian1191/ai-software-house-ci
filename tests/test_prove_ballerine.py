@@ -1,4 +1,5 @@
 """Prove ballerine (tools/prove_ballerine.py): trova le prove che possono diventare rosse per caso."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,6 +66,47 @@ class Sospette(unittest.TestCase):
         uscita = self.radice / "prove-ballerine.md"
         self.assertEqual(pb.scrivi_elenco(self.tests, uscita), [])
         self.assertIn("Nessuna prova sospetta", uscita.read_text())
+
+
+
+class SoloDentroLaRadice(unittest.TestCase):
+    """S13: la radice viene dalla riga di comando, quindi l'elenco si scrive solo dentro di lei."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.base = Path(cartella.name).resolve()
+        self.radice = self.base / "progetto"
+        self.radice.mkdir()
+        self.fuori = self.base / "fuori"
+        self.fuori.mkdir()
+
+    def _contenuto(self, cartella):
+        return sorted(str(p.relative_to(cartella)) for p in cartella.rglob("*"))
+
+    def test_radice_senza_tests_esce_con_2_e_non_crea_niente(self):
+        prima = self._contenuto(self.base)
+        self.assertEqual(pb.main([str(self.radice)]), 2)
+        self.assertEqual(self._contenuto(self.base), prima)
+
+    def test_uscita_che_passa_da_un_link_fuori_rifiutata(self):
+        (self.radice / "tests").mkdir()
+        os.symlink(self.fuori, self.radice / "docs")
+        self.assertEqual(pb.main([str(self.radice)]), 2)
+        self.assertEqual(self._contenuto(self.fuori), [])
+
+    def test_uscita_fuori_dalla_radice_rifiutata(self):
+        (self.radice / "tests").mkdir()
+        with self.assertRaises(ValueError):
+            pb.scrivi_elenco(self.radice / "tests", self.radice / ".." / "fuori" / "elenco.md")
+        self.assertEqual(self._contenuto(self.fuori), [])
+
+    def test_caso_normale_scrive_lo_stesso_elenco(self):
+        (self.radice / "tests").mkdir()
+        (self.radice / "tests" / "test_attesa.py").write_text(f"import time\n{SONNO}(10)\n")
+        self.assertEqual(pb.main([str(self.radice)]), 0)
+        atteso = pb.elenco_md(pb.sospette(self.radice / "tests"))
+        self.assertEqual((self.radice / pb.USCITA).read_text(encoding="utf-8"), atteso)
 
 
 if __name__ == "__main__":
