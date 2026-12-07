@@ -96,10 +96,10 @@
   }
 
   function avvia() {
-  if (!crea()) return;
-  aggiungiStile();
-  void carica();
-  setInterval(() => void carica(), INTERVALLO_MS);
+    if (!crea()) return;
+    aggiungiStile();
+    void carica();
+    setInterval(() => void carica(), INTERVALLO_MS);
   }
 
   avvia();
