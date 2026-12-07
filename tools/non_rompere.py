@@ -39,9 +39,13 @@ def simboli_tolti(vecchio: str, nuovo: str) -> set[str]:
 
 
 def ancora_usati(nome: str, percorso: str, file_python: dict[str, str]) -> list[str]:
-    """File (diversi da quello che li definiva) che nominano ancora il simbolo."""
+    """File (diversi da quello che li definiva) che nominano ancora il simbolo e anche il suo modulo.
+
+    Senza il modulo la parola è un caso: «pronta» o «prossima» stanno in tanti testi che non c'entrano."""
     parola = re.compile(rf"\b{re.escape(nome)}\b")
-    return sorted(p for p, testo in file_python.items() if p != percorso and parola.search(testo))
+    modulo = re.compile(rf"\b{re.escape(Path(percorso).stem)}\b")
+    return sorted(p for p, testo in file_python.items()
+                  if p != percorso and parola.search(testo) and modulo.search(testo))
 
 
 def prove_nette(vecchi: dict[str, str], nuovi: dict[str, str]) -> int:

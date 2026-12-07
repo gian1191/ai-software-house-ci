@@ -12,7 +12,6 @@ ECCEZIONI = {
     "ci_verde.py": "lettura privata usata da verde_ufficiale con l'interruttore spento e dalla promozione privata",
     "promozione_passi.py": "mostra solo l'avanzamento dei job della promozione privata",
     "sonar_copertura.py": "rilancia la CI privata per far partire l'analisi, non decide il verde",
-    "unione_pr.py": "unisce solo con tutti i controlli verdi: con la CI privata rossa resta fermo",
     "pulizia_superate.py": "chiede il campo e lo passa a pr_bozze_ferme, che decide con verde_ufficiale",
     "git_cruscotto_gh.py": "solo visualizzazione nel cruscotto",
     "push_unico.py": "legge i giri della copia pubblica (non la CI privata) solo per non annullarli con un nuovo invio",

@@ -15,6 +15,11 @@ class TestNonRompere(unittest.TestCase):
         files = {"tools/x.py": "def b(): pass", "tools/y.py": "x.b()", "tools/z.py": "niente"}
         self.assertEqual(non_rompere.ancora_usati("b", "tools/x.py", files), ["tools/y.py"])
 
+    def test_parola_comune_senza_il_modulo_non_conta(self):
+        files = {"tools/x.py": "", "tools/y.py": "prossima = 1  # pronta", "tools/z.py": "from tools.x import pronta"}
+        self.assertEqual(non_rompere.ancora_usati("prossima", "tools/x.py", files), [])
+        self.assertEqual(non_rompere.ancora_usati("pronta", "tools/x.py", files), ["tools/z.py"])
+
     def test_prove_nette(self):
         self.assertEqual(non_rompere.prove_nette({"t": "def test_a(): pass\ndef test_b(): pass"}, {"t": "def test_a(): pass"}), -1)
         self.assertEqual(non_rompere.prove_nette({"t": ""}, {"t": "    def test_a(self): pass"}), 1)
