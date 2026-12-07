@@ -25,7 +25,7 @@ class NotificaCliccabileTest(unittest.TestCase):
     def test_file_comando_e_pulizia(self):
         with tempfile.TemporaryDirectory() as d:
             cartella = Path(d)
-            adesso = datetime(2026, 12, 6, 10, 0, 0)
+            adesso = datetime.now()  # data vera: i file hanno l'ora di oggi e una data fissa scade
             vecchio = cartella / "vecchio.txt"
             vecchio.write_text("x")
             nuovo = nc.sostituisci(DIRETTO, cartella, adesso, notifier="/x/tn")
