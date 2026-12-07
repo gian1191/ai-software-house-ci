@@ -9,8 +9,6 @@ from tools import sonar_correzione
 from tools.ramo_base import ramo_base, riferimento
 from tools.rami_protetti import protetto
 
-NOME_SONAR = "SonarCloud Code Analysis"
-RAMI_PROTETTI = ("main", "master")
 _TEMA = re.compile(r"[^A-Za-z0-9]+")
 # Le PR della casa non scrivono ancora i documenti: per ora solo avviso, così la fila di unione non si ferma.
 # Il ritardo lo mostra tools/doc_giro_settimanale.py. Per renderlo bloccante anche per la casa: "DOC_OBBLIGATORIA=blocca".
@@ -21,38 +19,6 @@ _RAMO_VALIDO = re.compile(r"^[A-Za-z0-9/_-]+$")
 def tema_pr(numero: int) -> str:
     """Nome del tema di lavoro per una richiesta, per esempio «pr-211»."""
     return f"pr-{int(numero)}"
-
-
-def controlli_verdi(pr: dict) -> bool:
-    """Tutti i controlli sono finiti con successo e Sonar c'è ed è verde."""
-    controlli = pr.get("statusCheckRollup") or []
-    if not controlli:
-        return False
-    sonar = False
-    for c in controlli:
-        esito = c.get("conclusion") or c.get("state")
-        if c.get("status") not in (None, "COMPLETED") and c.get("state") is None:
-            return False
-        if esito not in ("SUCCESS", "NEUTRAL", "SKIPPED"):
-            return False
-        if c.get("name") == NOME_SONAR and esito == "SUCCESS":
-            sonar = True
-    return sonar
-
-
-def pronta(pr: dict) -> bool:
-    """Una richiesta si unisce da sola solo se è pronta davvero."""
-    if pr.get("isDraft") or pr.get("headRefName") in (*RAMI_PROTETTI, ramo_base()):
-        return False
-    if pr.get("mergeable") != "MERGEABLE":
-        return False
-    return controlli_verdi(pr)
-
-
-def prossima(elenco: list[dict]) -> dict | None:
-    """La richiesta pronta col numero più basso (la più vecchia), o None."""
-    pronte = [p for p in elenco if pronta(p)]
-    return min(pronte, key=lambda p: p["number"]) if pronte else None
 
 
 def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:

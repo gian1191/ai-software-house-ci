@@ -36,7 +36,8 @@ class RamoBaseTest(unittest.TestCase):
 
     def test_pr_dal_ramo_base_non_si_unisce(self):
         with mock.patch.dict(os.environ, {"RAMO_BASE": "sviluppo"}):
-            self.assertFalse(unione_pr.pronta({"headRefName": "sviluppo", "mergeable": "MERGEABLE"}))
+            with self.assertRaises(ValueError):
+                unione_pr.passi_pr(7, "sviluppo", "/r", "ok")
 
 
 if __name__ == "__main__":
