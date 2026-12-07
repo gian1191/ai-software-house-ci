@@ -1,20 +1,22 @@
 """Testi semplici per Mac e Telegram: ogni avviso in tre righe, il riepilogo orario in una frase.
 
 Schema fisso, pensato per chi non è tecnico:
-  riga 1: cosa è successo, in italiano normale
-  riga 2: «Esito: riuscito» oppure «Esito: NON riuscito» (commit abbreviato solo qui, in fondo)
-  riga 3: «Cosa devi fare tu: niente» oppure l'azione precisa
+  riga 1: com'è andata nelle prime parole (Pubblicato, NON pubblicato, In attesa, Serve te) e di cosa si parla
+  riga 2: «Perché: …» in parole normali (se è andata bene, cosa succede adesso)
+  riga 3: «Tu: niente» oppure l'azione precisa
 
 Solo libreria standard: lo carica anche lo script ~/.house-notify/telegram_notifica.py (fuori dal repo) con il percorso
 del file, quindi niente import di altri moduli della casa. Chi non riconosce un avviso lo lascia com'è nella riga 1.
 """
 from __future__ import annotations
 
-NIENTE = "Cosa devi fare tu: niente"
-FARE = "Cosa devi fare tu:"
+NIENTE = "Tu: niente"
+FARE = "Tu:"
+CLAUDE = "niente, ci pensa Claude"
+STATI = ("Pubblicato", "NON ", "In attesa", "Riuscito", "Serve te")  # prime parole di un titolo già semplice
 MAX_RIGA = 140
 MAX_INTERA = 1500  # promozione: l'elenco di cosa è entrato va detto tutto
-_MARCA = "\nCosa devi fare tu:"
+_MARCHE = ("\nTu:", "\nCosa devi fare tu:")  # la seconda: script fuori dal repo
 
 
 def _corta(testo: str, massimo: int = MAX_RIGA) -> str:
@@ -32,14 +34,34 @@ def _a_capo(testo: str) -> str:
 
 
 def gia_semplice(testo: str) -> bool:
-    return _MARCA in _a_capo(testo)
+    return any(m in _a_capo(testo) for m in _MARCHE)
 
 
-def tre_righe(cosa: str, esito: str, fare: str = NIENTE, commit: str = "", massimo: int = MAX_RIGA) -> tuple[str, str]:
-    """(riga 1, righe 2 e 3). Il commit, se c'è, sta solo in fondo alla riga dell'esito."""
-    riga_esito = f"Esito: {esito}" + (f" (commit {commit[:8]})" if commit else "")
+def tre_righe(titolo: str, perche: str, fare: str = NIENTE, massimo: int = MAX_RIGA) -> tuple[str, str]:
+    """(riga 1, righe 2 e 3). La riga 1 comincia sempre con com'è andata."""
     riga_fare = fare if fare.startswith(FARE) else f"{FARE} {fare}"
-    return _corta(cosa, massimo), f"{riga_esito}\n{riga_fare}"
+    return _corta(titolo, massimo), f"{perche}\n{riga_fare}"
+
+
+_MOTIVI = (
+    ("documentazione non è aggiornata", "manca l'aggiornamento della documentazione"),
+    ("prove di regola fallite", "un controllo sulle regole della casa non è passato"),
+    ("controlli di qualità non superati", "il codice non ha passato i controlli di qualità"),
+    ("manca il verde", "manca la prova che i controlli sono passati"),
+    ("conflitto", "due lavori hanno cambiato le stesse righe"),
+    ("test falliti", "alcune prove non sono passate"),
+)
+_PAROLE = (("controlli pubblici rossi", "alcuni controlli non sono passati"),
+           ("controlli rossi", "alcuni controlli non sono passati"))
+_SUPERFLUE = ("scrivi nel thread", "lo sistema claude", "tu non devi fare", "arriva in main con la promozione")
+
+
+def _motivo(grezzo: str) -> str:
+    basso = grezzo.lower()
+    for cercato, semplice in _MOTIVI:
+        if cercato in basso:
+            return semplice
+    return _corta(grezzo.lstrip(": ").removesuffix(": non pubblico") or "non è stato detto", 90)
 
 
 def _land(testo: str) -> tuple[str, str] | None:
@@ -48,63 +70,52 @@ def _land(testo: str) -> tuple[str, str] | None:
     resto = testo[5:]
     if " NON pubblicato" in resto:
         tema, _, motivo = resto.partition(" NON pubblicato")
-        return tre_righe(f"Il lavoro «{_tema(tema)}» NON è stato pubblicato",
-                         f"NON riuscito. Motivo: {_corta(motivo.lstrip(': '), 90)}",
-                         "niente, se ne occupa il thread che ha lanciato la pubblicazione")
+        return tre_righe(f"NON pubblicato: {_tema(tema)}", f"Perché: {_motivo(motivo)}", CLAUDE)
     tema, trovato, dopo = resto.partition(" pubblicato su ")
     if not trovato:
         return None
-    ramo, _, commit = dopo.partition(": ")
-    return tre_righe(f"Il lavoro «{_tema(tema)}» è stato pubblicato su {ramo}", "riuscito", commit=commit.strip())
-
-
-def _commit_in(frase: str) -> str:
-    for parola in frase.replace(".", " ").replace(",", " ").split():
-        if len(parola) >= 7 and all(c in "0123456789abcdef" for c in parola):
-            return parola
-    return ""
+    ramo = dopo.partition(": ")[0]
+    poi = "Entra in main da solo" if ramo == "sviluppo" else f"Ora è in {ramo}"
+    return tre_righe(f"Pubblicato: {_tema(tema)}", poi)
 
 
 def _promozione(testo: str) -> tuple[str, str] | None:
     pulito = testo.lstrip("✅❌ ").strip()
     if pulito.startswith("Promozione riuscita"):
-        _, _, entrato = pulito.partition("Entra: ")
-        cosa = "Promozione in main fatta" + (f": entra {entrato.strip()}" if entrato else "")
-        return tre_righe(cosa, "riuscito", commit=_commit_in(pulito.partition("Entra: ")[0]), massimo=MAX_INTERA)
+        entrato = pulito.partition("Entra: ")[2].strip()
+        cosa = "Pubblicato in main" + (f": {entrato}" if entrato else "")
+        return tre_righe(cosa, "La promozione è finita", massimo=MAX_INTERA)
     if pulito.startswith("Promozione non fatta"):
         _, _, motivo = pulito.partition("com'è: ")
         if "in corso" in motivo.lower() or "non compare" in motivo.lower():  # solo attesa dei controlli: non è un fallimento
-            return tre_righe("La promozione in main aspetta i controlli sulla copia pubblica", "in attesa, main resta com'è",
-                             "niente, riparte da sola appena i controlli finiscono")
-        return tre_righe("La promozione in main NON è stata fatta",
-                         f"NON riuscito, main resta com'è. Motivo: {_corta(motivo, 90)}",
-                         "niente, il giro automatico riprova da solo ogni 10 minuti")
+            return tre_righe("In attesa: promozione", "Perché: i controlli non sono ancora finiti",
+                             "niente, riparte da sola")
+        return tre_righe("NON pubblicato in main", f"Perché: {_motivo(motivo)}", "niente, riprova da sola ogni 10 minuti")
     return None
 
 
 def _sviluppo(titolo: str, testo: str) -> tuple[str, str] | None:
-    sha, _, motivo = testo.partition(": ")
+    motivo = testo.partition(": ")[2]
     if titolo == "Sviluppo verde":
-        return tre_righe("Sviluppo è pronto per andare in main", "riuscito (controlli e Sonar a posto)", commit=sha)
+        return tre_righe("Riuscito: sviluppo è pronto per andare in main", "Controlli e Sonar sono a posto")
     if titolo == "Sviluppo non promuovibile":
-        return tre_righe("Sviluppo non può ancora andare in main", f"NON pronto. Motivo: {_corta(motivo, 90)}",
-                         "niente subito; se vuoi sapere di più chiedilo nel thread del coordinatore", commit=sha)
+        return tre_righe("NON pronto: sviluppo non può ancora andare in main", f"Perché: {_motivo(motivo)}",
+                         "niente; se vuoi sapere di più chiedilo al coordinatore")
     return None
 
 
 def _sonar(titolo: str) -> tuple[str, str] | None:
     if "sonar blocca" not in titolo.lower():
         return None
-    return tre_righe("Sonar ha trovato problemi nuovi: la promozione è ferma", "NON riuscito, serve una correzione",
-                     "niente, i dettagli sono in runs/sonar-segnalazioni-*.txt e si correggono dal thread di sviluppo")
+    return tre_righe("NON pubblicato in main: Sonar ha trovato problemi nuovi",
+                     "Perché: il codice nuovo va corretto prima", CLAUDE)
 
 
 def _pubblicazione_main(titolo: str, testo: str) -> tuple[str, str] | None:
     if not titolo.lower().endswith("in main") or "In main ora c'è" not in testo:
         return None
-    resto = testo.partition("In main ora c'è ")[2]
-    commit, _, cosa = resto.partition(": ")
-    return tre_righe(f"Pubblicato in main: {_corta(cosa, MAX_INTERA)}", "riuscito", commit=commit.strip(), massimo=MAX_INTERA)
+    cosa = testo.partition("In main ora c'è ")[2].partition(": ")[2]
+    return tre_righe(f"Pubblicato in main: {_corta(cosa, MAX_INTERA)}", "La pubblicazione è finita", massimo=MAX_INTERA)
 
 
 _SERVE = ("serve il tuo", "serve un tuo", "serve il sì", "serve il si", "attende il tuo", "in attesa del tuo", "permesso", "conferma")
@@ -112,24 +123,75 @@ _ROSSO = ("fallit", "non riuscit", "non fatta", "non pubblicat", "bocciat", "err
           "controlli rossi", "non è su ")
 
 
+def _pulito(testo: str) -> str:
+    """Via le frasi che non servono a chi legge («scrivi nel thread») e il gergo."""
+    frasi = [f for f in testo.strip().split(". ") if not any(x in f.lower() for x in _SUPERFLUE)]
+    frase = ". ".join(frasi).rstrip(". ")
+    for gergo, semplice in _PAROLE:
+        frase = frase.replace(gergo, semplice)
+    return frase
+
+
 def _generico(titolo: str, testo: str) -> tuple[str, str]:
-    """Avviso non riconosciuto: il testo resta com'è (accorciato), l'esito si legge dalle parole chiave."""
-    base = testo.strip() or titolo
+    """Avviso non riconosciuto: l'esito si legge dalle parole chiave, il nome dal titolo o dall'inizio del testo."""
     basso = f"{titolo} {testo}".lower()
+    cosa = titolo.removeprefix("Casa:").strip()
+    inizio, due_punti, dopo = testo.strip().partition(": ")
+    if due_punti and "-" in inizio and " " not in inizio:  # «nome-del-lavoro: com'è andata»
+        cosa, testo = _tema(inizio), dopo
+    frase = _pulito(testo)
+    for prefisso in ("NON è ancora su sviluppo: ", "NON è su sviluppo: "):
+        frase = frase.removeprefix(prefisso)
+    frase = frase or cosa
     if any(p in basso for p in _SERVE):
-        return tre_righe(base, "in attesa di te", "rispondi nel thread o nella chat del progetto")
+        return tre_righe(f"Serve te: {cosa}", frase, "rispondi nel thread o nella chat del progetto")
     if "non è ancora su " in basso:  # solo coda dei controlli: né riuscito né fallito
-        return tre_righe(base, "in attesa")
+        return tre_righe(f"In attesa: {cosa}", f"Perché: {frase}")
     if any(p in basso for p in _ROSSO):
-        return tre_righe(base, "NON riuscito", "niente subito, lo sistema il thread che se ne occupa")
-    return tre_righe(base, "riuscito")
+        stato = "NON pubblicato" if "non è su " in basso or "non pubblicat" in basso else "NON riuscito"
+        return tre_righe(f"{stato}: {cosa}", f"Perché: {frase}", CLAUDE)
+    return tre_righe(f"Riuscito: {cosa}", frase)
+
+
+def _vecchio(titolo: str, capo: str) -> tuple[str, str] | None:
+    """Avviso col formato di prima («Esito: …», «Cosa devi fare tu: …»), mandato da codice non ancora aggiornato:
+    si riscrive nel formato nuovo, così ne esce uno solo."""
+    righe = [r.strip() for r in capo.split("\n") if r.strip()]
+    esito = next((r.removeprefix("Esito:").strip() for r in righe if r.startswith("Esito:")), "")
+    if not esito:
+        return None
+    fare = next((r.removeprefix("Cosa devi fare tu:").strip() for r in righe if r.startswith("Cosa devi fare tu:")), "")
+    prima = [r for r in righe if not r.startswith(("Esito:", "Cosa devi fare tu:"))]
+    cosa, causa = titolo.removeprefix("Casa:").strip(), " ".join(prima)
+    if causa.startswith("Il lavoro «"):  # il titolo vecchio era finito dentro il testo
+        cosa, causa = causa, ""
+    if cosa.startswith("Il lavoro «"):
+        cosa = cosa.removeprefix("Il lavoro «").partition("»")[0]
+    basso = esito.lower()
+    if basso.startswith("non "):
+        stato = "NON pubblicato" if "pubblicat" in f"{titolo} {capo}".lower() else "NON riuscito"
+    elif basso.startswith("in attesa"):
+        stato = "In attesa"
+    else:
+        stato = "Pubblicato" if "pubblicat" in titolo.lower() else "Riuscito"
+    motivo = esito.partition("Motivo: ")[2] or causa
+    if stato.startswith(("NON", "In attesa")):
+        perche = f"Perché: {_motivo(motivo or esito)}"
+    else:
+        perche = causa or "È andata a buon fine"
+    if "thread" in fare.lower():
+        fare = CLAUDE
+    return tre_righe(f"{stato}: {cosa}", perche, fare or NIENTE)
 
 
 def semplifica(titolo: str, testo: str) -> tuple[str, str]:
     """(riga 1, righe 2 e 3) per qualunque avviso; uno già semplice passa com'è."""
     if gia_semplice(testo):
         capo = _a_capo(testo)
-        if capo.startswith("Esito:"):  # titolo e testo già separati (notifica del Mac): niente da rifare
+        nuovo = _vecchio(titolo, capo)
+        if nuovo:
+            return nuovo
+        if titolo.startswith(STATI):  # titolo e testo già separati: niente da rifare
             return titolo, capo
         prima, _, resto = capo.partition("\n")
         return prima, resto
@@ -140,15 +202,23 @@ def semplifica(titolo: str, testo: str) -> tuple[str, str]:
     return _generico(titolo, testo)
 
 
+_ICONE = (("NON ", "❌"), ("In attesa", "⏳"), ("Serve te", "🙋"))
+
+
 def messaggio(icona: str, titolo: str, testo: str) -> str:
     """Il testo da mandare su Telegram: tre righe, l'icona davanti alla prima."""
     prima, resto = semplifica(titolo, testo)
+    icona = next((i for inizio, i in _ICONE if prima.startswith(inizio)), icona)  # l'icona non contraddice mai le parole
+    if prima.startswith(("Pubblicato", "Riuscito")) and icona in ("❌", "⛔", "🔴"):
+        icona = "✅"
     return f"{icona} {prima}\n{resto}".strip()
 
 
 def e_di_prova(titolo: str) -> bool:
     """Avvisi di prova (fatti a mano o dai test): non devono arrivare a Titolare."""
-    t = " ".join(titolo.lower().split()).removeprefix("casa:").strip()
+    t = " ".join(titolo.lower().split())
+    for inizio in ("casa:", "non riuscito:", "non pubblicato:", "riuscito:", "pubblicato:", "in attesa:", "serve te:"):
+        t = t.removeprefix(inizio).strip()
     return t == "prova" or t.startswith("prova ") or t in ("titolo", "t", "b", "x")
 
 
