@@ -1592,6 +1592,8 @@ def make_handler(office: Office, templates: Path):
 
         def send_pacco(self, elenco: str):
             """U02: i programmi della pagina in un pacco solo; 304 se il browser ha già questa versione."""
+            # Il parametro r (numero del tentativo, U29) non si legge: stesso pacco, stessa impronta.
+            # Le risposte di errore sono già «no-store»: un telefono non se le tiene da parte.
             nomi = elenco.split(",") if elenco else []
             if not nomi or not all(nome.endswith(".js") for nome in nomi):
                 return self.send_json({"error": "non trovato"}, 404)

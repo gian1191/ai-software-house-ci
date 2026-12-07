@@ -330,9 +330,81 @@ class NumeroProvatoTest(Base):
         comandi = []
         cp.albero("sviluppo", "ai/x", self.git_finto(comandi=comandi))
         self.assertFalse([c for c in comandi if any("FETCH_HEAD" in a for a in c)])
-        self.assertIn(["fetch", "--quiet", "origin", "+refs/heads/ai/x:refs/remotes/origin/ai/x"], comandi)
-        self.assertIn(["fetch", "--quiet", "origin", "+refs/heads/sviluppo:refs/remotes/origin/sviluppo"], comandi)
+        self.assertIn(["fetch", "--quiet", "--no-write-fetch-head", "origin",
+                       "+refs/heads/ai/x:refs/remotes/origin/ai/x"], comandi)
+        self.assertIn(["fetch", "--quiet", "--no-write-fetch-head", "origin",
+                       "+refs/heads/sviluppo:refs/remotes/origin/sviluppo"], comandi)
         self.assertEqual(cp._PROVATI["ai/x"], self.PROVATO)
+
+
+LUCCHETTO = ("error: cannot lock ref 'refs/remotes/origin/sviluppo': is at 1111111 but expected 2222222\n"
+             " ! 2222222..1111111  sviluppo   -> origin/sviluppo  (unable to update local ref)\n")
+LUCCHETTO_FILE = ("error: Unable to create '/casa/.git/refs/remotes/origin/sviluppo.lock': File exists.\n"
+                  "Another git process seems to be running in this repository\n")
+
+
+class FetchInsiemeTest(Base):
+    """Ordine K33: due controlli partiti insieme non si fermano perché git ha la base «bloccata»."""
+
+    def setUp(self):
+        super().setUp()
+        self.toppa(cp, "CASA", new=self.cartella)
+        self.toppa(cp.promuovi, "albero_filtrato", return_value=ALBERO)
+        self.dormito = []
+        self.toppa(cp, "_aspetta", side_effect=self.dormito.append)
+
+    def git_finto(self, errori):
+        """`errori`: testi d'errore dati, uno per volta, ai primi `fetch`; poi i `fetch` riescono."""
+        errori, comandi = list(errori), []
+
+        def esegui(cmd, **kw):
+            args = cmd[3:]
+            comandi.append(args)
+            if args[0] == "fetch" and errori:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=errori.pop(0))
+            return subprocess.CompletedProcess(cmd, 0, stdout="d" * 40, stderr="")
+        esegui.comandi = comandi
+        return esegui
+
+    def fetch(self, esegui):
+        return [c for c in esegui.comandi if c[0] == "fetch"]
+
+    def test_base_bloccata_si_riprova_una_volta(self):
+        for errore in (LUCCHETTO, LUCCHETTO_FILE):
+            with self.subTest(errore=errore[:30]):
+                self.dormito.clear()
+                esegui = self.git_finto([errore])
+                self.assertEqual(cp.albero("sviluppo", "ai/x", esegui), ALBERO)
+                self.assertEqual(self.dormito, [2])
+                self.assertEqual(len(self.fetch(esegui)), 3)  # base due volte, poi il ramo
+
+    def test_due_volte_bloccata_vale_come_oggi(self):
+        esegui = self.git_finto([LUCCHETTO, LUCCHETTO])
+        with self.assertRaisesRegex(RuntimeError, "cannot lock ref"):
+            cp.albero("sviluppo", "ai/x", esegui)
+        self.assertEqual(self.dormito, [2])
+        self.assertEqual(len(self.fetch(esegui)), 2)
+
+    def test_due_volte_bloccata_risponde_attesa(self):
+        esegui = self.git_finto([LUCCHETTO, LUCCHETTO])
+        vero = cp.albero
+        self.toppa(cp, "albero", side_effect=lambda base, ramo=None: vero(base, ramo, esegui))
+        self.assertEqual(cp.per_ramo("ai/x", "sviluppo", attesa=0).stato, cp.FERMO)  # stampato come «Attesa»
+
+    def test_un_errore_diverso_non_si_riprova(self):
+        esegui = self.git_finto(["fatal: could not read from remote repository\n"])
+        with self.assertRaisesRegex(RuntimeError, "could not read"):
+            cp.albero("sviluppo", "ai/x", esegui)
+        self.assertEqual(self.dormito, [])
+        self.assertEqual(len(self.fetch(esegui)), 1)
+
+    def test_ogni_fetch_non_scrive_l_appunto_comune(self):
+        esegui = self.git_finto([LUCCHETTO])
+        cp.albero("sviluppo", "ai/x", esegui)
+        cp.albero("main", None, esegui)
+        self.assertEqual(len(self.fetch(esegui)), 4)
+        for comando in self.fetch(esegui):
+            self.assertIn("--no-write-fetch-head", comando)
 
 
 class ElencoApprovatoTest(Base):

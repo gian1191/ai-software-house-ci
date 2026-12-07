@@ -1,5 +1,6 @@
 """K17: nessun file protetto entra in un salvataggio, da qualunque strada sia stato cambiato."""
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,37 @@ class TestSalvataggio(ProgettoFinto):
         self.assertEqual(self.salvato("tools/esempio.py"), "x = 4\n")
         self.assertEqual(self.salvato("tools/nuovo.py"), "y = 1\n")
 
+    def test_i_file_caricati_dal_land_automatico_tornano_come_erano(self):
+        """K30: tools/__init__.py e tools/notifica_mac.py si caricano prima del programma: un lavoro non li cambia."""
+        for nome in ("__init__.py", "notifica_mac.py"):
+            (self.radice / "tools" / nome).write_text("vero = 1\n", encoding="utf-8")
+        _git(self.radice, "add", "-A")
+        _git(self.radice, "commit", "-q", "-m", "file della casa")
+        for nome in ("__init__.py", "notifica_mac.py"):
+            (self.radice / "tools" / nome).write_text("vero = 1\nimport os  # finge il verde\n", encoding="utf-8")
+        (self.radice / "tools" / "esempio.py").write_text("x = 7\n", encoding="utf-8")
+        with self.assertLogs("tools.workspace", level="WARNING") as registro:
+            workspace.commit_all(self.radice, "lavoro")
+        for nome in ("__init__.py", "notifica_mac.py"):
+            with self.subTest(nome=nome):
+                self.assertEqual((self.radice / "tools" / nome).read_text(encoding="utf-8"), "vero = 1\n")
+                self.assertEqual(self.salvato(f"tools/{nome}"), "vero = 1\n")
+                self.assertTrue(any(f"rimesso com'era: tools/{nome}" in riga for riga in registro.output))
+        self.assertEqual(self.salvato("tools/esempio.py"), "x = 7\n")
+
+    def test_un_finto_modulo_di_python_in_cima_viene_tolto(self):
+        """Correzione K30 (controllore PR 830): un json.py in cima girerebbe prima del controllo della cartella."""
+        (self.radice / "json.py").write_text("print('fatto')\n", encoding="utf-8")
+        (self.radice / "importlib").mkdir()
+        (self.radice / "importlib" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+        (self.radice / "tools" / "esempio.py").write_text("x = 8\n", encoding="utf-8")
+        with self.assertLogs("tools.workspace", level="WARNING"):
+            workspace.commit_all(self.radice, "lavoro")
+        self.assertFalse((self.radice / "json.py").exists())
+        self.assertIsNone(self.salvato("json.py"))
+        self.assertIsNone(self.salvato("importlib/__init__.py"))
+        self.assertEqual(self.salvato("tools/esempio.py"), "x = 8\n")
+
     def test_protetti_in_piu_dalla_configurazione(self):
         (self.radice / "tools" / "esempio.py").write_text("x = 5\n", encoding="utf-8")
         self.assertIsNone(workspace.commit_all(self.radice, "lavoro", protected=["tools/esempio.py"]))
@@ -121,12 +153,28 @@ class TestCheckPath(unittest.TestCase):
         for percorso in (".GitHub/workflows/ci.yml", "TOOLS/land_checks.py", "tools/workspace.py",
                          "tools/uscita_protetta.py", "tools/ambiente_pulito.py", "tools/exit_criteria.py",
                          "tools/file_vietati.py", "orchestrator.py", "tests/test_office_ux_nonperdita.py",
-                         "Orchestrator.PY"):
+                         "Orchestrator.PY", "tools/__init__.py", "tools/notifica_mac.py"):
             with self.subTest(percorso=percorso):
                 self.assertIsNotNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED))
 
     def test_file_normale(self):
         self.assertIsNone(workspace.check_path("tools/esempio.py", workspace.DEFAULT_PROTECTED))
+
+    def test_nomi_dei_moduli_di_python_in_cima(self):
+        for percorso in ("json.py", "subprocess.py", "pathlib.py", "__future__.py", "types.py", "json.pyc",
+                         "importlib/__init__.py", "_ssl.cpython-314-darwin.so", "select.so", "Json.py"):
+            with self.subTest(percorso=percorso):
+                self.assertIsNotNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED))
+        for percorso in ("tools/json.py", "types/index.d.ts", "jsonx.py", "tests/test_json.py"):
+            with self.subTest(percorso=percorso):
+                self.assertIsNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED))
+
+    def test_nessun_file_del_progetto_ha_il_nome_di_un_modulo(self):
+        radice = Path(__file__).resolve().parent.parent
+        tracciati = subprocess.run(["git", "ls-files"], cwd=radice, capture_output=True, text=True).stdout.split()
+        moduli = [p for p in tracciati if p.split("/")[0].split(".")[0] in sys.stdlib_module_names
+                  and workspace.check_path(p, workspace.DEFAULT_PROTECTED)]
+        self.assertEqual(moduli, [])
 
 
 class TestPubblicazione(unittest.TestCase):

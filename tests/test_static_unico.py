@@ -161,6 +161,22 @@ class Rotta(unittest.TestCase):
         self.assertEqual(stato, 200)
         self.assertTrue(corpo)
 
+    def test_il_numero_del_tentativo_r_non_cambia_il_pacco_ne_l_impronta(self):
+        """U29: il browser riprova con &r=N per non riavere una risposta vecchia; il pacco resta lo stesso."""
+        base = "/static/tutto.js?p=" + ",".join(PEZZI)
+        stato1, corpo1, intestazioni1 = self.get(base)
+        stato2, corpo2, intestazioni2 = self.get(base + "&r=2")
+        self.assertEqual((stato1, stato2), (200, 200))
+        self.assertEqual(corpo1, corpo2)
+        self.assertEqual(intestazioni1["ETag"], intestazioni2["ETag"])
+
+    def test_pacco_con_nome_sbagliato_da_404_con_no_store(self):
+        for percorso in ("/static/tutto.js?p=non-c-e.js", "/static/tutto.js?p=non-c-e.js&r=3", "/static/tutto.js"):
+            with self.subTest(percorso=percorso):
+                stato, _, intestazioni = self.get(percorso)
+                self.assertEqual(stato, 404)
+                self.assertEqual(intestazioni["Cache-Control"], "no-store")
+
     def test_nomi_cattivi_rifiutati(self):
         for p in ("..%2Findex.html", "office.js,../../.env", "sotto%2Fa.js", "non-c-e.js", "index.html", ""):
             with self.subTest(p=p):

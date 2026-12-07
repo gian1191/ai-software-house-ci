@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { carica, browser, esegui, Evento } = require("./carica");
+const { carica, browser, esegui, Evento, RADICE } = require("./carica");
 
 /** Pagina finta con il tag del pacco (quello con data-pezzi) già dentro, e il programmino caricato. */
 function pagina(pezzi = "a.js b.js c.js") {
@@ -26,7 +26,7 @@ test("pacco_riprova: al primo e al secondo errore nasce un tag nuovo uguale, sen
   let tag = scripts(f);
   assert.strictEqual(tag.length, 1, "il tag nuovo prende il posto del vecchio");
   assert.notStrictEqual(tag[0], pacco);
-  assert.strictEqual(tag[0].getAttribute("src"), "/static/tutto.js?p=a.js,b.js,c.js");
+  assert.strictEqual(tag[0].getAttribute("src"), "/static/tutto.js?p=a.js,b.js,c.js&r=1");
   assert.strictEqual(tag[0].getAttribute("data-pezzi"), "a.js b.js c.js");
   assert.strictEqual(avviso(f), null);
 
@@ -103,10 +103,57 @@ test("pacco_riprova: con tutti i pezzi partiti non compare niente", () => {
   assert.strictEqual(avviso(f), null);
 });
 
-test("pacco_riprova: senza nessun segno (pezziPartiti assente) manca il primo pezzo", () => {
+test("pacco_riprova (U28): senza nessun segno (pezziPartiti assente) il pacco è arrivato rotto, senza nomi di pezzi", () => {
   const { f, pacco } = pagina("a.js b.js");
   f.document.dispatchEvent(new Evento("load", { target: pacco }));
-  assert.match(avviso(f).textContent, /non è partito: a\.js/);
+  assert.match(avviso(f).textContent, /Il pacco della pagina è arrivato rotto\. Controlla la rete e riprova\./);
+  assert.doesNotMatch(avviso(f).textContent, /a\.js|b\.js|non è partito/);
+});
+
+test("pacco_riprova (U28): con pezziPartiti vuoto il pacco è arrivato rotto, senza nomi di pezzi", () => {
+  const { f, pacco } = pagina("a.js b.js");
+  f.pezziPartiti = [];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.match(avviso(f).textContent, /Il pacco della pagina è arrivato rotto/);
+  assert.doesNotMatch(avviso(f).textContent, /a\.js|b\.js/);
+});
+
+test("pacco_riprova (U28): con un solo pezzo mancante dice il nome di quel pezzo", () => {
+  const { f, pacco } = pagina("a.js b.js c.js");
+  f.pezziPartiti = ["a.js", "c.js"];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.match(avviso(f).textContent, /Un pezzo della pagina non è partito: b\.js/);
+  assert.doesNotMatch(avviso(f).textContent, /arrivato rotto/);
+});
+
+test("pacco_riprova (U28): il riquadro usa la classe del foglio di stile e sposta in giù la pagina della sua altezza", () => {
+  const { f, pacco } = pagina("a.js");
+  const originale = f.document.createElement;
+  f.document.createElement = (t) => { const el = originale(t); if (t === "div") el.offsetHeight = 80; return el; };
+  f.document.body.style.paddingTop = "3px";
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  const riquadro = avviso(f);
+  assert.ok(riquadro.classList.contains("pacco-avviso"));
+  assert.strictEqual(riquadro.style.position, undefined, "lo stile non è scritto nel codice");
+  assert.strictEqual(f.document.body.style.paddingTop, "83px", "3px di prima + 80 del riquadro");
+});
+
+test("pacco_riprova (U28): se poi un load arriva con tutti i pezzi partiti, il riquadro sparisce e lo spostamento torna com'era", () => {
+  const { f, pacco } = pagina("a.js b.js");
+  f.document.body.style.paddingTop = "3px";
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.ok(avviso(f));
+  f.pezziPartiti = ["a.js", "b.js"];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(avviso(f), null);
+  assert.strictEqual(f.document.body.style.paddingTop, "3px");
+});
+
+test("pacco_riprova (U28): nel foglio di stile la classe del riquadro tiene conto della tacca (safe-area-inset-top)", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(RADICE, "templates", "office", "office.css"), "utf8");
+  const blocco = /\.pacco-avviso\s*\{[^}]*\}/.exec(css);
+  assert.ok(blocco, "manca la classe .pacco-avviso");
+  assert.match(blocco[0], /env\(safe-area-inset-top/);
 });
 
 test("pacco_riprova: il load di un altro tag non fa niente", () => {
@@ -128,4 +175,67 @@ test("pacco_riprova: la frase del pezzo rotto arriva anche alla diagnosi (come u
   await new Promise((r) => setImmediate(r));
   const inviati = f.chiamate.map((c) => JSON.parse(c.opzioni.body).messaggio);
   assert.ok(inviati.some((m) => /Un pezzo della pagina non è partito: b\.js/.test(m)), inviati.join("|"));
+});
+
+test("pacco_riprova (U29): ogni nuovo tentativo chiede un indirizzo diverso (&r=1, &r=2) e il tag è async falso", () => {
+  const { f, pacco } = pagina();
+  f.dispatchEvent(new Evento("error", { target: pacco }));
+  f.timer[0].f();
+  let tag = scripts(f)[0];
+  assert.strictEqual(tag.getAttribute("src"), "/static/tutto.js?p=a.js,b.js,c.js&r=1");
+  assert.strictEqual(tag.async, false);
+  f.dispatchEvent(new Evento("error", { target: tag }));
+  f.timer[1].f();
+  tag = scripts(f)[0];
+  assert.strictEqual(tag.getAttribute("src"), "/static/tutto.js?p=a.js,b.js,c.js&r=2", "il numero sostituisce quello di prima");
+  assert.strictEqual(tag.async, false);
+});
+
+const CHIAVE = "paccoNonArrivato";
+const salvate = (f) => JSON.parse(f.localStorage.getItem(CHIAVE) || "[]");
+
+test("pacco_riprova (U30): al terzo errore il riquadro compare e nel localStorage c'è una voce {quando, cosa}", () => {
+  const { f, pacco } = pagina();
+  f.dispatchEvent(new Evento("error", { target: pacco }));
+  f.timer[0].f();
+  f.dispatchEvent(new Evento("error", { target: scripts(f)[0] }));
+  f.timer[1].f();
+  assert.deepStrictEqual(salvate(f), [], "finché si riprova non si scrive niente");
+  f.dispatchEvent(new Evento("error", { target: scripts(f)[0] }));
+  const voci = salvate(f);
+  assert.strictEqual(voci.length, 1);
+  assert.match(voci[0].cosa, /La pagina non è arrivata tutta/);
+  assert.ok(!Number.isNaN(Date.parse(voci[0].quando)), "quando è un'ora leggibile");
+});
+
+test("pacco_riprova (U30): anche un pezzo non partito lascia una voce", () => {
+  const { f, pacco } = pagina("a.js b.js");
+  f.pezziPartiti = ["a.js"];
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.match(salvate(f)[0].cosa, /non è partito: b\.js/);
+});
+
+test("pacco_riprova (U30): se localStorage dà errore non si rompe niente e il riquadro compare lo stesso", () => {
+  const { f, pacco } = pagina("a.js");
+  f.localStorage.getItem = () => { throw new Error("spento"); };
+  f.localStorage.setItem = () => { throw new Error("spento"); };
+  assert.doesNotThrow(() => f.document.dispatchEvent(new Evento("load", { target: pacco })));
+  assert.ok(avviso(f));
+});
+
+test("pacco_riprova (U30): l'elenco non supera le 10 voci (restano le ultime)", () => {
+  const { f, pacco } = pagina("a.js");
+  f.localStorage.setItem(CHIAVE, JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ quando: "2026-12-07T10:00:00.000Z", cosa: `vecchia ${i}` }))));
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  const voci = salvate(f);
+  assert.strictEqual(voci.length, 10);
+  assert.strictEqual(voci[0].cosa, "vecchia 1");
+  assert.match(voci[9].cosa, /arrivato rotto/);
+});
+
+test("pacco_riprova (U30): un elenco rovinato nel localStorage non rompe niente", () => {
+  const { f, pacco } = pagina("a.js");
+  f.localStorage.setItem(CHIAVE, "{non è un elenco");
+  f.document.dispatchEvent(new Evento("load", { target: pacco }));
+  assert.strictEqual(salvate(f).length, 1);
 });

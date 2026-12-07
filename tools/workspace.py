@@ -48,7 +48,13 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      # K17: anche gli attrezzi che fanno rispettare il lucchetto, e la guardia dell'ufficio.
                      "tools/workspace.py", "tools/uscita_protetta.py", "tools/ambiente_pulito.py",
                      "tools/exit_criteria.py", "tools/file_vietati.py", "orchestrator.py",
-                     "tests/test_office_ux_nonperdita.py"]
+                     "tests/test_office_ux_nonperdita.py",
+                     # K30: Python li carica prima del land automatico: un lavoro non deve poterli cambiare.
+                     "tools/__init__.py", "tools/notifica_mac.py",
+                     # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
+                     # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
+                     *(modello for nome in sorted(sys.stdlib_module_names)
+                       for modello in (f"{nome}.py", f"{nome}.pyc", f"{nome}.so", f"{nome}.*.so", f"{nome}/__init__.*"))]
 # Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
 # potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
 ECCEZIONI_PROTETTI: frozenset[str] = frozenset()

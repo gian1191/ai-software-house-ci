@@ -55,21 +55,52 @@
     });
   }
 
-  const api = { descrivi, stato, nonCaricato, fogliMancanti };
+  const CHIAVE_PACCO = "paccoNonArrivato"; // la scrive pacco_riprova.js quando il pacco non arriva
+
+  /** Dalle voci salvate dal telefono alle righe da mandare: «pacco non arrivato alle 16:02: <cosa>». */
+  function righePacco(testo) {
+    let voci;
+    try { voci = JSON.parse(testo || "[]"); } catch { return []; }
+    if (!Array.isArray(voci)) return [];
+    return voci.filter((v) => v && typeof v.cosa === "string").slice(-10).map((v) => {
+      const data = new Date(v.quando);
+      const ora = Number.isNaN(data.getTime()) ? "ora sconosciuta"
+        : `${String(data.getHours()).padStart(2, "0")}:${String(data.getMinutes()).padStart(2, "0")}`;
+      return { messaggio: `pacco non arrivato alle ${ora}: ${v.cosa}`, file: "pacco_riprova.js", riga: "" };
+    });
+  }
+
+  const api = { descrivi, stato, nonCaricato, fogliMancanti, righePacco };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
 
   let inviati = 0;
-  function invia(contenuto) {
-    if (inviati >= 12) return; // pochi messaggi, non un diluvio
-    inviati += 1;
+  function invia(contenuto, vecchio = false) {
+    if (!vecchio) { // le righe arrivate dal telefono (un'apertura fa) non consumano il limite di questa
+      if (inviati >= 12) return; // pochi messaggi, non un diluvio
+      inviati += 1;
+    }
     try {
-      root.fetch("/api/errore-pagina", {
+      return root.fetch("/api/errore-pagina", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Ufficio": "1" },
         body: JSON.stringify(contenuto),
         keepalive: true,
-      }).catch(() => {});
+      }).catch(() => null);
     } catch { /* se non si riesce, pazienza */ }
+    return null;
+  }
+
+  /** Le volte che il pacco non è arrivato (segnate dal telefono quando la rete era giù): ora che si riesce, si raccontano e si cancella il segno. */
+  function raccontaPaccoPerso() {
+    let testo = null;
+    try { testo = root.localStorage.getItem(CHIAVE_PACCO); } catch { return; } // localStorage spento
+    if (!testo) return;
+    const richieste = righePacco(testo).map((riga) => invia(riga, true));
+    // Il segno si cancella solo se la rete ha risposto: se è ancora giù, resta per la prossima volta.
+    Promise.all(richieste).then((esiti) => {
+      if (esiti.length && esiti.some((esito) => !esito)) return;
+      try { root.localStorage.removeItem(CHIAVE_PACCO); } catch { /* pazienza */ }
+    });
   }
 
   // Fase di cattura: gli errori di caricamento di script e fogli di stile non risalgono, si vedono solo così.
@@ -81,6 +112,7 @@
   }, true);
   // I fogli di stile sono chiamati prima di noi: se uno non è arrivato nessuno se ne accorge, quindi lo guardiamo adesso.
   fogliMancanti(root.document).forEach(invia);
+  raccontaPaccoPerso();
   root.addEventListener("unhandledrejection", (evento) => invia(descrivi(evento)));
   root.setTimeout(() => invia({ messaggio: stato(root), file: "diagnosi.js", riga: "" }), 4000);
 })(typeof window !== "undefined" ? window : globalThis);

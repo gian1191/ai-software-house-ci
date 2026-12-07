@@ -141,3 +141,43 @@ test("diagnosi_tempi: riassumi e invio dopo 20 secondi", async () => {
   const h = carica("diagnosi_tempi.js", { extra: { fetch: () => { throw new Error("no"); } } });
   h.timer[0].f();
 });
+
+test("diagnosi (U30): con due voci salvate dal telefono manda due righe «pacco non arrivato» e cancella il segno", async () => {
+  const f = browser();
+  f.localStorage.setItem("paccoNonArrivato", JSON.stringify([
+    { quando: new Date(2026, 11, 7, 16, 2).toISOString(), cosa: "La pagina non è arrivata tutta." },
+    { quando: new Date(2026, 11, 7, 18, 30).toISOString(), cosa: "Il pacco della pagina è arrivato rotto." },
+  ]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  const mandati = f.chiamate.map((c) => JSON.parse(c.opzioni.body).messaggio);
+  assert.strictEqual(mandati.length, 2, mandati.join("|"));
+  assert.strictEqual(mandati[0], "pacco non arrivato alle 16:02: La pagina non è arrivata tutta.");
+  assert.match(mandati[1], /^pacco non arrivato alle 18:30: Il pacco della pagina è arrivato rotto\./);
+  assert.strictEqual(f.localStorage.getItem("paccoNonArrivato"), null);
+});
+
+test("diagnosi (U30): senza voci salvate non manda niente", async () => {
+  const f = carica("diagnosi.js");
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 0);
+});
+
+test("diagnosi (U30): se la rete è ancora giù il segno resta per la prossima volta", async () => {
+  const f = browser({ extra: { fetch: async () => { throw new Error("rete giù"); } } });
+  f.localStorage.setItem("paccoNonArrivato", JSON.stringify([{ quando: new Date().toISOString(), cosa: "x" }]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.ok(f.localStorage.getItem("paccoNonArrivato"));
+});
+
+test("diagnosi (U30): localStorage spento o elenco rovinato non rompe niente", async () => {
+  const spento = browser();
+  spento.localStorage.getItem = () => { throw new Error("spento"); };
+  assert.doesNotThrow(() => esegui(spento, "diagnosi.js"));
+  const rovinato = browser();
+  rovinato.localStorage.setItem("paccoNonArrivato", "{rotto");
+  assert.doesNotThrow(() => esegui(rovinato, "diagnosi.js"));
+  await pausa();
+  assert.strictEqual(rovinato.chiamate.length, 0);
+});

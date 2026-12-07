@@ -111,12 +111,34 @@ def _elenco_di(un_albero: str, esegui) -> str | None:
         return None
 
 
+ATTESA_LUCCHETTO = 2  # secondi prima di riprovare un fetch trovato «bloccato» da un altro controllo
+
+
+def _aspetta(secondi: float) -> None:
+    """L'attesa prima del secondo tentativo: nelle prove si sostituisce."""
+    time.sleep(secondi)
+
+
+def _bloccato(errore: str) -> bool:
+    """Vero se git ha trovato il riferimento occupato da un altro fetch partito nello stesso istante (K33)."""
+    return "cannot lock ref" in errore or ("Unable to create" in errore and ".lock" in errore)
+
+
 def _scarica(ramo: str, esegui) -> str:
     """Scarica `ramo` nel suo riferimento (refs/remotes/origin/<ramo>) e ne dà lo sha.
 
-    Mai FETCH_HEAD: è un appunto unico per tutta la cartella, e due controlli lanciati insieme se lo scambierebbero."""
+    Mai FETCH_HEAD: è un appunto unico per tutta la cartella, e due controlli lanciati insieme se lo scambierebbero;
+    con --no-write-fetch-head nessuno lo scrive più. Se un altro controllo tiene occupato il riferimento, si
+    riprova una volta dopo due secondi (K33); un secondo errore, o un errore diverso, vale come prima."""
     riferimento = f"refs/remotes/origin/{ramo}"
-    _git(["fetch", "--quiet", "origin", f"+refs/heads/{ramo}:{riferimento}"], esegui)
+    comando = ["fetch", "--quiet", "--no-write-fetch-head", "origin", f"+refs/heads/{ramo}:{riferimento}"]
+    try:
+        _git(comando, esegui)
+    except RuntimeError as errore:
+        if not _bloccato(str(errore)):
+            raise
+        _aspetta(ATTESA_LUCCHETTO)
+        _git(comando, esegui)
     return _git(["rev-parse", riferimento], esegui)
 
 

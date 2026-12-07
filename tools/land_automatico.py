@@ -3,8 +3,9 @@
 Il controllo sulla copia pubblica è legato al commit esatto: se un altro lavoro entra su sviluppo mentre si aspetta,
 il rebase cambia il commit e il verde va rifatto. Qui si fa da soli, fino a 4 giri:
 1. rebase del worktree su origin/<base> (conflitto vero: ci si ferma e si dice quali file);
-2. invio normale (mai forzato) col nome vero ai/<tema>: niente rami gemelli; se quel nome ha già un'altra storia,
-   l'invio è rifiutato e ci si ferma (land-fallito), senza forzare;
+2. invio normale (mai forzato) col nome vero ai/<tema>: niente rami gemelli. Se l'invio è rifiutato perché
+   sviluppo si è mosso e su GitHub c'è ancora il commit mandato da questo stesso avvio, senza richieste di unione
+   aperte, il ramo si toglie e si rimanda (K31); in ogni altro caso ci si ferma (land-fallito), senza forzare;
 3. controllo della copia pubblica (tools.controlli_pubblici pr ai/<tema>): «Attesa» si aspetta, rosso si riprova una
    volta. Il controllo parte dalla copia approvata (RADICE), mai dal worktree: un lavoro che cambia i controlli non si
    giudica da solo;
@@ -12,10 +13,12 @@ il rebase cambia il commit e il verde va rifatto. Qui si fa da soli, fino a 4 gi
    mossa, nuovo giro;
 5. `session_sync.sh land`, solo con TEST_CMD mirato (senza, non parte: mai la suite intera).
 Esito su stdout: fatto | conflitto | rosso | attesa | land-fallito. Un solo avviso Mac (osascript) a fine lavoro.
-Uso: TEST_CMD="<python> -m unittest tests.test_x" python -m tools.land_automatico <tema> [base]
+Uso, sempre dalla cartella della casa, mai dal worktree (da lì Python caricherebbe i file del lavoro stesso):
+    cd <casa> && TEST_CMD="<python> -m unittest tests.test_x" python -m tools.land_automatico <tema> [base]
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -52,12 +55,64 @@ def base_ferma(wt: Path, base: str, esegui=subprocess.run) -> bool:
     return _git(wt, "merge-base", "--is-ancestor", f"origin/{base}", "HEAD", esegui=esegui).returncode == 0
 
 
-def invia(wt: Path, tema: str, esegui=subprocess.run) -> str:
-    """Invio normale (mai forzato) del commit attuale col nome vero ai/<tema>; ritorna il nome del ramo."""
+def _richiesta_aperta(wt: Path, ramo: str, esegui=subprocess.run) -> bool:
+    """Vero se c'è una richiesta di unione aperta che parte da `ramo`, o se gh non sa dirlo (nel dubbio: sì)."""
+    r = esegui(["gh", "pr", "list", "--head", ramo, "--state", "open", "--json", "number"], capture_output=True,
+               text=True, cwd=str(wt), check=False)
+    if r.returncode != 0:
+        return True
+    try:
+        return bool(json.loads(r.stdout or "[]"))
+    except ValueError:
+        return True
+
+
+def togli_se_mio(wt: Path, ramo: str, mio: str, esegui=subprocess.run) -> bool:
+    """K31: toglie il ramo remoto solo se ha ancora il commit mandato da noi in questo avvio e nessuna richiesta
+    di unione aperta parte da lì. Una cancellazione normale, mai un invio forzato. Vero se l'ha tolto."""
+    r = _git(wt, "ls-remote", "origin", f"refs/heads/{ramo}", esegui=esegui)
+    remoto = (r.stdout or "").split()[0] if r.returncode == 0 and (r.stdout or "").split() else ""
+    if not mio or remoto != mio or _richiesta_aperta(wt, ramo, esegui):
+        return False
+    return _git(wt, "push", "--quiet", "origin", "--delete", ramo, esegui=esegui).returncode == 0
+
+
+MOSSO = "sviluppo si è mosso: il lavoro va rimandato"
+
+
+def spiega_rifiuto(testo: str) -> str:
+    """K32: il perché vero di un invio rifiutato, in italiano semplice (git mette la causa prima dei consigli)."""
+    if "non-fast-forward" in testo or "fetch first" in testo:
+        return MOSSO
+    if "protected branch" in testo or "GH006" in testo:
+        return "GitHub protegge questo ramo: qui non si può scrivere"
+    if "Authentication failed" in testo or "could not read Username" in testo:
+        return "GitHub non riconosce la chiave: va rifatto l'accesso"
+    for riga in testo.splitlines():
+        if "rejected" in riga or "error:" in riga:
+            return riga.strip()
+    return testo.strip()[-200:]
+
+
+class InvioRifiutato(RuntimeError):
+    """Invio rifiutato: `frase` va nell'avviso, il testo intero di git resta nel messaggio (registro)."""
+
+    def __init__(self, ramo: str, testo: str):
+        self.frase = spiega_rifiuto(testo)
+        super().__init__(f"invio su {ramo} non riuscito: {self.frase} | git: {testo.strip()}")
+
+
+def invia(wt: Path, tema: str, esegui=subprocess.run, mio: str = "") -> str:
+    """Invio normale (mai forzato) del commit attuale col nome vero ai/<tema>; ritorna il nome del ramo.
+
+    `mio` è il commit che questo stesso avvio ha già mandato su quel nome: se l'invio è rifiutato perché nel
+    frattempo sviluppo si è mosso, quel ramo si toglie e si rimanda (K31). In ogni altro caso ci si ferma."""
     ramo = f"ai/{tema}"
     r = _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
+    if r.returncode != 0 and spiega_rifiuto(r.stderr or "") == MOSSO and togli_se_mio(wt, ramo, mio, esegui):
+        r = _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
     if r.returncode != 0:
-        raise RuntimeError(f"invio su {ramo} non riuscito: {(r.stderr or '').strip()[-200:]}")
+        raise InvioRifiutato(ramo, r.stderr or "")
     return ramo
 
 
@@ -99,17 +154,18 @@ def pubblica(tema: str, wt: Path, esegui=subprocess.run) -> subprocess.Completed
 def lavora(tema: str, base: str = "sviluppo", wt: Path | None = None, esegui=subprocess.run, dormi=time.sleep,
            avvisa=None) -> str:
     wt = wt or RADICE / "work" / tema
-    esito, file, gia_detto = "attesa", "", False
+    esito, file, gia_detto, mio = "attesa", "", False, ""
     for _ in range(GIRI):
         ok, file = rebase(wt, base, esegui)
         if not ok:
             esito = "conflitto"
             break
         try:
-            ramo = invia(wt, tema, esegui)
+            ramo = invia(wt, tema, esegui, mio)
+            mio = _git(wt, "rev-parse", "HEAD", esegui=esegui).stdout.strip()
         except RuntimeError as errore:
             print(errore, file=sys.stderr)
-            esito = "land-fallito"
+            esito, file = "land-fallito", getattr(errore, "frase", "")
             break
         verde = controlla(ramo, base, wt, esegui, dormi)
         if verde == "False":
@@ -136,13 +192,15 @@ MESSAGGI = {
     "conflitto": "NON è su {base}: conflitto vero nei file {file}. Lo sistema Claude, tu non devi fare nulla.",
     "rosso": "NON è su {base}: controlli pubblici rossi. Lo sistema Claude, tu non devi fare nulla.",
     "attesa": "NON è ancora su {base}: la copia pubblica è ancora in coda. È solo attesa, tu non devi fare nulla.",
-    "land-fallito": "NON è su {base}: la pubblicazione si è fermata. Lo sistema Claude, tu non devi fare nulla.",
+    "land-fallito": ("NON è su {base}: la pubblicazione si è fermata{motivo}. Lo sistema Claude, "
+                     "tu non devi fare nulla."),
 }
 
 
 def avviso_mac(tema: str, base: str):
     def _avvisa(esito: str, file: str) -> None:
-        testo = f"{tema}: " + MESSAGGI.get(esito, esito).format(base=base, file=file or "?")
+        motivo = f" ({file})" if file and esito == "land-fallito" else ""
+        testo = f"{tema}: " + MESSAGGI.get(esito, esito).format(base=base, file=file or "?", motivo=motivo)
         comando = ["osascript", "-e", "on run argv", "-e",
                    'display notification (item 1 of argv) with title "Casa: land automatico"',
                    "-e", "end run", testo[:200]]
@@ -153,7 +211,25 @@ def avviso_mac(tema: str, base: str):
     return _avvisa
 
 
+def da_un_worktree(qui: Path | None = None, cartella: Path | None = None) -> Path | None:
+    """La cartella della casa se il programma è partito da un worktree (work/<tema>), altrimenti None (K30).
+
+    Da lì Python carica i file del lavoro (tools/__init__.py, tools/notifica_mac.py…): un lavoro potrebbe fingere
+    controlli e verde. Conta sia da dove è stato caricato il programma, sia la cartella in cui si trova chi lo lancia."""
+    qui = Path(qui or _QUI)
+    if qui.parent.name == "work":
+        return qui.parent.parent
+    cartella = Path(cartella or Path.cwd()).resolve()
+    return qui if cartella.is_relative_to(qui / "work") else None
+
+
 def main(argv: list[str]) -> int:
+    casa = da_un_worktree()
+    if casa is not None:
+        tema = argv[1] if len(argv) > 1 else "<tema>"
+        print(f"lanciami dalla cartella della casa: cd {casa} && python -m tools.land_automatico {tema}",
+              file=sys.stderr)
+        return 2
     if len(argv) not in (2, 3) or not os.environ.get("TEST_CMD"):
         print(__doc__, file=sys.stderr)
         return 2
