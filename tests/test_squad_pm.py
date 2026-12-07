@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tools import squad_pm
 from tools.squad_pm import scrivi_con_squadra
 
 
@@ -111,6 +114,16 @@ class TestScriviConSquadra(unittest.TestCase):
 
         self.assertIsNone(risultato)
         mock_emit.assert_called_once_with("⚠️ La squadra non ha risposto: scrivo il task da solo")
+
+
+class SegnoCheNonSiScrive(unittest.TestCase):
+    def test_avvisa_nel_registro_senza_errore(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            (Path(cartella) / squad_pm.FOGLIO_FALLITA).mkdir()  # al posto del foglio c'è una cartella
+            with self.assertLogs(squad_pm.log, "WARNING") as registro:
+                squad_pm.segna_fallita(cartella)
+            self.assertIn("Segno squadra fallita non scritto", registro.output[0])
+            self.assertFalse(squad_pm.gia_fallita(cartella))
 
 
 if __name__ == "__main__":

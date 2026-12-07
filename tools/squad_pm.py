@@ -4,9 +4,32 @@ from __future__ import annotations
 
 import logging
 import time
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 log = logging.getLogger("squad_pm")
+
+FOGLIO_FALLITA = "squadra-fallita.txt"  # nella cartella della sessione: la squadra ha già fallito
+
+
+def segna_fallita(run_dir: str) -> None:
+    """Scrive subito il segno «squadra fallita» nella cartella della sessione.
+
+    Così resta anche se la casa si ferma prima di salvare lo stato. Se la cartella non c'è
+    non fa niente e non dà errore.
+    """
+    cartella = Path(run_dir) if run_dir else None
+    if cartella is None or not cartella.is_dir():
+        return
+    try:
+        (cartella / FOGLIO_FALLITA).write_text(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+    except OSError as err:
+        log.warning("Segno squadra fallita non scritto: %s", err)
+
+
+def gia_fallita(run_dir: str) -> bool:
+    """Vero se nella cartella della sessione c'è il segno «squadra fallita»."""
+    return bool(run_dir) and (Path(run_dir) / FOGLIO_FALLITA).is_file()
 
 
 def _un_tentativo(

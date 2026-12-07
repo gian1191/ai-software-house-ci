@@ -43,8 +43,19 @@ def _punta_a_protetto(argomento):
     return destinazione in PROTETTI
 
 
+_PREFISSI_RAMO = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
+
+
 def _nome_ramo(argomento):
-    return argomento.split(":")[-1].removeprefix("refs/heads/").removeprefix("origin/")
+    """Il nome semplice, minuscolo: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo)."""
+    nome = argomento.split(":")[-1].strip().lower()
+    cambiato = True
+    while cambiato:
+        cambiato = False
+        for prefisso in _PREFISSI_RAMO:
+            if nome.startswith(prefisso):
+                nome, cambiato = nome[len(prefisso):].strip(), True
+    return nome
 
 
 def _cancella_protetto(resto):

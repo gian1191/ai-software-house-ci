@@ -1,5 +1,6 @@
 """Controlli di non regressione sulla pagina «Fila della casa» dell'ufficio."""
 
+import re
 from pathlib import Path
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -14,8 +15,12 @@ def leggi(nome: str) -> str:
 
 def problemi_indice(html: str) -> list[str]:
     """Cosa manca perché la fila si veda nella pagina; elenco vuoto se è tutto a posto."""
-    richiesti = ('data-filter="fila"', "/static/fila_casa.js")
-    return [f"in index.html manca {pezzo}" for pezzo in richiesti if pezzo not in html]
+    mancano = [] if 'data-filter="fila"' in html else ['in index.html manca data-filter="fila"']
+    # U02: il programma può arrivare da solo o dentro il pacco unico /static/tutto.js?p=...,fila_casa.js,...
+    pacco = re.search(r'/static/tutto\.js\?p=([^"]+)"', html)
+    if "/static/fila_casa.js" not in html and not (pacco and "fila_casa.js" in pacco.group(1).split(",")):
+        mancano.append("in index.html manca /static/fila_casa.js")
+    return mancano
 
 
 def blocco_in_coda(script: str) -> str:
