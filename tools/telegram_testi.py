@@ -108,7 +108,8 @@ def _pubblicazione_main(titolo: str, testo: str) -> tuple[str, str] | None:
 
 
 _SERVE = ("serve il tuo", "serve un tuo", "serve il sì", "serve il si", "attende il tuo", "in attesa del tuo", "permesso", "conferma")
-_ROSSO = ("fallit", "non riuscit", "non fatta", "non pubblicat", "bocciat", "errore", "ci rossa", "test rossi", "bloccat", "interrott")
+_ROSSO = ("fallit", "non riuscit", "non fatta", "non pubblicat", "bocciat", "errore", "ci rossa", "test rossi", "bloccat", "interrott",
+          "controlli rossi", "non è su ")
 
 
 def _generico(titolo: str, testo: str) -> tuple[str, str]:
@@ -117,6 +118,8 @@ def _generico(titolo: str, testo: str) -> tuple[str, str]:
     basso = f"{titolo} {testo}".lower()
     if any(p in basso for p in _SERVE):
         return tre_righe(base, "in attesa di te", "rispondi nel thread o nella chat del progetto")
+    if "non è ancora su " in basso:  # solo coda dei controlli: né riuscito né fallito
+        return tre_righe(base, "in attesa")
     if any(p in basso for p in _ROSSO):
         return tre_righe(base, "NON riuscito", "niente subito, lo sistema il thread che se ne occupa")
     return tre_righe(base, "riuscito")
