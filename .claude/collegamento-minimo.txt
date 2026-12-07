@@ -63,3 +63,6 @@ tools/usi_simboli.py
 tools/non_rompere.py
 tests/test_usi_simboli.py
 tests/test_non_rompere.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S01, sessione L01)
+templates/office/app_ruoli.css
+tests/test_office_ux_ruoli_css.py
