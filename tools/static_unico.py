@@ -5,9 +5,15 @@ con un pacco solo o arriva tutto, o non arriva niente e il browser riprova tutto
 """
 
 import hashlib
+import json
 from pathlib import Path
 
 SEPARATORE = b"\n;\n"
+
+
+def segno_partito(nome: str) -> bytes:
+    """La riga che, dopo un pezzo, lo segna come partito bene (U27): la pagina guarda `window.pezziPartiti`."""
+    return f";(window.pezziPartiti=window.pezziPartiti||[]).push({json.dumps(nome)});".encode("utf-8")
 
 
 def _nome_sicuro(nome: str) -> bool:
@@ -31,7 +37,7 @@ def unisci(cartella: Path, nomi) -> bytes:
             raise ValueError(f"link simbolico non permesso: {nome!r}")
         if not file.is_file():
             raise FileNotFoundError(nome)
-        pezzi.append(file.read_bytes())
+        pezzi.append(file.read_bytes() + b"\n" + segno_partito(nome))
     return SEPARATORE.join(pezzi)
 
 

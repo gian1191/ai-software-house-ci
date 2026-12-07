@@ -9,7 +9,8 @@ PEZZI = re.search(r'/static/tutto\.js\?p=([^"]+)"', HTML).group(1).split(",")  #
 class TestDiagnosiPagina(unittest.TestCase):
     def test_il_programma_e_caricato_per_primo(self):
         self.assertEqual(PEZZI[0], "diagnosi.js")
-        self.assertEqual(HTML.count("<script src="), 1, "un solo pacco con tutti i programmi")
+        self.assertEqual(HTML.count("<script src="), 2, "il programmino che riprova (U26) e un solo pacco con tutti i programmi")
+        self.assertEqual(HTML.count("/static/tutto.js"), 1)
 
 
 if __name__ == "__main__":

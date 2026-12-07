@@ -133,3 +133,11 @@ tools/servizi_fila.py
 tools/controlli_pubblici.py
 tools/land_automatico.py
 tools/promuovi.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L55, ordini U26, U27, U25)
+templates/office/diagnosi.js
+templates/office/index.html
+templates/office/pacco_riprova.js
+tools/static_unico.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivila» nella scheda (sessione L57, ordini C21, C22)
+tools/rifacimento_solo_doc.py
+tools/rilavora_senza_esito.py

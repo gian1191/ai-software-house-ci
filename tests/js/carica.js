@@ -195,7 +195,7 @@ function browser({ prepara, risposte = {}, extra = {} } = {}) {
       return { ok: dati !== undefined && dati !== null && dati.__ko !== true, status: dati && dati.__ko ? 500 : 200,
         json: async () => (dati === undefined ? {} : dati), text: async () => JSON.stringify(dati === undefined ? {} : dati) };
     },
-    addEventListener(t, f) { (finestra.listeners[t] = finestra.listeners[t] || []).push(f); },
+    addEventListener(t, f, opzioni) { (finestra.listeners[t] = finestra.listeners[t] || []).push(f); (finestra.ascolti = finestra.ascolti || []).push({ tipo: t, opzioni }); },
     removeEventListener() {},
     dispatchEvent(e) { (finestra.listeners[e.type] || []).forEach((f) => f(e)); },
     MutationObserver: class { constructor(f) { this.f = f; finestra.osservatore = this; } observe(el, o) { this.el = el; this.o = o; } },

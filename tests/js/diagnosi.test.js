@@ -63,6 +63,58 @@ test("diagnosi: un'immagine che non si carica non consuma messaggi, e l'ascolto 
   assert.strictEqual(f.chiamate.length, 1);
 });
 
+/** Documento finto con due fogli di stile: `mancante` è il nome di quello che non si è caricato (o niente). */
+function conFogli(mancante, come = "assente") {
+  return (doc) => {
+    for (const nome of ["office.css", "claude_sala.css"]) {
+      const link = doc.createElement("link");
+      link.setAttribute("rel", "stylesheet");
+      link.setAttribute("href", `/static/${nome}?v=2`);
+      const guasti = { assente: null, vuoto: { cssRules: [] }, illeggibile: { get cssRules() { throw new Error("SecurityError"); } } };
+      link.sheet = nome === mancante ? guasti[come] : { cssRules: [{}] };
+      doc.head.append(link);
+    }
+  };
+}
+
+test("diagnosi: un foglio di stile che non è arrivato viene nominato, una riga sola", async () => {
+  const f = carica("diagnosi.js", { prepara: conFogli("office.css") });
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 1);
+  assert.deepStrictEqual(JSON.parse(f.chiamate[0].opzioni.body), { messaggio: "foglio di stile non caricato: office.css", file: "office.css", riga: "" });
+});
+
+test("diagnosi: un foglio con `sheet` vuoto o illeggibile (come in Chrome vero con rete caduta o 404) conta come non caricato", async () => {
+  for (const come of ["vuoto", "illeggibile"]) {
+    const f = carica("diagnosi.js", { prepara: conFogli("claude_sala.css", come) });
+    await pausa();
+    assert.strictEqual(f.chiamate.length, 1, come);
+    assert.strictEqual(JSON.parse(f.chiamate[0].opzioni.body).messaggio, "foglio di stile non caricato: claude_sala.css", come);
+  }
+});
+
+test("diagnosi: con tutti i fogli di stile presenti non dice niente", async () => {
+  const f = carica("diagnosi.js", { prepara: conFogli(null) });
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 0);
+  const senza = carica("diagnosi.js");
+  await pausa();
+  assert.strictEqual(senza.chiamate.length, 0);
+});
+
+test("diagnosi: l'ascolto di error è registrato con true (in cattura)", () => {
+  const f = carica("diagnosi.js");
+  const ascolto = f.ascolti.find((a) => a.tipo === "error");
+  assert.ok(ascolto, "diagnosi ascolta error");
+  assert.strictEqual(ascolto.opzioni, true);
+});
+
+test("diagnosi: fogliMancanti come modulo", () => {
+  const { fogliMancanti } = modulo("diagnosi.js");
+  assert.strictEqual(fogliMancanti(null).length, 0);
+  assert.strictEqual(fogliMancanti({}).length, 0);
+});
+
 test("diagnosi: i pezzi claude_sala e fila_casa si segnano come partiti", () => {
   const sala = carica("claude_sala.js");
   assert.strictEqual(sala.Pezzi && sala.Pezzi.ClaudeSala, true);

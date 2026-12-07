@@ -36,7 +36,26 @@
       + `barra=${barra ? "sì" : "no"}, stanza=${stanza ? "sì" : "no"}, script=${script}`;
   }
 
-  const api = { descrivi, stato, nonCaricato };
+  /** Un foglio è arrivato davvero solo se ha delle regole: in Chrome, se la rete cade o c'è un 404, `sheet` esiste lo stesso ma è vuoto o non si legge. */
+  function foglioCaricato(link) {
+    if (!link.sheet) return false;
+    try {
+      const regole = link.sheet.cssRules;
+      return !!regole && regole.length > 0;
+    } catch { return false; }
+  }
+
+  /** I fogli di stile del documento che non si sono caricati: «foglio di stile non caricato: <nome>», uno per foglio. */
+  function fogliMancanti(doc) {
+    const fogli = doc && doc.querySelectorAll ? Array.from(doc.querySelectorAll('link[rel="stylesheet"]')) : [];
+    return fogli.filter((link) => !foglioCaricato(link)).map((link) => {
+      const indirizzo = String((link.getAttribute && link.getAttribute("href")) || link.href || "");
+      const nome = indirizzo.split("?")[0].split("/").pop() || "sconosciuto";
+      return { messaggio: `foglio di stile non caricato: ${nome}`, file: nome, riga: "" };
+    });
+  }
+
+  const api = { descrivi, stato, nonCaricato, fogliMancanti };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
 
   let inviati = 0;
@@ -60,6 +79,8 @@
     if (tag && tag !== "SCRIPT" && tag !== "LINK") return; // immagini, audio, video: non interessano
     invia(nonCaricato(evento) || descrivi(evento));
   }, true);
+  // I fogli di stile sono chiamati prima di noi: se uno non è arrivato nessuno se ne accorge, quindi lo guardiamo adesso.
+  fogliMancanti(root.document).forEach(invia);
   root.addEventListener("unhandledrejection", (evento) => invia(descrivi(evento)));
   root.setTimeout(() => invia({ messaggio: stato(root), file: "diagnosi.js", riga: "" }), 4000);
 })(typeof window !== "undefined" ? window : globalThis);

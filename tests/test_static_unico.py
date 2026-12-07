@@ -32,7 +32,24 @@ class Unisci(unittest.TestCase):
 
     def test_mette_i_file_nell_ordine_dato_separati(self):
         dati = static_unico.unisci(self.cartella, ["b.js", "a.js"])
-        self.assertEqual(dati, "var b = 'è';  // niente punto e virgola alla fine\n;\nvar a = 1;".encode("utf-8"))
+        self.assertEqual(dati, ("var b = 'è';  // niente punto e virgola alla fine\n"
+                                ';(window.pezziPartiti=window.pezziPartiti||[]).push("b.js");\n;\n'
+                                "var a = 1;\n"
+                                ';(window.pezziPartiti=window.pezziPartiti||[]).push("a.js");').encode("utf-8"))
+
+    def test_dopo_ogni_pezzo_la_riga_che_ne_segna_il_nome_nell_ordine_giusto(self):
+        dati = static_unico.unisci(self.cartella, ["a.js", "b.js"]).decode("utf-8")
+        segni = [m.group(1) for m in re.finditer(r'\.push\("([^"]+)"\);', dati)]
+        self.assertEqual(segni, ["a.js", "b.js"])
+        # il segno viene subito dopo il suo pezzo, prima del pezzo seguente
+        self.assertLess(dati.index("var a = 1;"), dati.index('push("a.js")'))
+        self.assertLess(dati.index('push("a.js")'), dati.index("var b = "))
+        self.assertLess(dati.index("var b = "), dati.index('push("b.js")'))
+
+    def test_il_nome_nel_segno_e_scritto_con_json(self):
+        (self.cartella / 'x"y.js').write_text("var x;", encoding="utf-8")
+        dati = static_unico.unisci(self.cartella, ['x"y.js']).decode("utf-8")
+        self.assertIn('.push("x\\"y.js");', dati)
 
     def test_rifiuta_nomi_che_escono_dalla_cartella(self):
         for nome in ("../segreto.js", "..", "sotto/a.js", "/etc/passwd", "a\\..\\b.js", "", ".nascosto.js"):
@@ -76,11 +93,30 @@ class PaginaUsaIlPacco(unittest.TestCase):
 
     def test_un_solo_script_con_i_15_pezzi(self):
         tag = re.findall(r"<script\b[^>]*\bsrc=\"([^\"]+)\"", self.html)
-        self.assertEqual(len(tag), 1, tag)
-        self.assertTrue(tag[0].startswith("/static/tutto.js?p="))
-        self.assertEqual(tag[0].removeprefix("/static/tutto.js?p=").split(","), PEZZI)
+        self.assertEqual(len(tag), 2, tag)  # il programmino che riprova + il pacco
+        pacco = [t for t in tag if t.startswith("/static/tutto.js")]
+        self.assertEqual(len(pacco), 1, tag)
+        self.assertTrue(pacco[0].startswith("/static/tutto.js?p="))
+        self.assertEqual(pacco[0].removeprefix("/static/tutto.js?p=").split(","), PEZZI)
         pezzi = re.search(r'data-pezzi="([^"]+)"', self.html).group(1).split()
         self.assertEqual(pezzi, PEZZI)
+
+    def test_il_programmino_che_riprova_viene_prima_del_pacco_e_non_e_dentro_p(self):
+        tag = re.findall(r"<script\b[^>]*\bsrc=\"([^\"]+)\"", self.html)
+        self.assertEqual(tag[0], "/static/pacco_riprova.js")
+        self.assertTrue(tag[1].startswith("/static/tutto.js?p="))
+        self.assertNotIn("pacco_riprova.js", tag[1])
+        self.assertTrue((OFFICE / "pacco_riprova.js").is_file())
+        # niente codice scritto dentro la pagina per questo: né onerror= né script in linea
+        self.assertNotRegex(self.html, r"(?i)\bonerror\s*=")
+        self.assertNotRegex(self.html, r"<script(?![^>]*\bsrc=)[^>]*>")
+        # solo il pacco ha data-pezzi, e il programmino che riprova non ce l'ha
+        self.assertEqual(self.html.count("data-pezzi="), 1)
+
+    def test_pacco_e_data_pezzi_hanno_gli_stessi_nomi_nello_stesso_ordine(self):
+        p = re.search(r"/static/tutto\.js\?p=([^\"]+)\"", self.html).group(1).split(",")
+        d = re.search(r'data-pezzi="([^"]+)"', self.html).group(1).split()
+        self.assertEqual(p, d)
 
 
 class Rotta(unittest.TestCase):
