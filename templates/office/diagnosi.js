@@ -12,24 +12,36 @@
     };
   }
 
+  /** Se l'evento viene da uno <script> o <link> che non si è caricato, dice quale (altrimenti null). */
+  function nonCaricato(evento) {
+    const el = evento && evento.target;
+    const tag = el && el.tagName ? String(el.tagName).toUpperCase() : "";
+    if (tag !== "SCRIPT" && tag !== "LINK") return null;
+    const indirizzo = String((el.getAttribute && (el.getAttribute("src") || el.getAttribute("href"))) || el.src || el.href || "");
+    const nome = indirizzo.split("?")[0].split("/").pop() || "sconosciuto";
+    return { messaggio: `non caricato: ${nome}`, file: nome, riga: "" };
+  }
+
   /** Una frase sullo stato della pagina: quali pezzi sono partiti e se la scheda Claude è stata costruita. */
   function stato(finestra) {
     const si = (nome) => (finestra[nome] ? "sì" : "no");
+    const pezzo = (nome) => (finestra.Pezzi && finestra.Pezzi[nome] ? "sì" : "no");
     const doc = finestra.document;
     const stanza = doc && doc.getElementById("claude-room");
     const barra = doc && doc.querySelector && doc.querySelector(".room-bar");
     const script = doc && doc.scripts ? Array.from(doc.scripts).map((s) => String(s.src || "").split("/").pop()).filter(Boolean).join(",") : "?";
     return `stato pagina: Traduttore=${si("Traduttore")}, SalaPagine=${si("SalaPagine")}, `
+      + `ClaudeSala=${pezzo("ClaudeSala")}, FilaCasa=${pezzo("FilaCasa")}, `
       + `scheda Claude costruita=${stanza && stanza.children.length > 0 ? "sì" : "no"}, `
       + `barra=${barra ? "sì" : "no"}, stanza=${stanza ? "sì" : "no"}, script=${script}`;
   }
 
-  const api = { descrivi, stato };
+  const api = { descrivi, stato, nonCaricato };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
 
   let inviati = 0;
   function invia(contenuto) {
-    if (inviati >= 6) return; // pochi messaggi, non un diluvio
+    if (inviati >= 12) return; // pochi messaggi, non un diluvio
     inviati += 1;
     try {
       root.fetch("/api/errore-pagina", {
@@ -41,7 +53,13 @@
     } catch { /* se non si riesce, pazienza */ }
   }
 
-  root.addEventListener("error", (evento) => invia(descrivi(evento)));
+  // Fase di cattura: gli errori di caricamento di script e fogli di stile non risalgono, si vedono solo così.
+  root.addEventListener("error", (evento) => {
+    const el = evento && evento.target;
+    const tag = el && el.tagName ? String(el.tagName).toUpperCase() : "";
+    if (tag && tag !== "SCRIPT" && tag !== "LINK") return; // immagini, audio, video: non interessano
+    invia(nonCaricato(evento) || descrivi(evento));
+  }, true);
   root.addEventListener("unhandledrejection", (evento) => invia(descrivi(evento)));
   root.setTimeout(() => invia({ messaggio: stato(root), file: "diagnosi.js", riga: "" }), 4000);
 })(typeof window !== "undefined" ? window : globalThis);

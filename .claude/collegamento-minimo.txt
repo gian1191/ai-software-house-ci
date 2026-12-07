@@ -63,3 +63,7 @@ tools/usi_simboli.py
 tools/non_rompere.py
 tests/test_usi_simboli.py
 tests/test_non_rompere.py
+# 7/12: Titolare ha scritto «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine U01, sessione L02)
+templates/office/claude_sala.js
+templates/office/diagnosi.js
+templates/office/fila_casa.js
