@@ -27,12 +27,13 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--mono); }
-body { min-height: 100vh; }
+/* Con viewport-fit=cover la pagina arriva ai bordi: in orizzontale i lati restano fuori dalla tacca. */
+body { min-height: 100vh; padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
 
 /* Avviso «la pagina non è partita» (pacco_riprova.js): fisso in alto, sotto la tacca dell'iPhone. */
 .pacco-avviso {
   position: fixed; top: 0; left: 0; right: 0; z-index: 99999;
-  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 12px calc(16px + env(safe-area-inset-left, 0px));
   background: #fff3cd; color: #3b2f00; font-family: sans-serif; font-size: 16px; text-align: center;
 }
 .pacco-avviso button { min-height: 44px; font-size: 16px; }
@@ -225,7 +226,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px; display: grid; gap: 16p
 .feed li .who { color: var(--c); overflow-wrap: anywhere; }
 .feed li span:last-child { overflow-wrap: anywhere; }
 
-.zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 50; cursor: zoom-out; padding: 16px; }
+.zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 50; cursor: zoom-out; padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)); }
 .zoom img { max-width: 100%; max-height: 100%; }
 
 @media (max-width: 760px) {
@@ -341,7 +342,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px; display: grid; gap: 16p
 .feed li.bad .txt { color: var(--err); }
 .feed li.ph-session_start, .feed li.ph-session_end { font-weight: 700; }
 
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: grid; place-items: center; z-index: 60; padding: 16px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.75); display: grid; place-items: center; z-index: 60; padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)); }
 .modal article { background: var(--panel); border: 2px solid var(--line); width: min(980px, 100%); max-height: 100%; overflow: auto; padding: 14px 16px; font-size: 13px; }
 .modal header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .modal header span { color: var(--muted); font-size: 12px; }

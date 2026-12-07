@@ -92,8 +92,11 @@ def togli_se_mio(wt: Path, ramo: str, mio: str, esegui=subprocess.run) -> bool:
     """K31: toglie il ramo remoto solo se ha ancora il commit mandato da noi in questo avvio e nessuna richiesta
     di unione aperta parte da lì. Una cancellazione normale, mai un invio forzato. Vero se l'ha tolto.
 
-    Se su GitHub c'è un altro commit, lo dice con CambiatoDaUnAltro (K36): rimandare il lavoro non basterebbe."""
-    if not mio:
+    Se su GitHub c'è un altro commit, lo dice con CambiatoDaUnAltro (K36): rimandare il lavoro non basterebbe.
+    Un ramo protetto (main, sviluppo...) non si tocca mai: la guardia vera risponde prima di ogni altra cosa (S10)."""
+    from tools import rami_protetti  # qui, non in cima: prima del controllo di K30 niente in più
+
+    if not mio or rami_protetti.protetto(ramo):
         return False
     remoto = _remoto(wt, ramo, esegui)
     if remoto is not None and remoto != mio:
@@ -105,7 +108,8 @@ def togli_se_mio(wt: Path, ramo: str, mio: str, esegui=subprocess.run) -> bool:
         raise CambiatoDaUnAltro(ramo)
     if adesso != mio:
         return False
-    return _git(wt, "push", "--quiet", "origin", "--delete", ramo, esegui=esegui).returncode == 0
+    # K57: nome intero come nella lettura, così git non deve indovinare quale ramo si intende
+    return _git(wt, "push", "--quiet", "origin", "--delete", f"refs/heads/{ramo}", esegui=esegui).returncode == 0
 
 
 MOSSO = "sviluppo si è mosso: il lavoro va rimandato"

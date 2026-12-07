@@ -143,7 +143,7 @@ test("diagnosi_tempi: riassumi e invio dopo 20 secondi", async () => {
 });
 
 test("diagnosi (U30): con due voci salvate dal telefono manda due righe «pacco non arrivato» e cancella il segno", async () => {
-  const f = browser();
+  const f = browser({ risposte: { "/api/errore-pagina": {} } });
   f.localStorage.setItem("paccoNonArrivato", JSON.stringify([
     { quando: new Date(2026, 11, 7, 16, 2).toISOString(), cosa: "La pagina non è arrivata tutta." },
     { quando: new Date(2026, 11, 7, 18, 30).toISOString(), cosa: "Il pacco della pagina è arrivato rotto." },
@@ -152,8 +152,8 @@ test("diagnosi (U30): con due voci salvate dal telefono manda due righe «pacco 
   await pausa();
   const mandati = f.chiamate.map((c) => JSON.parse(c.opzioni.body).messaggio);
   assert.strictEqual(mandati.length, 2, mandati.join("|"));
-  assert.strictEqual(mandati[0], "pacco non arrivato alle 16:02: La pagina non è arrivata tutta.");
-  assert.match(mandati[1], /^pacco non arrivato alle 18:30: Il pacco della pagina è arrivato rotto\./);
+  assert.strictEqual(mandati[0], "pacco non arrivato il 07/12/2026 alle 16:02: La pagina non è arrivata tutta.");
+  assert.match(mandati[1], /^pacco non arrivato il 07\/12\/2026 alle 18:30: Il pacco della pagina è arrivato rotto\./);
   assert.strictEqual(f.localStorage.getItem("paccoNonArrivato"), null);
 });
 
@@ -180,4 +180,85 @@ test("diagnosi (U30): localStorage spento o elenco rovinato non rompe niente", a
   assert.doesNotThrow(() => esegui(rovinato, "diagnosi.js"));
   await pausa();
   assert.strictEqual(rovinato.chiamate.length, 0);
+});
+
+// ---- U32: il conto delle volte in cui la pagina non è partita è giusto ----
+const CHIAVE_PACCO = "paccoNonArrivato";
+const CHIAVE_INVIO = "paccoNonArrivatoInvio";
+const OK = { "/api/errore-pagina": {} }; // il browser finto risponde «ok» solo se c'è una risposta preparata
+const voce = (cosa, extra = {}) => ({ quando: new Date(2026, 11, 7, 16, 2).toISOString(), cosa, ...extra });
+const salvate = (f) => JSON.parse(f.localStorage.getItem(CHIAVE_PACCO) || "[]");
+const mandati = (f) => f.chiamate.map((c) => JSON.parse(c.opzioni.body).messaggio);
+
+test("diagnosi (U32): se il server risponde 500 la voce resta", async () => {
+  const f = browser({ risposte: { "/api/errore-pagina": { __ko: true } } });
+  f.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("a")]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 1);
+  assert.deepStrictEqual(salvate(f).map((v) => v.cosa), ["a"]);
+  assert.strictEqual(f.localStorage.getItem(CHIAVE_INVIO), null, "il «sto mandando» si toglie anche se è andata male");
+});
+
+test("diagnosi (U32): due voci, la prima va bene e la seconda dà errore: resta solo la seconda", async () => {
+  let n = 0;
+  const f = browser({ risposte: { "/api/errore-pagina": () => (++n === 1 ? {} : { __ko: true }) } });
+  f.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("prima"), voce("seconda")]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 2);
+  assert.deepStrictEqual(salvate(f).map((v) => v.cosa), ["seconda"]);
+});
+
+test("diagnosi (U32): dopo un errore le voci seguenti non vengono provate (una alla volta)", async () => {
+  const f = browser({ risposte: { "/api/errore-pagina": { __ko: true } } });
+  f.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("a"), voce("b"), voce("c")]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(f.chiamate.length, 1);
+  assert.strictEqual(salvate(f).length, 3);
+});
+
+test("diagnosi (U32): una voce con «diagnosi già partita» non si manda e si toglie", async () => {
+  const f = browser({ risposte: OK });
+  f.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("già detta", { diagnosiPartita: true }), voce("nuova")]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(mandati(f).length, 1);
+  assert.match(mandati(f)[0], /: nuova$/);
+  assert.strictEqual(f.localStorage.getItem(CHIAVE_PACCO), null);
+});
+
+test("diagnosi (U32): con un «sto mandando» fresco non manda niente; con uno vecchio di un minuto manda", async () => {
+  const fresca = browser({ risposte: OK });
+  fresca.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("a")]));
+  fresca.localStorage.setItem(CHIAVE_INVIO, String(Date.now() - 5000));
+  esegui(fresca, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(fresca.chiamate.length, 0);
+  assert.strictEqual(salvate(fresca).length, 1, "la voce resta all'altra scheda");
+
+  const vecchia = browser({ risposte: OK });
+  vecchia.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("a")]));
+  vecchia.localStorage.setItem(CHIAVE_INVIO, String(Date.now() - 60000));
+  esegui(vecchia, "diagnosi.js");
+  await pausa();
+  assert.strictEqual(vecchia.chiamate.length, 1);
+  assert.strictEqual(vecchia.localStorage.getItem(CHIAVE_PACCO), null);
+});
+
+test("diagnosi (U32): durante l'invio il «sto mandando» c'è, con l'ora", async () => {
+  let visto = null;
+  const f = browser({ risposte: { "/api/errore-pagina": () => { visto = f.localStorage.getItem(CHIAVE_INVIO); return {}; } } });
+  f.localStorage.setItem(CHIAVE_PACCO, JSON.stringify([voce("a")]));
+  esegui(f, "diagnosi.js");
+  await pausa();
+  assert.ok(Math.abs(Number(visto) - Date.now()) < 5000, `marchio: ${visto}`);
+});
+
+test("diagnosi (U32): la riga contiene il giorno e l'ora", () => {
+  const { righePacco } = modulo("diagnosi.js");
+  const riga = righePacco(JSON.stringify([voce("x")]))[0].messaggio;
+  assert.strictEqual(riga, "pacco non arrivato il 07/12/2026 alle 16:02: x");
+  assert.match(righePacco(JSON.stringify([{ quando: "boh", cosa: "y" }]))[0].messaggio, /^pacco non arrivato giorno e ora sconosciuti: y$/);
 });
