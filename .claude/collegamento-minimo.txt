@@ -58,3 +58,8 @@ tests/test_notifica_esito.py
 # 7/12: Titolare ha scritto «Vai» alla proposta di scrivere a mano tools/land_automatico.py con le prove in un file nuovo
 tools/land_automatico.py
 tests/test_land_automatico.py
+# 7/12: Titolare ha scritto nel thread «Sì a mano» al controllo più forte contro le cancellazioni (usi_simboli, non_rompere e prove)
+tools/usi_simboli.py
+tools/non_rompere.py
+tests/test_usi_simboli.py
+tests/test_non_rompere.py
