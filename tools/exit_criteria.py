@@ -6,8 +6,11 @@ in italiano per ogni comando fallito.
 """
 
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import List, Tuple
+
+from tools.ambiente_pulito import ambiente
 
 
 def run_exit_criteria(
@@ -40,14 +43,17 @@ def run_exit_criteria(
 
     for cmd in commands:
         try:
-            result = subprocess.run(
-                cmd,
-                cwd=worktree,
-                shell=True,
-                capture_output=True,
-                text=True,
-                timeout=timeout
-            )
+            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
+            with tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:
+                result = subprocess.run(
+                    cmd,
+                    cwd=worktree,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    env=ambiente(Path(casa_finta)),
+                )
             exit_code = result.returncode
             output = (result.stdout or "") + (result.stderr or "")
         except subprocess.TimeoutExpired as e:
