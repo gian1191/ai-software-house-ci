@@ -8,17 +8,16 @@ from pathlib import Path
 from unittest import mock
 
 import model_gateway as mg
+from tests.blocco_sorgente import blocco_finale
 from tools import project_config as pc
 from tools import workspace as ws
 
 
-def esegui_blocco_main(percorso: str, prima_riga: int, **sostituti) -> None:
+def esegui_blocco_main(percorso: str, **sostituti) -> None:
     """Esegue le righe di `if __name__ == "__main__"` del file, con le funzioni indicate sostituite."""
-    righe = Path(percorso).read_text().splitlines(keepends=True)
-    codice = "\n" * (prima_riga - 1) + "".join(righe[prima_riga - 1:])
     spazio = {"__name__": "__main__", "logging": logging, "print": print}
     spazio.update(sostituti)
-    exec(compile(codice, percorso, "exec"), spazio)
+    exec(blocco_finale(percorso), spazio)
 
 
 def git(cwd, *a):
@@ -36,11 +35,9 @@ class GatewayRamiTest(unittest.TestCase):
             self.assertEqual(mg.refresh_provider_status(), [])
 
     def test_prova_da_riga_di_comando(self):
-        prima = next(i for i, r in enumerate(Path(mg.__file__).read_text().splitlines(), 1)
-                     if r.startswith('if __name__ == "__main__"'))
         chiamata = mock.MagicMock(return_value="pronto")
         with mock.patch.object(logging, "basicConfig") as config, mock.patch("builtins.print") as stampa:
-            esegui_blocco_main(mg.__file__, prima, call_free_model=chiamata, usage_summary=lambda: "uso")
+            esegui_blocco_main(mg.__file__, call_free_model=chiamata, usage_summary=lambda: "uso")
         config.assert_called_once()
         chiamata.assert_called_once()
         self.assertEqual(stampa.call_count, 2)
@@ -57,10 +54,8 @@ class ConfigRamiTest(unittest.TestCase):
             self.assertEqual(pc._sonar_get("projects/search", {"q": "x"}), {"ok": 1})
 
     def test_avvio_da_riga_di_comando(self):
-        prima = next(i for i, r in enumerate(Path(pc.__file__).read_text().splitlines(), 1)
-                     if r.startswith('if __name__ == "__main__"'))
         main = mock.MagicMock()
-        esegui_blocco_main(pc.__file__, prima, main=main)
+        esegui_blocco_main(pc.__file__, main=main)
         main.assert_called_once_with()
 
 

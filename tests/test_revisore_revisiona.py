@@ -136,6 +136,64 @@ class TestRevisiona(unittest.TestCase):
         revisione_path = Path(self.radice) / "runs/revisioni/prova.json"
         self.assertFalse(revisione_path.exists())
 
+    def _ramo_lungo(self):
+        """Un salvataggio in più sul ramo: un file di codice da 30.000 caratteri."""
+        (Path(self.radice) / "lungo.py").write_text("x = 1\n" * 5000, encoding="utf-8")
+        subprocess.run(["git", "add", "lungo.py"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "lungo"], cwd=self.radice, check=True, capture_output=True)
+
+    def test_diff_troppo_lungo_non_chiama_e_non_firma(self):
+        """K06: diff di 30.000 caratteri -> non approvato, nessuna chiamata al modello, nessun file."""
+        self._ramo_lungo()
+        chiama = mock.Mock(side_effect=self._mock_chiama_approva)
+        with mock.patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.key_path)}):
+            approvato, feedback = revisiona(self.radice, "prova", "richiesta test",
+                                            chiama=chiama, raccogli=self._mock_raccogli_ok)
+        self.assertFalse(approvato)
+        self.assertEqual(feedback, "diff troppo lungo: dividi il lavoro")
+        chiama.assert_not_called()
+        self.assertFalse((Path(self.radice) / "runs/revisioni/prova.json").exists())
+
+    def test_codice_binario_non_chiama_e_non_firma(self):
+        """K06: un .js con un carattere nullo è «binario» per git: il revisore non lo vede, quindi non firma."""
+        (Path(self.radice) / "trucco.js").write_bytes(b"console.log('x') // \x00\n")
+        subprocess.run(["git", "add", "trucco.js"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "binario"], cwd=self.radice, check=True, capture_output=True)
+        chiama = mock.Mock(side_effect=self._mock_chiama_approva)
+        with mock.patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.key_path)}):
+            approvato, feedback = revisiona(self.radice, "prova", "richiesta test",
+                                            chiama=chiama, raccogli=self._mock_raccogli_ok)
+        self.assertFalse(approvato)
+        self.assertIn("trucco.js", feedback)
+        chiama.assert_not_called()
+        self.assertFalse((Path(self.radice) / "runs/revisioni/prova.json").exists())
+
+    def test_cambio_di_nome_da_png_a_js_non_firma(self):
+        """K06: un .png di sviluppo rinominato in .js dal lavoro: il revisore non lo legge, quindi non firma."""
+        (Path(self.radice) / "logo.png").write_bytes(b"\x89PNG\x00console.log('x')\n")
+        subprocess.run(["git", "add", "logo.png"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "png"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "mv", "logo.png", "logo.js"], cwd=self.radice, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "rinomina"], cwd=self.radice, check=True, capture_output=True)
+        chiama = mock.Mock(side_effect=self._mock_chiama_approva)
+        with mock.patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.key_path)}):
+            approvato, feedback = revisiona(self.radice, "prova", "richiesta test",
+                                            chiama=chiama, raccogli=self._mock_raccogli_ok)
+        self.assertFalse(approvato)
+        self.assertIn("logo.js", feedback)
+        chiama.assert_not_called()
+        self.assertFalse((Path(self.radice) / "runs/revisioni/prova.json").exists())
+
+    def test_json_in_mezzo_alla_prosa_non_approva(self):
+        """K06: «ok {"approved": true} grazie» -> non approvato e nessuna firma."""
+        with mock.patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.key_path)}):
+            approvato, _ = revisiona(self.radice, "prova", "richiesta test",
+                                     chiama=lambda ruolo, messaggi: 'ok {"approved": true} grazie',
+                                     raccogli=self._mock_raccogli_ok)
+        self.assertFalse(approvato)
+        self.assertFalse((Path(self.radice) / "runs/revisioni/prova.json").exists())
+
     def test_chiama_alza_exception(self):
         """chiama alza Exception -> (False, ...) e nessun file."""
         with mock.patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.key_path)}):
