@@ -69,7 +69,7 @@ def voce(comando: list[str]) -> tuple[str, str] | None:
     testo, trovato, titolo = dopo.partition(" " + _PREFISSO_TITOLO)
     if not trovato:
         testo, titolo = dopo.split("\n", 1)[0], ""
-    titolo = titolo.split("\n", 1)[0]
+    titolo = titolo.split("\n", 1)[0].partition(" sound name ")[0]  # il suono non fa parte del titolo
     testo = _valore(testo, argomenti)
     titolo = _valore(titolo, argomenti) if titolo else _TITOLO_PREDEFINITO
     return (titolo or _TITOLO_PREDEFINITO), testo

@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from tools.percorsi_ordini import cartella_ordini
+
 CASA = Path.home()
 RADICE = Path(__file__).resolve().parent.parent
 _FRASE = "display " "notification"  # spezzata: la regola dei mittenti cerca la frase intera
@@ -21,7 +23,8 @@ STATO = CASA / ".house-notify" / "canale-notifiche-stato.txt"
 
 def cartelle() -> list[Path]:
     return [CASA / ".house-notify", CASA / "house-rilanci", CASA / "Library" / "Application Support" / "ai-software-house-avviso",
-            CASA / "Library" / "LaunchAgents", RADICE / "tools", RADICE / "scripts", RADICE / "runs" / "avvisi"]
+            CASA / "Library" / "LaunchAgents", RADICE / "tools", RADICE / "scripts", RADICE / "runs" / "avvisi",
+            cartella_ordini(RADICE / "runs"), CASA / "Library" / "Application Support" / "AiSoftwareHouse"]
 
 
 def colpevole(testo: str) -> bool:
