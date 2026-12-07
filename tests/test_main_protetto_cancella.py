@@ -18,8 +18,16 @@ class TestCancellaProtetti(unittest.TestCase):
                   "git branch -d main", "cd x && git push origin --delete master"):
             self.assertTrue(self.blocca(c), c)
 
+    def test_bloccati_con_nomi_strani(self):
+        """K57: git completa da solo «heads/main» e cancella main; anche questi modi di scriverlo si fermano."""
+        for c in ("git push origin --delete heads/main", "git push origin -d heads/sviluppo",
+                  "git push origin --delete refs/heads/main", "git push origin :heads/main",
+                  "git push origin --delete /main", "git push origin --delete HEADS/Main",
+                  "git push origin --delete remotes/origin/sviluppo", "git branch -D heads/sviluppo"):
+            self.assertTrue(self.blocca(c), c)
+
     def test_permessi(self):
-        for c in ("git push origin --delete ai/x", "git branch -D ai/x", "git push origin ai/x", "git branch sviluppo"):
+        for c in ("git push origin --delete ai/x", "git push origin --delete refs/heads/ai/x", "git branch -D ai/x", "git push origin ai/x", "git branch sviluppo"):
             self.assertFalse(self.blocca(c), c)
 
 

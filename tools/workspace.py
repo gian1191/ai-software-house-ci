@@ -17,11 +17,14 @@ import difflib
 import fnmatch
 import functools
 import importlib.util
+import json
+import logging
 import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -29,16 +32,35 @@ from pathlib import Path, PurePosixPath
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import cache_controlli
+from tools import ambiente_pulito, cache_controlli, recinto, scarico_pacchetti
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
-# Sonar e della house, metadati git. Si aggiungono altri pattern con workflow.protected_paths.
+# Sonar e della house, metadati git, e gli attrezzi con cui il suo lavoro viene giudicato
+# (abilità, hook, controlli, revisione). Chi deve cambiarli lo fa a mano, dichiarandolo.
+# Si aggiungono altri pattern con workflow.protected_paths.
 DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-config.json",
-                     ".claude/*", ".env", ".env.*"]
-# Uniche eccezioni volute da Titolare: il controllo automatico di GitHub (09/11/2026)
-# e le impostazioni di Sonar (11/11/2026).
-ECCEZIONI_PROTETTI = frozenset({".github/workflows/ci.yml", "sonar-project.properties"})
+                     ".claude/*", ".env", ".env.*",
+                     "skills/*", "tools/hooks/*", "tools/git-hooks/*", "tools/land_checks.py",
+                     "tools/session_sync.sh", "tools/test_mirati*.py", "tools/non_rompere.py",
+                     "tools/land_automatico.py", "tools/controlli_pubblici.py", "tools/revisione_*.py",
+                     "tools/revisore*.py", "tools/sync_skills_globali.py", "tools/produzione_manifesto.txt",
+                     ".sonarcloud.properties",
+                     # K17: anche gli attrezzi che fanno rispettare il lucchetto, e la guardia dell'ufficio.
+                     "tools/workspace.py", "tools/uscita_protetta.py", "tools/ambiente_pulito.py",
+                     "tools/exit_criteria.py", "tools/file_vietati.py", "orchestrator.py",
+                     "tests/test_office_ux_nonperdita.py",
+                     # K30: Python li carica prima del land automatico: un lavoro non deve poterli cambiare.
+                     "tools/__init__.py", "tools/notifica_mac.py",
+                     # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
+                     # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
+                     *(modello for nome in sorted(sys.stdlib_module_names)
+                       for modello in (f"{nome}.py", f"{nome}.pyc", f"{nome}.so", f"{nome}.*.so", f"{nome}/__init__.*"))]
+# Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
+# potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
+ECCEZIONI_PROTETTI: frozenset[str] = frozenset()
+
+log = logging.getLogger(__name__)
 
 
 class WorkspaceError(RuntimeError):
@@ -479,14 +501,40 @@ def normalize_path(path: str, worktree: Path) -> str:
                 parts.append(part)
         relative = "/".join(parts)
     else:
-        try:
-            relative = Path(raw).resolve().relative_to(root).as_posix()
-        except ValueError:
-            raise ValueError(f"percorso assoluto fuori dal progetto: {raw}. Usa percorsi relativi alla "
-                             f"radice del progetto ({root})") from None
+        relative = _relativo_assoluto(raw, worktree, root)
     if relative in ("", "."):
         raise ValueError(f"percorso vuoto o uguale alla radice del progetto: {raw!r}. Indica un file")
+    _senza_link(relative, root)
     return relative
+
+
+def _relativo_assoluto(raw: str, worktree: Path, root: Path) -> str:
+    """Un percorso assoluto letto così com'è, senza seguire i link che contiene."""
+    pulito = Path(os.path.normpath(raw))
+    for radice in (root, worktree.absolute()):
+        try:
+            return pulito.relative_to(radice).as_posix()
+        except ValueError:
+            continue
+    try:  # la radice stessa passa da un link (es. /tmp e /private/tmp sul Mac): si segue solo quello
+        return (Path(os.path.realpath(pulito.parent)) / pulito.name).relative_to(root).as_posix()
+    except ValueError:
+        raise ValueError(f"percorso assoluto fuori dal progetto: {raw}. Usa percorsi relativi alla "
+                         f"radice del progetto ({root})") from None
+
+
+def _senza_link(relative: str, root: Path) -> None:
+    """ValueError se il percorso attraversa un link simbolico o finisce fuori dalla radice (K09)."""
+    corrente = root
+    for parte in PurePosixPath(relative).parts:
+        corrente = corrente / parte
+        if corrente.is_symlink():
+            raise ValueError(f"percorso con link simbolico: {relative}. I collegamenti verso altre cartelle "
+                             "non sono ammessi")
+    try:
+        (root / relative).resolve().relative_to(root)
+    except ValueError:
+        raise ValueError(f"percorso con link simbolico: {relative} porta fuori dal progetto") from None
 
 
 def guess_requests(reply: str, worktree: Path, limit: int = 3) -> list[tuple]:
@@ -533,8 +581,11 @@ def check_path(path: str, protected: list[str]) -> str | None:
         return f"percorso non ammesso: {path}"
     if path in ECCEZIONI_PROTETTI:
         return None
+    # Sul Mac «TOOLS/x.py» e «tools/x.py» sono lo stesso file: il confronto ignora le maiuscole.
+    basso = path.lower()
     for pattern in protected:
-        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(path + "/", pattern):
+        modello = pattern.lower()
+        if fnmatch.fnmatchcase(basso, modello) or fnmatch.fnmatchcase(basso + "/", modello):
             return f"percorso protetto ({pattern}): {path}"
     return None
 
@@ -755,10 +806,17 @@ def _apply_funzione_ancora(edit: Edit, current: str | None, pending: dict[str, s
 
 
 def _write(worktree: Path, pending: dict[str, str]) -> list[str]:
-    for path, text in pending.items():
-        full = worktree / path
-        full.parent.mkdir(parents=True, exist_ok=True)
-        full.write_text(text)
+    """Scrive tutte le voci o nessuna, sempre sul percorso controllato e mai fuori dal progetto (K09, S13)."""
+    radice = worktree.resolve()
+    pronti: list[tuple[Path, str]] = []
+    for path, text in pending.items():  # K09: un link comparso dopo i controlli non deve far scrivere fuori dal progetto
+        pieno = (radice / normalize_path(path, worktree)).resolve()
+        if not pieno.is_relative_to(radice):
+            raise ValueError(f"percorso fuori dal progetto: {path}. Usa percorsi relativi alla radice ({radice})")
+        pronti.append((pieno, text))
+    for pieno, text in pronti:
+        pieno.parent.mkdir(parents=True, exist_ok=True)
+        pieno.write_text(text)
     return sorted(pending)
 
 
@@ -806,17 +864,43 @@ def apply_rewrites(worktree: Path, edits: list[Edit], paths: set[str], protected
     return _write(worktree, pending)
 
 
-def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
-    """Riserva per i modelli che rispondono comunque con un diff unificato."""
+_NOME_PATCH = r'"(?:[^"\\]|\\.)*"'  # un nome che git ha scritto tra virgolette, con i codici \NNN
+PATCH_VIETATA_RE = re.compile(r"^(?:(?:new file |old |new |deleted file )?mode 120000|index \S+ 120000"
+                              r"|(?:rename|copy) (?:from|to) )")
+PATCH_RIGA_FILE_RE = re.compile(rf"^(?:---|\+\+\+) ({_NOME_PATCH}|\S+)")
+PATCH_DIFF_GIT_RE = re.compile(rf"^diff --git ({_NOME_PATCH}|a/.*?) ({_NOME_PATCH}|b/.*)$")
+
+
+def _nome_in_patch(nome: str) -> str:
+    """Il nome vero di un file in una patch: tolte le virgolette e i codici, e il prefisso a/ o b/."""
+    if nome.startswith('"') and nome.endswith('"') and len(nome) > 1:
+        nome = nome[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape") \
+            .encode("latin-1").decode("utf-8", "replace")
+    return nome[2:] if nome[:2] in ("a/", "b/") else nome
+
+
+def _percorsi_patch(patch: str) -> set[str]:
+    """I file nominati nella patch, ValueError per link simbolici, rinomine e copie (K09)."""
     paths = set()
     for line in patch.splitlines():
-        match = re.match(r"^(?:---|\+\+\+) (?:[ab]/)?(\S+)", line)
-        if match and match.group(1) != "/dev/null":
-            paths.add(match.group(1))
+        if PATCH_VIETATA_RE.match(line):
+            motivo = "link simbolico" if "120000" in line else "rinomina o copia di file"
+            raise ValueError(f"patch non ammessa ({motivo}): {line.strip()}. Scrivi il contenuto dei file")
+        if match := PATCH_DIFF_GIT_RE.match(line):
+            paths.update(_nome_in_patch(n) for n in match.groups())
+        elif (match := PATCH_RIGA_FILE_RE.match(line)) and match.group(1) != "/dev/null":
+            paths.add(_nome_in_patch(match.group(1)))
+    return paths
+
+
+def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
+    """Riserva per i modelli che rispondono comunque con un diff unificato."""
+    paths = _percorsi_patch(patch)
     for path in paths:
         reason = check_path(path, protected)
         if reason:
             raise ValueError(reason)
+        normalize_path(path, worktree)
     res = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, text=True,
                          cwd=worktree, capture_output=True)
     if res.returncode != 0:
@@ -876,17 +960,32 @@ def auto_check(worktree: Path, name: str) -> dict:
     return {"missing": None}
 
 
+class Installazione(str):
+    """Un comando che installa le dipendenze, preparato dalla casa (install_command). Nel recinto
+    non ha la rete: installa dalla scorta che la casa ha scaricato da fuori, e il recinto può
+    leggerla (K40)."""
+
+    def __new__(cls, testo: str, scorta: Path | None = None):
+        comando = super().__new__(cls, testo)
+        comando.scorta = scorta
+        return comando
+
+
 def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int = 3000) -> dict:
     if not command:
         return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
     try:
-        with load_guard.slot("suite", label="test del progetto"):  # una suite alla volta sul Mac
-            res = subprocess.run(command, shell=True, cwd=worktree, capture_output=True, text=True,
-                                 timeout=timeout,
-                                 env={**{k: v for k, v in os.environ.items()
-                                         if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV",
-                                                  "PYTHONPATH", "NODE_PATH", "SYSTEMROOT")},
-                                      "CI": "1"})
+        # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, scrive solo qui (K03).
+        # Nemmeno l'installazione ha la rete: legge solo la scorta scaricata dalla casa (K40).
+        argv = recinto.comando(command, worktree, scorta=getattr(command, "scorta", None))
+    except recinto.RecintoMancante as errore:
+        return {"passed": False, "command": command, "exit_code": None, "output": str(errore)}
+    try:
+        with load_guard.slot("suite", label="test del progetto"), \
+                tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:  # una suite alla volta sul Mac
+            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
+            res = subprocess.run(argv, cwd=worktree, capture_output=True, text=True,
+                                 timeout=timeout, env=ambiente_pulito.ambiente(Path(casa_finta)))
     except subprocess.TimeoutExpired:
         return {"passed": False, "command": command, "exit_code": None,
                 "output": f"Test interrotti dopo {timeout} secondi."}
@@ -1025,11 +1124,123 @@ def static_problems(worktree: Path, since: str) -> list[str]:
     return sorted(set(problems))
 
 
+_OPZIONE_AMMESSA_PIP = ("--hash=",)
+PYPI = "https://pypi.org/simple/"
+NPM_REGISTRO = "https://registry.npmjs.org/"
+_DIPENDENZE_NPM = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "overrides")
+
+
+_NOME_PIP = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_VERSIONE_PIP = r"(?:===|==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!-]+"
+# Solo «nome[extra] versioni ; condizioni --hash=...»: tutto il resto (file:, cartelle, archivi,
+# indirizzi, opzioni) pip potrebbe prenderlo come un pacchetto da costruire (K03).
+RIGA_PIP_AMMESSA = re.compile(
+    rf"(?P<nome>{_NOME_PIP})\s*(?:\[\s*{_NOME_PIP}(?:\s*,\s*{_NOME_PIP})*\s*\])?"
+    rf"\s*(?:{_VERSIONE_PIP}(?:\s*,\s*{_VERSIONE_PIP})*)?"
+    r"\s*(?:;[A-Za-z0-9_.'\" <>=!~(),-]+)?"
+    r"(?:\s+--hash=[A-Za-z0-9]+:[0-9a-fA-F]+)*")
+ARCHIVI_PIP = (".whl", ".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tar.xz", ".txz", ".tlz",
+               ".tar.lz", ".tar.lzma")
+
+
+def _riga_pip_non_ammessa(riga: str, cartelle: tuple[Path, ...] = ()) -> bool:
+    """Vero se la riga non è solo nome, extra, versioni, condizioni e --hash, se il nome sembra un
+    archivio o se esiste come file o cartella dove gira pip (lo prenderebbe come percorso)."""
+    trovata = RIGA_PIP_AMMESSA.fullmatch(riga)
+    # pip divide la riga sugli spazi e da un pezzo che inizia con «-» in poi legge opzioni (--no-binary...).
+    opzioni = any(pezzo.startswith("-") and not pezzo.startswith(_OPZIONE_AMMESSA_PIP) for pezzo in riga.split())
+    if not trovata or opzioni:
+        return True
+    nome = trovata.group("nome")
+    return nome.lower().endswith(ARCHIVI_PIP) or any((cartella / nome).exists() for cartella in cartelle)
+
+
+def _codifica_pip_non_ammessa(dati: bytes) -> str | None:
+    """pip legge i requirements a modo suo (toglie il BOM, capisce UTF-16 e «# coding: ...»): un file
+    che non è testo semplice potrebbe dire a pip cose che questo controllo non vede (K03)."""
+    if any(b not in b"\t\n\r" and not 0x20 <= b <= 0x7e for b in dati):
+        return "contiene caratteri invisibili o non semplici (BOM, UTF-16, accenti)"
+    if any(re.search(r"coding[:=]", riga) for riga in dati.decode("ascii").splitlines()[:2]):
+        return "dichiara una codifica («coding:») nelle prime righe"
+    return None
+
+
+def _versione_npm_non_ammessa(valore) -> bool:
+    """Una dipendenza npm che non viene dal registro: git+, github:, utente/repo, file:, link:, http(s):."""
+    if isinstance(valore, dict):
+        return any(_versione_npm_non_ammessa(v) for v in valore.values())
+    if not isinstance(valore, str):
+        return True
+    testo = valore.strip()
+    if testo.startswith("npm:"):  # alias verso un altro pacchetto del registro: npm:nome@versione
+        nome, _, versione = testo[4:].lstrip("@").partition("@")
+        return not nome or _versione_npm_non_ammessa(versione)
+    return ":" in testo or "/" in testo or testo.startswith((".", "~/"))
+
+
+def dipendenze_non_ammesse(worktree: Path, changed: list[str]) -> str | None:
+    """Perché i file delle dipendenze non si possono installare, oppure None. Con opzioni o indirizzi
+    al posto dei nomi, pip e npm farebbero girare codice dei pacchetti (K03). Ogni file si legge
+    una volta sola e senza seguire collegamenti: un collegamento a un segreto non si apre (K40)."""
+    for name in changed:
+        try:
+            dati = scarico_pacchetti.leggi_una_volta(worktree, name)
+        except scarico_pacchetti.ScaricoNonRiuscito as errore:
+            return str(errore)
+        if motivo := dipendenze_non_ammesse_nei_dati(worktree, name, dati):
+            return motivo
+    return None
+
+
+def dipendenze_non_ammesse_nei_dati(worktree: Path, name: str, dati: bytes) -> str | None:
+    """Il controllo di dipendenze_non_ammesse sui byte già letti di un file (K40: si controlla
+    proprio quello che poi si scarica, non il file del lavoro che può cambiare)."""
+    path = worktree / name
+    if path.name.endswith(".txt"):
+        if motivo := _codifica_pip_non_ammessa(dati):
+            return f"{name}: {motivo}. Scrivi il file in testo semplice (solo lettere senza accenti, numeri e segni)"
+        testo = dati.decode("ascii")
+        if "\\" in testo:
+            return f"{name}: contiene «\\» (righe spezzate): scrivi ogni pacchetto su una riga sola"
+        for riga in testo.splitlines():
+            riga = re.sub(r"(^|\s)#.*", "", riga).strip()
+            if riga and _riga_pip_non_ammessa(riga, (worktree, path.parent)):
+                return (f"{name}: riga non ammessa «{riga}». Scrivi solo nomi e versioni dei pacchetti "
+                        "(niente opzioni, indirizzi, percorsi o git)")
+    elif path.name == "package.json":
+        try:
+            contenuto = json.loads(dati.decode("utf-8"))
+        except ValueError:
+            return f"{name}: non è un JSON valido"
+        for sezione in _DIPENDENZE_NPM:
+            for pacchetto, versione in (contenuto.get(sezione) or {}).items() if isinstance(contenuto, dict) else ():
+                if _versione_npm_non_ammessa(versione):
+                    return (f"{name}: la dipendenza «{pacchetto}» in {sezione} non viene dal registro npm "
+                            "(git, github, file, link o indirizzo): usa un nome e una versione del registro")
+    return None
+
+
+def _rifiuto(motivo: str) -> str:
+    """Un comando che non installa niente: dice solo perché, ed esce con errore."""
+    return f"printf '%s\\n' {shlex.quote(motivo)} >&2; exit 1"
+
+
+def _verso_la_scorta(scorta: Path) -> str:
+    """Per un comando scritto a mano (tests.install): pip e npm prendono i pacchetti solo dalla scorta."""
+    voci = {"PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(scorta / "pip"), "PIP_ONLY_BINARY": ":all:",
+            "npm_config_offline": "true", "npm_config_cache": str(scorta / "npm"),
+            "npm_config_ignore_scripts": "true"}
+    return "export " + " ".join(f"{nome}={shlex.quote(valore)}" for nome, valore in voci.items()) + "; "
+
+
 def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
     """Comando che installa le dipendenze cambiate da `since`, oppure None se non serve.
 
     Senza, un requirements.txt nuovo fa fallire i test con ModuleNotFoundError: un errore che
     il Developer non può correggere, e i cicli finiscono a vuoto.
+
+    I pacchetti li scarica qui la casa, fuori dal recinto (scarico_pacchetti); il comando che
+    restituisce gira nel recinto e installa solo da quella scorta, senza rete (K40).
     """
     names = git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines()
     changed = [n for n in names if (worktree / n).is_file() and (
@@ -1037,18 +1248,41 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         or PurePosixPath(n).name in ("pyproject.toml", "package.json"))]
     if not changed:
         return None
-    if tests_cfg.get("install"):
-        return tests_cfg["install"]
+    if motivo := dipendenze_non_ammesse(worktree, changed):
+        # Niente scaricamento e niente installazione: il comando dice solo perché (K03, K40).
+        return _rifiuto(motivo)
     words = shlex.split(tests_cfg.get("command") or "")
     python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
+    a_mano = tests_cfg.get("install")
+    da_scaricare = [n for n in changed if PurePosixPath(n).name == "package.json"
+                    or (n.endswith(".txt") and (python or a_mano))]
+    if not da_scaricare and not a_mano:
+        return None
+    try:
+        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python)
+    except scarico_pacchetti.ScaricoNonRiuscito as errore:
+        return _rifiuto(str(errore))
+    if a_mano:
+        return Installazione(_verso_la_scorta(scorta) + a_mano, scorta)
     commands = []
-    for name in changed:
+    for name in da_scaricare:
         path = PurePosixPath(name)
-        if path.name.endswith(".txt") and python:
-            commands.append(f"{shlex.quote(python)} -m pip install -q -r {shlex.quote(name)}")
-        elif path.name == "package.json":
-            commands.append(f"(cd {shlex.quote(str(path.parent))} && npm install --no-audit --no-fund)")
-    return " && ".join(commands) or None
+        if path.name.endswith(".txt"):
+            # Solo dalla scorta (niente indice, niente rete) e solo pacchetti già pronti (wheel).
+            # -r: la copia controllata nella scorta, non il file del lavoro (K40).
+            commands.append(f"{shlex.quote(python)} -m pip install -q --isolated --no-index "
+                            f"--find-links {shlex.quote(str(scorta / 'pip'))} --only-binary=:all: "
+                            f"-r {shlex.quote(str(scarico_pacchetti.copia_del_foglio(scorta, name)))}")
+        else:
+            # Solo dalla memoria di npm scaricata nella scorta; niente script, niente git (K03, K40).
+            # La scorta nel recinto si legge e basta, e npm senza lockfile scrive nella sua memoria:
+            # la si copia nella temporanea (che il recinto lascia scrivere) e la si toglie alla fine.
+            commands.append(f"(cd {shlex.quote(str(path.parent))} && m=$(mktemp -d) && "
+                            f"cp -R {shlex.quote(str(scorta / 'npm'))} \"$m/npm\" && "
+                            f"npm install --offline --cache \"$m/npm\" --ignore-scripts "
+                            f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund; "
+                            "e=$?; [ -n \"$m\" ] && rm -rf \"$m\"; exit $e)")
+    return Installazione(" && ".join(commands), scorta)
 
 
 def reset_to(worktree: Path, sha: str) -> str:
@@ -1099,8 +1333,19 @@ def is_ancestor(worktree: Path, older: str, newer: str) -> bool:
                           capture_output=True).returncode == 0
 
 
-def commit_all(worktree: Path, message: str) -> str | None:
-    """Commit locale di tutto ciò che è cambiato; None se non c'è niente da salvare."""
+def commit_all(worktree: Path, message: str, protected: list[str] | None = None) -> str | None:
+    """Commit locale di tutto ciò che è cambiato; None se non c'è niente da salvare.
+
+    Prima si chiede a git l'elenco vero dei file cambiati: un file protetto torna com'era (K17),
+    da qualunque strada sia stato cambiato (rinomina, nome strano, prove che lo riscrivono).
+    `protected` aggiunge pattern a DEFAULT_PROTECTED, non li sostituisce.
+    """
+    from tools import uscita_protetta
+    toccati = uscita_protetta.protetti_toccati(uscita_protetta.cambiati(worktree),
+                                               DEFAULT_PROTECTED + list(protected or []))
+    for frase in uscita_protetta.rimetti(worktree, toccati):
+        log.warning(frase)
+        print(f"   ↩️  {frase}")
     git(worktree, "add", "-A")
     if not git(worktree, "status", "--porcelain").strip():
         return None

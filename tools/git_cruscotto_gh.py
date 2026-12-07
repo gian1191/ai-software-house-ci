@@ -105,17 +105,19 @@ def _dalla_copia(esegui: Callable, cartella: Path, repo: str | None) -> bool:
 
 
 def _con_la_copia(esegui: Callable, cartella: Path, repo: str | None, elenco: list[dict]) -> list[dict]:
-    """I controlli dei rami ai-house/* presi dalla richiesta gemella della copia (la CI privata è ferma)."""
+    """I controlli dei rami ai-house/* e ai/* presi dalla PR della copia (la CI privata è ferma); altri rami: com'erano."""
     if not elenco or not _dalla_copia(esegui, cartella, repo):
         return elenco
     gemelle = _elenco(esegui, cartella, controlli_pubblici.REPO_COPIA, ["pr"], "headRefName,statusCheckRollup", 100, "open")
     giri = {g.get("headRefName"): g.get("statusCheckRollup") for g in gemelle}
     risultato = []
     for pr in elenco:
-        ramo = str(pr.get("headRefName", ""))
-        if controlli_pubblici.RAMO_CASA.fullmatch(ramo):
-            pr = {**pr, "statusCheckRollup": giri.get(controlli_pubblici.ramo_copia(ramo))}
-        risultato.append(pr)
+        try:
+            nella_copia = controlli_pubblici.ramo_copia(str(pr.get("headRefName", "")))
+        except ValueError:  # né ai-house/<nome> né ai/<nome>: la PR resta com'è
+            risultato.append(pr)
+            continue
+        risultato.append({**pr, "statusCheckRollup": giri.get(nella_copia)})
     return risultato
 
 

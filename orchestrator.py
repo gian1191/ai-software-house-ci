@@ -437,6 +437,7 @@ class HouseState(TypedDict, total=False):
     famiglie_errori: list  # per ciclo, la famiglia del difetto (nessuna_modifica, definito_piu_volte…): 4 uguali di fila fermano la sessione
     conteggi_errori: list  # per ciclo, quanti errori: se non scendono si chiede la riscrittura del file intero
     stalled: int           # cicli di fila senza codice nuovo che passa i test: è questo che finisce la sessione
+    squadra_fallita: bool  # la Squadra PM ha già fallito in questa sessione: non si richiama
     qa_seen_sha: str       # commit che il QA ha già giudicato
     pr_number: int
     pr_url: str
@@ -452,7 +453,7 @@ def initial_state(task: str, session: str) -> HouseState:
             "run_dir": str(HOUSE_DIR / "runs" / session), "worktree": "", "branch": "", "base_sha": "",
             "head_sha": "", "published_sha": "", "unione_base": "", "conflitti": {}, "green_sha": "", "suite_sha": "", "suite_parziale": False, "baseline_tests": {}, "baseline_checks": {}, "edit_error": "", "test_report": {},
             "sonar_report": {}, "checks_failed": False, "visual_report": "", "qa_notes": "", "pentest_report": {}, "pentest_rounds": 0, "notes_rounds": 0, "search_errors": 0, "lessons_given": [], "approved": False,
-            "feedback": "", "cycle": 0, "mode": "sviluppo", "report_path": "", "session_errors": [], "sintassi_rotta": [], "firme_errori": [], "famiglie_errori": [], "conteggi_errori": [], "stalled": 0, "qa_seen_sha": "", "pr_number": 0, "pr_url": ""}
+            "feedback": "", "cycle": 0, "mode": "sviluppo", "report_path": "", "session_errors": [], "sintassi_rotta": [], "firme_errori": [], "famiglie_errori": [], "conteggi_errori": [], "stalled": 0, "squadra_fallita": False, "qa_seen_sha": "", "pr_number": 0, "pr_url": ""}
 
 
 def as_messages(state: HouseState, me: str, system_prompt: str, instruction: str) -> list[dict]:
@@ -659,14 +660,23 @@ class HouseNodes:
                            + self.past_sessions(state, state["task"]) + self.analisi_app(state))
         guide = self.skills_for(PM, state["task"])
         reply = None
+        update: dict = {}
+        # Se la squadra ha già fallito in questa sessione non si richiama: fa solo perdere tempo.
+        # Il segno sta nello stato e anche in un foglio della cartella della sessione (resta dopo una pausa).
         if (self.config["workflow"].get("squad_pm") and not state.get("feedback")
+                and not state.get("squadra_fallita")
+                and not squad_pm.gia_fallita(state.get("run_dir", ""))
                 and router.classify(state["task"], self.config) == "complesso"):
             reply = squad_pm.scrivi_con_squadra(
                 state["task"], instruction, lambda ruolo, messaggi: self.ask(PM, messaggi),
                 squad.run_squad, lambda testo: visual_office.emit(PM, "say", testo), tentativi=3)
+            if reply is None:  # squad_pm raccoglie già gli errori (anche ValueError) e risponde None
+                # Il segno va scritto subito: se self.ask qui sotto si ferma, lo stato non si salva.
+                squad_pm.segna_fallita(state.get("run_dir", ""))
+                update["squadra_fallita"] = True
         if reply is None:
             reply = self.ask(PM, self.with_skills(as_messages(state, PM, self.prompts[PM], instruction), guide))
-        return {"dev_task": reply, "conversation": [{"agent": PM, "content": reply}],
+        return {**update, "dev_task": reply, "conversation": [{"agent": PM, "content": reply}],
                 "cycle": state.get("cycle", 0) + 1}
 
     def analisi_app(self, state: HouseState) -> str:

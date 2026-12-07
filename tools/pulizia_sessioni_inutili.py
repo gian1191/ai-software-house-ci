@@ -21,7 +21,7 @@ from pathlib import Path
 
 from tools import pulizia_automatica, sessione_unica_togli, sessioni_scartate, sessioni_superate
 from tools.ramo_base import ramo_base, riferimento
-from tools.rami_protetti import protetto
+from tools.rami_protetti import comando_cancella, protetto
 from tools.percorsi_ordini import cartella_ordini
 from tools.sessione_unica import stato_di
 
@@ -170,7 +170,7 @@ def _togli(voce: dict, cwd: Path, fatti, esegui) -> str | None:
         nota = f" [ramo {f['ramo']} a {f['sha']}]"
         if f["in_main"] and not protetto(f["ramo"]):
             _git(esegui, cwd, "branch", "-D", f["ramo"])
-            _git(esegui, cwd, "push", "origin", "--delete", f["ramo"])
+            esegui(comando_cancella(f["ramo"]), cwd=str(cwd), capture_output=True, text=True)
     return nota
 
 
