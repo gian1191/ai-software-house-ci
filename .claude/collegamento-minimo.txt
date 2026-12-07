@@ -179,3 +179,11 @@ templates/office/diagnosi.js
 templates/office/index.html
 templates/office/office.css
 templates/office/pacco_riprova.js
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L72, ordine K53)
+tools/controlli_qui.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L77, ordine S10: prove di regola di nuovo verdi)
+tools/land_automatico.py
+tools/recinto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
+docs/architettura/prove-ballerine.md

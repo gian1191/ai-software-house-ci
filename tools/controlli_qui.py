@@ -4,6 +4,9 @@ Per i progetti futuri (privati): le prove girano qui (Mac oggi, macchina Oracle 
 GitHub, e il risultato si scrive sul commit come «stato» verde o rosso. Il codice non esce dal progetto privato
 e il bollino non consuma i crediti dei controlli.
 
+Le prove di un progetto sono codice scritto dai modelli: girano dentro il recinto (tools/recinto.py, ordine K03),
+senza rete e senza le tue chiavi. Dove il recinto non c'è, il comando si ferma: niente prove e niente bollino.
+
     python -m tools.controlli_qui <cartella-del-progetto> [--senza-bollino]
 """
 from __future__ import annotations
@@ -15,12 +18,13 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from tools import controlli_pubblici, limite_tempo, load_guard
+from tools import controlli_pubblici, limite_tempo, load_guard, recinto
 
 CONTESTO = "Controlli sul nostro computer"
 MAX_DESCRIZIONE = 140
 REPO_COPIA = controlli_pubblici.REPO_COPIA  # il progetto pubblico di copia: qui non si lavora
 SEGRETI = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")  # non arrivano alle prove del progetto
+FRASE_NIENTE_RECINTO = "il recinto non c'è o non accetta questa cartella: niente prove e niente bollino"
 _REPO = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 
@@ -32,8 +36,12 @@ def passi(progetto: Path) -> list[tuple[str, list[str]]]:
 
 
 def _lancia_con_limite(argv, cwd=None, env=None, **_):
-    """Lancia un passo nella sua cartella e lo ferma da solo se supera il tempo massimo delle suite."""
-    dentro = ["sh", "-c", 'cd "$0" && exec "$@"', str(cwd or "."), *argv]
+    """Lancia un passo dentro il recinto, nella cartella del progetto, e lo ferma se supera il tempo massimo.
+
+    Il recinto chiude la rete e le tue cose; se manca alza recinto.RecintoMancante e il passo non parte.
+    """
+    cartella = Path(cwd or ".").resolve()  # percorso intero: «cd -» o «cd -P» porterebbero in un'altra cartella
+    dentro = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(cartella), *recinto.comando(argv, cartella)]
     codice = limite_tempo.esegui_con_limite(dentro, load_guard.secondi_massimi("suite"), env=env)
     return SimpleNamespace(returncode=codice, stdout="", stderr="")
 
@@ -43,7 +51,9 @@ def _ambiente() -> dict:
 
 
 def esegui(elenco, lancia=_lancia_con_limite, cartella: Path | None = None) -> tuple[bool, str]:
-    """Lancia i passi uno dopo l'altro; si ferma al primo rosso. L'uscita delle prove resta sul terminale."""
+    """Lancia i passi uno dopo l'altro; si ferma al primo rosso. L'uscita delle prove resta sul terminale.
+
+    Col lanciatore di partenza ogni passo gira nel recinto; senza recinto alza recinto.RecintoMancante."""
     for nome, argv in elenco:
         r = lancia(argv, cwd=cartella, env=_ambiente(), capture_output=True, text=True, check=False)
         if r.returncode != 0:
@@ -91,8 +101,12 @@ def main(argv: list[str] | None = None, lancia=None, guardia=load_guard.slot) ->
     if not senza and (not repo or not sha):
         print("Non trovo il progetto su GitHub o il commit: niente bollino, e non faccio partire le prove per niente.")
         return 2
-    with guardia("suite", say=print, label="controlli del progetto"):
-        verde, frase = esegui(passi(progetto), lancia or _lancia_con_limite, progetto)
+    try:
+        with guardia("suite", say=print, label="controlli del progetto"):
+            verde, frase = esegui(passi(progetto), lancia or _lancia_con_limite, progetto)
+    except recinto.RecintoMancante as motivo:  # anche LavoroNonAmmesso; uscendo dal with il posto «suite» si libera
+        print(f"Mi fermo: {FRASE_NIENTE_RECINTO}. Motivo: {motivo}")
+        return 2
     print(frase)
     if senza:
         return 0 if verde else 1

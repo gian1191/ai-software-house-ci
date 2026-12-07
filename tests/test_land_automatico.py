@@ -729,5 +729,31 @@ class CartellaDiLavoroOvunque(unittest.TestCase):
         esegui.assert_not_called()
 
 
+
+class RamoProtettoMaiTolto(unittest.TestCase):
+    """S10: prima di togliere un ramo su GitHub si chiede alla guardia vera dei rami protetti."""
+
+    TUTTO_PRONTO = [("ls-remote", (0, "abc\trefs/heads/ai/t\n", "")), ("gh ", (0, "[]\n", ""))]
+
+    def test_se_la_guardia_dice_protetto_non_si_cancella_niente(self):
+        from tools import rami_protetti
+        e = finto(self.TUTTO_PRONTO)
+        with mock.patch.object(rami_protetti, "protetto", return_value=True) as guardia:
+            self.assertFalse(la.togli_se_mio(WT, "ai/t", "abc", e))
+        guardia.assert_called_with("ai/t")
+        self.assertFalse([c for c in e.chiamate if "--delete" in c])
+
+    def test_sviluppo_e_main_non_si_tolgono_mai(self):
+        for ramo in ("sviluppo", "main", "origin/main", "refs/heads/sviluppo"):
+            e = finto([("ls-remote", (0, f"abc\trefs/heads/{ramo}\n", "")), ("gh ", (0, "[]\n", ""))])
+            self.assertFalse(la.togli_se_mio(WT, ramo, "abc", e))
+            self.assertFalse([c for c in e.chiamate if "--delete" in c], ramo)
+
+    def test_un_ramo_nostro_si_toglie_ancora(self):
+        e = finto(self.TUTTO_PRONTO)
+        self.assertTrue(la.togli_se_mio(WT, "ai/t", "abc", e))
+        self.assertTrue([c for c in e.chiamate if "--delete ai/t" in c])
+
+
 if __name__ == "__main__":
     unittest.main()

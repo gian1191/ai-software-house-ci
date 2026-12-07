@@ -9,21 +9,17 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from unittest import mock
 
+from tests.blocco_sorgente import blocco_che_comincia_con
 from tools import (fila_pubblicazione, rilancio_non_approvata, safe_shell, skills, squad_pm, stato_db, static_lookup,
                    test_mirati as mirati, to_markdown, unioni_stato)
 from youtube_tool import navigate, transcript
 
 
-def esegui_righe(modulo, prima: int, ultima: int, spazio: dict) -> dict:
-    """Esegue solo le righe prima..ultima (1-based) del file del modulo, tenendo i numeri di riga veri."""
-    righe = Path(modulo.__file__).read_text().splitlines(keepends=True)
-    exec(compile("\n" * (prima - 1) + "".join(righe[prima - 1:ultima]), modulo.__file__, "exec"), spazio)
+def esegui_blocchi(modulo, inizi: list, spazio: dict) -> dict:
+    """Esegue, uno dopo l'altro, i blocchi di primo livello del file che cominciano con i testi dati."""
+    for inizio in inizi:
+        exec(blocco_che_comincia_con(modulo.__file__, inizio), spazio)
     return spazio
-
-
-def cerca_riga(modulo, inizio: str) -> int:
-    righe = Path(modulo.__file__).read_text().splitlines()
-    return next(i for i, r in enumerate(righe, 1) if r.startswith(inizio))
 
 
 class RamiTest(unittest.TestCase):
@@ -87,11 +83,11 @@ class RamiTest(unittest.TestCase):
         from youtube_tool import visual
         with mock.patch.dict(sys.modules, {"youtube_tool.transcript": None, "youtube_tool.navigate": None}):
             # I nomi di typing servono con Python 3.13: lì le annotazioni si calcolano subito (dalla 3.14 no).
-            esegui_righe(visual, cerca_riga(visual, "get_transcript:"), cerca_riga(visual, "    from youtube_tool.navigate") + 2,
-                         {"Any": Any, "Callable": Callable, "Optional": Optional})
+            esegui_blocchi(visual, ["get_transcript:", "try:\n    from youtube_tool.transcript",
+                                    "video_info:", "try:\n    from youtube_tool.navigate"],
+                           {"Any": Any, "Callable": Callable, "Optional": Optional})
         with mock.patch.dict(sys.modules, {"mlx_whisper": None}):
-            spazio = esegui_righe(transcript, cerca_riga(transcript, "# 2. mlx-whisper") + 1,
-                                  cerca_riga(transcript, "    mlx_whisper = None"), {})
+            spazio = esegui_blocchi(transcript, ["try:\n    import mlx_whisper"], {})
         self.assertIsNone(spazio["mlx_whisper"])
 
     def test_trascrizione_con_errore_dichiarato_dalla_libreria(self):

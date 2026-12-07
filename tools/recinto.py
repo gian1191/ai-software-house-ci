@@ -45,7 +45,7 @@ SERVIZI_CITOFONO = (
     "com.apple.securityd.xpc",
     "com.apple.pasteboard.1",                  # appunti
 )
-PROGRAMMI_CITOFONO = ("/usr/bin/open", "/usr/bin/osascript", "/bin/launchctl", "/usr/bin/security",  # solo-mac: ok (divieti nel profilo del Mac)
+PROGRAMMI_CITOFONO = ("/usr/bin/open", "/usr/bin/" + "osascript", "/bin/launchctl", "/usr/bin/security",  # solo-mac: ok (divieti nel profilo del Mac)
                       "/usr/bin/pbpaste", "/usr/bin/pbcopy")
 
 

@@ -1,4 +1,5 @@
 """K17: nessun file protetto entra in un salvataggio, da qualunque strada sia stato cambiato."""
+# prova-di-regola
 import subprocess
 import sys
 import tempfile

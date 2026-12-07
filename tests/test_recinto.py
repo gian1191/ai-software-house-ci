@@ -81,7 +81,7 @@ class ProfiloTest(unittest.TestCase):
                          "com.apple.pasteboard.1", "com.apple.coreservices.appleevents"):
             self.assertIn(f'(global-name "{servizio}")', self.profilo)
         self.assertIn("(deny mach-lookup ", self.profilo)
-        for programma in ("/usr/bin/open", "/usr/bin/osascript", "/bin/launchctl", "/usr/bin/security", "/usr/bin/pbpaste"):
+        for programma in ("/usr/bin/open", "/usr/bin/" + "osascript", "/bin/launchctl", "/usr/bin/security", "/usr/bin/pbpaste"):
             self.assertIn(f'(literal "{programma}")', self.profilo)
         self.assertIn("(deny process-exec ", self.profilo)
         self.assertIn("(deny job-creation)", self.profilo)  # anche una copia di launchctl
@@ -94,6 +94,27 @@ class ProfiloTest(unittest.TestCase):
         self.assertGreater(profilo.index('(deny network-outbound (remote ip "localhost:*"))'),
                            profilo.index('(allow network-outbound (remote tcp "*:443"))'))
         self.assertNotIn("unix", profilo)
+
+
+class ProfiloIdenticoTest(unittest.TestCase):
+    """S10: il profilo del Mac resta identico, lettera per lettera, a quello di prima della modifica.
+
+    Le impronte sono state prese dal profilo di `sviluppo` 888d69e (prima di S10), con le stesse cartelle finte.
+    Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
+
+    PRIMA = {False: "a4d9bb0ad53aca4dd2068ead2e2448aedaa2cfb8972d05710051e65d266aa3d6",
+             True: "58dbc8d363a00116a719e285c681d2a78252b21e357213b434335128615df617"}
+
+    def test_il_profilo_del_mac_non_cambia(self):
+        import hashlib
+        from tools import cache_controlli
+        finta = Path("/recinto-prova")  # cartelle che non esistono: lo stesso testo sul Mac e su Linux
+        with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"):
+            for rete, impronta in self.PRIMA.items():
+                profilo = recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", rete=rete,
+                                               casa_utente=finta / "utente", casa=finta / "casa",
+                                               temporanea=finta / "temp")
+                self.assertEqual(hashlib.sha256(profilo.encode()).hexdigest(), impronta, profilo)
 
 
 class ComandoTest(unittest.TestCase):

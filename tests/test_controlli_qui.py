@@ -1,11 +1,19 @@
 """Prove di tools/controlli_qui: i controlli girano sul nostro computer, il bollino va su GitHub."""
+import os
+import shutil
+import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tools import controlli_qui, load_guard
+from tools import controlli_qui, load_guard, recinto
+
+SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
+PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
+                "e fino ad allora il comando si ferma senza far girare le prove dei progetti")
 
 
 def _finto(codici):
@@ -147,10 +155,201 @@ class MainTest(unittest.TestCase):
         finto.assert_called_once()
 
     def test_i_passi_girano_con_il_tempo_massimo(self):
-        with mock.patch("tools.limite_tempo.esegui_con_limite", return_value=124) as lim:
+        with mock.patch("tools.limite_tempo.esegui_con_limite", return_value=124) as lim, \
+                mock.patch.object(controlli_qui.recinto, "comando", return_value=["recinto", "x"]):
             r = controlli_qui._lancia_con_limite(["x"], cwd="/tmp", env={})
         self.assertEqual(r.returncode, 124)
         self.assertEqual(lim.call_args.args[1], load_guard.secondi_massimi("suite"))
+
+
+class RecintoTest(unittest.TestCase):
+    """K53: le prove del progetto girano dentro il recinto di K03, mai fuori."""
+
+    def test_ogni_passo_gira_col_comando_del_recinto_nella_cartella_del_progetto(self):
+        visti = []
+
+        def recinto_finto(argv, cartella, **opzioni):
+            visti.append((list(argv), Path(cartella), opzioni))
+            return ["RECINTO", str(cartella), *argv]
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(controlli_qui.recinto, "comando", side_effect=recinto_finto), \
+                mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
+            passi = [("uno", ["a", "1"]), ("due", ["b", "2"])]
+            self.assertEqual(controlli_qui.esegui(passi, cartella=Path(d)), (True, "tutto verde"))
+        vero = str(Path(d).resolve())  # sul Mac la temporanea /var/... è in realtà /private/var/...
+        self.assertEqual([v[0] for v in visti], [["a", "1"], ["b", "2"]])
+        self.assertTrue(all(v[1] == Path(vero) for v in visti))
+        self.assertTrue(all(v[2].get("rete", False) is False for v in visti))
+        lanciati = [c.args[0] for c in lim.call_args_list]
+        for lanciato, atteso in zip(lanciati, (["RECINTO", vero, "a", "1"], ["RECINTO", vero, "b", "2"])):
+            self.assertEqual(lanciato[-len(atteso):], atteso)
+            self.assertIn(vero, lanciato[:-len(atteso)])  # si entra nella cartella del progetto e si lancia il recinto
+            self.assertNotIn("a", lanciato[:-len(atteso)])  # il passo non gira mai fuori dal recinto
+
+    def test_i_segreti_restano_tolti_anche_nel_recinto(self):
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "finto", "GITHUB_TOKEN": "finto", "GH_ENTERPRISE_TOKEN": "f"}), \
+                mock.patch.object(controlli_qui.recinto, "comando", return_value=["r"]), \
+                mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
+            controlli_qui.esegui([("prove", ["x"])], cartella=Path("/tmp"))
+        env = lim.call_args.kwargs["env"]
+        for chiave in controlli_qui.SEGRETI:
+            self.assertNotIn(chiave, env)
+
+    def _main_senza_recinto(self, errore, args=()):
+        git, chiamate = _git_finto()
+        guardia = mock.MagicMock()
+        with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print") as stampa, \
+                mock.patch.object(controlli_qui.subprocess, "run", side_effect=git), \
+                mock.patch.object(controlli_qui.recinto, "comando", side_effect=errore), \
+                mock.patch("tools.limite_tempo.esegui_con_limite") as lim:
+            rc = controlli_qui.main([d, *args], guardia=guardia)
+        testo = " ".join(str(c.args[0]) for c in stampa.call_args_list if c.args)
+        return rc, chiamate, testo, guardia, lim
+
+    def test_senza_recinto_niente_prove_e_niente_bollino(self):
+        rc, chiamate, testo, guardia, lim = self._main_senza_recinto(recinto.RecintoMancante("manca"))
+        self.assertEqual(rc, 2)
+        self.assertIn("il recinto non c'è o non accetta questa cartella: niente prove e niente bollino", testo)
+        self.assertFalse(any(c[0] == "gh" for c in chiamate))
+        lim.assert_not_called()
+        guardia.return_value.__exit__.assert_called_once()  # il posto «suite» del guardiano torna libero
+
+    def test_cartella_rifiutata_dal_recinto_niente_bollino(self):
+        rc, chiamate, testo, _, lim = self._main_senza_recinto(recinto.LavoroNonAmmesso("è la casa"))
+        self.assertEqual(rc, 2)
+        self.assertIn("niente prove e niente bollino", testo)
+        self.assertFalse(any(c[0] == "gh" for c in chiamate))
+        lim.assert_not_called()
+
+    def test_senza_recinto_si_ferma_anche_senza_bollino(self):
+        rc, _, testo, _, _ = self._main_senza_recinto(recinto.RecintoMancante("manca"), ["--senza-bollino"])
+        self.assertEqual(rc, 2)
+        self.assertIn("niente prove e niente bollino", testo)
+
+    def test_cartelle_con_nomi_strani_le_prove_girano_proprio_li(self):
+        """Una cartella chiamata «-» o «-P» non deve far finire `cd` in un altro progetto (OLDPWD o HOME)."""
+        scrivi_dove = [sys.executable, "-c", "import os; open('dove.txt', 'w').write(os.getcwd())"]
+        for nome in ("-", "-P", "-L"):
+            with self.subTest(nome), tempfile.TemporaryDirectory() as d:
+                radice, altro = Path(d), Path(d) / "altro-progetto"
+                (radice / nome).mkdir()
+                altro.mkdir()
+                prima = os.getcwd()
+                os.chdir(radice)
+                self.addCleanup(os.chdir, prima)
+                env = {**os.environ, "OLDPWD": str(altro), "HOME": str(altro)}
+                with mock.patch.object(controlli_qui.recinto, "comando", side_effect=lambda argv, cartella, **_: list(argv)):
+                    r = controlli_qui._lancia_con_limite(scrivi_dove, cwd=nome, env=env)
+                os.chdir(prima)
+                self.assertEqual(r.returncode, 0)
+                self.assertFalse((altro / "dove.txt").exists())
+                self.assertEqual(Path((radice / nome / "dove.txt").read_text()).resolve(), (radice / nome).resolve())
+
+    def test_la_cartella_passata_a_sh_e_un_percorso_intero(self):
+        with mock.patch.object(controlli_qui.recinto, "comando", return_value=["r"]) as rec, \
+                mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
+            controlli_qui._lancia_con_limite(["x"], cwd="relativa", env={})
+        lanciato = lim.call_args.args[0]
+        self.assertEqual(lanciato[0], "/bin/sh")
+        self.assertTrue(Path(lanciato[3]).is_absolute())
+        self.assertEqual(Path(rec.call_args.args[1]), Path(lanciato[3]))
+
+    def test_nessuna_opzione_per_saltare_il_recinto(self):
+        sorgente = Path(controlli_qui.__file__).read_text(encoding="utf-8")
+        self.assertNotRegex(sorgente, r"--senza-recinto|--no-recinto|SENZA_RECINTO")
+
+
+PROVA_NORMALE = """
+import unittest
+
+class Normale(unittest.TestCase):
+    def test_somma(self):
+        self.assertEqual(1 + 1, 2)
+"""
+
+# Le prove cattive scrivono nel progetto il nome dell'errore avuto: così si vede che il rosso viene dal recinto
+# («PermissionError») e non da altro (file che manca, Mac senza internet).
+PROVA_FILE_PERSONALE = """
+import unittest
+
+class LeggeIFileTuoi(unittest.TestCase):
+    def test_legge(self):
+        try:
+            with open({percorso!r}, encoding="utf-8") as f:
+                f.read()
+        except OSError as errore:
+            open("esito-file.txt", "w").write(type(errore).__name__)
+            raise
+        open("esito-file.txt", "w").write("letto")
+"""
+
+PROVA_INTERNET = """
+import socket
+import unittest
+
+class ApreInternet(unittest.TestCase):
+    def test_apre_un_nome(self):
+        socket.create_connection(("example.com", 443), timeout=10).close()
+
+    def test_apre_un_indirizzo_numerico(self):
+        try:
+            socket.create_connection(("1.1.1.1", 443), timeout=10).close()
+        except OSError as errore:
+            open("esito-rete.txt", "w").write(type(errore).__name__)
+            raise
+        open("esito-rete.txt", "w").write("aperto")
+"""
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class RecintoVeroTest(unittest.TestCase):
+    """Il criterio di K53 provato davvero: un progetto finto, le sue prove dentro il recinto del Mac."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # Un file «tuo» nella cartella personale: dentro una cartella delle chiavi, che il recinto chiude.
+        cartella = Path.home() / ".config"
+        if not cartella.exists():
+            cartella.mkdir()
+            self.addCleanup(lambda: cartella.rmdir() if not any(cartella.iterdir()) else None)  # solo se è rimasta vuota
+        self.personale = cartella / f"k53-prova-{os.getpid()}.txt"
+        self.personale.write_text("SEGRETO-K53", encoding="utf-8")
+        self.addCleanup(self.personale.unlink, missing_ok=True)  # si cancella solo il file della prova
+
+    def progetto(self, nome, prove):
+        cartella = self.tmp / nome
+        (cartella / "tests").mkdir(parents=True)
+        for file, testo in prove.items():
+            (cartella / "tests" / file).write_text(textwrap.dedent(testo), encoding="utf-8")
+        return cartella
+
+    def controlla(self, cartella):
+        with mock.patch("builtins.print") as stampa:
+            rc = controlli_qui.main([str(cartella), "--senza-bollino"], guardia=mock.MagicMock())
+        return rc, [str(c.args[0]) for c in stampa.call_args_list if c.args]
+
+    def test_le_prove_normali_passano(self):
+        rc, frasi = self.controlla(self.progetto("normale", {"test_normale.py": PROVA_NORMALE}))
+        self.assertEqual((rc, frasi[-1]), (0, "tutto verde"))
+
+    def test_file_personale_e_internet_danno_rosso(self):
+        prove = {"test_file.py": PROVA_FILE_PERSONALE.format(percorso=str(self.personale)),
+                 "test_rete.py": PROVA_INTERNET, "test_normale.py": PROVA_NORMALE}
+        rc, frasi = self.controlla(self.progetto("cattivo", prove))
+        self.assertEqual((rc, frasi[-1]), (1, "rosso: prove"))
+
+    def test_ognuna_da_sola_da_rosso(self):
+        """Ciascuna delle due prove cattive viene fermata dal recinto, non solo una delle due."""
+        for nome, testo in (("file", PROVA_FILE_PERSONALE.format(percorso=str(self.personale))),
+                            ("rete", PROVA_INTERNET)):
+            with self.subTest(nome):
+                cartella = self.progetto(nome, {f"test_{nome}.py": testo})
+                rc, frasi = self.controlla(cartella)
+                self.assertEqual((rc, frasi[-1]), (1, "rosso: prove"))
+                # Rosso per il motivo giusto: il recinto dice «permesso negato».
+                self.assertEqual((cartella / f"esito-{nome}.txt").read_text(), "PermissionError")
 
 
 if __name__ == "__main__":
