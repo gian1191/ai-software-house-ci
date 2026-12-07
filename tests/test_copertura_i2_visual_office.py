@@ -10,6 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
+from tests.blocco_sorgente import blocco_finale
 from tools import visual_office
 
 
@@ -120,10 +121,6 @@ class AvvioTest(unittest.TestCase):
         filo.return_value.start.assert_called_once()
 
     def test_blocco_main_chiama_main(self):
-        sorgente = Path(visual_office.__file__)
-        righe = sorgente.read_text().splitlines()
-        n = next(i for i in range(len(righe), 0, -1) if righe[i - 1].startswith('if __name__ == "__main__"'))
         chiamato = mock.Mock()
-        codice = compile("\n" * (n - 1) + 'if __name__ == "__main__":\n    main()\n', str(sorgente), "exec")
-        exec(codice, {"__name__": "__main__", "main": chiamato})
+        exec(blocco_finale(visual_office.__file__), {"__name__": "__main__", "main": chiamato})
         chiamato.assert_called_once()

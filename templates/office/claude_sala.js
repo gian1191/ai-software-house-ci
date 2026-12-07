@@ -80,6 +80,9 @@
 
   const api = { filtra, quantoFa, cosaFa, ultimaRichiesta, comprensibile, titoloScheda, richiestaChiara, STATI, PERIODI };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
+  // Segnala a diagnosi.js che questo pezzo è partito (anche se poi la pagina non ha il posto per mostrarlo).
+  root.Pezzi = root.Pezzi || {};
+  root.Pezzi.ClaudeSala = true;
 
   const doc = root.document;
   const tr = (testo) => (root.Traduttore ? root.Traduttore.tr(testo) : testo);  // le parole semplici valgono anche qui

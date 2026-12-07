@@ -36,7 +36,7 @@ LIMITS = {"ricerca": 1, "sviluppo": 2, "pesante": 1, "suite": 1}
 NICE = {"ricerca": 10, "sviluppo": 5, "pesante": 15, "suite": 10}
 CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
 SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
-MAX_WAIT = 3 * 3600  # oltre, si parte lo stesso: meglio lento che una sessione ferma per sempre
+MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso (e un altro ogni altrettanto)
 
 
 def _dir() -> Path:
@@ -143,9 +143,31 @@ def _try_take(kind: str) -> Optional[Slot]:
     return None
 
 
+def _avvisa_coda(kind: str, what: str, ore: float, notifica: Optional[Callable[[str], None]] = None) -> None:
+    """Avviso sul Mac e riga in runs/avvisi: «in coda da N ore». Non solleva mai: l'attesa continua."""
+    testo = f"in coda da {ore:.0f} ore: {kind}"
+    try:
+        if notifica is None:
+            from tools import rimetti_non_pronti
+            notifica = rimetti_non_pronti.notifica_mac
+        notifica(testo)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        base = Path(os.environ.get("LOAD_GUARD_AVVISI") or Path(__file__).resolve().parent.parent / "runs" / "avvisi")
+        base.mkdir(parents=True, exist_ok=True)
+        with open(base / f"coda-{kind}.txt", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {testo} («{what}»)\n")
+    except OSError:
+        pass
+
+
 def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str = "",
-            max_wait: float = MAX_WAIT, lower: bool = True) -> Slot:
-    """Aspetta un posto della classe e che il Mac sia abbastanza libero, poi lo prende."""
+            max_wait: float = MAX_WAIT, lower: bool = True,
+            notifica: Optional[Callable[[str], None]] = None) -> Slot:
+    """Aspetta un posto della classe e che il Mac sia abbastanza libero, poi lo prende.
+
+    Non parte mai «tanto per»: ogni `max_wait` secondi di attesa manda un avviso e continua ad aspettare."""
     if kind not in LIMITS:
         raise ValueError(f"classe di lavoro sconosciuta: {kind}")
     if _off():
@@ -153,6 +175,7 @@ def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str =
     say = say or (lambda text: None)
     what = label or kind
     start, last_say, slot = time.monotonic(), 0.0, None
+    next_avviso = max_wait
     while True:
         waited = time.monotonic() - start
         if slot is None:
@@ -160,13 +183,10 @@ def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str =
         why = None if slot is None else busy_reason()
         if slot is not None and why is None:
             break
-        if waited >= max_wait:
-            if slot is None:
-                # Mai un posto in tre ore: si parte senza, avvisando. Il limite non deve bloccare per sempre.
-                say(f"⚠️ Attesa troppo lunga per «{what}»: parto lo stesso")
-                return Slot(kind, None)
-            say(f"⚠️ Il Mac resta occupato ({why}): parto lo stesso con «{what}»")
-            break
+        if waited >= next_avviso:
+            next_avviso += max_wait
+            say(f"⚠️ «{what}» è in coda da {waited / 3600:.0f} ore: continuo ad aspettare")
+            _avvisa_coda(kind, what, waited / 3600, notifica)
         if time.monotonic() - last_say >= SAY_EVERY or last_say <= 0.0:
             last_say = time.monotonic()
             if slot is None:

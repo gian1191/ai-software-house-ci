@@ -1264,6 +1264,13 @@ class ProjectConfigTest(unittest.TestCase):
         self.assertEqual(config["tests"]["command"], "npm test")
         self.assertEqual(config["checks"]["timeout"], 300)  # il resto dai DEFAULTS
 
+
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 if __name__ == "__main__":
     unittest.main()
 

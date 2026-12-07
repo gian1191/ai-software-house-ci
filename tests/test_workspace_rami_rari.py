@@ -319,12 +319,19 @@ class StaticiTest(unittest.TestCase):
             g(repo, "add", "-A")
             g(repo, "commit", "-qm", "dip")
             comando = ws.install_command(repo, base, {"command": "python3 -m unittest"})
-            self.assertIn("pip install -q -r requirements.txt", comando)
+            self.assertIn("pip install -q --only-binary=:all: --index-url https://pypi.org/simple/ -r requirements.txt", comando)
+            self.assertIn("--ignore-scripts", comando)
             self.assertIn("npm install", comando)
             self.assertEqual(ws.install_command(repo, base, {"install": "make dip"}), "make dip")
             solo_js = ws.install_command(repo, base, {"command": "npm test"})
             self.assertNotIn("pip", solo_js)
             self.assertIsNone(ws.install_command(repo, g(repo, "rev-parse", "HEAD").strip(), {}))
+
+
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
 
 
 if __name__ == "__main__":

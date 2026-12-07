@@ -7,16 +7,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests import test_pulizia_rami_locali as base
+from tests.blocco_sorgente import blocco_finale
 from tools import pulizia_automatica, pulizia_rami_locali
 
 
-def esegui_blocco_main(modulo, globali, ultima=1):
+def esegui_blocco_main(modulo, globali):
     """Esegue solo il blocco `if __name__ == "__main__"` del modulo, con i numeri di riga veri."""
-    sorgente = Path(modulo.__file__)
-    righe = sorgente.read_text().splitlines()
-    n = next(i for i in range(len(righe), 0, -1) if righe[i - 1].startswith('if __name__ == "__main__"'))
-    corpo = "\n".join(righe[n - 1:n + ultima])
-    exec(compile("\n" * (n - 1) + corpo + "\n", str(sorgente), "exec"), {"__name__": "__main__", **globali})
+    exec(blocco_finale(modulo.__file__), {"__name__": "__main__", **globali})
 
 
 class RamiLocaliRariTest(unittest.TestCase):
@@ -46,7 +43,7 @@ class RamiLocaliRariTest(unittest.TestCase):
     def test_avvio_da_script_stampa_le_righe(self):
         passo = mock.Mock(return_value=["riga uno"])
         with mock.patch("builtins.print") as stampa:
-            esegui_blocco_main(pulizia_rami_locali, {"passo": passo, "Path": Path}, ultima=2)
+            esegui_blocco_main(pulizia_rami_locali, {"passo": passo, "Path": Path})
         stampa.assert_called_once_with("riga uno")
 
 

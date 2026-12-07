@@ -62,12 +62,33 @@ class ServiziFilaTest(unittest.TestCase):
                 self.assertEqual(servizi_fila.controlla(self.radice), (False, "ChromaDB"))
         self.assertEqual(uscita.getvalue(), "")
 
-    def test_controllo_rotto_lascia_partire(self):
+    def test_controllo_rotto_vale_non_pronti_e_il_motivo_va_nel_log(self):
         def preflight(_config):
             raise RuntimeError("boh")
 
         with mock.patch.dict("sys.modules", {"start_house": self.finta_casa(preflight)}):
-            self.assertEqual(servizi_fila.controlla(self.radice), (True, ""))
+            with self.assertLogs("tools.servizi_fila", level="WARNING") as log:
+                pronti, motivo = servizi_fila.controlla(self.radice)
+        self.assertFalse(pronti)
+        self.assertIn("boh", motivo)
+        self.assertIn("boh", "\n".join(log.output))
+
+    def test_controllo_che_esce_con_systemexit_non_lascia_partire_la_fila(self):
+        def preflight(_config):
+            raise SystemExit(1)
+
+        (self.radice / "start_house.py").write_text("", encoding="utf-8")
+        (self.cartella / "fila.txt").write_text("a/uno.txt\n", encoding="utf-8")
+        with mock.patch.dict("sys.modules", {"start_house": self.finta_casa(preflight)}):
+            with self.assertLogs("tools.servizi_fila", level="WARNING"):
+                self.assertFalse(servizi_fila.pronti(self.cartella, self.radice, notifica=self.avvisi.append))
+            (self.cartella / servizi_fila.STATO).unlink()
+            with contextlib.chdir(self.radice), self.assertLogs("tools.servizi_fila", level="WARNING"):
+                with mock.patch.object(servizi_fila.rimetti_non_pronti, "notifica_mac"):
+                    with contextlib.redirect_stdout(io.StringIO()) as uscita:
+                        fila_prossimo.main(["x", "runs/cotti-ordini/fila.txt", "runs/cotti-ordini/fila-stato.txt"])
+        self.assertEqual(uscita.getvalue().strip(), "")
+        self.assertFalse((self.cartella / "fila-stato.txt").exists())
 
     def test_la_fila_non_stampa_ordini_con_i_servizi_spenti(self):
         (self.radice / "start_house.py").write_text("", encoding="utf-8")

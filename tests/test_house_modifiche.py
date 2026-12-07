@@ -98,7 +98,7 @@ class EditsTest(unittest.TestCase):
         run("git", "add", "-A")
         run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "dip")
         self.assertEqual(workspace.install_command(self.root, base, tests_cfg),
-                         "/v/bin/python -m pip install -q -r requirements.txt")
+                         "/v/bin/python -m pip install -q --only-binary=:all: --index-url https://pypi.org/simple/ -r requirements.txt")
         self.assertEqual(workspace.install_command(self.root, base, {**tests_cfg, "install": "make deps"}), "make deps")
         review = workspace.review_diff(self.root, base, budget=500)
         self.assertIn("requirements.txt", review.split("```")[0])  # elenco completo in testa
@@ -143,9 +143,9 @@ class EditsTest(unittest.TestCase):
 
     def test_protected_and_unsafe_paths(self):
         protected = workspace.DEFAULT_PROTECTED
-        # Eccezioni volute: ci.yml e sonar-project.properties si possono modificare.
-        self.assertIsNone(workspace.check_path(".github/workflows/ci.yml", protected))
-        self.assertIsNone(workspace.check_path("sonar-project.properties", protected))
+        # Dal 7/12/2026 (ordine K01) niente eccezioni: ci.yml e sonar-project.properties sono protetti.
+        self.assertIsNotNone(workspace.check_path(".github/workflows/ci.yml", protected))
+        self.assertIsNotNone(workspace.check_path("sonar-project.properties", protected))
         # Gli altri file protetti restano bloccati.
         self.assertIsNotNone(workspace.check_path(".github/workflows/altro.yml", protected))
         self.assertIsNotNone(workspace.check_path("house-config.json", protected))
