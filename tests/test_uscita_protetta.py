@@ -1,5 +1,7 @@
 """K17: nessun file protetto entra in un salvataggio, da qualunque strada sia stato cambiato."""
 # prova-di-regola
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,14 @@ class ProgettoFinto(unittest.TestCase):
     def tearDown(self):
         self._cartella.cleanup()
 
+    def salva(self, **argomenti) -> str | None:
+        """commit_all senza scrivere sullo schermo (C59): quello che il codice racconta resta in self.stampato."""
+        uscita = io.StringIO()
+        with contextlib.redirect_stdout(uscita), contextlib.redirect_stderr(uscita):
+            sha = workspace.commit_all(self.radice, "lavoro", **argomenti)
+        self.stampato = uscita.getvalue()
+        return sha
+
     def salvato(self, percorso: str) -> str | None:
         esito = subprocess.run(["git", "show", f"HEAD:{percorso}"], cwd=self.radice, capture_output=True, text=True)
         return esito.stdout if esito.returncode == 0 else None
@@ -46,38 +56,40 @@ class TestSalvataggio(ProgettoFinto):
         (self.radice / CI).write_text("name: CI finta\n", encoding="utf-8")
         (self.radice / "tools" / "esempio.py").write_text("x = 2\n", encoding="utf-8")
         with self.assertLogs("tools.workspace", level="WARNING") as registro:
-            sha = workspace.commit_all(self.radice, "lavoro")
+            sha = self.salva()
         self.assertIsNotNone(sha)
         self.assertEqual(self.salvato(CI), "name: CI\n")
         self.assertEqual((self.radice / CI).read_text(encoding="utf-8"), "name: CI\n")
         self.assertEqual(self.salvato("tools/esempio.py"), "x = 2\n")
         self.assertTrue(any(f"file protetto rimesso com'era: {CI}" in riga for riga in registro.output))
+        self.assertIn(f"file protetto rimesso com'era: {CI}", self.stampato)  # il codice lo dice ancora, ma non a schermo
 
     def test_file_nuovo_protetto_viene_tolto(self):
         nuovo = self.radice / ".github" / "workflows" / "x.yml"
         nuovo.write_text("name: X\n", encoding="utf-8")
         (self.radice / "tools" / "esempio.py").write_text("x = 3\n", encoding="utf-8")
         with self.assertLogs("tools.workspace", level="WARNING") as registro:
-            workspace.commit_all(self.radice, "lavoro")
+            self.salva()
         self.assertIsNone(self.salvato(".github/workflows/x.yml"))
         self.assertFalse(nuovo.exists())
         self.assertTrue(any("file protetto rimesso com'era: .github/workflows/x.yml" in r for r in registro.output))
 
     def test_file_protetto_cancellato_torna(self):
         (self.radice / CI).unlink()
-        workspace.commit_all(self.radice, "lavoro")
+        self.salva()
+        self.assertIn(f"file protetto rimesso com'era: {CI}", self.stampato)
         self.assertEqual((self.radice / CI).read_text(encoding="utf-8"), "name: CI\n")
         self.assertEqual(self.salvato(CI), "name: CI\n")
 
     def test_solo_file_protetti_niente_salvataggio(self):
         (self.radice / CI).write_text("name: CI finta\n", encoding="utf-8")
-        self.assertIsNone(workspace.commit_all(self.radice, "lavoro"))
+        self.assertIsNone(self.salva())
         self.assertEqual(_git(self.radice, "rev-parse", "HEAD").strip(), self.base)
 
     def test_file_normale_entra_come_prima(self):
         (self.radice / "tools" / "esempio.py").write_text("x = 4\n", encoding="utf-8")
         (self.radice / "tools" / "nuovo.py").write_text("y = 1\n", encoding="utf-8")
-        self.assertIsNotNone(workspace.commit_all(self.radice, "lavoro"))
+        self.assertIsNotNone(self.salva())
         self.assertEqual(self.salvato("tools/esempio.py"), "x = 4\n")
         self.assertEqual(self.salvato("tools/nuovo.py"), "y = 1\n")
 
@@ -91,7 +103,7 @@ class TestSalvataggio(ProgettoFinto):
             (self.radice / "tools" / nome).write_text("vero = 1\nimport os  # finge il verde\n", encoding="utf-8")
         (self.radice / "tools" / "esempio.py").write_text("x = 7\n", encoding="utf-8")
         with self.assertLogs("tools.workspace", level="WARNING") as registro:
-            workspace.commit_all(self.radice, "lavoro")
+            self.salva()
         for nome in ("__init__.py", "notifica_mac.py"):
             with self.subTest(nome=nome):
                 self.assertEqual((self.radice / "tools" / nome).read_text(encoding="utf-8"), "vero = 1\n")
@@ -106,7 +118,7 @@ class TestSalvataggio(ProgettoFinto):
         (self.radice / "importlib" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
         (self.radice / "tools" / "esempio.py").write_text("x = 8\n", encoding="utf-8")
         with self.assertLogs("tools.workspace", level="WARNING"):
-            workspace.commit_all(self.radice, "lavoro")
+            self.salva()
         self.assertFalse((self.radice / "json.py").exists())
         self.assertIsNone(self.salvato("json.py"))
         self.assertIsNone(self.salvato("importlib/__init__.py"))
@@ -114,7 +126,7 @@ class TestSalvataggio(ProgettoFinto):
 
     def test_protetti_in_piu_dalla_configurazione(self):
         (self.radice / "tools" / "esempio.py").write_text("x = 5\n", encoding="utf-8")
-        self.assertIsNone(workspace.commit_all(self.radice, "lavoro", protected=["tools/esempio.py"]))
+        self.assertIsNone(self.salva(protected=["tools/esempio.py"]))
         self.assertEqual((self.radice / "tools" / "esempio.py").read_text(encoding="utf-8"), "x = 1\n")
 
 
