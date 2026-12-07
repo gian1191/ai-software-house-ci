@@ -7,8 +7,9 @@ from tools import workspace
 
 
 class TestEccezioneCi(unittest.TestCase):
-    def test_il_controllo_automatico_si_puo_scrivere(self):
-        self.assertIsNone(workspace.check_path(".github/workflows/ci.yml", workspace.DEFAULT_PROTECTED))
+    def test_il_controllo_automatico_resta_protetto(self):
+        # Dal 7/12/2026 (ordine K01) ci.yml non è più un'eccezione.
+        self.assertIsNotNone(workspace.check_path(".github/workflows/ci.yml", workspace.DEFAULT_PROTECTED))
 
     def test_il_resto_di_github_resta_protetto(self):
         for percorso in (".github/workflows/altro.yml", ".github/workflows/ci.yml.bak", ".github/secrets.yml", ".github/workflows/../x.yml"):

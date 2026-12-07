@@ -63,3 +63,23 @@ tools/usi_simboli.py
 tools/non_rompere.py
 tests/test_usi_simboli.py
 tests/test_non_rompere.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S01, sessione L01)
+templates/office/app_ruoli.css
+tests/test_office_ux_ruoli_css.py
+# 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordini A01, A03, A04: registro degli agenti)
+agenti/
+tools/agenti.py
+tests/test_agenti.py
+.claude/agents/
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L04, ordini K01 e K02)
+tools/ambiente_pulito.py
+tools/controlli_pubblici.py
+tools/esempio.py
+tools/exit_criteria.py
+tools/land_automatico.py
+tools/land_checks.py
+tools/non_rompere.py
+tools/revisore_controlli.py
+tools/session_sync.sh
+tools/sync_skills_globali.py
+tools/workspace.py
