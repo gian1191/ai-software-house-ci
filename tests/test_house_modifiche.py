@@ -143,9 +143,9 @@ class EditsTest(unittest.TestCase):
 
     def test_protected_and_unsafe_paths(self):
         protected = workspace.DEFAULT_PROTECTED
-        # Eccezioni volute: ci.yml e sonar-project.properties si possono modificare.
-        self.assertIsNone(workspace.check_path(".github/workflows/ci.yml", protected))
-        self.assertIsNone(workspace.check_path("sonar-project.properties", protected))
+        # Dal 7/12/2026 (ordine K01) niente eccezioni: ci.yml e sonar-project.properties sono protetti.
+        self.assertIsNotNone(workspace.check_path(".github/workflows/ci.yml", protected))
+        self.assertIsNotNone(workspace.check_path("sonar-project.properties", protected))
         # Gli altri file protetti restano bloccati.
         self.assertIsNotNone(workspace.check_path(".github/workflows/altro.yml", protected))
         self.assertIsNotNone(workspace.check_path("house-config.json", protected))

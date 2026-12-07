@@ -1,0 +1,32 @@
+:root {
+  --ruolo-pm-scena: #e6c65a;
+  --ruolo-pm-scheda: #a67f00;
+  --ruolo-dev-scena: #8bb8ea;
+  --ruolo-dev-scheda: #3b7dc4;
+  --ruolo-qa-scena: #86cf96;
+  --ruolo-qa-scheda: #3c8f4d;
+  --ruolo-test-scena: #c9a8ee;
+  --ruolo-test-scheda: #7a52b3;
+  --ruolo-sonar-scena: #5fc8d6;
+  --ruolo-sonar-scheda: #1f7f8e;
+  --ruolo-hacker-scena: #ff8a80;
+  --ruolo-hacker-scheda: #c4403d;
+  --ruolo-squadra-scena: #f0a27a;
+  --ruolo-squadra-scheda: #c4622d;
+  --ruolo-iphone-scena: #a7b6c6;
+  --ruolo-iphone-scheda: #53667a;
+  --ruolo-unioni-scena: #7fe0c8;
+  --ruolo-unioni-scheda: #1f7a62;
+  --ruolo-revisore-scena: #c8e26b;
+  --ruolo-revisore-scheda: #5f7a12;
+  --ruolo-riserva-1-scena: #e79ac4;
+  --ruolo-riserva-1-scheda: #b5487f;
+  --ruolo-riserva-2-scena: #a3a9ee;
+  --ruolo-riserva-2-scheda: #4f58b8;
+  --ruolo-riserva-3-scena: #c9ab86;
+  --ruolo-riserva-3-scheda: #8a6a43;
+  --ruolo-riserva-4-scena: #e8b86b;
+  --ruolo-riserva-4-scheda: #8f5f12;
+  --ruolo-neutro-scena: #b8b2a7;
+  --ruolo-neutro-scheda: #6b655b;
+}

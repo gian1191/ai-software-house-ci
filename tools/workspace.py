@@ -22,6 +22,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -29,16 +30,23 @@ from pathlib import Path, PurePosixPath
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import cache_controlli
+from tools import ambiente_pulito, cache_controlli
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
-# Sonar e della house, metadati git. Si aggiungono altri pattern con workflow.protected_paths.
+# Sonar e della house, metadati git, e gli attrezzi con cui il suo lavoro viene giudicato
+# (abilità, hook, controlli, revisione). Chi deve cambiarli lo fa a mano, dichiarandolo.
+# Si aggiungono altri pattern con workflow.protected_paths.
 DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-config.json",
-                     ".claude/*", ".env", ".env.*"]
-# Uniche eccezioni volute da Titolare: il controllo automatico di GitHub (09/11/2026)
-# e le impostazioni di Sonar (11/11/2026).
-ECCEZIONI_PROTETTI = frozenset({".github/workflows/ci.yml", "sonar-project.properties"})
+                     ".claude/*", ".env", ".env.*",
+                     "skills/*", "tools/hooks/*", "tools/git-hooks/*", "tools/land_checks.py",
+                     "tools/session_sync.sh", "tools/test_mirati*.py", "tools/non_rompere.py",
+                     "tools/land_automatico.py", "tools/controlli_pubblici.py", "tools/revisione_*.py",
+                     "tools/revisore*.py", "tools/sync_skills_globali.py", "tools/produzione_manifesto.txt",
+                     ".sonarcloud.properties"]
+# Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
+# potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
+ECCEZIONI_PROTETTI: frozenset[str] = frozenset()
 
 
 class WorkspaceError(RuntimeError):
@@ -880,13 +888,11 @@ def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int
     if not command:
         return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
     try:
-        with load_guard.slot("suite", label="test del progetto"):  # una suite alla volta sul Mac
+        with load_guard.slot("suite", label="test del progetto"), \
+                tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:  # una suite alla volta sul Mac
+            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
             res = subprocess.run(command, shell=True, cwd=worktree, capture_output=True, text=True,
-                                 timeout=timeout,
-                                 env={**{k: v for k, v in os.environ.items()
-                                         if k in ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "VIRTUAL_ENV",
-                                                  "PYTHONPATH", "NODE_PATH", "SYSTEMROOT")},
-                                      "CI": "1"})
+                                 timeout=timeout, env=ambiente_pulito.ambiente(Path(casa_finta)))
     except subprocess.TimeoutExpired:
         return {"passed": False, "command": command, "exit_code": None,
                 "output": f"Test interrotti dopo {timeout} secondi."}
