@@ -8,6 +8,28 @@ from unittest import mock
 from tools import load_guard
 
 
+class _Fine(Exception):
+    """Ferma l'attesa finta: l'attesa vera non finirebbe mai."""
+
+
+class _Orologio:
+    """Orologio finto: dormire fa passare il tempo, senza aspettare davvero."""
+
+    def __init__(self, fine):
+        self.ora, self.fine = 0.0, fine
+
+    def monotonic(self):
+        return self.ora
+
+    def sleep(self, secondi):
+        self.ora += secondi
+        if self.ora > self.fine:
+            raise _Fine()
+
+    def strftime(self, *a):
+        return "2026-12-07 00:00"
+
+
 class LoadGuardTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -38,19 +60,64 @@ class LoadGuardTest(unittest.TestCase):
     def test_coda_con_messaggio_in_italiano(self):
         held = load_guard._try_take("suite")
         messages = []
-        with mock.patch.object(load_guard, "CHECK_EVERY", 0.01):
-            load_guard.acquire("suite", say=messages.append, label="prova", max_wait=0.05, lower=False)
+        orologio = _Orologio(fine=130)
+        with mock.patch.object(load_guard, "time", orologio), self.assertRaises(_Fine):
+            load_guard.acquire("suite", say=messages.append, label="prova", max_wait=100, lower=False,
+                               notifica=lambda t: None)
         held.release()
         self.assertTrue(any("In attesa: il Mac è occupato" in m for m in messages), messages)
-        self.assertTrue(any("parto lo stesso" in m for m in messages), messages)
+        self.assertFalse(any("parto lo stesso" in m for m in messages), messages)
+
+    def test_dopo_tre_ore_senza_posto_non_parte_e_avvisa_una_volta(self):
+        held = load_guard._try_take("suite")
+        avvisi, messages = [], []
+        orologio = _Orologio(fine=load_guard.MAX_WAIT + 600)
+        with tempfile.TemporaryDirectory() as cartella, \
+                mock.patch.dict(os.environ, {"LOAD_GUARD_AVVISI": cartella}), \
+                mock.patch.object(load_guard, "time", orologio), self.assertRaises(_Fine):
+            load_guard.acquire("suite", say=messages.append, lower=False, notifica=avvisi.append)
+        held.release()
+        self.assertEqual(avvisi, ["in coda da 3 ore: suite"])
+        self.assertFalse(any("parto lo stesso" in m for m in messages), messages)
+
+    def test_nuovo_avviso_ogni_tre_ore_e_riga_in_avvisi(self):
+        held = load_guard._try_take("suite")
+        avvisi = []
+        orologio = _Orologio(fine=2 * load_guard.MAX_WAIT + 600)
+        with mock.patch.dict(os.environ, {"LOAD_GUARD_AVVISI": self.dir.name}), \
+                mock.patch.object(load_guard, "time", orologio), self.assertRaises(_Fine):
+            load_guard.acquire("suite", lower=False, notifica=avvisi.append)
+        held.release()
+        self.assertEqual(avvisi, ["in coda da 3 ore: suite", "in coda da 6 ore: suite"])
+        with open(os.path.join(self.dir.name, "coda-suite.txt"), encoding="utf-8") as f:
+            self.assertEqual(len(f.read().splitlines()), 2)
+
+    def test_posto_libero_dopo_attesa_parte(self):
+        held = load_guard._try_take("suite")
+        orologio = _Orologio(fine=10 ** 9)
+        vero_sleep = orologio.sleep
+
+        def sleep(sec):
+            vero_sleep(sec)
+            if orologio.ora > load_guard.MAX_WAIT + 100:
+                held.release()
+
+        orologio.sleep = sleep
+        with tempfile.TemporaryDirectory() as cartella, \
+                mock.patch.dict(os.environ, {"LOAD_GUARD_AVVISI": cartella}), \
+                mock.patch.object(load_guard, "time", orologio):
+            slot = load_guard.acquire("suite", lower=False, notifica=lambda t: None)
+        self.assertIsNotNone(slot._fd)
+        slot.release()
 
     def test_aspetta_se_il_mac_e_carico(self):
         messages = []
+        orologio = _Orologio(fine=load_guard.MAX_WAIT + 600)
         with mock.patch.object(load_guard, "busy_reason", return_value="carico alto (9.0 su 8)"), \
-                mock.patch.object(load_guard, "CHECK_EVERY", 0.01):
-            slot = load_guard.acquire("sviluppo", say=messages.append, max_wait=0.05, lower=False)
-        slot.release()
+                mock.patch.object(load_guard, "time", orologio), self.assertRaises(_Fine):
+            load_guard.acquire("sviluppo", say=messages.append, lower=False, notifica=lambda t: None)
         self.assertTrue(any("carico alto" in m for m in messages), messages)
+        self.assertFalse(any("parto lo stesso" in m for m in messages), messages)
 
     def test_posto_liberato_se_il_processo_muore(self):
         code = ("from tools import load_guard; import os; load_guard.acquire('ricerca', lower=False); os._exit(0)")

@@ -81,5 +81,11 @@ class TestSafeShellOptions(unittest.TestCase):
                 self.assertFalse(result['ok'], cmd)
 
 
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 if __name__ == '__main__':
     unittest.main()

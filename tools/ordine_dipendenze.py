@@ -9,10 +9,20 @@ from tools import ramo_base
 
 _FRASE_GIA_IN_MAIN = re.compile(r"già\s+(?:in|nel)\s+main", re.IGNORECASE)
 _PAROLA = re.compile(r"[\w./-]+")
-_ESTENSIONI = (".py", ".js", ".html", ".sh", ".json", ".txt", ".md")
+_ESTENSIONI = (".py", ".js", ".html", ".sh", ".json", ".txt", ".md", ".css", ".svg")
 _SEPARATORI = re.compile(r"[;\n]|\.\s")
-# «FILE NUOVO: x.py» e «FILE NUOVO `x.py`, con questo contenuto»: la casa scrive gli ordini in tutti e due i modi.
-_FILE_NUOVO = re.compile(r"FILE NUOVO(?::\s*`?|\s*`)([\w./-]+\.\w+)")
+# La casa scrive i file da creare in più modi, con maiuscole o minuscole:
+# «FILE NUOVO: x.py», «FILE NUOVO `x.py`, con questo contenuto», «file NUOVO x.py»,
+# «file NUOVI x.py e y.css» (anche con virgole) e «nuovo file x.py».
+_PERCORSO = r"[\w./-]+\.\w+"
+_FILE_NUOVO = re.compile(
+    rf"(?:FILE NUOVO(?::\s*`?|\s*`|\s+)|nuovo file\s+`?)(?P<uno>{_PERCORSO})"
+    rf"|FILE NUOVI:?\s+(?P<elenco>(?:`?{_PERCORSO}`?(?:\s*,\s*|\s+e\s+)?)+)",
+    re.IGNORECASE,
+)
+_UN_PERCORSO = re.compile(_PERCORSO)
+# Solo la forma «FILE NUOVO:» maiuscola chiude la parte da leggere: le altre forme non tagliano la frase.
+_INIZIO_FILE_NUOVI = re.compile(r"FILE NUOVO(?::\s*`?|\s*`)")
 
 
 def ramo_di_lavoro(radice: Path, configurato: str | None = None) -> str | None:
@@ -37,7 +47,7 @@ def percorsi_dati_per_presenti(testo: str) -> list[str]:
     Si guarda a ogni frase (divisa da ; a capo o punto+spazio); le frasi con «già in main» contano.
     I blocchi dopo «FILE NUOVO:» sono file da creare, non da trovare.
     """
-    prima_dei_file_nuovi = _FILE_NUOVO.split(testo, maxsplit=1)[0]
+    prima_dei_file_nuovi = _INIZIO_FILE_NUOVI.split(testo, maxsplit=1)[0]
     trovati: list[str] = []
     for frase in _SEPARATORI.split(prima_dei_file_nuovi):
         if not _FRASE_GIA_IN_MAIN.search(frase):
@@ -57,9 +67,14 @@ def file_mancanti(testo: str, radice: Path, ramo: str | None = None) -> list[str
 def file_nuovi(testo: str) -> list[str]:
     """Percorsi che l'ordine chiede di creare («FILE NUOVO»), senza doppioni."""
     trovati: list[str] = []
-    for percorso in _FILE_NUOVO.findall(testo):
-        if percorso not in trovati:
-            trovati.append(percorso)
+    for trovato in _FILE_NUOVO.finditer(testo):
+        if trovato.group("uno"):
+            percorsi = [trovato.group("uno")]
+        else:
+            percorsi = _UN_PERCORSO.findall(trovato.group("elenco"))
+        for percorso in percorsi:
+            if percorso not in trovati:
+                trovati.append(percorso)
     return trovati
 
 

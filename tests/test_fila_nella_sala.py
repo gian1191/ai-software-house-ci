@@ -1,7 +1,9 @@
+import re
 import unittest
 from pathlib import Path
 
 HTML = (Path(__file__).resolve().parent.parent / "templates" / "office" / "index.html").read_text(encoding="utf-8")
+PEZZI = re.search(r'/static/tutto\.js\?p=([^"]+)"', HTML).group(1).split(",")  # U02: i programmi arrivano in un pacco solo
 
 
 class TestFilaNellaSala(unittest.TestCase):
@@ -10,7 +12,7 @@ class TestFilaNellaSala(unittest.TestCase):
         self.assertLess(HTML.index('data-filter="claude"'), HTML.index('data-filter="fila"'))
 
     def test_il_programma_della_fila_e_caricato(self):
-        self.assertIn("/static/fila_casa.js", HTML)
+        self.assertIn("fila_casa.js", PEZZI)
 
 
 if __name__ == "__main__":
