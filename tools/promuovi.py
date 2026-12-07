@@ -22,6 +22,9 @@ from pathlib import Path
 from typing import Any
 
 MANIFESTO = "tools/produzione_manifesto.txt"
+# modi git che non sono file veri: collegamento simbolico e progetto git annidato. Non entrano mai nella copia.
+NON_FILE = {"120000", "160000"}
+FUORI = "collegamento lasciato fuori dalla copia pubblica: "
 
 
 def leggi_regole(testo: str) -> tuple[list[str], list[str]]:
@@ -67,7 +70,8 @@ def _git(args: list[str], env: dict | None = None, input_: str | None = None) ->
 def albero_filtrato(sviluppo: str, manifesto_da: str | None = None) -> str:
     """Id dell'albero git con solo i file di produzione di `sviluppo`.
 
-    L'elenco dei file si legge da `manifesto_da` quando è dato (la base già approvata), altrimenti da `sviluppo`."""
+    L'elenco dei file si legge da `manifesto_da` quando è dato (la base già approvata), altrimenti da `sviluppo`.
+    Collegamenti e progetti annidati restano sempre fuori, e lo si dice sull'uscita degli errori (il registro)."""
     manifesto = _git(["show", f"{manifesto_da or sviluppo}:{MANIFESTO}"])
     righe = _git(["ls-tree", "-r", "-z", sviluppo]).split("\0")
     scelte = []
@@ -75,6 +79,9 @@ def albero_filtrato(sviluppo: str, manifesto_da: str | None = None) -> str:
         if not riga:
             continue
         meta, _, percorso = riga.partition("\t")
+        if meta.split()[0] in NON_FILE:
+            print(FUORI + percorso, file=sys.stderr, flush=True)
+            continue
         if filtra([percorso], manifesto):
             scelte.append(f"{meta.split()[0]} {meta.split()[2]}\t{percorso}")
     with tempfile.TemporaryDirectory() as cartella:

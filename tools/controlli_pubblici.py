@@ -99,7 +99,7 @@ def _git(args: list[str], esegui=subprocess.run) -> str:
 
 
 BASI_APPROVATE = ("sviluppo", "main")  # solo da qui si legge l'elenco dei file pubblici: mai da un altro lavoro
-_PROVATI: dict[str, str] = {}  # ramo → sha scaricato da `albero` (FETCH_HEAD): è quello che la copia prova davvero
+_PROVATI: dict[str, str] = {}  # ramo → sha scaricato da `albero`: è quello che la copia prova davvero
 CAMBIA_ELENCO = "questo lavoro cambia l'elenco dei file pubblici: uso quello approvato"
 
 
@@ -111,6 +111,15 @@ def _elenco_di(un_albero: str, esegui) -> str | None:
         return None
 
 
+def _scarica(ramo: str, esegui) -> str:
+    """Scarica `ramo` nel suo riferimento (refs/remotes/origin/<ramo>) e ne dà lo sha.
+
+    Mai FETCH_HEAD: è un appunto unico per tutta la cartella, e due controlli lanciati insieme se lo scambierebbero."""
+    riferimento = f"refs/remotes/origin/{ramo}"
+    _git(["fetch", "--quiet", "origin", f"+refs/heads/{ramo}:{riferimento}"], esegui)
+    return _git(["rev-parse", riferimento], esegui)
+
+
 def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
     """Albero di produzione di origin/base, o dell'unione di `ramo` su origin/base (quello che si unirebbe).
 
@@ -118,14 +127,12 @@ def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
     allargarlo da solo. Se ci prova, lo dice sull'uscita degli errori."""
     if base not in BASI_APPROVATE:  # un altro ramo non è approvato: l'elenco tornerebbe a deciderlo un lavoro
         raise ValueError(f"la base {base!r} non è un ramo approvato ({' o '.join(BASI_APPROVATE)})")
-    _git(["fetch", "--quiet", "origin", base], esegui)
-    approvato = intero = f"origin/{base}"
+    approvato = intero = _scarica(base, esegui)  # sha fisso: base e elenco restano gli stessi per tutto il controllo
     if not ramo:
         with contextlib.chdir(CASA):
             return promuovi.albero_filtrato(intero)
     ramo_copia(ramo)  # solo rami della casa o delle sessioni, e nessun nome che sembri un'opzione
-    _git(["fetch", "--quiet", "origin", ramo], esegui)
-    testa = _git(["rev-parse", "FETCH_HEAD"], esegui)
+    testa = _scarica(ramo, esegui)
     _PROVATI[ramo] = testa  # il foglietto del verde userà proprio questo numero (_scrivi_prova)
     intero = _git(["merge-tree", "--write-tree", intero, testa], esegui).splitlines()[0]
     if _elenco_di(intero, esegui) != _elenco_di(approvato, esegui):

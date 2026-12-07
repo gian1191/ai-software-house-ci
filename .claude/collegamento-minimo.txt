@@ -119,3 +119,17 @@ tools/revisore_revisiona.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L52, ordine S08)
 orchestrator.py
 tools/squad_pm.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L06, ordine U02)
+templates/office/index.html
+tools/static_unico.py
+tools/visual_office.py
+tools/nrt_fila_pagina.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L37, ordini C05, C06, C08)
+tools/load_guard.py
+tools/pr_da_rilavorare.py
+tools/rifacimento_solo_doc.py
+tools/servizi_fila.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivila» nella scheda (sessione L54, ordini K25, K26, K27)
+tools/controlli_pubblici.py
+tools/land_automatico.py
+tools/promuovi.py

@@ -75,17 +75,21 @@ class AlberoTest(Base):
     def test_unisce_il_ramo_sulla_base(self):
         comandi = []
 
+        base = "1" * 40
+
         def esegui(cmd, **kw):
             comandi.append(cmd[3:])
             uscita = {"rev-parse": COMMIT, "merge-tree": "c" * 40 + "\naltro"}.get(cmd[3], "")
+            if cmd[3:] == ["rev-parse", "refs/remotes/origin/sviluppo"]:
+                uscita = base
             return subprocess.CompletedProcess(cmd, 0, stdout=uscita, stderr="")
         filtro = self.toppa(cp.promuovi, "albero_filtrato", return_value=ALBERO)
         self.toppa(cp, "CASA", new=self.cartella)
         self.assertEqual(cp.albero("sviluppo", "ai-house/X", esegui), ALBERO)
-        filtro.assert_called_with("c" * 40, manifesto_da="origin/sviluppo")  # K18: l'elenco dalla base approvata
-        self.assertIn(["merge-tree", "--write-tree", "origin/sviluppo", COMMIT], comandi)
+        filtro.assert_called_with("c" * 40, manifesto_da=base)  # K18: l'elenco dalla base approvata
+        self.assertIn(["merge-tree", "--write-tree", base, COMMIT], comandi)
         cp.albero("sviluppo", esegui=esegui)
-        filtro.assert_called_with("origin/sviluppo")
+        filtro.assert_called_with(base)
 
     def test_git_che_fallisce_si_dice(self):
         with self.assertRaisesRegex(RuntimeError, "conflitto"):
@@ -273,17 +277,21 @@ class SessioniClaudeTest(Base):
             return subprocess.CompletedProcess(cmd, 0, stdout=ALBERO + "\n", stderr="")
         self.toppa(cp.promuovi, "albero_filtrato", return_value="filtrato")
         self.assertEqual(cp.albero("sviluppo", "ai/l01-colori-ruoli", esegui), "filtrato")
-        self.assertTrue(any(c[-1] == "ai/l01-colori-ruoli" and "fetch" in c for c in comandi))
+        scarica = "+refs/heads/ai/l01-colori-ruoli:refs/remotes/origin/ai/l01-colori-ruoli"
+        self.assertTrue(any(c[-1] == scarica and "fetch" in c for c in comandi))
 
 class NumeroProvatoTest(Base):
-    """Ordine K19: il foglietto del verde porta lo sha scaricato e provato (FETCH_HEAD), mai quello del ramo locale."""
+    """Ordini K19 e K27: il foglietto del verde porta lo sha scaricato e provato, letto dal riferimento del ramo
+    (refs/remotes/origin/<ramo>, mai FETCH_HEAD che un altro controllo può cambiare), mai quello del ramo locale."""
 
     PROVATO, LOCALE = "e" * 40, "f" * 40
 
-    def git_finto(self, origin_risponde=True):
+    def git_finto(self, origin_risponde=True, comandi=None):
         def esegui(cmd, **kw):
             args = cmd[3:]
-            if args[:2] == ["rev-parse", "FETCH_HEAD"]:
+            if comandi is not None:
+                comandi.append(args)
+            if args[:2] == ["rev-parse", "refs/remotes/origin/ai/x"]:
                 uscita = self.PROVATO
             elif args[0] == "rev-parse" and args[1] == "origin/ai/x":
                 if not origin_risponde:
@@ -317,6 +325,14 @@ class NumeroProvatoTest(Base):
         cp.albero("sviluppo", "ai/x", self.git_finto())
         cp._scrivi_prova("ai/x")
         self.assertEqual((self.prove / "x.ok").read_text(encoding="utf-8").strip(), self.PROVATO)
+
+    def test_nessun_comando_legge_fetch_head(self):
+        comandi = []
+        cp.albero("sviluppo", "ai/x", self.git_finto(comandi=comandi))
+        self.assertFalse([c for c in comandi if any("FETCH_HEAD" in a for a in c)])
+        self.assertIn(["fetch", "--quiet", "origin", "+refs/heads/ai/x:refs/remotes/origin/ai/x"], comandi)
+        self.assertIn(["fetch", "--quiet", "origin", "+refs/heads/sviluppo:refs/remotes/origin/sviluppo"], comandi)
+        self.assertEqual(cp._PROVATI["ai/x"], self.PROVATO)
 
 
 class ElencoApprovatoTest(Base):
@@ -401,6 +417,24 @@ class ElencoApprovatoTest(Base):
             self.g(self.casa, "push", "-q", "origin", "sviluppo:" + base)
             self.assertNotIn("segreto.txt", self.g(self.casa, "ls-tree", "-r", "--name-only",
                                                    self.albero(base, "ai/allarga")[0]).split())
+
+    def test_due_controlli_insieme_non_si_scambiano_il_numero(self):
+        """Ordine K27: mentre un controllo scarica ai/allarga, il vicino scarica ai/normale nella stessa cartella."""
+        def esegui(cmd, **kw):
+            r = subprocess.run(cmd, **kw)
+            if "fetch" in cmd and cmd[-1].startswith("+refs/heads/ai/allarga:"):
+                self.g(self.casa, "fetch", "-q", "origin", "ai/normale")  # il vicino: ora FETCH_HEAD è suo
+            return r
+
+        with redirect_stderr(io.StringIO()):
+            cp.albero("sviluppo", "ai/allarga", esegui)
+        vero = self.g(self.casa, "ls-remote", "origin", "refs/heads/ai/allarga").split()[0]
+        vicino = self.g(self.casa, "rev-parse", "origin/ai/normale")
+        self.assertEqual(self.g(self.casa, "rev-parse", "FETCH_HEAD"), vicino)  # lo scambio è davvero avvenuto
+        self.assertEqual(cp._PROVATI["ai/allarga"], vero)
+        with redirect_stderr(io.StringIO()):
+            cp.albero("sviluppo", "ai/normale")
+        self.assertEqual((cp._PROVATI["ai/allarga"], cp._PROVATI["ai/normale"]), (vero, vicino))
 
     def test_promuovi_legge_l_elenco_da_dove_gli_si_dice(self):
         intero = self.g(self.casa, "merge-tree", "--write-tree", "origin/sviluppo", "origin/ai/allarga").splitlines()[0]

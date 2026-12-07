@@ -1,11 +1,15 @@
-"""Land automatico: rebase, invio con nome nuovo, verde pubblico e land, senza che un thread Claude ci metta le mani.
+"""Land automatico: rebase, invio col nome vero, verde pubblico e land, senza che un thread Claude ci metta le mani.
 
 Il controllo sulla copia pubblica è legato al commit esatto: se un altro lavoro entra su sviluppo mentre si aspetta,
 il rebase cambia il commit e il verde va rifatto. Qui si fa da soli, fino a 4 giri:
 1. rebase del worktree su origin/<base> (conflitto vero: ci si ferma e si dice quali file);
-2. invio normale (mai forzato) su ai-house/<tema>; se quel nome ha già un'altra storia, ai-house/<tema>-r2, -r3, ...;
-3. controllo della copia pubblica (tools.controlli_pubblici pr): «Attesa» si aspetta, rosso si riprova una volta;
-4. prova scritta del verde (verde_pubblico_prova controlla); se intanto la base si è mossa, nuovo giro;
+2. invio normale (mai forzato) col nome vero ai/<tema>: niente rami gemelli; se quel nome ha già un'altra storia,
+   l'invio è rifiutato e ci si ferma (land-fallito), senza forzare;
+3. controllo della copia pubblica (tools.controlli_pubblici pr ai/<tema>): «Attesa» si aspetta, rosso si riprova una
+   volta. Il controllo parte dalla copia approvata (RADICE), mai dal worktree: un lavoro che cambia i controlli non si
+   giudica da solo;
+4. prova scritta del verde (verde_pubblico_prova controlla, anche lei dalla copia approvata); se intanto la base si è
+   mossa, nuovo giro;
 5. `session_sync.sh land`, solo con TEST_CMD mirato (senza, non parte: mai la suite intera).
 Esito su stdout: fatto | conflitto | rosso | attesa | land-fallito. Un solo avviso Mac (osascript) a fine lavoro.
 Uso: TEST_CMD="<python> -m unittest tests.test_x" python -m tools.land_automatico <tema> [base]
@@ -28,33 +32,8 @@ LETTURE = 30  # un'ora di coda per ogni giro
 PY = sys.executable
 
 
-def ramo_libero(tema: str, esistenti: dict[str, bool]) -> str:
-    """Nome del ramo pubblico: `esistenti` dice, per ogni ramo già su origin, se è antenato del commit da inviare.
-
-    Un ramo antenato si aggiorna con un push normale (avanzamento rapido); uno con altra storia no: si passa
-    al nome successivo, mai forzato.
-    """
-    base = f"ai-house/{tema}"
-    n = 1
-    while True:
-        nome = base if n == 1 else f"{base}-r{n}"
-        if nome not in esistenti or esistenti[nome]:
-            return nome
-        n += 1
-
-
 def _git(wt: Path, *args: str, esegui=subprocess.run) -> subprocess.CompletedProcess:
     return esegui(["git", "-C", str(wt), *args], capture_output=True, text=True, check=False)
-
-
-def _rami_su_origin(wt: Path, tema: str, esegui) -> dict[str, bool]:
-    righe = _git(wt, "ls-remote", "--heads", "origin", f"ai-house/{tema}*", esegui=esegui).stdout.splitlines()
-    esistenti: dict[str, bool] = {}
-    for riga in righe:
-        sha, _, rif = riga.partition("\t")
-        antenato = _git(wt, "merge-base", "--is-ancestor", sha, "HEAD", esegui=esegui).returncode == 0
-        esistenti[rif.removeprefix("refs/heads/")] = antenato
-    return esistenti
 
 
 def rebase(wt: Path, base: str, esegui=subprocess.run) -> tuple[bool, str]:
@@ -74,8 +53,8 @@ def base_ferma(wt: Path, base: str, esegui=subprocess.run) -> bool:
 
 
 def invia(wt: Path, tema: str, esegui=subprocess.run) -> str:
-    """Invio normale del commit attuale; ritorna il nome del ramo usato."""
-    ramo = ramo_libero(tema, _rami_su_origin(wt, tema, esegui))
+    """Invio normale (mai forzato) del commit attuale col nome vero ai/<tema>; ritorna il nome del ramo."""
+    ramo = f"ai/{tema}"
     r = _git(wt, "push", "--quiet", "origin", f"HEAD:refs/heads/{ramo}", esegui=esegui)
     if r.returncode != 0:
         raise RuntimeError(f"invio su {ramo} non riuscito: {(r.stderr or '').strip()[-200:]}")
@@ -83,11 +62,13 @@ def invia(wt: Path, tema: str, esegui=subprocess.run) -> str:
 
 
 def controlla(ramo: str, base: str, wt: Path, esegui=subprocess.run, dormi=time.sleep) -> str:
-    """True | Attesa | False dalla copia pubblica: «Attesa» si rilegge dopo un po', un rosso si riprova una volta."""
+    """True | Attesa | False dalla copia pubblica: «Attesa» si rilegge dopo un po', un rosso si riprova una volta.
+
+    Il programma dei controlli è quello della copia approvata (cwd=RADICE), non quello che il lavoro porta con sé."""
     rosso = False
     for _ in range(LETTURE):
         r = esegui([PY, "-m", "tools.controlli_pubblici", "pr", ramo, base], capture_output=True, text=True,
-                   cwd=str(wt), check=False)
+                   cwd=str(RADICE), check=False)
         righe = (r.stdout or "").splitlines()
         esito = righe[0] if righe else ""
         if esito == "True":
@@ -104,8 +85,8 @@ def controlla(ramo: str, base: str, wt: Path, esegui=subprocess.run, dormi=time.
 
 def verde_scritto(ramo: str, wt: Path, esegui=subprocess.run) -> bool:
     sha = _git(wt, "rev-parse", "HEAD", esegui=esegui).stdout.strip()
-    r = esegui([PY, "-m", "tools.verde_pubblico_prova", "controlla", ramo.removeprefix("ai-house/"), sha,
-                str(RADICE)], capture_output=True, text=True, cwd=str(wt), check=False)
+    r = esegui([PY, "-m", "tools.verde_pubblico_prova", "controlla", ramo.removeprefix("ai/"), sha,
+                str(RADICE)], capture_output=True, text=True, cwd=str(RADICE), check=False)
     return r.returncode == 0
 
 

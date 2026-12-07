@@ -15,15 +15,13 @@ def test_index_includes_app_pr_aperte_js():
 
     content = index_path.read_text(encoding="utf-8")
 
-    # Verifica che lo script sia presente
-    assert 'src="/static/app_pr_aperte.js"' in content, "app_pr_aperte.js non incluso in index.html"
+    # U02: i programmi arrivano in un pacco solo, /static/tutto.js?p=<nomi separati da virgola>
+    pezzi = re.search(r'/static/tutto\.js\?p=([^"]+)"', content).group(1).split(",")
+    assert "app_pr_aperte.js" in pezzi, "app_pr_aperte.js non incluso in index.html"
 
-    # Verifica che sia dopo l'ultimo script (fila_casa.js)
-    fila_casa_pos = content.find('src="/static/fila_casa.js"')
-    pr_aperte_pos = content.find('src="/static/app_pr_aperte.js"')
-    assert fila_casa_pos != -1, "fila_casa.js non trovato"
-    assert pr_aperte_pos != -1, "app_pr_aperte.js non trovato"
-    assert pr_aperte_pos > fila_casa_pos, "app_pr_aperte.js deve essere dopo fila_casa.js"
+    # Verifica che sia dopo fila_casa.js
+    assert "fila_casa.js" in pezzi, "fila_casa.js non trovato"
+    assert pezzi.index("app_pr_aperte.js") > pezzi.index("fila_casa.js"), "app_pr_aperte.js deve essere dopo fila_casa.js"
 
 
 def test_app_pr_aperte_js_exists():

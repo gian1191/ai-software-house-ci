@@ -41,14 +41,42 @@ def giro(risposte, avvisi=None):
     return la.lavora("t", "sviluppo", WT, e, lambda s: None, avvisa), e
 
 
-class NomeDelRamo(unittest.TestCase):
-    def test_libero_o_antenato(self):
-        self.assertEqual(la.ramo_libero("t", {}), "ai-house/t")
-        self.assertEqual(la.ramo_libero("t", {"ai-house/t": True}), "ai-house/t")
+class ControlliApprovati(unittest.TestCase):
+    """Ordine K25: i controlli partono dalla copia approvata (RADICE) e il lavoro va col suo nome vero ai/<tema>."""
 
-    def test_altra_storia_nome_nuovo(self):
-        self.assertEqual(la.ramo_libero("t", {"ai-house/t": False}), "ai-house/t-r2")
-        self.assertEqual(la.ramo_libero("t", {"ai-house/t": False, "ai-house/t-r2": False}), "ai-house/t-r3")
+    def registra(self, risposte):
+        visti = []
+        e = finto(risposte)
+
+        def esegui(cmd, **kw):
+            visti.append((" ".join(str(c) for c in cmd), kw.get("cwd")))
+            return e(cmd, **kw)
+
+        esegui.visti = visti
+        return esegui
+
+    def test_controlli_pubblici_partono_dalla_copia_approvata(self):
+        e = self.registra(VERDE)
+        self.assertEqual(la.controlla("ai/t", "sviluppo", WT, e, lambda s: None), "True")
+        cartelle = [cwd for c, cwd in e.visti if "tools.controlli_pubblici" in c]
+        self.assertEqual(cartelle, [str(la.RADICE)])
+
+    def test_prova_del_verde_letta_dalla_copia_approvata(self):
+        e = self.registra(VERDE)
+        self.assertTrue(la.verde_scritto("ai/t", WT, e))
+        prova = [(c, cwd) for c, cwd in e.visti if "tools.verde_pubblico_prova" in c]
+        self.assertEqual(prova, [(f"{la.PY} -m tools.verde_pubblico_prova controlla t abc123 {la.RADICE}",
+                                  str(la.RADICE))])
+
+    def test_un_giro_intero_senza_rami_gemelli(self):
+        e = self.registra(VERDE)
+        self.assertEqual(la.lavora("t", "sviluppo", WT, e, lambda s: None), "fatto")
+        comandi = [c for c, _ in e.visti]
+        self.assertFalse([c for c in comandi if "ai-house" in c])
+        self.assertIn(f"git -C {WT} push --quiet origin HEAD:refs/heads/ai/t", comandi)
+        self.assertIn(f"{la.PY} -m tools.controlli_pubblici pr ai/t sviluppo", comandi)
+        self.assertFalse([c for c in comandi if "ls-remote" in c])  # niente più ricerca di nomi liberi
+        self.assertFalse(hasattr(la, "ramo_libero"))
 
 
 class Passi(unittest.TestCase):
@@ -57,12 +85,17 @@ class Passi(unittest.TestCase):
         self.assertEqual(la.rebase(WT, "sviluppo", e), (False, "a.py b.py"))
         self.assertTrue(any("rebase --abort" in c for c in e.chiamate))
 
-    def test_invio_non_forza_mai(self):
-        e = finto([("ls-remote", (0, "abc\trefs/heads/ai-house/t\n", "")), ("merge-base", (1, "", ""))])
-        self.assertEqual(la.invia(WT, "t", e), "ai-house/t-r2")
+    def test_invio_col_nome_vero_e_mai_forzato(self):
+        e = finto([])
+        self.assertEqual(la.invia(WT, "t", e), "ai/t")
         push = next(c for c in e.chiamate if " push " in c)
         self.assertNotIn("--force", push)
-        self.assertIn("HEAD:refs/heads/ai-house/t-r2", push)
+        self.assertIn("HEAD:refs/heads/ai/t", push)
+
+    def test_nome_vero_con_altra_storia_si_ferma_e_lo_dice(self):
+        rifiuto = (1, "", "! [rejected] HEAD -> ai/t (non-fast-forward)")
+        with self.assertRaisesRegex(RuntimeError, "invio su ai/t non riuscito.*non-fast-forward"):
+            la.invia(WT, "t", finto([(" push ", rifiuto)]))
 
     def test_invio_fallito(self):
         with self.assertRaises(RuntimeError):
