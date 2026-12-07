@@ -10,6 +10,8 @@ del file, quindi niente import di altri moduli della casa. Chi non riconosce un 
 """
 from __future__ import annotations
 
+import re
+
 NIENTE = "Tu: niente"
 FARE = "Tu:"
 CLAUDE = "niente, ci pensa Claude"
@@ -111,10 +113,18 @@ def _sonar(titolo: str) -> tuple[str, str] | None:
                      "Perché: il codice nuovo va corretto prima", CLAUDE)
 
 
+_TITOLO_PUBBLICATO = re.compile(r"(Casa: )?(Pubblicato|\d+ pubblicazioni) in main")
+
+
 def _pubblicazione_main(titolo: str, testo: str) -> tuple[str, str] | None:
-    if not titolo.lower().endswith("in main") or "In main ora c'è" not in testo:
+    if not titolo.lower().endswith("in main"):
         return None
-    cosa = testo.partition("In main ora c'è ")[2].partition(": ")[2]
+    if "In main ora c'è" in testo:
+        cosa = testo.partition("In main ora c'è ")[2].partition(": ")[2]
+    elif _TITOLO_PUBBLICATO.fullmatch(titolo):  # il testo è l'elenco dei lavori entrati: «per errore» non è un fallimento
+        cosa = testo
+    else:
+        return None
     return tre_righe(f"Pubblicato in main: {_corta(cosa, MAX_INTERA)}", "La pubblicazione è finita", massimo=MAX_INTERA)
 
 
