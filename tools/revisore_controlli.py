@@ -4,7 +4,10 @@ Fornisce al Revisore un testo chiaro con le prove, senza chiamate ai modelli.
 """
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from tools.ambiente_pulito import ambiente
 
 from tools.revisore_sonar_gate import sezione_gate_sonar
 
@@ -33,14 +36,17 @@ def file_di_prova_toccati(radice: str, tema: str, cartella_lavoro: str | None = 
 def esegui(comando: list[str], cartella: str, timeout: int = 600) -> tuple[int, str]:
     """Esegue un comando e ritorna (codice, ultime 40 righe di stdout+stderr)."""
     try:
-        res = subprocess.run(
-            comando,
-            cwd=cartella,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
+        # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
+        with tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:
+            res = subprocess.run(
+                comando,
+                cwd=cartella,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                env=ambiente(Path(casa_finta)),
+            )
     except subprocess.TimeoutExpired:
         return 1, "non eseguito: timeout"
     except OSError as e:
