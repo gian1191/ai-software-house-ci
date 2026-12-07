@@ -118,7 +118,7 @@ def pubblica(tema: str, wt: Path, esegui=subprocess.run) -> subprocess.Completed
 def lavora(tema: str, base: str = "sviluppo", wt: Path | None = None, esegui=subprocess.run, dormi=time.sleep,
            avvisa=None) -> str:
     wt = wt or RADICE / "work" / tema
-    esito, file = "attesa", ""
+    esito, file, gia_detto = "attesa", "", False
     for _ in range(GIRI):
         ok, file = rebase(wt, base, esegui)
         if not ok:
@@ -142,10 +142,10 @@ def lavora(tema: str, base: str = "sviluppo", wt: Path | None = None, esegui=sub
             esito = "fatto"
             break
         print((fatto.stdout or "")[-2000:], (fatto.stderr or "")[-2000:], file=sys.stderr)
-        esito = "land-fallito"
+        esito, gia_detto = "land-fallito", True  # session_sync ha già avvisato, con il motivo vero
         if "conflitto" not in (fatto.stdout or "") + (fatto.stderr or ""):
             break  # test o controlli rossi: un nuovo giro non li cambia
-    if avvisa:
+    if avvisa and not (gia_detto and esito == "land-fallito"):
         avvisa(esito, file)
     return esito
 
