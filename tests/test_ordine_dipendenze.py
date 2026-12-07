@@ -105,5 +105,56 @@ class TestFileNuoviScrittiInAltriModi(unittest.TestCase):
         self.assertIn("tools/y.py", ordine_dipendenze.percorsi_dati_per_presenti(testo))
 
 
+def _testi_delle_prove(*nomi: str) -> list[str]:
+    """Tutti i testi scritti nelle prove indicate (S13): servono per confrontare la ricerca nuova con quella vecchia."""
+    import ast
+    from pathlib import Path as _P
+    testi: set[str] = set()
+    for nome in nomi:
+        albero = ast.parse((_P(__file__).parent / nome).read_text(encoding="utf-8"))
+        testi |= {n.value for n in ast.walk(albero) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    return sorted(testi)
+
+
+_TESTI_FATTI_APPOSTA = ["a/" * 25000, "a." * 25000, "-" * 50000]
+
+
+class TestFileNuoviSenzaRitorni(unittest.TestCase):
+    """S13: «file_nuovi» trova gli stessi file di prima, ma non rallenta sui testi fatti apposta."""
+
+    _P = r"[\w./-]+\.\w+"
+    VECCHIA = __import__("re").compile(
+        rf"(?:FILE NUOVO(?::\s*`?|\s*`|\s+)|nuovo file\s+`?)(?P<uno>{_P})"
+        rf"|FILE NUOVI:?\s+(?P<elenco>(?:`?{_P}`?(?:\s*,\s*|\s+e\s+)?)+)",
+        __import__("re").IGNORECASE)
+    CASI = ["FILE NUOVI x.py e poi e z.py", "file nuovo file x.py", "FILE NUOVO:x.py", "FILE NUOVO: `a/b.c.d-e`.",
+            "FILE NUOVI `a.py``b.py`, c/d.js E e.css", "FILE NUOVO .py", "FILE NUOVO ..a", "nuovo file `x`", "FILE NUOVO `t/x.py`",
+            "FILE NUOVI: a.py,b.py ,  c.py e", "FILE NUOVI a.py-x b.py", "FILE NUOVO tools/x.py. FILE NUOVO tools/x.py e tests/t.py",
+            "FILE NUOVO tools/a.py\nFILE NUOVI tests/a.py, tests/b.py", "FILE NUOVO x.è"]
+
+    def _vecchia(self, testo):
+        trovati = []
+        for trovato in self.VECCHIA.finditer(testo):
+            percorsi = [trovato.group("uno")] if trovato.group("uno") else __import__("re").findall(self._P, trovato.group("elenco"))
+            trovati += [p for p in percorsi if p not in trovati]
+        return trovati
+
+    def test_stessi_risultati_della_ricerca_vecchia(self):
+        testi = _testi_delle_prove("test_ordine_dipendenze.py", "test_regola_ordini_non_partiti.py",
+                                   "test_archivio_ordini_destino.py", "test_solo_file_nuovi.py", "test_controllo_ordine.py")
+        for testo in testi + self.CASI:
+            self.assertEqual(ordine_dipendenze.file_nuovi(testo), self._vecchia(testo), testo[:80])
+
+    def test_testi_fatti_apposta_in_meno_di_un_secondo(self):
+        import time
+        for corpo in _TESTI_FATTI_APPOSTA:
+            for testo in (corpo, "FILE NUOVO " + corpo, "FILE NUOVI " + corpo, "FILE NUOVI a.py e " + corpo):
+                atteso = self._vecchia(testo)
+                inizio = time.perf_counter()
+                trovati = ordine_dipendenze.file_nuovi(testo)
+                self.assertLess(time.perf_counter() - inizio, 1.0, testo[:20])
+                self.assertEqual(trovati, atteso)
+
+
 if __name__ == "__main__":
     unittest.main()

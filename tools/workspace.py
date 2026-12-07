@@ -806,12 +806,17 @@ def _apply_funzione_ancora(edit: Edit, current: str | None, pending: dict[str, s
 
 
 def _write(worktree: Path, pending: dict[str, str]) -> list[str]:
-    for path in pending:  # K09: un link comparso dopo i controlli non deve far scrivere fuori dal progetto
-        normalize_path(path, worktree)
-    for path, text in pending.items():
-        full = worktree / path
-        full.parent.mkdir(parents=True, exist_ok=True)
-        full.write_text(text)
+    """Scrive tutte le voci o nessuna, sempre sul percorso controllato e mai fuori dal progetto (K09, S13)."""
+    radice = worktree.resolve()
+    pronti: list[tuple[Path, str]] = []
+    for path, text in pending.items():  # K09: un link comparso dopo i controlli non deve far scrivere fuori dal progetto
+        pieno = (radice / normalize_path(path, worktree)).resolve()
+        if not pieno.is_relative_to(radice):
+            raise ValueError(f"percorso fuori dal progetto: {path}. Usa percorsi relativi alla radice ({radice})")
+        pronti.append((pieno, text))
+    for pieno, text in pronti:
+        pieno.parent.mkdir(parents=True, exist_ok=True)
+        pieno.write_text(text)
     return sorted(pending)
 
 

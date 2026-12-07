@@ -114,5 +114,45 @@ class PubblicazioneLink(unittest.TestCase):
         repo.create_git_blob.assert_not_called()
 
 
+
+class ScritturaSoloDentro(LinkSimbolici):
+    """S13: _write scrive sul percorso controllato; una voce sbagliata ferma tutto il gruppo, anche le voci giuste."""
+
+    def _niente_scritto(self, pending):
+        with self.assertRaises(ValueError):
+            workspace._write(self.wt, pending)
+        self.assertFalse((self.wt / "giusto.py").exists(), "una voce sbagliata non deve far scrivere le altre")
+        self.assertFalse((self.fuori / "x").exists())
+        self.assertEqual((self.fuori / "cfg" / ".env").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
+
+    def test_risalita_con_punti_respinta(self):
+        self._niente_scritto({"giusto.py": "ok\n", "../fuori/x": "no\n"})
+
+    def test_assoluto_fuori_respinto(self):
+        self._niente_scritto({"giusto.py": "ok\n", str(self.fuori / "x"): "no\n"})
+
+    def test_link_a_una_cartella_respinto(self):
+        os.symlink(self.fuori / "cfg", self.wt / "cfg")
+        self._niente_scritto({"giusto.py": "ok\n", "cfg/.env": "rubato\n"})
+
+    def test_link_a_un_file_respinto(self):
+        os.symlink(self.fuori / "cfg" / ".env", self.wt / "chiave")
+        self._niente_scritto({"giusto.py": "ok\n", "chiave": "rubato\n"})
+
+    def test_percorso_che_dopo_il_controllo_porta_fuori_respinto(self):
+        # Anche se il controllo dei nomi lasciasse passare una risalita, la scrittura guarda il posto vero.
+        with mock.patch.object(workspace, "normalize_path", side_effect=lambda p, _wt: p):
+            self._niente_scritto({"giusto.py": "ok\n", "../fuori/x": "no\n"})
+
+    def test_gruppo_tutto_giusto_si_scrive(self):
+        self.assertEqual(workspace._write(self.wt, {"nuova/b.py": "y\n", "a.py": "x = 2\n"}), ["a.py", "nuova/b.py"])
+        self.assertEqual((self.wt / "nuova" / "b.py").read_text(encoding="utf-8"), "y\n")
+        self.assertEqual((self.wt / "a.py").read_text(encoding="utf-8"), "x = 2\n")
+
+    def test_assoluto_dentro_si_scrive_nel_progetto(self):
+        self.assertEqual(workspace._write(self.wt, {str(self.wt / "c.py"): "z\n"}), [str(self.wt / "c.py")])
+        self.assertEqual((self.wt / "c.py").read_text(encoding="utf-8"), "z\n")
+
+
 if __name__ == "__main__":
     unittest.main()

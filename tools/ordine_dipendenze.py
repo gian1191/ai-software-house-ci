@@ -14,13 +14,18 @@ _SEPARATORI = re.compile(r"[;\n]|\.\s")
 # La casa scrive i file da creare in più modi, con maiuscole o minuscole:
 # «FILE NUOVO: x.py», «FILE NUOVO `x.py`, con questo contenuto», «file NUOVO x.py»,
 # «file NUOVI x.py e y.css» (anche con virgole) e «nuovo file x.py».
-_PERCORSO = r"[\w./-]+\.\w+"
-_FILE_NUOVO = re.compile(
-    rf"(?:FILE NUOVO(?::\s*`?|\s*`|\s+)|nuovo file\s+`?)(?P<uno>{_PERCORSO})"
-    rf"|FILE NUOVI:?\s+(?P<elenco>(?:`?{_PERCORSO}`?(?:\s*,\s*|\s+e\s+)?)+)",
-    re.IGNORECASE,
-)
-_UN_PERCORSO = re.compile(_PERCORSO)
+# Un percorso è il tratto più lungo di caratteri [\w./-] che finisce con «.estensione» (come «[\w./-]+\.\w+» di prima).
+# S13: la ricerca è in più passi senza ripetizioni che si sovrappongono, così un testo lungo non la rallenta.
+_LETTERE = re.compile(r"\w+")
+_INNESCO = re.compile(r"FILE NUOV[OI]|nuovo file", re.IGNORECASE)
+_PRIMA_DI_UNO = [  # nell'ordine in cui si provano: dopo uno di questi viene subito il percorso
+    re.compile(r"FILE NUOVO:\s*`?", re.IGNORECASE),
+    re.compile(r"FILE NUOVO\s*`", re.IGNORECASE),
+    re.compile(r"FILE NUOVO\s+", re.IGNORECASE),
+    re.compile(r"nuovo file\s+`?", re.IGNORECASE),
+]
+_PRIMA_DELL_ELENCO = re.compile(r"FILE NUOVI:?\s+", re.IGNORECASE)
+_TRA_DUE = re.compile(r"\s*,\s*|\s+e\s+", re.IGNORECASE)
 # Solo la forma «FILE NUOVO:» maiuscola chiude la parte da leggere: le altre forme non tagliano la frase.
 _INIZIO_FILE_NUOVI = re.compile(r"FILE NUOVO(?::\s*`?|\s*`)")
 
@@ -64,17 +69,59 @@ def file_mancanti(testo: str, radice: Path, ramo: str | None = None) -> list[str
     return [p for p in percorsi_dati_per_presenti(testo) if not presente(radice, p, ramo)]
 
 
+def _fine_percorso(testo: str, inizio: int) -> int | None:
+    """Dove finisce il percorso che comincia in `inizio` (il più lungo possibile), o None se lì non ce n'è uno."""
+    tratto = _PAROLA.match(testo, inizio)
+    if not tratto:
+        return None
+    punto = testo.rfind(".", inizio + 1, tratto.end() - 1)  # il punto non può essere il primo carattere
+    while punto != -1:
+        lettere = _LETTERE.match(testo, punto + 1)
+        if lettere:
+            return lettere.end()
+        punto = testo.rfind(".", inizio + 1, punto)
+    return None
+
+
+def _elenco(testo: str, inizio: int) -> tuple[int, list[str]]:
+    """I percorsi di «FILE NUOVI a.py, `b.py` e c.py» a partire da `inizio`, e dove finisce l'elenco."""
+    percorsi: list[str] = []
+    while True:
+        primo = inizio + testo.startswith("`", inizio)
+        fine = _fine_percorso(testo, primo)
+        if fine is None:
+            return inizio, percorsi
+        percorsi.append(testo[primo:fine])
+        fine += testo.startswith("`", fine)
+        tra = _TRA_DUE.match(testo, fine)
+        inizio = tra.end() if tra else fine
+
+
+def _prova(testo: str, dove: int) -> tuple[int, list[str]] | None:
+    """Se in `dove` comincia un «FILE NUOVO …»/«FILE NUOVI …»/«nuovo file …» con un percorso: (fine, percorsi)."""
+    for prima in _PRIMA_DI_UNO:
+        trovato = prima.match(testo, dove)
+        if trovato and (fine := _fine_percorso(testo, trovato.end())) is not None:
+            return fine, [testo[trovato.end():fine]]
+    trovato = _PRIMA_DELL_ELENCO.match(testo, dove)
+    if trovato:
+        fine, percorsi = _elenco(testo, trovato.end())
+        if percorsi:
+            return fine, percorsi
+    return None
+
+
 def file_nuovi(testo: str) -> list[str]:
     """Percorsi che l'ordine chiede di creare («FILE NUOVO»), senza doppioni."""
     trovati: list[str] = []
-    for trovato in _FILE_NUOVO.finditer(testo):
-        if trovato.group("uno"):
-            percorsi = [trovato.group("uno")]
-        else:
-            percorsi = _UN_PERCORSO.findall(trovato.group("elenco"))
-        for percorso in percorsi:
-            if percorso not in trovati:
-                trovati.append(percorso)
+    dove = 0
+    while innesco := _INNESCO.search(testo, dove):
+        esito = _prova(testo, innesco.start())
+        if esito is None:
+            dove = innesco.start() + 1
+            continue
+        dove, percorsi = esito
+        trovati += [p for p in dict.fromkeys(percorsi) if p not in trovati]
     return trovati
 
 

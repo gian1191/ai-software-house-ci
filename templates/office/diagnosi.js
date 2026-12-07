@@ -147,11 +147,13 @@
     const el = evento && evento.target;
     const tag = el && el.tagName ? String(el.tagName).toUpperCase() : "";
     if (tag && tag !== "SCRIPT" && tag !== "LINK") return; // immagini, audio, video: non interessano
-    invia(nonCaricato(evento) || descrivi(evento));
+    void invia(nonCaricato(evento) || descrivi(evento));
   }, true);
   // I fogli di stile sono chiamati prima di noi: se uno non è arrivato nessuno se ne accorge, quindi lo guardiamo adesso.
-  fogliMancanti(root.document).forEach(invia);
-  raccontaPaccoPerso();
-  root.addEventListener("unhandledrejection", (evento) => invia(descrivi(evento)));
-  root.setTimeout(() => invia({ messaggio: stato(root), file: "diagnosi.js", riga: "" }), 4000);
+  // Un argomento solo: con forEach(invia) la posizione finiva in `vecchio` e i fogli dal secondo in poi non contavano nel limite.
+  fogliMancanti(root.document).forEach((voce) => { void invia(voce); });
+  // Un racconto fallito non deve mai diventare un «unhandledrejection», che chiamerebbe di nuovo invia.
+  raccontaPaccoPerso().catch(() => null);
+  root.addEventListener("unhandledrejection", (evento) => { void invia(descrivi(evento)); });
+  root.setTimeout(() => { void invia({ messaggio: stato(root), file: "diagnosi.js", riga: "" }); }, 4000);
 })(typeof window !== "undefined" ? window : globalThis);
