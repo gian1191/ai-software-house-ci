@@ -7,7 +7,7 @@ class TestUnionePr(unittest.TestCase):
         passi = unione_pr.passi_pr(211, "claude/project-thread-ixehky", "/r", "Revisione")
         self.assertEqual(passi[0]["comando"], ["tools/session_sync.sh", "start", "pr-211"])
         self.assertIn(["git", "merge", "--squash", "origin/claude/project-thread-ixehky"], [p["comando"] for p in passi])
-        self.assertEqual(passi[-1]["comando"], ["git", "push", "origin", "--delete", "claude/project-thread-ixehky"])
+        self.assertEqual(passi[-1]["comando"], ["git", "push", "origin", "--delete", "refs/heads/claude/project-thread-ixehky"])
         nomi = [p["nome"] for p in passi]
         self.assertLess(nomi.index("revisione firmata"), nomi.index("pubblica"))
         self.assertLess(nomi.index("pubblica"), nomi.index("chiudi la richiesta"))

@@ -345,7 +345,7 @@ class RiprovaQuandoSviluppoSiMuove(unittest.TestCase):
     def test_sviluppo_si_muove_il_ramo_si_toglie_e_si_rimanda(self):
         esito, comandi = self.giro(mentre_si_aspetta=[self.entra_un_altro_lavoro])
         self.assertEqual(esito, "fatto")
-        self.assertIn(f"git -C {self.wt} push --quiet origin --delete ai/x", comandi)
+        self.assertIn(f"git -C {self.wt} push --quiet origin --delete refs/heads/ai/x", comandi)
         self.assertEqual(self.remoto("ai/x"), _g(self.wt, "rev-parse", "HEAD"))
         self.assertFalse([c for c in comandi if "--force" in c])
         self.assertFalse([c for c in comandi if "ai-house/" in c or "-r2" in c])
@@ -517,7 +517,7 @@ class AvvisiPrecisi(unittest.TestCase):
         self.assertIn("work/", avviso)
         invii = [c for c in e.chiamate if " push --quiet origin HEAD:" in c]
         self.assertEqual(len(invii), 3)  # il primo, rifiutato; il nuovo invio; un solo nuovo tentativo
-        self.assertTrue([c for c in e.chiamate if "--delete ai/t" in c])
+        self.assertTrue([c for c in e.chiamate if "--delete refs/heads/ai/t" in c])
 
     def test_ramo_tolto_rimandato_al_secondo_tentativo(self):
         risposte = [("ls-remote", (0, "abc\trefs/heads/ai/t\n", "")), ("gh ", (0, "[]\n", ""))]
@@ -752,7 +752,7 @@ class RamoProtettoMaiTolto(unittest.TestCase):
     def test_un_ramo_nostro_si_toglie_ancora(self):
         e = finto(self.TUTTO_PRONTO)
         self.assertTrue(la.togli_se_mio(WT, "ai/t", "abc", e))
-        self.assertTrue([c for c in e.chiamate if "--delete ai/t" in c])
+        self.assertTrue([c for c in e.chiamate if "--delete refs/heads/ai/t" in c])
 
 
 if __name__ == "__main__":

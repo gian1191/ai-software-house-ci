@@ -108,7 +108,8 @@ def togli_se_mio(wt: Path, ramo: str, mio: str, esegui=subprocess.run) -> bool:
         raise CambiatoDaUnAltro(ramo)
     if adesso != mio:
         return False
-    return _git(wt, "push", "--quiet", "origin", "--delete", ramo, esegui=esegui).returncode == 0
+    # K57: nome intero come nella lettura, così git non deve indovinare quale ramo si intende
+    return _git(wt, "push", "--quiet", "origin", "--delete", f"refs/heads/{ramo}", esegui=esegui).returncode == 0
 
 
 MOSSO = "sviluppo si è mosso: il lavoro va rimandato"

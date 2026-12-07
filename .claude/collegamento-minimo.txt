@@ -187,3 +187,13 @@ tools/land_automatico.py
 tools/recinto.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
 docs/architettura/prove-ballerine.md
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L85, ordini K57, C59: main e sviluppo non si cancellano, comunque sia scritto il nome)
+tools/land_automatico.py
+tools/pr_chiudi.py
+tools/pulizia_automatica.py
+tools/pulizia_rami_remoti.py
+tools/pulizia_sessioni_inutili.py
+tools/rami_protetti.py
+tools/sessioni_superate_giro.py
+tools/unione_pr.py
+tools/hooks/main_protetto.py

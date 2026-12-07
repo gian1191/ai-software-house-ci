@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 
-from tools.rami_protetti import protetto
+from tools.rami_protetti import comando_cancella, protetto
 
 PREFISSO = "ai-house/"
 VIETATI = ("main", "master")
@@ -16,7 +16,7 @@ def chiudi(numero: int, ramo: str, motivo: str, esegui=subprocess.run) -> tuple[
         return False, f"ramo non permesso: {ramo}"
     passi = (["gh", "pr", "comment", str(numero), "--body", f"Chiusa perché superata: {motivo}"],
              ["gh", "pr", "close", str(numero)],
-             ["git", "push", "origin", "--delete", ramo])
+             comando_cancella(ramo))
     for comando in passi:
         esito = esegui(comando, capture_output=True, text=True, timeout=120)
         if esito.returncode != 0:
