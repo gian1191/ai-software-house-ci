@@ -117,7 +117,7 @@ class EseguiTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def corri(self, risposte, lavoro=None):
-        finto = GitFinto(risposte)
+        finto = GitFinto({"git rev-list --count": esito(out="0\n"), **risposte})  # niente commit solo locali
         trovati = [{"path": str(self.wt), "branch": "refs/heads/ai/x"}]
         with mock.patch.object(pa, "_run", finto), mock.patch.object(pa, "_get_local_worktrees", return_value=trovati):
             righe = pa.esegui([lavoro or self.lavoro], self.cwd, lambda _m: None)
@@ -154,8 +154,13 @@ class EseguiTest(unittest.TestCase):
         self.assertIn("Fallita rimozione worktree", "\n".join(righe))
 
     def test_ramo_locale_non_cancellato(self):
-        righe, _ = self.corri({"git branch -D": esito(1, err="no")})
+        righe, _ = self.corri({"git branch -d": esito(1, err="no")})
         self.assertIn("Fallita cancellazione ramo locale", "\n".join(righe))
+
+    def test_commit_solo_locali_cartella_resta(self):
+        righe, finto = self.corri({"git rev-list --count": esito(out="1\n")})
+        self.assertIn("ha commit non spinti", "\n".join(righe))
+        self.assertFalse(any(c[:3] == ["git", "worktree", "remove"] for c in finto.visti))
 
 
 class MainTest(unittest.TestCase):

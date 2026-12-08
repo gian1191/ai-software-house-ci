@@ -195,7 +195,7 @@ tools/pulizia_rami_remoti.py
 tools/pulizia_sessioni_inutili.py
 tools/rami_protetti.py
 tools/sessioni_superate_giro.py
-tools/unione_pr.py
+tools/revisore_revisiona.py
 tools/hooks/main_protetto.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L68, ordine K40)
 tools/recinto.py
@@ -219,6 +219,12 @@ tools/revisione_firma.py
 tools/revisione_land_firmata.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L111, ordine S16: un solo Sonar per invio)
 .github/workflows/ci.yml
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L140, ordine B33: non unire lavori bocciati o vuoti)
+tools/unione_giudizio.py
+tools/revisore_revisiona.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L141, ordine C82: il Revisore legge il voto di Sonar)
 tools/revisore_controlli.py
 tools/revisore_sonar_gate.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
+orchestrator.py
+tools/pulizia_automatica.py
