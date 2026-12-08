@@ -7,6 +7,28 @@ from unittest import mock
 from tools import load_guard, stima_coda
 
 
+class _Fine(Exception):
+    pass
+
+
+class _Orologio:
+    """Orologio finto: dormire fa passare il tempo e dopo un minuto ferma l'attesa."""
+
+    def __init__(self):
+        self.ora = 0.0
+
+    def monotonic(self):
+        return self.ora
+
+    def sleep(self, secondi):
+        self.ora += secondi
+        if self.ora > 60:
+            raise _Fine()
+
+    def strftime(self, *a):
+        return "2026-12-07 00:00"
+
+
 class CodaStimaMessaggioTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -29,8 +51,11 @@ class CodaStimaMessaggioTest(unittest.TestCase):
             stima_coda.registra("ricerca", 600)
 
             messages = []
-            with mock.patch.object(load_guard, "CHECK_EVERY", 0.01):
-                load_guard.acquire("ricerca", say=messages.append, max_wait=0.2, lower=False)
+            with mock.patch.object(load_guard, "time", _Orologio()):
+                try:
+                    load_guard.acquire("ricerca", say=messages.append, lower=False, notifica=lambda t: None)
+                except _Fine:
+                    pass
         finally:
             held.release()
 
@@ -42,8 +67,11 @@ class CodaStimaMessaggioTest(unittest.TestCase):
         held = load_guard.acquire("ricerca", lower=False)
         try:
             messages = []
-            with mock.patch.object(load_guard, "CHECK_EVERY", 0.01):
-                load_guard.acquire("ricerca", say=messages.append, max_wait=0.2, lower=False)
+            with mock.patch.object(load_guard, "time", _Orologio()):
+                try:
+                    load_guard.acquire("ricerca", say=messages.append, lower=False, notifica=lambda t: None)
+                except _Fine:
+                    pass
         finally:
             held.release()
 

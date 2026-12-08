@@ -21,7 +21,7 @@ class ChiudiTest(unittest.TestCase):
         self.assertEqual([c[:3] for c in chiamati],
                          [["gh", "pr", "comment"], ["gh", "pr", "close"], ["git", "push", "origin"]])
         self.assertEqual(chiamati[0][-1], "Chiusa perché superata: già in main")
-        self.assertEqual(chiamati[2], ["git", "push", "origin", "--delete", "ai-house/vecchio"])
+        self.assertEqual(chiamati[2], ["git", "push", "origin", "--delete", "refs/heads/ai-house/vecchio"])
 
     def test_mai_main_ne_rami_altrui(self):
         for ramo in ("main", "master", "feature/x", "ai-houseX", ""):
