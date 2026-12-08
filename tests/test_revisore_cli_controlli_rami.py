@@ -1,4 +1,5 @@
 """revisore_cli e revisore_controlli: rami di errore con finti comandi."""
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -47,14 +48,23 @@ class Controlli(unittest.TestCase):
 
     def test_esegui_timeout_errore_e_ultime_righe(self):
         run = revisore_controlli.subprocess
+        # Una cartella di lavoro a parte: la casa («.») il recinto la rifiuta (K03).
+        cartella = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cartella, ignore_errors=True)
         with mock.patch.object(run, "run", side_effect=run.TimeoutExpired("x", 1)):
-            self.assertEqual(revisore_controlli.esegui(["x"], "."), (1, "non eseguito: timeout"))
+            self.assertEqual(revisore_controlli.esegui(["x"], cartella), (1, "non eseguito: timeout"))
         with mock.patch.object(run, "run", side_effect=OSError("no")):
-            self.assertEqual(revisore_controlli.esegui(["x"], "."), (1, "non eseguito: no"))
+            self.assertEqual(revisore_controlli.esegui(["x"], cartella), (1, "non eseguito: no"))
         lungo = "\n".join(str(i) for i in range(100))
         with mock.patch.object(run, "run", return_value=subprocess.CompletedProcess([], 3, lungo, "")):
-            codice, ultime = revisore_controlli.esegui(["x"], ".")
+            codice, ultime = revisore_controlli.esegui(["x"], cartella)
         self.assertEqual((codice, len(ultime.splitlines()), ultime.splitlines()[-1]), (3, 40, "99"))
+
+
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
 
 
 if __name__ == "__main__":

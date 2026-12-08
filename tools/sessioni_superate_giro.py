@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from tools import sessione_unica_togli, sessioni_superate
-from tools.rami_protetti import protetto
+from tools.rami_protetti import comando_cancella, protetto
 from tools.sessione_unica import stato_di
 
 PREFISSO = sessioni_superate.PREFISSO
@@ -46,7 +46,7 @@ def _pulisci(voce: dict, runs_dir: Path, esegui) -> bool:
     if lavoro.is_dir():
         esegui(["git", "worktree", "remove", "--force", str(lavoro)], capture_output=True, text=True)
     esegui(["git", "branch", "-D", ramo], capture_output=True, text=True)
-    esegui(["git", "push", "origin", "--delete", ramo], capture_output=True, text=True)
+    esegui(comando_cancella(ramo), capture_output=True, text=True)
     return True
 
 

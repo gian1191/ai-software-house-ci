@@ -39,7 +39,10 @@ class TestOfficeContratto(unittest.TestCase):
     def test_ogni_programma_citato_esiste(self):
         for pagina in ("index.html", "git.html"):
             testo = (PAGINE / pagina).read_text(encoding="utf-8")
-            for nome in set(re.findall(r'/static/([A-Za-z0-9_.-]+)', testo)):
+            citati = set(re.findall(r'/static/([A-Za-z0-9_.-]+)', testo)) - {"tutto.js"}  # tutto.js è il pacco (U02)
+            for elenco in re.findall(r'/static/tutto\.js\?p=([^"]+)"', testo):
+                citati.update(elenco.split(","))
+            for nome in citati:
                 self.assertTrue((PAGINE / nome).is_file(), f"{pagina} cita /static/{nome} ma il file non c'è")
 
     def test_pagina_git_ha_i_suoi_id(self):
@@ -49,7 +52,7 @@ class TestOfficeContratto(unittest.TestCase):
 
     def test_schede_rilancia_e_claude_nella_sala(self):
         testo = (PAGINE / "index.html").read_text(encoding="utf-8")
-        for pezzo in ("/static/rilancia_pulsante.js", "/static/rilancia_scheda.js", 'id="claude-room"', 'id="claude"'):
+        for pezzo in ("rilancia_pulsante.js", "rilancia_scheda.js", 'id="claude-room"', 'id="claude"'):
             self.assertIn(pezzo, testo, f"la Sala ha perso {pezzo}")
 
 

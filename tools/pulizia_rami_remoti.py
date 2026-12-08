@@ -76,8 +76,8 @@ def togli(esegui, cwd: Path, ramo: str, sha: str, motivo: str) -> str:
         return f"Non tolgo il ramo {ramo} su GitHub: non riesco a salvare il tag."
     if _sul_remoto(esegui, cwd, f"refs/heads/{ramo}") != sha:
         return f"Non tolgo il ramo {ramo} su GitHub: è cambiato nel frattempo."
-    # nome completo: il tag appena creato si chiama come il ramo archivio/... e il nome corto sarebbe ambiguo
-    comando = [*rami_protetti.comando_cancella(ramo)[:-1], f"refs/heads/{ramo}"]
+    # nome completo (lo dà comando_cancella): il tag appena creato si chiama come il ramo archivio/... e il corto sarebbe ambiguo
+    comando = rami_protetti.comando_cancella(ramo)
     if esegui(comando, cwd=str(cwd), capture_output=True, text=True, timeout=120).returncode != 0:
         return f"Non ho potuto togliere il ramo {ramo} su GitHub (copia nel tag {tag})."
     return f"Tolto il ramo {ramo} su GitHub: {motivo}. Copia nel tag {tag}."

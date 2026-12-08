@@ -20,6 +20,11 @@ def revisiona(radice: str, tema: str, richiesta: str, chiama=None, cartella_lavo
         return False, "nessuna differenza da rivedere"
     if pr_solo_vuoti.solo_file_vuoti(radice, tema):
         return False, pr_solo_vuoti.FEEDBACK
+    if revisore_testo.troppo_lungo(diff):
+        # K06: il revisore non firma un lavoro che non ha potuto leggere tutto.
+        return False, revisore_testo.TROPPO_LUNGO
+    if binari := revisore_testo.non_leggibili(diff):
+        return False, revisore_testo.NON_LEGGIBILE + ", ".join(binari)
 
     # 2. Raccogli prove e prepara messaggi
     prove = raccogli(radice, tema, richiesta, cartella_lavoro)
