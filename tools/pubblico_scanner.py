@@ -39,7 +39,9 @@ SEGRETI = [
     ("password-scritta", r"(?i)(?:password|passwd|pwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"'][^\"'\s{}$<>()\[\]]{8,}[\"']"),
     ("password-scritta", r"(?m)^(?:export )?[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=[^\s\"'$<{(]{8,}"),
 ]
-PAROLE = r"(?i)\btail[0-9a-f]{6}\b|192\.168\.1\.\d+|titolare|relay-privato|Desktop/Progett[i]"  # il resto in parole-private.txt
+# Le parentesi quadre non cambiano la regola: servono perché la sostituzione della copia pubblica non la riscriva
+# (altrimenti nella copia diventerebbe «titolare» e lo scanner della copia bloccherebbe ogni file). Il resto è fuori.
+PAROLE = r"(?i)\btail[0-9a-f]{6}\b|192\.168\.1\.\d+|gianluc[a]|privaterela[y]|Desktop/Progett[i]"
 EMAIL_RE = r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
 IPV4_RE = r"(?<![\w.-])(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.\d)"
 CASA_RE = r"(?:/Users/|/home/|[A-Z]:\\\\?Users\\\\?)([A-Za-z0-9._-]+)"
