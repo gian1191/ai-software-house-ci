@@ -38,9 +38,10 @@ class CiCopertura(unittest.TestCase):
     def test_sonar_vede_tutta_la_storia(self):
         self.assertIn("fetch-depth: 0", self.testo)
 
-    def test_sonar_di_sviluppo_aspetta_il_gate_cosi_la_ci_rossa_ferma_la_promozione(self):
-        passo = self.testo.split("Analisi SonarCloud di sviluppo", 1)[1]
-        self.assertIn("-Dsonar.qualitygate.wait=true", passo)
+    def test_sonar_della_pr_aspetta_il_gate_cosi_la_ci_rossa_ferma_la_promozione(self):
+        # Sviluppo passa da Sonar solo con il giro della PR sviluppo→main, che aspetta il verdetto.
+        passo = self.testo.split("Analisi SonarCloud con copertura", 1)[1].split("- name:", 1)[0]
+        self.assertIn("-Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}", passo)
 
     def test_i_js_dell_ufficio_sono_fuori_dalla_copertura(self):
         self.assertIn("templates/**/*.js", self.testo)

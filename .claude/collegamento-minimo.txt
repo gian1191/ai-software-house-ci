@@ -212,3 +212,5 @@ tools/router.py
 tools/workspace.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L87, ordini K58, K59: il guardiano riconosce forme corte, mirror, prune e gh api)
 tools/hooks/main_protetto.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L111, ordine S16: un solo Sonar per invio)
+.github/workflows/ci.yml

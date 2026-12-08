@@ -250,11 +250,17 @@ class GitVeroTest(unittest.TestCase):
 
     def test_branch_corto_cancella_davvero_e_il_gancio_lo_ferma(self):
         for i, c in enumerate(("git branch -qD sviluppo", "git branch --del sviluppo")):
-            _, lavoro = self.archivio(f"b{i}")
-            _git(lavoro, "branch", "-q", "-f", "sviluppo", "ai/x")
-            self.assertEqual(_git(lavoro, *c.split()[1:]).returncode, 0, c)
-            self.assertNotIn("sviluppo", _git(lavoro, "branch", "--list", "sviluppo").stdout)
-            self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CANCELLA), c)
+            with self.subTest(c):
+                # il guardiano si prova sempre sul testo, qualunque git ci sia
+                self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CANCELLA), c)
+                _, lavoro = self.archivio(f"b{i}")
+                _git(lavoro, "branch", "-q", "-f", "sviluppo", "ai/x")
+                esito = _git(lavoro, *c.split()[1:]).returncode
+                if esito != 0 and "--del " in c:
+                    # alcuni git (es. quello del runner GitHub) non accettano l'abbreviazione: nessun danno da provare
+                    self.skipTest(f"questo git rifiuta l'abbreviazione: {c}")
+                self.assertEqual(esito, 0, c)
+                self.assertNotIn("sviluppo", _git(lavoro, "branch", "--list", "sviluppo").stdout)
 
     def test_mirror_cancella_sviluppo_e_il_gancio_lo_ferma(self):
         origine, lavoro = self.archivio("m")

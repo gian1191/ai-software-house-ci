@@ -36,6 +36,15 @@ class WorkflowCiTest(unittest.TestCase):
             if chiave in ("run", "name") and ": " in valore and not valore.startswith(('"', "'")):
                 self.fail(f"valore YAML non valido: {riga}")
 
+    def test_un_solo_sonar_per_ogni_invio(self):
+        # Su un invio a sviluppo non gira nessuna analisi Sonar; su una PR ne gira una sola.
+        testo = (RADICE / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(testo.count("SonarSource/sonarqube-scan-action"), 1)
+        condizione = next(r for r in testo.splitlines() if "SONAR_TOKEN != ''" in r and "github.ref" in r)
+        self.assertIn("github.ref == 'refs/heads/main'", condizione)
+        self.assertIn("github.event_name == 'pull_request'", condizione)
+        self.assertNotIn("refs/heads/sviluppo", condizione)
+
     def test_va_in_produzione(self):
         manifesto = (RADICE / "tools" / "produzione_manifesto.txt").read_text(encoding="utf-8")
         self.assertIn(".github/", manifesto.splitlines())
