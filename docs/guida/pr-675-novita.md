@@ -1,13 +1,11 @@
-# PR 675 – Coda d'attesa più grande per l'ufficio virtuale
+# PR 675 – Coda più grande per l'ufficio virtuale
 
 ## Cosa cambia per te
-
-Quando apri la pagina dell'ufficio virtuale (http://127.0.0.1:3002) in più schede del browser, o quando ricarichi la pagina mentre l'ufficio è sotto carico, ora le connessioni vengono accettate senza errori.
-
-Prima, se troppe schede cercavano di connettersi insieme, alcune ricevevano "Connection refused" e dovevi ricaricare manualmente. Ora il server mette in coda fino a 128 connessioni in attesa, quindi anche con molte aperture simultanee tutto funziona senza interventi.
+Quando apri la pagina dell'ufficio virtuale (http://127.0.0.1:3002) insieme ad altri colleghi o con più schede, il server ora accetta molte più connessioni contemporanee senza rifiutarne nessuna.
 
 ## In pratica
+- Prima: se aprivi tante finestre insieme, qualcuna poteva restare in attesa o ricevere un errore.
+- Ora: il server mette in coda fino a 128 richieste in arrivo, così tutte le finestre si caricano senza intoppi.
 
-- Apri quante schede vuoi dell'ufficio: si caricano tutte.
-- Se l'ufficio è occupato a elaborare un ordine, le nuove connessioni aspettano in coda invece di essere rifiutate.
-- Nessuna configurazione da fare: il miglioramento è automatico.
+## Niente da fare tu
+La modifica è solo lato server. Non devi cambiare impostazioni né riavviare nulla di speciale: la prossima volta che avvii l'ufficio (`python -m tools.visual_office`), la coda più grande è già attiva.

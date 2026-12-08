@@ -1296,7 +1296,7 @@ class Office:
 class OfficeServer(ThreadingHTTPServer):
     office: Office | None = None
     daemon_threads = True
-    request_queue_size = 128
+    request_queue_size = 128  # PR 675: coda più grande per picchi di connessioni simultanee
 
     def handle_error(self, request, client_address):
         # Un browser che chiude la diretta non è un errore da scrivere nel log.
