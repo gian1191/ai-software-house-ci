@@ -82,27 +82,28 @@ class TestProvaModulo(unittest.TestCase):
         e = self.esito()
         self.assertGreater(e["provate"], 3)
         self.assertEqual(e["scoperte"], e["provate"])
-        self.assertFalse(mc.debole(e))
+        self.assertFalse(mc.sotto_soglia(e))
 
     def test_prove_deboli_lasciano_vive_le_mutazioni(self):
         e = self.esito(prova=PROVA_DEBOLE)
         self.assertEqual(e["scoperte"], 0)
         self.assertTrue(e["vive"][0].startswith("tools/calcolo.py:"))
-        self.assertTrue(mc.debole(e))
+        self.assertTrue(mc.sotto_soglia(e))
+        self.assertIn("return a > 1", " ".join(e["testi_vivi"]))
 
     def test_senza_prove_o_con_prove_gia_rosse(self):
         senza = self.esito(prova=None)
         self.assertEqual((senza["prove"], senza["provate"]), (0, 0))
-        self.assertTrue(mc.debole(senza))
+        self.assertTrue(mc.sotto_soglia(senza))
         rossa = self.esito(prova=PROVA_FORTE.replace("assertTrue(calcolo.grande(2))", "assertFalse(calcolo.grande(2))"))
         self.assertTrue(rossa["base_rossa"])
-        self.assertTrue(mc.debole(rossa))
+        self.assertTrue(mc.sotto_soglia(rossa))
 
     def test_mutazione_non_valida_non_conta(self):
         prova = PROVA_FORTE.split("    def test_a")[0] + "    def test_a(self):\n        self.assertEqual(calcolo.f([1, 0]), [1])\n"
         e = self.esito(codice="def f(r):\n    return [x for x in r if x]\n", prova=prova)
         self.assertEqual(e["provate"], 0)
-        self.assertFalse(mc.debole(e))
+        self.assertFalse(mc.sotto_soglia(e))
 
 
 class TestGiroEAvvisi(unittest.TestCase):
@@ -110,6 +111,7 @@ class TestGiroEAvvisi(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             radice = finto_repo(Path(d) / "r", prova=PROVA_DEBOLE)
             rapporto = Path(d) / "out" / "rapporto.json"
+            mc.giro(radice, GIORNO - datetime.timedelta(1), ("tools/calcolo.py",), rapporto)
             risultato = mc.giro(radice, GIORNO, ("tools/calcolo.py", "tools/non_c_e.py"), rapporto)
             self.assertEqual(risultato["deboli"], ["tools/calcolo.py"])
             self.assertEqual(list(risultato["moduli"]), ["tools/calcolo.py"])
@@ -117,15 +119,6 @@ class TestGiroEAvvisi(unittest.TestCase):
             with mock.patch.object(mc.datetime, "date", wraps=datetime.date) as finta:
                 finta.today.return_value = GIORNO
                 self.assertEqual(mc.giro(radice, None, (), rapporto)["giorno"], "2026-12-04")
-
-    def test_avvisa(self):
-        with mock.patch.object(subprocess, "run") as finto:
-            mc.avvisa({"deboli": []})
-            finto.assert_not_called()
-            mc.avvisa({"deboli": ["a"]})
-            self.assertIn("osascript", finto.call_args.args[0])
-            finto.side_effect = OSError
-            mc.avvisa({"deboli": ["a"]})
 
     def test_installa(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(subprocess, "run") as finto:

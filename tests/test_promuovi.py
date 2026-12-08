@@ -105,3 +105,10 @@ class TestCollegamentiFuori(unittest.TestCase):
         elenco, registro = self.albero_e_registro()
         self.assertEqual(elenco, ["tools/a.py", "tools/produzione_manifesto.txt"])
         self.assertEqual(registro, "")
+
+
+class TestRigheDaSaltare(unittest.TestCase):
+    def test_righe_vuote_e_commenti_non_cambiano_l_elenco(self):
+        """C69: una riga vuota o un commento in mezzo al manifesto non diventa una regola."""
+        self.assertEqual(promuovi.leggi_regole("tools/\n\n   \n# commento\n!runs/\n"),
+                         promuovi.leggi_regole("tools/\n!runs/\n"))

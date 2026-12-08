@@ -40,5 +40,14 @@ class RamoBaseTest(unittest.TestCase):
                 unione_pr.passi_pr(7, "sviluppo", "/r", "ok")
 
 
+class CartellaPassataTest(unittest.TestCase):
+    def test_git_guarda_nella_cartella_passata(self):
+        """C69: la cartella che arriva da fuori è quella in cui si lancia git."""
+        finto = mock.Mock(return_value=mock.Mock(returncode=1, stdout=""))
+        with mock.patch.object(ramo_base.subprocess, "run", finto):
+            self.assertIsNone(ramo_base.file_interruttore("/una/cartella"))
+        self.assertEqual(finto.call_args.kwargs["cwd"], "/una/cartella")
+
+
 if __name__ == "__main__":
     unittest.main()
