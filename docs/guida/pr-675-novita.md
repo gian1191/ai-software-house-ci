@@ -1,3 +1,13 @@
-# PR 675 – Cosa cambia per chi usa l'ufficio
+# PR 675 – Coda d'attesa più grande per l'ufficio virtuale
 
-La coda del server interno ora accetta molte più richieste simultanee (da 5 a 128). In pratica: quando apri l'ufficio virtuale da iPhone via Tailscale, le pagine e i file statici (JavaScript, CSS) non si bloccano più se arrivano tante richieste insieme.
+## Cosa cambia per te
+
+Quando apri la pagina dell'ufficio virtuale (http://127.0.0.1:3002) in più schede del browser, o quando ricarichi la pagina mentre l'ufficio è sotto carico, ora le connessioni vengono accettate senza errori.
+
+Prima, se troppe schede cercavano di connettersi insieme, alcune ricevevano "Connection refused" e dovevi ricaricare manualmente. Ora il server mette in coda fino a 128 connessioni in attesa, quindi anche con molte aperture simultanee tutto funziona senza interventi.
+
+## In pratica
+
+- Apri quante schede vuoi dell'ufficio: si caricano tutte.
+- Se l'ufficio è occupato a elaborare un ordine, le nuove connessioni aspettano in coda invece di essere rifiutate.
+- Nessuna configurazione da fare: il miglioramento è automatico.
