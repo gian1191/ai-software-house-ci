@@ -51,15 +51,12 @@ class CiYmlSviluppo(unittest.TestCase):
         from pathlib import Path
         return (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    def test_sonar_di_sviluppo_usa_la_pr_vera_verso_main(self):
+    def test_sonar_di_sviluppo_passa_solo_dal_giro_della_pr_verso_main(self):
+        # Il giro «push» su sviluppo non parla più con Sonar: lo fa il giro «pull_request» della PR sviluppo→main.
         testo = self._ci()
-        cerca = testo.split("Cerca la richiesta di unione sviluppo verso main")[1].split("- name:")[0]
-        self.assertIn("github.ref == 'refs/heads/sviluppo'", cerca)
-        passo = testo.split("Analisi SonarCloud di sviluppo")[1].split("- name:")[0]
-        self.assertIn("steps.pr_sviluppo.outputs.numero != ''", passo)
-        self.assertNotIn("pullrequest.key=sviluppo", passo)
-        for riga in ("sonar.pullrequest.key=${{ steps.pr_sviluppo.outputs.numero }}", "sonar.pullrequest.branch=sviluppo", "sonar.pullrequest.base=main"):
-            self.assertIn(riga, passo)
+        self.assertNotIn("pr_sviluppo", testo)
+        self.assertNotIn("Analisi SonarCloud di sviluppo", testo)
+        self.assertNotIn("sonar.pullrequest.key", testo)
 
     def test_giri_su_main_e_sviluppo_non_si_annullano(self):
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self._ci())
