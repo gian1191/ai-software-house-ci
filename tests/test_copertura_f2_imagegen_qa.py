@@ -10,6 +10,7 @@ import PIL.Image
 from tools import imagegen
 from tools import qa_tools as qa
 from tests import test_qa_tools_mobile_finto as mobile
+from tests.blocco_sorgente import blocco_che_comincia_con
 
 
 class ImagegenRamiTest(unittest.TestCase):
@@ -37,13 +38,12 @@ class ImagegenRamiTest(unittest.TestCase):
 
 class QaRamiTest(unittest.TestCase):
     def test_senza_resampling_si_usa_lanczos_di_pillow(self):
-        righe = Path(qa.__file__).read_text().splitlines(keepends=True)
-        blocco = "".join(righe[33:38])
+        blocco = blocco_che_comincia_con(qa.__file__, "try:\n    from PIL.Image import Resampling")
         resampling = PIL.Image.Resampling
         del PIL.Image.Resampling
         try:
             spazio: dict = {"Image": PIL.Image}
-            exec(compile("\n" * 33 + blocco, qa.__file__, "exec"), spazio)
+            exec(blocco, spazio)
         finally:
             PIL.Image.Resampling = resampling
         self.assertEqual(spazio["LANCZOS"], PIL.Image.LANCZOS)

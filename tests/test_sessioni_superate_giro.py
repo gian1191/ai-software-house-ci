@@ -54,7 +54,7 @@ class TestGiro(unittest.TestCase):
         self.assertTrue((self.runs / "b").is_dir())
         self.assertIn(["gh", "pr", "close", "7", "--comment", "Sessione superata: non approvata, il suo codice è già in main."], finto.chiamate)
         self.assertIn(["git", "branch", "-D", "ai-house/a"], finto.chiamate)
-        self.assertIn(["git", "push", "origin", "--delete", "ai-house/a"], finto.chiamate)
+        self.assertIn(["git", "push", "origin", "--delete", "refs/heads/ai-house/a"], finto.chiamate)
 
     def test_se_la_pr_non_si_chiude_la_sessione_resta(self):
         finto = Finto(pr_aperta=7, chiusura_ok=False)

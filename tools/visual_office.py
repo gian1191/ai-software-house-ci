@@ -58,7 +58,7 @@ from tools import revisore_stato
 from tools import rilancio
 from tools import unioni_stato
 from tools import sessioni_unite
-from tools import static_lookup
+from tools import static_lookup, static_unico
 from tools.sessioni_scartate import elenco
 from tools.sessione_unica_pagina import elenco_pagina
 
@@ -1414,6 +1414,8 @@ def make_handler(office: Office, templates: Path):
                 return self.send_file(templates / "git.html")
             if path in ("/", "/index.html"):
                 return self.send_file(templates / "index.html")
+            if path == "/static/tutto.js":
+                return self.send_pacco((params.get("p") or [""])[0])
             if path.startswith("/static/"):
                 target = static_lookup.trova_statico(templates, path.removeprefix("/static/"))
                 if target is not None:
@@ -1587,6 +1589,31 @@ def make_handler(office: Office, templates: Path):
             self.end_headers()
             with path.open("rb") as handle:
                 shutil.copyfileobj(handle, self.wfile)
+
+        def send_pacco(self, elenco: str):
+            """U02: i programmi della pagina in un pacco solo; 304 se il browser ha già questa versione."""
+            # Il parametro r (numero del tentativo, U29) non si legge: stesso pacco, stessa impronta.
+            # Le risposte di errore sono già «no-store»: un telefono non se le tiene da parte.
+            nomi = elenco.split(",") if elenco else []
+            if not nomi or not all(nome.endswith(".js") for nome in nomi):
+                return self.send_json({"error": "non trovato"}, 404)
+            try:
+                dati = static_unico.unisci(templates, nomi)
+            except (ValueError, OSError):
+                return self.send_json({"error": "non trovato"}, 404)
+            etag = f'"{static_unico.impronta(dati)}"'
+            chiesti = {v.strip().removeprefix("W/") for v in (self.headers.get("If-None-Match") or "").split(",")}
+            uguale = etag in chiesti
+            self.send_response(304 if uguale else 200)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if uguale:  # una risposta 304 non ha corpo: il browser usa la copia che ha
+                return self.end_headers()
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(dati)))
+            self.end_headers()
+            self.wfile.write(dati)
 
         def stream(self):
             """Server-Sent Events: eventi nuovi (leggeri), riassunti delle sessioni toccate e
