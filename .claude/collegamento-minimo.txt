@@ -219,3 +219,6 @@ tools/revisione_firma.py
 tools/revisione_land_firmata.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L111, ordine S16: un solo Sonar per invio)
 .github/workflows/ci.yml
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L141, ordine C82: il Revisore legge il voto di Sonar)
+tools/revisore_controlli.py
+tools/revisore_sonar_gate.py

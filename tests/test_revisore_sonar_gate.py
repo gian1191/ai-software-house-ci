@@ -30,6 +30,19 @@ class TestSezioneGateSonar(unittest.TestCase):
         sezione_gate_sonar("pr-123", "/x", lambda c, d: visti.append(c) or (0, ""))
         self.assertEqual(visti[0][-2:], ["pr", "123"])
 
+    def test_sonar_non_letto_non_e_non_superato(self):
+        for uscita in (
+            "Sonar non raggiungibile: rete giù",
+            "SONAR_TOKEN mancante: non posso leggere il Quality Gate",
+            "Sonar su PR 5: Sonar non ha ancora un'analisi da leggere (riprova tra qualche minuto)",
+            "non eseguito: timeout",
+            "",
+        ):
+            testo = sezione_gate_sonar("pr-5", "/x", lambda c, d, u=uscita: (1, u))
+            self.assertIn("non letto:", testo)
+            self.assertNotIn("NON superati", testo)
+            self.assertTrue(tutto_ok(testo))
+
 
 if __name__ == "__main__":
     unittest.main()
