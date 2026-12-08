@@ -156,5 +156,10 @@ class TestFileNuoviSenzaRitorni(unittest.TestCase):
                 self.assertEqual(trovati, atteso)
 
 
+class FinePercorsoTest(unittest.TestCase):
+    def test_se_dopo_l_ultimo_punto_non_ci_sono_lettere_torna_al_punto_prima(self):
+        self.assertEqual(ordine_dipendenze._fine_percorso("a.py.-x", 0), len("a.py"))
+
+
 if __name__ == "__main__":
     unittest.main()

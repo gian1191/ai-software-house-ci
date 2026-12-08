@@ -1,10 +1,14 @@
 import io
+import runpy
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tools import agenti, skills
+
 
 RADICE = Path(__file__).resolve().parent.parent
 
@@ -234,6 +238,57 @@ class FogliPerClaude(unittest.TestCase):
             atteso = agenti.foglio_claude({**agente, "name": nome}, agenti.abilita_di({**agente, "name": nome}, lista))
             self.assertEqual(percorso.read_text(encoding="utf-8"), atteso,
                              f"{nome}.md è stato ritoccato a mano: cambia il registro e rilancia python -m tools.agenti scrivi")
+
+
+class UsciteDelComando(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cartella = Path(tmp.name) / "agenti"
+        self.abilita = Path(tmp.name) / "skills"
+        self.claude = Path(tmp.name) / "claude"
+        self.cartella.mkdir()
+        self.abilita.mkdir()
+
+    def lancia(self, comando):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            codice = agenti.main([comando], cartella=self.cartella, cartella_skills=self.abilita,
+                                 cartella_claude=self.claude)
+        return codice, out.getvalue()
+
+    def test_elenco_con_un_problema_lo_scrive_e_risponde_uno(self):
+        foglio(self.cartella, "uno", sale_a="fantasma")
+        codice, testo = self.lancia("elenco")
+        self.assertEqual(codice, 1)
+        self.assertIn("«fantasma», che non esiste.", testo)
+
+    def test_abilita_orfana_si_dice_e_risponde_uno(self):
+        foglio(self.cartella, "uno")
+        (self.abilita / "persa.md").write_text(
+            "---\nname: persa\ndescription: d\nroles: [Ruolo_Inventato]\n---\nCorpo.\n", encoding="utf-8")
+        codice, testo = self.lancia("abilita")
+        self.assertEqual(codice, 1)
+        self.assertIn("L'abilità «persa» nomina ruoli che nessun agente ha", testo)
+
+    def test_scrivi_crea_i_fogli_e_li_elenca(self):
+        foglio(self.cartella, "uno")
+        codice, testo = self.lancia("scrivi")
+        self.assertEqual(codice, 0)
+        self.assertEqual(testo, "scritto uno.md\n")
+        self.assertTrue((self.claude / "uno.md").is_file())
+
+    def test_comando_sconosciuto(self):
+        codice, testo = self.lancia("boh")
+        self.assertEqual(codice, 2)
+        self.assertEqual(testo, "Comandi: elenco, abilita, scrivi\n")
+
+    def test_avvio_come_programma(self):
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["agenti", "boh"]), \
+                redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as uscita:
+            sys.modules.pop("tools.agenti", None)
+            runpy.run_module("tools.agenti", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
 
 
 if __name__ == "__main__":

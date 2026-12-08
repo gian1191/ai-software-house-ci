@@ -1,12 +1,16 @@
 import contextlib
 import io
 import json
+import runpy
+import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from tools import fila_precedenza, pagella
+
 
 ADESSO = datetime(2026, 12, 7, 12, 0, 0)
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"
@@ -84,6 +88,28 @@ class MainTest(unittest.TestCase):
             self.assertIn("1 aperture su 1", testo)
             self.assertIn("1 approvati sugli ultimi 1", testo)
             self.assertIn("Rifacimenti stanchi ancora in fila: 0.", testo)
+
+
+class PagellaCheNonSiScriveTest(unittest.TestCase):
+    def test_se_runs_non_si_puo_creare_la_pagella_si_stampa_lo_stesso(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            radice = Path(cartella)
+            (radice / "runs").write_text("sono un file")
+            fuori = io.StringIO()
+            with contextlib.redirect_stdout(fuori):
+                self.assertEqual(pagella.main(radice=radice), 0)
+            self.assertIn("non misurabile", fuori.getvalue())
+            self.assertEqual((radice / "runs").read_text(), "sono un file")
+
+    def test_avvio_come_programma(self):
+        fuori = io.StringIO()
+        # mkdir finto che fallisce: così l'avvio vero non scrive niente nella casa
+        with mock.patch.dict(sys.modules), mock.patch.object(Path, "mkdir", side_effect=OSError), \
+                contextlib.redirect_stdout(fuori), self.assertRaises(SystemExit) as uscita:
+            sys.modules.pop("tools.pagella", None)
+            runpy.run_module("tools.pagella", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 0)
+        self.assertIn("Rifacimenti stanchi", fuori.getvalue())
 
 
 if __name__ == "__main__":

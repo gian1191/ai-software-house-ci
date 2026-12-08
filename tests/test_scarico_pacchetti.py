@@ -465,5 +465,66 @@ class InstallazioneNpmVeraSulMacTest(unittest.TestCase):
         self.assertTrue((self.lavoro / "node_modules" / "is-number" / "package.json").exists())
 
 
+class UsciteDiEmergenzaTest(Base):
+    def rifiutato(self, funzione, *argomenti):
+        with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito) as errore:
+            funzione(*argomenti)
+        return str(errore.exception)
+
+    def test_percorso_che_esce_dal_lavoro(self):
+        (self.lavoro.parent / "fuori.txt").write_text("segreto")
+        motivo = self.rifiutato(scarico_pacchetti.leggi_una_volta, self.lavoro, "../fuori.txt")
+        self.assertIn("percorso non ammesso", motivo)
+
+    def test_file_troppo_grande(self):
+        self.scrivi("requirements.txt", "x" * (scarico_pacchetti.MASSIMO_BYTE + 1))
+        motivo = self.rifiutato(scarico_pacchetti.leggi_una_volta, self.lavoro, "requirements.txt")
+        self.assertIn("troppo grande", motivo)
+
+    def test_un_file_al_posto_della_scorta_viene_tolto(self):
+        scorta = scarico_pacchetti.cartella_scorta(self.lavoro)
+        scorta.write_text("resto di prima")
+        self.assertEqual(scarico_pacchetti._scorta_nuova(self.lavoro), scorta)
+        self.assertTrue(scorta.is_dir())
+
+    def test_scorta_che_finirebbe_dentro_il_lavoro(self):
+        with mock.patch.object(scarico_pacchetti, "cartella_scorta", return_value=self.lavoro / "scorta"):
+            motivo = self.rifiutato(scarico_pacchetti._scorta_nuova, self.lavoro)
+        self.assertIn("finirebbe dentro il lavoro", motivo)
+
+    def test_python_fuori_dal_lavoro_non_si_legge(self):
+        fuori = self.tmp / "ambiente"
+        (fuori / "bin").mkdir(parents=True)
+        (fuori / "pyvenv.cfg").write_text("version = 3.11.4\n")
+        self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, str(fuori / "bin" / "python")))
+
+    def test_scarico_che_dura_troppo(self):
+        def scade(argv, **opzioni):
+            raise subprocess.TimeoutExpired(argv, 1)
+
+        self.finto_run = scade
+        motivo = self.rifiutato(scarico_pacchetti._gira, ["pip"], self.lavoro, {}, "Python")
+        self.assertIn("interrotto dopo", motivo)
+
+    def test_programma_che_non_parte(self):
+        def manca(argv, **opzioni):
+            raise OSError("programma assente")
+
+        self.finto_run = manca
+        motivo = self.rifiutato(scarico_pacchetti._gira, ["pip"], self.lavoro, {}, "Python")
+        self.assertIn("non partito: programma assente", motivo)
+
+    def test_collegamento_o_archivio_estraneo_anche_dentro_un_elenco(self):
+        cerca = scarico_pacchetti._archivi_fuori_registro
+        self.assertEqual(cerca({"link": True, "resolved": "../altro"}), "../altro")
+        self.assertEqual(cerca([{}, {"resolved": "https://altrove.example/x.tgz"}]), "https://altrove.example/x.tgz")
+
+    def test_lockfile_che_non_e_json(self):
+        self.scrivi("package-lock.json", "{ rotto")
+        motivo = self.rifiutato(scarico_pacchetti._copia_npm, self.lavoro, "package.json", b"{}",
+                                self.tmp / "copia")
+        self.assertEqual(motivo, "package-lock.json: non è un JSON valido")
+
+
 if __name__ == "__main__":
     unittest.main()

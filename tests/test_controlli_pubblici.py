@@ -647,5 +647,16 @@ class CasaTest(Base):
         self.foto.assert_not_called()
 
 
+class ElencoCheMancaEAttesaTest(unittest.TestCase):
+    def test_elenco_che_li_non_c_e_vale_none(self):
+        self.assertIsNone(cp._elenco_di("albero", risponde(128, errore="fatal: path does not exist")))
+        self.assertEqual(cp._elenco_di("albero", risponde(0, testo="abc123\n")), "abc123")
+
+    def test_l_attesa_dorme_i_secondi_chiesti(self):
+        with mock.patch.object(cp.time, "sleep") as dorme:
+            cp._aspetta(7)
+        dorme.assert_called_once_with(7)
+
+
 if __name__ == "__main__":
     unittest.main()

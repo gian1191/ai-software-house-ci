@@ -340,5 +340,26 @@ def setUpModule():
     senza_recinto_dove_manca()
 
 
+class UsciteRareTest(unittest.TestCase):
+    def test_percorso_che_porta_fuori_dal_progetto(self):
+        with tempfile.TemporaryDirectory() as t:
+            radice = Path(t).resolve()
+            with self.assertRaisesRegex(ValueError, "porta fuori dal progetto"):
+                ws._senza_link("../fuori.txt", radice)
+
+    def test_versione_npm_che_non_e_testo_non_e_ammessa(self):
+        for valore in (3, None, ["1.0.0"]):
+            self.assertTrue(ws._versione_npm_non_ammessa(valore), valore)
+
+    def test_niente_da_scaricare_niente_installazione(self):
+        with tempfile.TemporaryDirectory() as t:
+            lavoro = Path(t).resolve()
+            (lavoro / "requirements.txt").write_text("six==1.16.0\n")
+            with mock.patch.object(ws, "git", return_value="requirements.txt\n"), \
+                    mock.patch.object(ws.scarico_pacchetti, "scarica") as scarica:
+                self.assertIsNone(ws.install_command(lavoro, "abc", {"command": "npm test"}))
+        scarica.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

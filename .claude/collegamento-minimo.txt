@@ -201,6 +201,8 @@ tools/hooks/main_protetto.py
 tools/recinto.py
 tools/scarico_pacchetti.py
 tools/workspace.py
+# 7/12: Titolare ha scritto nel thread «sì» a fare a mano gli ordini C47, C48, C49 e C50, senza passare dalla casa
+docs/architettura/prove-ballerine.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L95, ordine S13: Sonar torna verde sugli 8 punti)
 templates/office/diagnosi.js
 templates/office/pacco_riprova.js

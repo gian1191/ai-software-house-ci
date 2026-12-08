@@ -477,5 +477,34 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.assertFalse((scorta / "scritto").exists())
 
 
+class UsciteDelRecintoTest(unittest.TestCase):
+    """Valgono su ogni sistema: quello che è del Mac è finto."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_sandbox_exec_c_e_solo_se_il_programma_esiste(self):
+        finto = self.tmp / "sandbox-exec"
+        with mock.patch.object(recinto, "PROGRAMMA_MAC", str(finto)):
+            self.assertFalse(recinto._ha_sandbox_exec())
+            finto.write_text("")
+            self.assertTrue(recinto._ha_sandbox_exec())
+
+    def test_una_scorta_che_apre_la_casa_e_rifiutata(self):
+        casa = self.tmp / "casa"
+        lavoro = casa / "runs" / "s1" / "lavoro"
+        lavoro.mkdir(parents=True)
+        with mock.patch.object(recinto, "casa_della_casa", return_value=casa):
+            with self.assertRaises(recinto.LavoroNonAmmesso) as errore:
+                recinto.comando("true", lavoro, "darwin", scorta=casa)
+        self.assertIn("recinto rifiutato", str(errore.exception))
+
+    def test_utente_che_non_e_nell_elenco_resta_la_cartella_di_home(self):
+        with mock.patch.object(recinto.pwd, "getpwuid", side_effect=KeyError(12345)), \
+                mock.patch.object(recinto.Path, "home", return_value=self.tmp):
+            self.assertEqual(recinto._case_utente(), [self.tmp])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 """Prove di tools/controlli_qui: i controlli girano sul nostro computer, il bollino va su GitHub."""
 import os
+import runpy
 import shutil
 import sys
 import tempfile
@@ -350,6 +351,22 @@ class RecintoVeroTest(unittest.TestCase):
                 self.assertEqual((rc, frasi[-1]), (1, "rosso: prove"))
                 # Rosso per il motivo giusto: il recinto dice «permesso negato».
                 self.assertEqual((cartella / f"esito-{nome}.txt").read_text(), "PermissionError")
+
+
+class SenzaCartellaTest(unittest.TestCase):
+    def test_senza_cartella_spiega_l_uso_e_non_lancia_niente(self):
+        lancia, chiamate = _finto([])
+        with mock.patch("builtins.print") as stampa:
+            self.assertEqual(controlli_qui.main(["--senza-bollino"], lancia=lancia), 2)
+        self.assertIn("Uso: python -m tools.controlli_qui", stampa.call_args.args[0])
+        self.assertEqual(chiamate, [])
+
+    def test_avvio_come_programma(self):
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["controlli_qui"]), \
+                mock.patch("builtins.print"), self.assertRaises(SystemExit) as uscita:
+            sys.modules.pop("tools.controlli_qui", None)
+            runpy.run_module("tools.controlli_qui", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
 
 
 if __name__ == "__main__":

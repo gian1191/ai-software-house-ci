@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.blocco_sorgente import blocco_finale
 from tools import (funzioni_nominate, modifica_per_ancora, modifica_per_funzione, moduli_simili, pr_solo_vuoti,
                    promozione_verifica, pulizia_rami_inutili, pulizia_runs, pulizia_superate, qa_verdetto,
                    ricrea_cartella_lavoro, rilancio_utile, sessioni_superate_giro, spezzatore_auto, spezzatore_scrivi)
@@ -12,11 +13,9 @@ from tools import (funzioni_nominate, modifica_per_ancora, modifica_per_funzione
 
 def esegui_blocco_main(modulo, **sostituti) -> None:
     """Esegue le righe di `if __name__ == "__main__"` del modulo, con le funzioni indicate sostituite."""
-    righe = Path(modulo.__file__).read_text().splitlines(keepends=True)
-    prima = next(i for i, r in enumerate(righe, 1) if r.startswith('if __name__ == "__main__"'))
     spazio = {"__name__": "__main__", "Path": Path, "print": print, "sys": __import__("sys")}
     spazio.update(sostituti)
-    exec(compile("\n" * (prima - 1) + "".join(righe[prima - 1:]), modulo.__file__, "exec"), spazio)
+    exec(blocco_finale(modulo.__file__), spazio)
 
 
 def risposta(codice=0, uscita=""):

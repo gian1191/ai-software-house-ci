@@ -1,10 +1,16 @@
 """Prove ballerine (tools/prove_ballerine.py): trova le prove che possono diventare rosse per caso."""
+import io
 import os
+import runpy
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from tools import prove_ballerine as pb
+
 
 # I pezzi sono spezzati, così questo file non finisce lui stesso nell'elenco delle sospette.
 SONNO = "time" + ".sleep"
@@ -107,6 +113,29 @@ class SoloDentroLaRadice(unittest.TestCase):
         self.assertEqual(pb.main([str(self.radice)]), 0)
         atteso = pb.elenco_md(pb.sospette(self.radice / "tests"))
         self.assertEqual((self.radice / pb.USCITA).read_text(encoding="utf-8"), atteso)
+
+
+class CacheEAvvio(unittest.TestCase):
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.radice = Path(cartella.name)
+
+    def test_i_file_dentro_pycache_non_contano(self):
+        cache = self.radice / "tests" / "__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "test_vecchio.py").write_text(f"import time\n{SONNO}(30)\n")
+        self.assertEqual(pb.sospette(self.radice / "tests"), [])
+
+    def test_avvio_come_programma_senza_cartella_tests(self):
+        errori = io.StringIO()
+        with mock.patch.dict(sys.modules), \
+                mock.patch.object(sys, "argv", ["prove_ballerine", str(self.radice)]), \
+                redirect_stderr(errori), self.assertRaises(SystemExit) as uscita:
+            sys.modules.pop("tools.prove_ballerine", None)
+            runpy.run_module("tools.prove_ballerine", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
+        self.assertIn("non c'è la cartella tests", errori.getvalue())
 
 
 if __name__ == "__main__":

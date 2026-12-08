@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import prove_senza_suite as ps
 
@@ -133,6 +134,18 @@ class ProveDeiVicini(unittest.TestCase):
         s = ps.scegli(self.wt, ["tools/solo.py"])
         self.assertEqual(s.bloccanti, ["tools/solo.py"])
         self.assertEqual(s.dai_vicini, ["test_usa_solo"])
+
+
+class NienteCodiceNienteVicini(unittest.TestCase):
+    def test_solo_documenti_prove_e_init_vuoti_non_cercano_vicini(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            wt = Path(cartella)
+            (wt / "tools").mkdir()
+            (wt / "tools" / "__init__.py").write_text("")
+            with mock.patch.object(ps, "_indice_import") as indice:
+                vicine = ps._prove_dei_vicini(wt, ["n.md", "tests/test_a.py", "tools/__init__.py"], "tests", {}, [])
+        self.assertEqual(vicine, [])
+        indice.assert_not_called()
 
 
 if __name__ == "__main__":

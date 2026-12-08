@@ -3,6 +3,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tools import load_guard
@@ -142,6 +143,37 @@ class LoadGuardTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "1"}):
             a, b = load_guard.acquire("ricerca"), load_guard.acquire("ricerca")
             a.release(), b.release()
+
+
+class AvvisoDellaCodaTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def avvisi(self, cartella):
+        return mock.patch.dict(os.environ, {"LOAD_GUARD_AVVISI": str(cartella)})
+
+    def test_senza_notifica_data_usa_quella_del_mac(self):
+        with self.avvisi(self.tmp), mock.patch("tools.rimetti_non_pronti.notifica_mac") as mac:
+            load_guard._avvisa_coda("suite", "prova", 2.0)
+        mac.assert_called_once_with("in coda da 2 ore: suite")
+
+    def test_notifica_che_si_rompe_non_ferma_la_riga_nel_registro(self):
+        rotta = mock.Mock(side_effect=RuntimeError("niente notifiche"))
+        with self.avvisi(self.tmp):
+            load_guard._avvisa_coda("suite", "prova", 3.0, rotta)
+        rotta.assert_called_once()
+        self.assertIn("in coda da 3 ore: suite («prova»)", (self.tmp / "coda-suite.txt").read_text(encoding="utf-8"))
+
+    def test_registro_che_non_si_scrive_non_solleva(self):
+        occupato = self.tmp / "occupato"
+        occupato.write_text("sono un file")
+        notifica = mock.Mock()
+        with self.avvisi(occupato):
+            load_guard._avvisa_coda("suite", "prova", 1.0, notifica)
+        notifica.assert_called_once_with("in coda da 1 ore: suite")
+        self.assertEqual(occupato.read_text(), "sono un file")
 
 
 if __name__ == "__main__":

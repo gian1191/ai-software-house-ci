@@ -757,5 +757,27 @@ class RamoProtettoMaiTolto(unittest.TestCase):
         self.assertTrue([c for c in e.chiamate if "--delete refs/heads/ai/t" in c])
 
 
+class RisposteCheNonSiCapiscono(unittest.TestCase):
+    def test_gh_che_non_risponde_in_json_vale_richiesta_aperta(self):
+        self.assertTrue(la._richiesta_aperta(WT, "ai/t", finto([("pr list", (0, "non è json", ""))])))
+
+    def test_git_che_non_legge_il_remoto_da_none(self):
+        self.assertIsNone(la._remoto(WT, "ai/t", finto([("ls-remote", (128, "", "rete giù"))])))
+
+    def test_se_la_seconda_lettura_fallisce_il_ramo_resta(self):
+        letture = [(0, "abc\trefs/heads/ai/t\n", ""), (128, "", "rete giù")]
+        chiamate = []
+
+        def esegui(cmd, **kw):
+            testo = " ".join(str(c) for c in cmd)
+            chiamate.append(testo)
+            rc, out, err = letture.pop(0) if "ls-remote" in testo else (0, "[]", "")
+            return subprocess.CompletedProcess(cmd, rc, out, err)
+
+        self.assertFalse(la.togli_se_mio(WT, "ai/t", "abc", esegui))
+        self.assertEqual(letture, [])  # ha letto due volte
+        self.assertFalse(any("--delete" in c for c in chiamate))
+
+
 if __name__ == "__main__":
     unittest.main()
