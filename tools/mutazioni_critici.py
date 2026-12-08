@@ -12,6 +12,7 @@ Uso:  python -m tools.mutazioni_critici             # il giro (fuori dall'orario
 """
 from __future__ import annotations
 
+import ast
 import datetime
 import io
 import json
@@ -28,7 +29,7 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
-from tools import notifica_mac
+from tools import notifica_esito
 
 RADICE = Path(__file__).resolve().parent.parent
 RAPPORTO = RADICE / "runs" / "mutazioni-critici.json"
@@ -40,6 +41,9 @@ ORE_NOTTE = range(0, 7)
 ESCLUSE = ("runs", "work", ".venv", "venv", "node_modules", "riferimenti", "skills-sorgenti", "__pycache__")
 CONTRARI = {"==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">", "and": "or", "or": "and",
             "True": "False", "False": "True", "in": "not in"}
+# opzioni dei comandi: le prove li sostituiscono con dei finti, quindi nessuna prova può vedere un cambio lì
+OPZIONI = frozenset({"check", "capture_output", "text", "timeout"})
+PERCORSO = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"  # lo stesso di tools/hooks/copertura_notte.py
 
 
 class Mutazione(NamedTuple):
@@ -49,15 +53,32 @@ class Mutazione(NamedTuple):
     prima: str
 
 
+def _opzioni(testo: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    """Dove stanno, nel testo, i valori di `check=`, `capture_output=`, `text=`, `timeout=` di una chiamata."""
+    try:
+        albero = ast.parse(testo)
+    except SyntaxError:
+        return []
+    return [((v.lineno, v.col_offset), (v.end_lineno, v.end_col_offset))
+            for nodo in ast.walk(albero) if isinstance(nodo, ast.Call)
+            for v in (k.value for k in nodo.keywords if k.arg in OPZIONI)]
+
+
 def punti(testo: str, modulo: str) -> list[Mutazione]:
     """I posti dove si può rovesciare qualcosa (solo codice: mai testo, commenti o `__name__`)."""
     try:
         pezzi = list(tokenize.generate_tokens(io.StringIO(testo).readline))
     except (tokenize.TokenError, SyntaxError):
         return []
+    escluse = _opzioni(testo)
+
+    def in_un_opzione(p) -> bool:
+        qui = (p.start[0], len(p.line[:p.start[1]].encode("utf-8")))  # ast conta in byte
+        return any(inizio <= qui < fine for inizio, fine in escluse)
+
     return [Mutazione(modulo, p.start[0], p.start[1], p.string) for p in pezzi
             if p.type in (tokenize.OP, tokenize.NAME) and p.string in CONTRARI and "__name__" not in p.line
-            and not (p.string == "in" and p.line.lstrip().startswith("for "))]
+            and not (p.string == "in" and p.line.lstrip().startswith("for ")) and not in_un_opzione(p)]
 
 
 def muta(testo: str, m: Mutazione) -> str:
@@ -99,7 +120,8 @@ def prova_modulo(copia: Path, modulo: str, giorno: datetime.date, quante: int = 
     percorso = copia / modulo
     originale = percorso.read_text(encoding="utf-8")
     prove = prove_del(modulo, copia)
-    esito: dict = {"provate": 0, "scoperte": 0, "vive": [], "prove": len(prove), "base_rossa": False}
+    esito: dict = {"provate": 0, "scoperte": 0, "vive": [], "prove": len(prove), "base_rossa": False,
+                   "righe_scoperte": [], "testi_vivi": []}
     if not prove:
         return esito
     inizio = time.monotonic()
@@ -121,16 +143,48 @@ def prova_modulo(copia: Path, modulo: str, giorno: datetime.date, quante: int = 
         esito["provate"] += 1
         if passano:
             esito["vive"].append(f"{modulo}:{m.riga}: «{m.prima}» → «{CONTRARI[m.prima]}»")
+            esito["testi_vivi"].append(f"{m.riga}: {originale.split(chr(10))[m.riga - 1].strip()}")
         else:
             esito["scoperte"] += 1
+            esito["righe_scoperte"].append(m.riga)
     return esito
 
 
-def debole(esito: dict) -> bool:
-    """Vero se le prove si accorgono di meno della quota minima (nessuna prova o prove già rosse = debole)."""
+def righe_vive(esito: dict) -> set[int]:
+    """Le righe del programma dove almeno un cambio è passato: ognuna una volta sola."""
+    return {int(v.split(":")[1]) for v in esito.get("vive", [])}
+
+
+def sotto_soglia(esito: dict) -> bool:
+    """Stanotte le prove si accorgono di meno della quota minima di righe (anche: prove mancanti o già rosse)."""
     if not esito["prove"] or esito["base_rossa"]:
         return True
-    return esito["scoperte"] < SOGLIA * esito["provate"]
+    vive = righe_vive(esito)
+    # i rapporti vecchi non hanno le righe scoperte: resta il numero dei cambi
+    scoperte = len(set(esito["righe_scoperte"]) - vive) if "righe_scoperte" in esito else esito["scoperte"]
+    return scoperte < SOGLIA * (scoperte + len(vive))
+
+
+def debole(esito: dict, prima: dict | None) -> bool:
+    """Vero solo se si ripete: sotto soglia due notti di fila, oppure la stessa riga passa due notti."""
+    if prima is None:
+        return False
+    if set(esito.get("testi_vivi", [])) & set(prima.get("testi_vivi", [])):
+        return True
+    return sotto_soglia(esito) and sotto_soglia(prima)
+
+
+def notte_prima(rapporto: Path, giorno: datetime.date) -> dict:
+    """Gli esiti di ieri dal rapporto; se il giro di oggi è già stato fatto, quelli di ieri che si era tenuto."""
+    try:
+        vecchio = json.loads(rapporto.read_text(encoding="utf-8"))
+        if vecchio["giorno"] == giorno.isoformat():
+            return dict(vecchio.get("prima", {}))
+        if vecchio["giorno"] == (giorno - datetime.timedelta(days=1)).isoformat():
+            return dict(vecchio["moduli"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {}
 
 
 def giro(radice: Path = RADICE, giorno: datetime.date | None = None, moduli: tuple[str, ...] = CRITICI,
@@ -143,23 +197,28 @@ def giro(radice: Path = RADICE, giorno: datetime.date | None = None, moduli: tup
         for modulo in moduli:
             if (copia / modulo).is_file():
                 esiti[modulo] = prova_modulo(copia, modulo, giorno)
-    deboli = [m for m, e in esiti.items() if debole(e)]
-    risultato = {"giorno": giorno.isoformat(), "moduli": esiti, "deboli": deboli}
+    prima = notte_prima(rapporto, giorno)
+    deboli = [m for m, e in esiti.items() if debole(e, prima.get(m))]
+    risultato = {"giorno": giorno.isoformat(), "moduli": esiti, "deboli": deboli, "prima": prima}
     rapporto.parent.mkdir(parents=True, exist_ok=True)
     rapporto.write_text(json.dumps(risultato, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     return risultato
 
 
 def avvisa(risultato: dict) -> None:
-    """Notifica del Mac se qualche modulo critico ha prove che non controllano (niente se osascript manca)."""
-    if not risultato["deboli"]:
+    """Un avviso su tre righe (quale pezzo, perché, cosa fare) solo se c'è qualcosa di debole."""
+    deboli = risultato["deboli"]
+    if not deboli:
         return
-    testo = f"Prove deboli in {len(risultato['deboli'])} moduli critici: vedi runs/mutazioni-critici.json"
-    try:
-        notifica_mac.manda(["osascript", "-e", f'display notification "{testo}" with title "Casa: prove sulle prove"'],
-                           check=False, capture_output=True)
-    except OSError:
-        pass
+    righe = sum(len(righe_vive(risultato["moduli"].get(m, {}))) for m in deboli)
+    if righe:
+        quante = "1 riga" if righe == 1 else f"{righe} righe"
+        perche = f"stanotte ho cambiato apposta {quante} e le prove non se ne sono accorte"
+    else:
+        perche = f"per {'quel pezzo' if len(deboli) == 1 else 'quei pezzi'} le prove mancano o sono già rosse"
+    testo = (f"Prove da rinforzare: {', '.join(Path(m).stem for m in deboli)}\nPerché: {perche}\n"
+             f"Tu: niente, l'elenco è in runs/{RAPPORTO.name}")
+    notifica_esito.manda("Casa: prove sulle prove", testo)  # non solleva mai
 
 
 def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
@@ -172,6 +231,7 @@ def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
     percorso.write_bytes(plistlib.dumps({
         "Label": ETICHETTA, "ProgramArguments": comando, "WorkingDirectory": str(radice),
         "StartCalendarInterval": {"Hour": 2, "Minute": 30},
+        "EnvironmentVariables": {"PATH": PERCORSO},
         "StandardOutPath": str(casa / "Library" / "Logs" / "ai-software-house-mutazioni.log"),
         "StandardErrorPath": str(casa / "Library" / "Logs" / "ai-software-house-mutazioni.log"),
     }))
@@ -188,7 +248,8 @@ def main(argv: list[str]) -> int:
         return 0
     risultato = giro()
     for modulo, e in risultato["moduli"].items():
-        print(f"{modulo:34s} scoperte {e['scoperte']}/{e['provate']}" + ("  DEBOLE" if debole(e) else "")
+        giudizio = "  DEBOLE" if modulo in risultato["deboli"] else "  sotto soglia, riguardo domani" if sotto_soglia(e) else ""
+        print(f"{modulo:34s} scoperte {e['scoperte']}/{e['provate']}" + giudizio
               + ("  (prove rosse o lente senza mutazioni)" if e["base_rossa"] else ""))
         for v in e["vive"]:
             print(f"  passa lo stesso: {v}")

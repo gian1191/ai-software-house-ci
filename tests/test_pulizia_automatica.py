@@ -99,5 +99,14 @@ class TestPianoEsegui(unittest.TestCase):
         self.assertNotEqual(ls2.stdout.strip(), "")
 
 
+class TestEtaSenzaRisposta(unittest.TestCase):
+    def test_vuoto_o_comando_fallito_danno_niente(self):
+        """C69: finito bene senza uscita, o finito male con un'uscita: l'età è zero tutte e due le volte."""
+        for codice, uscita in ((0, ""), (1, "1000000\n")):
+            esito = subprocess.CompletedProcess([], codice, stdout=uscita, stderr="")
+            with mock.patch.object(pa, "_run", return_value=esito):
+                self.assertEqual(pa._get_last_commit_age_hours(Path("."), "origin/ai/x"), 0.0, (codice, uscita))
+
+
 if __name__ == "__main__":
     unittest.main()

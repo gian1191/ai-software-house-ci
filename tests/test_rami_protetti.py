@@ -160,5 +160,12 @@ class GitVeroTest(unittest.TestCase):
         tolto("ai/x", "comando_cancella")
 
 
+class DuePrefissiTest(unittest.TestCase):
+    def test_due_prefissi_uno_dentro_l_altro(self):
+        """C69: serve un secondo giro quando il prefisso rimasto sta prima nell'elenco di quello appena tolto."""
+        for r in ("refs/heads/heads/main", "heads/refs/heads/main", "origin/remotes/origin/sviluppo"):
+            self.assertTrue(rami_protetti.protetto(r), r)
+
+
 if __name__ == "__main__":
     unittest.main()

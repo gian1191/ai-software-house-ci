@@ -210,3 +210,7 @@ tools/ordine_dipendenze.py
 tools/prove_ballerine.py
 tools/router.py
 tools/workspace.py
+# 8/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L105, ordini C68 e C69)
+tools/controllo_canale_notifiche.py
+tools/mutazioni_critici.py
+tools/notifica_cliccabile.py
