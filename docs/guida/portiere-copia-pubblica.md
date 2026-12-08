@@ -1,0 +1,44 @@
+# Il portiere e la sentinella della copia pubblica ora stanno nel progetto
+
+Prima di ogni pubblicazione in `main` il lavoro passa da un **portiere**: lo copia, toglie i dati personali,
+controlla che dentro non ci siano chiavi o dati tuoi, lo manda alla copia pubblica e risponde «verde», «rosso»
+o «in attesa». Accanto c'è una **sentinella**: ogni 20 minuti guarda se in `sviluppo` è arrivato lavoro nuovo e,
+se sì, lo manda al controllo pubblico e ti scrive «Sviluppo verde» oppure «Sviluppo non promuovibile».
+
+Fino all'8/12/2026 tutti e due vivevano in una cartella nascosta del Mac (`~/.house-notify`), senza prove.
+Adesso stanno nel progetto, con le loro prove:
+
+| Pezzo | Dove sta ora | Prove |
+| --- | --- | --- |
+| Portiere (era `giro.py`) | `tools/pubblico_giro.py` | `tests/test_pubblico_giro.py` |
+| Cerca chiavi e dati privati (era `scanner.py`) | `tools/pubblico_scanner.py` | `tests/test_pubblico_scanner.py` |
+| Sentinella di sviluppo (era `sentinella.py`) | `tools/sentinella_sviluppo.py` | `tests/test_sentinella_sviluppo.py` |
+
+Anche il controllo veloce dei dati privati (`tools/dati_privati.py`, usato dai guardiani e dal land) usa lo
+scanner del progetto: vale uguale sul Mac, su Linux e nella copia pubblica.
+
+## Cosa resta fuori dal progetto
+
+Le cose tue restano sul Mac e non entrano mai nel progetto (che va anche nella copia pubblica):
+
+- nella cartella del portiere (`PUBBLICO_GIRO_CARTELLA`, di solito `~/.house-notify/pubblico-giro`):
+  `privati.txt` (parole da bloccare), `parole-private.txt` (parole da sostituire, una per riga:
+  `parola<TAB>sostituto`), `ammessi.txt`, i file di stato (`stato.txt`, `stato-candidata.txt`, `scansione*.txt`,
+  `ultimo_*.txt`, `notificato.txt`) e il registro;
+- nella cartella della sentinella (`SENTINELLA_CARTELLA`, di solito `~/.house-notify/sentinella-sviluppo`):
+  l'interruttore `attivo` (1 = accesa) e il file `ultimo`;
+- le chiavi: nessun file del portiere le contiene. Lo scanner legge i valori dei file `.env` solo in memoria,
+  per controllare che non escano.
+
+## Come si usa
+
+- Prova senza invio: `python -m tools.pubblico_giro --prova`
+- Un giro della sentinella: `python -m tools.sentinella_sviluppo`
+- Installare la sentinella come lavoro programmato: `python -m tools.sentinella_sviluppo installa`
+  (sul Mac con launchd; su Linux dice cosa manca finché non c'è il recinto su Linux, ordine O05).
+
+## Cosa non è ancora cambiato
+
+Sul Mac girano ancora i programmi vecchi: lo scambio con un richiamo di una riga è l'ordine C74, che aspetta il
+tuo sì. Prima dello scambio va scritto sul Mac il file `parole-private.txt` con le parole che il vecchio
+programma aveva scritte dentro il codice.
