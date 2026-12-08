@@ -100,7 +100,7 @@ def parole_private():
 
 def sostituisci(percorso, testo, private=()):
     testo = testo.replace("~/progetti/mio-progetto", "~/progetti/mio-progetto")
-    testo = re.sub(r"(?i)[a-z0-9-]+\.tail[0-9a-f]{6}\.ts\.net", "macbook.esempio.ts.net", testo)
+    testo = re.sub(r"(?i)(?<![a-z0-9-])[a-z0-9-]{1,63}\.tail[0-9a-f]{6}\.ts\.net", "macbook.esempio.ts.net", testo)
     testo = re.sub(r"(?i)\btail[0-9a-f]{6}\b", "esempio", testo)
     if percorso == "tests/test_ufficio_host.py":
         testo = testo.replace(UFFICIO_VERO, scanner.UFFICIO_FINTO + ":8765")

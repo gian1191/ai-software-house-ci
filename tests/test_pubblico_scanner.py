@@ -3,6 +3,7 @@
 I valori finti sono composti a pezzi: questo file va anche nella copia pubblica e lo scanner non deve trovarli qui.
 """
 import gzip
+import hashlib
 import io
 import os
 import struct
@@ -90,8 +91,8 @@ class TestoTest(unittest.TestCase):
         self.assertEqual(categorie(trovati), ["cartella-utente"])
 
     def test_impronta_stabile(self):
-        self.assertEqual(scanner.impronta("a", "b", "c"), scanner.impronta("a", "b", "c"))
-        self.assertEqual(len(scanner.impronta("a", "b", "c")), 12)
+        atteso = hashlib.sha256(b"a|b|c").hexdigest()[:12]
+        self.assertEqual(scanner.impronta("a", "b", "c"), atteso)
         self.assertEqual(scanner.mascherato("email", EMAIL), EMAIL)
 
 
