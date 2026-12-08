@@ -12,8 +12,6 @@ from tools.ambiente_pulito import ambiente
 
 from tools.revisore_sonar_gate import sezione_gate_sonar
 
-from tools.revisore_sonar_gate import sezione_gate_sonar
-
 
 def file_di_prova_toccati(radice: str, tema: str, cartella_lavoro: str | None = None) -> list[str]:
     """Ritorna i file di prova (tests/test_*.py) toccati dal branch ai/<tema>."""
@@ -100,6 +98,11 @@ def raccogli(
             if out_p:
                 righe_prove.append(out_p)
         sezioni.append("\n".join(righe_prove))
+
+    # Sezione 4: voto di Sonar (solo per le richieste «pr-N»; se non si legge, lo dice senza bloccare)
+    gate = sezione_gate_sonar(tema, cartella, esegui_comando)
+    if gate is not None:
+        sezioni.append(gate)
 
     return "\n\n".join(sezioni)
 

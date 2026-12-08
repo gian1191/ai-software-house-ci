@@ -236,6 +236,13 @@ def piano(cwd: Path) -> List[Dict[str, Any]]:
     return lavori
 
 
+def _commit_solo_locali(cwd: Path, ramo: str, sha_remoto: str) -> bool:
+    """Vero se il ramo locale ha commit che non sono né nel ramo base né nel commit remoto (o se non si può sapere)."""
+    esclusi = [riferimento()] + ([sha_remoto] if sha_remoto else [])
+    conta = _run(["git", "rev-list", "--count", f"refs/heads/{ramo}", "--not", *esclusi], cwd)
+    return conta.returncode != 0 or conta.stdout.strip() != "0"
+
+
 def esegui(lavori: List[Dict[str, Any]], cwd: Path, scrivi=print) -> List[str]:
     """
     Esegue la pulizia per ogni lavoro.
@@ -278,6 +285,9 @@ def esegui(lavori: List[Dict[str, Any]], cwd: Path, scrivi=print) -> List[str]:
             else:
                 righe.append(f"  PR #{pr_number} chiusa.")
 
+        # Il commit del ramo su GitHub, preso prima di cancellarlo: serve a riconoscere i commit solo locali
+        sha_remoto = _run(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ramo}"], cwd).stdout.strip()
+
         # Cancella ramo remoto
         if successo:
             result = _run(rami_protetti.comando_cancella(ramo), cwd)
@@ -301,6 +311,11 @@ def esegui(lavori: List[Dict[str, Any]], cwd: Path, scrivi=print) -> List[str]:
                         # Verifica se pulita
                         status_result = _run(["git", "status", "--porcelain"], Path(wt_path))
                         if status_result.returncode == 0 and not status_result.stdout.strip():
+                            if _commit_solo_locali(cwd, ramo, sha_remoto):
+                                msg_tieni = f"Lascio la cartella {wt_path}: ha commit non spinti (ramo {ramo})"
+                                scrivi(msg_tieni)
+                                righe.append(msg_tieni)
+                                continue
                             # Rimuovi worktree
                             rm_result = _run(["git", "worktree", "remove", wt_path], cwd)
                             if rm_result.returncode == 0:
@@ -308,7 +323,7 @@ def esegui(lavori: List[Dict[str, Any]], cwd: Path, scrivi=print) -> List[str]:
                                 scrivi(msg_wt)
                                 righe.append(msg_wt)
                                 # Cancella ramo locale
-                                br_result = _run(["git", "branch", "-D", ramo], cwd)
+                                br_result = _run(["git", "branch", "-d", ramo], cwd)
                                 if br_result.returncode == 0:
                                     msg_br = f"  Cancellato ramo locale {ramo}"
                                     scrivi(msg_br)

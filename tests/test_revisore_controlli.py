@@ -148,6 +148,36 @@ class RevisoreControlliTest(unittest.TestCase):
         tmp2.cleanup()
 
 
+class RevisoreLeggeSonarTest(unittest.TestCase):
+    """Il Revisore deve davvero leggere il voto di Sonar (ordine C82)."""
+
+    def raccogli(self, tema, esito_sonar):
+        def finto(cmd, cartella, timeout=600):
+            if "tools.sonar_gate_condizioni" in cmd:
+                return esito_sonar
+            return 0, ""
+
+        with tempfile.TemporaryDirectory() as radice:
+            return revisore_controlli.raccogli(radice, tema, "x", esegui_comando=finto)
+
+    def test_gate_superato_compare_nel_testo(self):
+        testo = self.raccogli("pr-5", (0, "ok"))
+        self.assertIn("Quality Gate Sonar della PR (tutte le condizioni):\nsuperato", testo)
+        self.assertTrue(revisore_controlli.tutto_ok(testo))
+
+    def test_gate_rosso_boccia(self):
+        testo = self.raccogli("pr-5", (1, "new_security_rating: valore 5"))
+        self.assertIn("NON superati", testo)
+        self.assertFalse(revisore_controlli.tutto_ok(testo))
+
+    def test_sonar_che_non_risponde_si_dice_ma_non_boccia(self):
+        testo = self.raccogli("pr-5", (1, "Sonar non raggiungibile: rete giù"))
+        self.assertIn("non letto", testo)
+        self.assertTrue(revisore_controlli.tutto_ok(testo))
+
+    def test_tema_che_non_e_una_richiesta_non_ha_la_sezione(self):
+        self.assertNotIn("Quality Gate Sonar", self.raccogli("prova", (0, "ok")))
+
+
 if __name__ == "__main__":
     unittest.main()
-
