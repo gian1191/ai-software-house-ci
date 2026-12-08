@@ -1,4 +1,5 @@
 """Scorciatoia: cartella degli ordini senza dover passare runs_dir."""
+from __future__ import annotations
 
 from pathlib import Path
 
