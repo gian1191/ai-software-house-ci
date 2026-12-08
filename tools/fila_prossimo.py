@@ -23,14 +23,16 @@ def nome_ordine(riga: str) -> str:
 
 
 def prossimo(righe_fila: list[str], righe_stato: list[str], tentativi: int = TENTATIVI, gia_fatto=None, riammesso=None,
-             fermo=None) -> str:
+             fermo=None, ogni: int = fila_precedenza.OGNI) -> str:
     """Prima riga attiva della fila da lanciare: mai fatta oppure finita non approvata con tentativi liberi.
-    I rifacimenti («rilavora-…») passano davanti a tutto.
+    I rifacimenti («rilavora-…») passano davanti, ma se le ultime `ogni` partenze sono tutti rifacimenti (anche
+    bocciati e ripartiti) tocca a un ordine nuovo; un rifacimento già provato 2 volte conta come ordine normale.
 
     `gia_fatto(riga) -> bool` (facoltativa): le righe il cui ordine chiede file già in main sono saltate.
     `riammesso(riga) -> bool` (facoltativa): ordini saltati che con la regola di adesso possono ripartire.
     `fermo(riga) -> bool` (facoltativa): ordini a cui manca ancora qualcosa sul ramo di lavoro, da non lanciare."""
-    for riga in fila_precedenza.rifacimenti_prima(righe_fila):
+    lanciabili: list[str] = []
+    for riga in righe_fila:
         riga = riga.strip()
         if not riga or riga.startswith("#"):
             continue
@@ -38,7 +40,14 @@ def prossimo(righe_fila: list[str], righe_stato: list[str], tentativi: int = TEN
             continue
         if ordine_da_eseguire.da_eseguire(nome_ordine(riga), righe_stato, tentativi) or (riammesso and riammesso(riga)):
             if fermo is None or not fermo(riga):
-                return riga
+                lanciabili.append(riga)
+    # I rifacimenti stanchi contano come normali. Se le ultime `ogni` partenze sono tutti rifacimenti, tocca a un nuovo.
+    rifacimenti = [r for r in lanciabili if fila_precedenza.e_rifacimento(r) and not fila_precedenza.stanco(r, righe_stato)]
+    normali = [r for r in lanciabili if r not in rifacimenti]
+    if normali and (not rifacimenti or fila_precedenza.tocca_al_nuovo(righe_stato, ogni)):
+        return normali[0]
+    if rifacimenti:
+        return rifacimenti[0]
     return ""
 
 
@@ -75,7 +84,8 @@ def main(argv: list[str]) -> int:
         return ordine_semplice.riammesso(nome_ordine(riga), testo, righe_stato)
 
     fermo = fila_non_partiti.guardia(cartella, radice) if (radice / "start_house.py").is_file() else None
-    scelto = prossimo(righe_fila, righe_stato, gia_fatto=gia_fatto, riammesso=riammesso, fermo=fermo)
+    scelto = prossimo(righe_fila, righe_stato, gia_fatto=gia_fatto, riammesso=riammesso, fermo=fermo,
+                      ogni=fila_precedenza.ogni_da_file(cartella))
     if scelto and (radice / "start_house.py").is_file() and not servizi_fila.pronti(cartella, radice):
         scelto = ""  # niente «avviato»: la fila aspetta e riprova, senza consumare tentativi
     print(scelto)

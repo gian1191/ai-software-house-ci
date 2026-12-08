@@ -318,13 +318,47 @@ class StaticiTest(unittest.TestCase):
             (repo / "web" / "package.json").write_text("{}")
             g(repo, "add", "-A")
             g(repo, "commit", "-qm", "dip")
+            scorta = Path(t) / "scorta"
+            # K40: la casa scarica da fuori (qui finta), il recinto installa dalla scorta senza rete.
+            toppa = mock.patch.object(ws.scarico_pacchetti, "scarica", return_value=scorta)
+            toppa.start()
+            self.addCleanup(toppa.stop)
             comando = ws.install_command(repo, base, {"command": "python3 -m unittest"})
-            self.assertIn("pip install -q -r requirements.txt", comando)
-            self.assertIn("npm install", comando)
-            self.assertEqual(ws.install_command(repo, base, {"install": "make dip"}), "make dip")
+            self.assertIn(f"pip install -q --isolated --no-index --find-links {scorta / 'pip'} "
+                          f"--only-binary=:all: -r {scorta / 'fogli' / 'requirements.txt'}", comando)
+            self.assertIn("--ignore-scripts", comando)
+            self.assertIn("npm install --offline", comando)
+            self.assertTrue(ws.install_command(repo, base, {"install": "make dip"}).endswith("; make dip"))
             solo_js = ws.install_command(repo, base, {"command": "npm test"})
             self.assertNotIn("pip", solo_js)
             self.assertIsNone(ws.install_command(repo, g(repo, "rev-parse", "HEAD").strip(), {}))
+
+
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
+class UsciteRareTest(unittest.TestCase):
+    def test_percorso_che_porta_fuori_dal_progetto(self):
+        with tempfile.TemporaryDirectory() as t:
+            radice = Path(t).resolve()
+            with self.assertRaisesRegex(ValueError, "porta fuori dal progetto"):
+                ws._senza_link("../fuori.txt", radice)
+
+    def test_versione_npm_che_non_e_testo_non_e_ammessa(self):
+        for valore in (3, None, ["1.0.0"]):
+            self.assertTrue(ws._versione_npm_non_ammessa(valore), valore)
+
+    def test_niente_da_scaricare_niente_installazione(self):
+        with tempfile.TemporaryDirectory() as t:
+            lavoro = Path(t).resolve()
+            (lavoro / "requirements.txt").write_text("six==1.16.0\n")
+            with mock.patch.object(ws, "git", return_value="requirements.txt\n"), \
+                    mock.patch.object(ws.scarico_pacchetti, "scarica") as scarica:
+                self.assertIsNone(ws.install_command(lavoro, "abc", {"command": "npm test"}))
+        scarica.assert_not_called()
 
 
 if __name__ == "__main__":

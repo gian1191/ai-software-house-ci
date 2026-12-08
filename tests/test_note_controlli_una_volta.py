@@ -33,5 +33,11 @@ class NotaControlliUnaVoltaTest(unittest.TestCase):
         self.assertFalse(any("non bloccano il lavoro" in t for t in said))
 
 
+def setUpModule():
+    # Comandi veri: sul Mac dentro il recinto (K03), dove manca solo per le prove senza.
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 if __name__ == "__main__":
     unittest.main()

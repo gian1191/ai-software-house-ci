@@ -63,3 +63,150 @@ tools/usi_simboli.py
 tools/non_rompere.py
 tests/test_usi_simboli.py
 tests/test_non_rompere.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S01, sessione L01)
+templates/office/app_ruoli.css
+tests/test_office_ux_ruoli_css.py
+# 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordini A01, A03, A04: registro degli agenti)
+agenti/
+tools/agenti.py
+tests/test_agenti.py
+.claude/agents/
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L04, ordini K01 e K02)
+tools/ambiente_pulito.py
+tools/controlli_pubblici.py
+tools/exit_criteria.py
+tools/land_automatico.py
+tools/land_checks.py
+tools/non_rompere.py
+tools/revisore_controlli.py
+tools/session_sync.sh
+tools/sync_skills_globali.py
+tools/workspace.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L03, ordini S03 e C17)
+tools/fila_precedenza.py
+tools/fila_prossimo.py
+tools/pagella.py
+# 7/12: Titolare ha scritto «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine U01, sessione L02)
+templates/office/claude_sala.js
+templates/office/diagnosi.js
+templates/office/fila_casa.js
+# 7/12: Titolare ha scelto «Sì, aggiungila e unisci» sulla scheda «Mandare anche la cartella degli agenti nel progetto pubblico e in main?»
+tools/produzione_manifesto.txt
+# 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S06, sessione L49)
+tools/controlli_pubblici.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L20, ordini X01, O01, O02)
+tools/ordine_dipendenze.py
+tools/sistema.py
+tools/solo_mac_elenco.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L51, ordini K18, K19, S07)
+tools/controlli_pubblici.py
+tools/git_cruscotto_gh.py
+tools/promuovi.py
+tools/verde_pubblico_prova.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L07, ordine S05)
+orchestrator.py
+tools/ordine_semplice.py
+tools/router.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L08, ordini K17, K09, K06)
+tools/qa_tools.py
+tools/qa_verdetto.py
+tools/revisore_testo.py
+tools/uscita_protetta.py
+tools/workspace.py
+# 7/12/2026: Titolare ha scelto «Sì, cambia anche quel file» nella scheda del thread (sessione L08, ordine K06: il blocco dei lavori troppo lunghi sta in revisore_revisiona.py)
+tools/revisore_revisiona.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L52, ordine S08)
+orchestrator.py
+tools/squad_pm.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L06, ordine U02)
+templates/office/index.html
+tools/static_unico.py
+tools/visual_office.py
+tools/nrt_fila_pagina.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L37, ordini C05, C06, C08)
+tools/load_guard.py
+tools/pr_da_rilavorare.py
+tools/rifacimento_solo_doc.py
+tools/servizi_fila.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivila» nella scheda (sessione L54, ordini K25, K26, K27)
+tools/controlli_pubblici.py
+tools/land_automatico.py
+tools/promuovi.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L56, ordini K30, K31, K32, K33)
+tools/controlli_pubblici.py
+tools/land_automatico.py
+tools/workspace.py
+docs/architettura/land-automatico.md
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L55, ordini U26, U27, U25)
+templates/office/diagnosi.js
+templates/office/index.html
+templates/office/pacco_riprova.js
+tools/static_unico.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivila» nella scheda (sessione L57, ordini C21, C22)
+tools/rifacimento_solo_doc.py
+tools/rilavora_senza_esito.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L62, ordini U28, U29, U30)
+templates/office/diagnosi.js
+templates/office/office.css
+templates/office/pacco_riprova.js
+tools/visual_office.py
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L60, ordine C19: righe morte nel foglio dei permessi)
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L60, ordine C25: testi delle guide e dei commenti rimasti indietro)
+tools/static_unico.py
+tools/verde_pubblico_prova.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L63, ordini C28, C29, C30)
+tools/rifacimento_solo_doc.py
+tools/rilavora_senza_esito.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivili» sulla scheda (sessione L32, ordine K03)
+tools/recinto.py
+tools/exit_criteria.py
+tools/revisore_controlli.py
+tools/safe_shell.py
+tools/workspace.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L45, ordine C13: prove che non si rompono per caso)
+tools/prove_ballerine.py
+tools/prove_senza_suite.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L64, ordini K36, K37, K38, K39)
+tools/controlli_pubblici.py
+tools/land_automatico.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L50, ordine C18)
+tools/controlli_qui.py
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L65, ordini U31, U32, U33)
+templates/office/diagnosi.js
+templates/office/index.html
+templates/office/office.css
+templates/office/pacco_riprova.js
+
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L72, ordine K53)
+tools/controlli_qui.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L77, ordine S10: prove di regola di nuovo verdi)
+tools/land_automatico.py
+tools/recinto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
+docs/architettura/prove-ballerine.md
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L85, ordini K57, C59: main e sviluppo non si cancellano, comunque sia scritto il nome)
+tools/land_automatico.py
+tools/pr_chiudi.py
+tools/pulizia_automatica.py
+tools/pulizia_rami_remoti.py
+tools/pulizia_sessioni_inutili.py
+tools/rami_protetti.py
+tools/sessioni_superate_giro.py
+tools/unione_pr.py
+tools/hooks/main_protetto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L68, ordine K40)
+tools/recinto.py
+tools/scarico_pacchetti.py
+tools/workspace.py
+# 7/12: Titolare ha scritto nel thread «sì» a fare a mano gli ordini C47, C48, C49 e C50, senza passare dalla casa
+docs/architettura/prove-ballerine.md
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L95, ordine S13: Sonar torna verde sugli 8 punti)
+templates/office/diagnosi.js
+templates/office/pacco_riprova.js
+tools/ordine_dipendenze.py
+tools/prove_ballerine.py
+tools/router.py
+tools/workspace.py

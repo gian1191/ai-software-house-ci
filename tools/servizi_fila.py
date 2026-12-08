@@ -9,10 +9,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import logging
 import time
 from pathlib import Path
 
 from tools import rimetti_non_pronti
+
+log = logging.getLogger(__name__)
 
 STATO = "servizi-fermi.json"
 ATTESA_BASE = 300
@@ -20,7 +23,8 @@ ATTESA_MASSIMA = 600
 
 
 def controlla(radice: Path) -> tuple[bool, str]:
-    """(pronti, servizi che mancano). Se il controllo stesso si rompe si lascia partire: lo dirà la casa."""
+    """(pronti, servizi che mancano). Se il controllo stesso si rompe (anche con un SystemExit) vale «non pronti»:
+    la fila aspetta e riprova, il motivo resta nel log."""
     uscita = io.StringIO()
     try:
         with contextlib.redirect_stdout(uscita):  # lo stdout della fila porta solo il nome dell'ordine
@@ -29,8 +33,10 @@ def controlla(radice: Path) -> tuple[bool, str]:
             config = start_house.load_config(radice)
             start_house.apply_model_choice(config, None, "*", True)
             pronti = start_house.preflight(config)
-    except (Exception, SystemExit):  # noqa: BLE001
-        return True, ""
+    except (Exception, SystemExit) as errore:  # noqa: BLE001
+        motivo = f"controllo interrotto ({errore!r})"
+        log.warning("servizi non verificabili, l'ordine non parte: %s", motivo)
+        return False, motivo
     mancanti = [r.split("❌", 1)[1].split(":", 1)[0].strip() for r in uscita.getvalue().splitlines() if "❌" in r]
     return pronti, ", ".join(mancanti)
 

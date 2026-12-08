@@ -36,6 +36,13 @@ class TestLandVerdePubblico(unittest.TestCase):
             self.assertIsNone(hook.decidi(LAND, radice, "abc123"))
             self.assertEqual(hook.decidi(LAND, radice, "def456")[0], "blocca")  # commit nuovo: prova vecchia
 
+    def test_il_messaggio_mostra_il_comando_con_il_ramo_vero(self):
+        """Ordine S07: il land di una sessione è del ramo ai/<tema>, che ora ha il suo verde senza gemelli."""
+        with tempfile.TemporaryDirectory() as tmp:
+            motivo = hook.decidi(LAND, self._radice(tmp), "abc123")[1]
+        self.assertIn("controlli_pubblici pr ai/tema <base>", motivo)
+        self.assertNotIn("gemell", motivo.lower())
+
     def test_interruttore_spento_non_chiede_la_prova(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(hook.decidi(LAND, self._radice(tmp, acceso=False), "abc"))

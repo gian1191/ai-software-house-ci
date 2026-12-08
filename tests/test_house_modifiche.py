@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HOUSE = Path(__file__).resolve().parent.parent
@@ -97,9 +98,15 @@ class EditsTest(unittest.TestCase):
         (self.root / "src/grande.js").write_text("x\n" * 5000)
         run("git", "add", "-A")
         run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "dip")
-        self.assertEqual(workspace.install_command(self.root, base, tests_cfg),
-                         "/v/bin/python -m pip install -q -r requirements.txt")
-        self.assertEqual(workspace.install_command(self.root, base, {**tests_cfg, "install": "make deps"}), "make deps")
+        # K40: la casa scarica da fuori (qui finta), il recinto installa dalla scorta senza rete.
+        scorta = self.root.parent / "scorta"
+        with mock.patch.object(workspace.scarico_pacchetti, "scarica", return_value=scorta):
+            self.assertEqual(workspace.install_command(self.root, base, tests_cfg),
+                             f"/v/bin/python -m pip install -q --isolated --no-index --find-links {scorta / 'pip'} "
+                             f"--only-binary=:all: -r {scorta / 'fogli' / 'requirements.txt'}")
+            a_mano = workspace.install_command(self.root, base, {**tests_cfg, "install": "make deps"})
+        self.assertTrue(a_mano.endswith("; make deps"))
+        self.assertIn("PIP_NO_INDEX=1", a_mano)
         review = workspace.review_diff(self.root, base, budget=500)
         self.assertIn("requirements.txt", review.split("```")[0])  # elenco completo in testa
         self.assertIn("+yt-dlp", review)
@@ -143,9 +150,9 @@ class EditsTest(unittest.TestCase):
 
     def test_protected_and_unsafe_paths(self):
         protected = workspace.DEFAULT_PROTECTED
-        # Eccezioni volute: ci.yml e sonar-project.properties si possono modificare.
-        self.assertIsNone(workspace.check_path(".github/workflows/ci.yml", protected))
-        self.assertIsNone(workspace.check_path("sonar-project.properties", protected))
+        # Dal 7/12/2026 (ordine K01) niente eccezioni: ci.yml e sonar-project.properties sono protetti.
+        self.assertIsNotNone(workspace.check_path(".github/workflows/ci.yml", protected))
+        self.assertIsNotNone(workspace.check_path("sonar-project.properties", protected))
         # Gli altri file protetti restano bloccati.
         self.assertIsNotNone(workspace.check_path(".github/workflows/altro.yml", protected))
         self.assertIsNotNone(workspace.check_path("house-config.json", protected))
@@ -153,6 +160,12 @@ class EditsTest(unittest.TestCase):
         self.assertIsNotNone(workspace.check_path("../fuori.txt", protected))
         self.assertIsNotNone(workspace.check_path("/etc/passwd", protected))
         self.assertIsNone(workspace.check_path("src/a.js", protected))
+
+    def test_percorso_in_eccezione_passa_anche_se_protetto(self):
+        """Ordine S15: un percorso messo tra le eccezioni si può toccare; senza eccezione resta bloccato."""
+        self.assertIsNotNone(workspace.check_path("tools/x.py", ["tools/*"]))
+        with mock.patch.object(workspace, "ECCEZIONI_PROTETTI", frozenset({"tools/x.py"})):
+            self.assertIsNone(workspace.check_path("tools/x.py", ["tools/*"]))
 
 
 if __name__ == "__main__":
