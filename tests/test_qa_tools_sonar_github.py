@@ -311,5 +311,23 @@ class AzioneGithubTest(unittest.TestCase):
             self.assertIn("PR non pubblicata: troppo vaga", self.corri("open_pull_request")["error"])
 
 
+class UgualeAllaBaseTest(unittest.TestCase):
+    def repo(self, stato):
+        from github import GithubException
+        repo = mock.MagicMock()
+        repo.get_contents.side_effect = GithubException(stato, {}, {})
+        return repo
+
+    def test_file_che_nella_base_non_c_e_e_uguale_solo_se_cancellato(self):
+        self.assertTrue(qa._uguale_alla_base(self.repo(404), "sha", {"path": "a.py", "content": None}))
+        self.assertFalse(qa._uguale_alla_base(self.repo(404), "sha", {"path": "a.py", "content": b"x"}))
+
+    def test_altri_errori_di_github_non_si_nascondono(self):
+        from github import GithubException
+        with self.assertRaises(GithubException) as errore:
+            qa._uguale_alla_base(self.repo(500), "sha", {"path": "a.py", "content": None})
+        self.assertEqual(errore.exception.status, 500)
+
+
 if __name__ == "__main__":
     unittest.main()

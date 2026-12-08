@@ -280,7 +280,7 @@ def esegui(lavori: List[Dict[str, Any]], cwd: Path, scrivi=print) -> List[str]:
 
         # Cancella ramo remoto
         if successo:
-            result = _run(["git", "push", "origin", "--delete", ramo], cwd)
+            result = _run(rami_protetti.comando_cancella(ramo), cwd)
             if result.returncode != 0:
                 err_msg = f"  Fallita cancellazione ramo remoto {ramo}: {result.stderr.strip()}"
                 scrivi(err_msg)

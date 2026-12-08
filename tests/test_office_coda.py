@@ -1,11 +1,15 @@
-"""Test di regressione per la coda d'attesa di OfficeServer (PR 675)."""
+#!/usr/bin/env python3
+"""Test di regressione per PR 675: verifica che OfficeServer abbia request_queue_size >= 64."""
+
 import unittest
 from tools.visual_office import OfficeServer
 
 
 class TestOfficeCoda(unittest.TestCase):
+    """Verifica che la coda d'attesa del server Office sia abbastanza grande."""
+
     def test_request_queue_size(self):
-        """La coda deve essere >= 64 per gestire richieste concorrenti su iPhone via Tailscale."""
+        """OfficeServer.request_queue_size deve essere almeno 64 (soglia di sicurezza)."""
         self.assertGreaterEqual(OfficeServer.request_queue_size, 64)
 
 
