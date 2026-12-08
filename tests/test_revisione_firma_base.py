@@ -68,27 +68,31 @@ class TestRevisioneFirmaBase(unittest.TestCase):
         int(impronta_b, 16)
 
     def test_firma_deterministica_cambia_con_chiave_tema_commit_impronta(self):
-        """firma() uguale a se stessa, cambia se varia chiave, tema, commit o impronta."""
+        """firma() uguale a se stessa, cambia se varia chiave, tema, commit, impronta o esito."""
         chiave = b"k" * 32
         tema = "t"
         commit = "c"
         impronta_diff = "i"
+        esito = {"approvato": False}
         
         # Stessa firma per stessi input
-        firma1 = firma(chiave, tema, commit, impronta_diff)
-        self.assertEqual(firma(chiave, tema, commit, impronta_diff), firma1)
+        firma1 = firma(chiave, tema, commit, impronta_diff, esito)
+        self.assertEqual(firma(chiave, tema, commit, impronta_diff, esito), firma1)
 
         # Cambia chiave
-        self.assertNotEqual(firma(b"k2" * 16, tema, commit, impronta_diff), firma1)
+        self.assertNotEqual(firma(b"k2" * 16, tema, commit, impronta_diff, esito), firma1)
 
         # Cambia tema
-        self.assertNotEqual(firma(chiave, "t2", commit, impronta_diff), firma1)
+        self.assertNotEqual(firma(chiave, "t2", commit, impronta_diff, esito), firma1)
 
         # Cambia commit
-        self.assertNotEqual(firma(chiave, tema, "c2", impronta_diff), firma1)
+        self.assertNotEqual(firma(chiave, tema, "c2", impronta_diff, esito), firma1)
 
         # Cambia impronta
-        self.assertNotEqual(firma(chiave, tema, commit, "i2"), firma1)
+        self.assertNotEqual(firma(chiave, tema, commit, "i2", esito), firma1)
+
+        # Cambia esito (B02: il verdetto è dentro la firma)
+        self.assertNotEqual(firma(chiave, tema, commit, impronta_diff, {"approvato": True}), firma1)
 
         # Lunghezza 64 caratteri (HMAC-SHA256 hex)
         self.assertEqual(len(firma1), 64)

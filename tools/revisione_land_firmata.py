@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import re
+
 from tools import revisione_firma
 
 LAND = re.compile(r"session_sync\.sh\s+land\s+([A-Za-z0-9][A-Za-z0-9._-]*)")
