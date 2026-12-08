@@ -7,7 +7,7 @@ import sys
 
 from tools import sonar_correzione
 from tools.ramo_base import ramo_base, riferimento
-from tools.rami_protetti import protetto
+from tools.rami_protetti import comando_cancella, protetto
 
 _TEMA = re.compile(r"[^A-Za-z0-9]+")
 # Le PR della casa non scrivono ancora i documenti: per ora solo avviso, così la fila di unione non si ferma.
@@ -49,7 +49,7 @@ def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:
         {"nome": "documentazione allineata", "comando": [sys.executable, "-m", "tools.doc_allineata"], "cartella": radice},
         {"nome": "chiudi la cartella", "comando": ["tools/session_sync.sh", "finish", tema], "cartella": radice},
         {"nome": "chiudi la richiesta", "comando": ["gh", "pr", "close", str(numero), "-c", f"Unita in {ramo_base()} con revisione firmata."], "cartella": radice},
-        {"nome": "cancella il ramo", "comando": ["git", "push", "origin", "--delete", ramo], "cartella": radice},
+        {"nome": "cancella il ramo", "comando": comando_cancella(ramo), "cartella": radice},
     ]
 
 

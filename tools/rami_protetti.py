@@ -1,25 +1,28 @@
 """Un solo controllo prima di cancellare un ramo remoto: main, master, HEAD e sviluppo non si cancellano mai.
 
 Vale anche se il ramo è l'origine (head) di una PR appena chiusa, e anche se il nome arriva come
-«origin/sviluppo» o «refs/heads/sviluppo». Ogni punto del codice che fa `push --delete` passa da qui.
+«origin/sviluppo», «refs/heads/sviluppo», «heads/main» o «/main» (K57: git completa da solo «heads/main»
+e cancella main). Ogni punto del codice che fa `push --delete` passa da qui, e cancella col nome intero.
 """
 
 from __future__ import annotations
 
 from tools.ramo_base import PROTETTI
 
-_PREFISSI = ("refs/heads/", "refs/remotes/origin/", "remotes/origin/", "origin/")
+_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 
 
 def nome_semplice(ramo: str) -> str:
-    """Il nome del ramo senza «refs/heads/», «origin/» e simili, senza spazi."""
+    """Il nome del ramo senza «refs/heads/», «heads/», «origin/», barra iniziale e simili, senza spazi.
+
+    I prefissi si tolgono in ciclo e senza badare a maiuscole: «HEADS/Main» diventa «Main»."""
     nome = (ramo or "").strip()
     cambiato = True
     while cambiato:
         cambiato = False
         for prefisso in _PREFISSI:
-            if nome.startswith(prefisso):
-                nome, cambiato = nome[len(prefisso):], True
+            if nome.lower().startswith(prefisso):
+                nome, cambiato = nome[len(prefisso):].strip(), True
     return nome
 
 
@@ -30,7 +33,7 @@ def protetto(ramo: str) -> bool:
 
 
 def comando_cancella(ramo: str) -> list[str]:
-    """Il comando per cancellare il ramo remoto; ValueError se il ramo è protetto."""
+    """Il comando per cancellare il ramo remoto, col nome intero «refs/heads/…»; ValueError se il ramo è protetto."""
     if protetto(ramo):
         raise ValueError(f"il ramo {ramo!r} è protetto: non si cancella mai")
-    return ["git", "push", "origin", "--delete", nome_semplice(ramo)]
+    return ["git", "push", "origin", "--delete", f"refs/heads/{nome_semplice(ramo)}"]

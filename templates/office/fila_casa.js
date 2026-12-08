@@ -44,6 +44,9 @@
 
   const api = { esito, frase, ordina, messaggioFila };
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
+  // Segnala a diagnosi.js che questo pezzo è partito (anche se poi la pagina non ha il posto per mostrarlo).
+  root.Pezzi = root.Pezzi || {};
+  root.Pezzi.FilaCasa = true;
 
   const doc = root.document;
   const pannello = doc.querySelector(".room-panel");

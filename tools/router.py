@@ -1,11 +1,41 @@
 """Router economico per classificare i task e scegliere la catena di modelli appropriata."""
 
 import logging
+import re
 from typing import Literal
 
 from model_gateway import call_free_model
 
+# Come PERCORSO di tools/ordine_semplice.py, ma conta ogni nome di file, non solo quelli in tools/, tests/,
+# templates/ e docs/: anche orchestrator.py, .github/…, .claude/…, skills/…, agenti/… e i nomi senza cartella.
+# Con il solo PERCORSO un ordine con 6 file, di cui uno in tools/, contava 1 ed era «semplice».
+# S13: la ricerca è in due passi, così non ci sono ripetizioni che si sovrappongono e un testo lungo non la rallenta.
+# Prima si prende ogni tratto di caratteri da percorso; poi, in quel tratto, le cartelle e un nome con estensione nota.
+_TRATTO = re.compile(r"[\w/.-]+")
+_NOME_FILE = re.compile(r"[\w-]+\.(?:py|js|css|html|json|md|sh|ya?ml|toml|txt|swift|plist)\b")
+CREA_SOLO_IL_FILE = re.compile(r"(?<![«\"“'])crea solo il file")
+
 log = logging.getLogger("router")
+
+
+def _percorso_nel_tratto(tratto: str) -> str | None:
+    """Il nome di file all'inizio del tratto, con le sue cartelle (le più possibili), oppure None."""
+    pezzi = tratto.split("/")
+    cartelle = pezzi.index("") if "" in pezzi[:-1] else len(pezzi) - 1  # una cartella vuota («//») chiude le cartelle
+    inizi = [0]
+    for pezzo in pezzi[:cartelle]:
+        inizi.append(inizi[-1] + len(pezzo) + 1)
+    for inizio in reversed(inizi):
+        trovato = _NOME_FILE.match(tratto, inizio)
+        if trovato:
+            return tratto[:trovato.end()]
+    return None
+
+
+def percorsi_file(testo: str) -> list[str]:
+    """I nomi di file citati nel testo (anche con cartelle), nell'ordine in cui compaiono; al massimo uno per tratto."""
+    trovati = (_percorso_nel_tratto(t.group()) for t in _TRATTO.finditer(testo))
+    return [p for p in trovati if p]
 
 # Parole chiave che indicano task complessi
 COMPLEX_KEYWORDS = [
@@ -36,6 +66,13 @@ def classify(task: str, config: dict | None = None) -> Literal["semplice", "comp
 
     task_lower = task.lower()
     task_len = len(task)
+
+    # Regola 0: un ordine che crea un solo file, o che cita uno o due file, è semplice anche se è lungo.
+    # Senza nessun percorso valgono le regole di sotto (un testo lungo e basta resta complesso).
+    # La frase conta solo se è un comando, non se è citata tra virgolette (come in «crea SOLO il file»).
+    if CREA_SOLO_IL_FILE.search(task_lower) or 1 <= len(set(percorsi_file(task))) <= 2:
+        log.debug("classify: un solo file o pochi percorsi -> semplice")
+        return "semplice"
 
     # Regola 1: task molto lunghi => complesso
     if task_len > 500:
