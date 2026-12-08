@@ -108,6 +108,28 @@ class RevisioneLandComeProcesso(unittest.TestCase):
                 self.assertEqual(uscita.returncode, 0, uscita.stderr)
                 self.assertEqual(uscita.stderr, "")
 
+    def test_revisione_fatta_per_far_cadere_la_verifica_blocca(self):
+        cartella = Path(self.cartella) / "runs" / "revisioni"
+        cartella.mkdir(parents=True)
+        for esito in ('{"approvato":true,"f":"\\ud800"}', "[" * 100000 + "]" * 100000):
+            with self.subTest(esito=esito[:30]):
+                (cartella / "tema-prova.json").write_text(
+                    '{"versione":2,"tema":"tema-prova","commit":"%s","impronta":"%s","firma":"00","esito":%s}'
+                    % (self.commit, self.firma.impronta(""), esito), encoding="utf-8")
+                uscita = self._lancia(sys.executable)
+                self.assertEqual(uscita.returncode, 2, uscita.stderr)
+                self.assertIn("il file della revisione è rotto", uscita.stderr)
+
+    def test_nome_tra_virgolette_o_in_una_variabile_blocca(self):
+        for comando, frase in (('tools/session_sync.sh land "tema-prova"', "manca la revisione del Revisore"),
+                               ("tools/session_sync.sh land 'tema-prova'", "manca la revisione del Revisore"),
+                               ("T=tema-prova; tools/session_sync.sh land $T", "senza variabili")):
+            with self.subTest(comando=comando):
+                self.evento["tool_input"]["command"] = comando
+                uscita = self._lancia(sys.executable)
+                self.assertEqual(uscita.returncode, 2, uscita.stderr)
+                self.assertIn(frase, uscita.stderr)
+
     def test_con_revisione_bocciata_blocca(self):
         self.firma.scrivi(self.cartella, "tema-prova", self.commit, self.firma.impronta(""),
                           {"approvato": False}, b"k" * 32)

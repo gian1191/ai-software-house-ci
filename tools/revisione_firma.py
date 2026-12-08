@@ -129,7 +129,19 @@ def _leggi(percorso_file: Path) -> dict | None:
 
 
 def verifica(radice: str, tema: str, commit: str, impronta_diff: str, chiave: bytes | None) -> tuple[bool, str]:
-    """Verifica la validità di una revisione firmata. Non solleva mai eccezioni.
+    """Verifica la validità di una revisione firmata. Non solleva mai eccezioni: nel dubbio dice no.
+
+    Il guardiano del land (tools/hooks/comune.py `esegui`) lascia passare se qualcosa cade, quindi qui ogni
+    errore (carattere spezzato, file annidato troppo a fondo, ...) diventa «il file della revisione è rotto».
+    """
+    try:
+        return _verifica(radice, tema, commit, impronta_diff, chiave)
+    except Exception:  # fallisce chiuso: un foglio fatto apposta per far cadere la verifica non passa
+        return (False, ROTTO)
+
+
+def _verifica(radice: str, tema: str, commit: str, impronta_diff: str, chiave: bytes | None) -> tuple[bool, str]:
+    """I controlli di `verifica`, che può sollevare eccezioni su un file fatto apposta.
 
     Controlli in ordine:
     1. chiave è None -> "manca la chiave del Revisore"

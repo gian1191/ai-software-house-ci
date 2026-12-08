@@ -79,6 +79,24 @@ class FirmaCopreEsito(unittest.TestCase):
         self._cambia(lambda d: d.update(firma="è" * 64))
         self.assertIn("manomesso", self._verifica()[1])
 
+    def test_file_fatto_per_far_cadere_la_verifica_e_rotto(self):
+        """Carattere spezzato o annidamento enorme: la verifica dice no, non solleva (il guardiano lascerebbe passare)."""
+        cartella = self.file.parent
+        cartella.mkdir(parents=True, exist_ok=True)
+        base = '{"versione":2,"tema":"tema","commit":"c1","impronta":"i1","firma":"00","esito":%s}'
+        for esito in ('{"approvato":true,"f":"\\ud800"}', "[" * 100000 + "]" * 100000,
+                      '{"approvato":true,"f":' + "[" * 100000 + "]" * 100000 + "}"):
+            with self.subTest(esito=esito[:30]):
+                self.file.write_text(base % esito, encoding="utf-8")
+                self.assertEqual(self._verifica(), (False, "il file della revisione è rotto"))
+        for campo in ("tema", "commit", "impronta", "firma"):
+            with self.subTest(campo=campo):
+                dati = {"versione": 2, "tema": "tema", "commit": "c1", "impronta": "i1", "firma": "00",
+                        "esito": {"approvato": True}}
+                dati[campo] = "\ud800"
+                self.file.write_text(json.dumps(dati), encoding="utf-8")
+                self.assertEqual(self._verifica(), (False, "il file della revisione è rotto"))
+
     def test_file_senza_versione_o_versione_1_firma_vecchia(self):
         for cambio in (lambda d: d.pop("versione"), lambda d: d.update(versione=1)):
             with self.subTest():
