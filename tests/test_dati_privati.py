@@ -51,18 +51,19 @@ class DatiPrivatiTest(unittest.TestCase):
         with mock.patch.object(dati_privati, "_scanner_esterno", return_value=finto):
             self.assertEqual(dati_privati.casi("ciao"), [])
 
-    def test_scanner_esterno_assente_rotto_o_buono(self):
+    def test_scanner_del_progetto_assente_o_buono(self):
         carica = ORIGINALE.__wrapped__
-        with mock.patch.object(dati_privati, "SCANNER", "/non/esiste.py"):
+        with mock.patch.object(dati_privati, "SCANNER", "tools.modulo_che_non_esiste"):
             self.assertIsNone(carica())
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "s.py"
-            f.write_text("raise ValueError\n", encoding="utf-8")
-            with mock.patch.object(dati_privati, "SCANNER", str(f)):
-                self.assertIsNone(carica())
-            f.write_text("X = 1\n", encoding="utf-8")
-            with mock.patch.object(dati_privati, "SCANNER", str(f)):
-                self.assertEqual(carica().X, 1)
+        from tools import pubblico_scanner
+        self.assertIs(carica(), pubblico_scanner)
+
+    def test_scanner_vero_senza_il_file_di_fuori(self):
+        """Lo scanner è quello del progetto: funziona anche dove ~/.house-notify non c'è (CI, Linux, copia pubblica)."""
+        finta = "mario" + "@" + "posta.it"
+        with mock.patch.object(dati_privati, "_scanner_esterno", ORIGINALE), \
+                mock.patch("os.path.expanduser", return_value="/non/esiste"):
+            self.assertEqual(dati_privati.casi("x\nscrivi a " + finta), [(2, "email", finta)])
 
 
 class CasiScannerTest(unittest.TestCase):

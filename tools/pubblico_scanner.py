@@ -1,0 +1,254 @@
+"""Ricerca di dati privati e segreti in un albero di file. Non stampa mai i segreti.
+
+Prima stava fuori dal progetto (~/.house-notify/pubblico-giro/scanner.py, ordine K74 dell'8/12/2026).
+Le parole private vere non sono scritte qui: il giro le passa in `personali` (privati.txt e
+parole-private.txt, fuori dal progetto). Questo file va anche nella copia pubblica, quindi niente
+dati veri e niente scritte che lo scanner troverebbe su se stesso (gli indirizzi si compongono a pezzi).
+"""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import ipaddress
+import os
+import re
+import struct
+import subprocess
+import tarfile
+import zipfile
+import zlib
+
+PROPRIO_NOREPLY = "302645913+gian1191@users.noreply.github.com"
+LIMITE = 20 * 1024 * 1024  # contenuto compresso più grande di così: non ispezionabile
+
+SEGRETI = [
+    ("token-github", r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}"),
+    ("chiave-api", r"\bsk-[A-Za-z0-9_-]{30,}|\b[sr]k_live_[A-Za-z0-9]{20,}|\bAIza[A-Za-z0-9_-]{35}"
+                   r"|\bgsk_[A-Za-z0-9]{30,}|\bhf_[A-Za-z0-9]{30,}|\bnvapi-[A-Za-z0-9_-]{30,}|\bcsk-[a-z0-9]{30,}"
+                   r"|\bnpm_[A-Za-z0-9]{36}\b|\bglpat-[A-Za-z0-9_-]{20}\b|\btskey-[a-z]+-[A-Za-z0-9-]{10,}"
+                   r"|\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"),
+    ("chiave-aws", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    ("token-sonar", r"\bsq[pua]_[a-f0-9]{40}\b"),
+    ("token-slack", r"\bxox[abposr]-[A-Za-z0-9-]{20,}|https://hooks\.slack\.com/services/[A-Za-z0-9/]{20,}"),
+    ("webhook", r"https://(?:discord(?:app)?\.com/api/webhooks|[a-z0-9-]+\.app\.n8n\.cloud/webhook)/[A-Za-z0-9_/-]{16,}"),
+    ("token-telegram", r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b"),
+    ("token-jwt", r"\beyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}"),
+    ("chiave-privata", r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----(?:\\n|\s)*[A-Za-z0-9+/=]{40,}"),
+    ("password-in-url", r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"{}$<>]+:[^/\s:@'\"{}$<>]{4,}@[A-Za-z0-9.-]+"),
+    ("password-scritta", r"(?i)(?:password|passwd|pwd|secret|token|api[_-]?key)[\"']?\s*[:=]\s*[\"'][^\"'\s{}$<>()\[\]]{8,}[\"']"),
+    ("password-scritta", r"(?m)^(?:export )?[A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|API_KEY)[A-Z0-9_]*=[^\s\"'$<{(]{8,}"),
+]
+PAROLE = r"(?i)\btail[0-9a-f]{6}\b|192\.168\.1\.\d+|titolare|relay-privato|Desktop/Progett[i]"  # il resto in parole-private.txt
+EMAIL_RE = r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
+IPV4_RE = r"(?<![\w.-])(?:\d{1,3}\.){3}\d{1,3}(?![\w-]|\.\d)"
+CASA_RE = r"(?:/Users/|/home/|[A-Z]:\\\\?Users\\\\?)([A-Za-z0-9._-]+)"
+CASE_FINTE = {"utente", "user", "username", "you", "me", "runner", "shared", "name", "nome", "tu", "x", "u",
+              "test", "example", "esempio", "..."}
+ALTRI = [
+    ("rete-privata", r"(?i)\b(?!macbook\.esempio\.)[a-z0-9-]+\.[a-z0-9-]+\.ts\.net\b|\bfd7a:115c:a1e0:[0-9a-f:]+"),
+    ("nome-computer", r"(?i)\b[a-z0-9-]*(?:macbook|imac|mac-?mini|mbp)[a-z0-9-]*\.local\b"),
+    ("indirizzo-mac", r"(?<![\w:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![\w:])"),
+    ("codice-fiscale", r"\b[A-Z]{6}\d{2}[A-EHLMPRST]\d{2}[A-Z]\d{3}[A-Z]\b"),
+    ("partita-iva", r"(?i)(?:p\.?\s?iva|partita iva)\D{0,12}\d{11}\b"),
+    ("telefono", r"(?<![\w+])\+39[ .-]?\d{2,4}[ .-]?\d{5,8}(?!\d)|(?<![\d.-])3[2-9]\d[ .-]\d{3}[ .-]?\d{3,4}(?![\d.-])"
+                 r"|(?i:telefono|cellulare|whatsapp|\btel\.|\bcell\.)\D{0,15}3\d{8,9}\b"),
+    ("indirizzo-di-casa", r"\b(?:[Vv]ia|[Vv]iale|[Pp]iazza|[Cc]orso) (?:[A-Z][a-zà-ù']+ ){1,3},? ?(?:n\.? ?)?\d{1,4}\b"),
+]
+IBAN_RE = r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"
+CARTA_RE = r"(?<![\w.-])(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})(?:[ -]?\d{4}){2}[ -]?\d{3,4}(?![\w.-])"
+UFFICIO_FINTO = ".".join(("192", "168", "0", "20"))  # messo dalla sostituzione del giro; a pezzi, vedi sopra
+CARTE_DI_PROVA = {"4111111111111111", "4242424242424242", "5555555555554444", "378282246310005"}
+NOMI_VIETATI = (r"(?i)(^|/)(\.env(\.(?!example|sample|template|esempio)[^/]*)?|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519"
+                r"|credentials(\.json)?|cookies\.txt|[^/]+\.(pem|p12|pfx|key|keychain|mobileprovision|ovpn))$")
+OPACHI = r"(?i)\.(db|sqlite3?|7z|rar|dmg|iso|pages|numbers|keynote|doc|xls|ppt|pkl|bin|wallet|kdbx)$"
+SENSIBILI = r"KEY|TOKEN|SECRET|PASS|AUTH|EMAIL|CHAT|PHONE|HOST|WEBHOOK|DATABASE_URL"
+
+
+def impronta(categoria, percorso, valore):
+    return hashlib.sha256(f"{categoria}|{percorso}|{valore}".encode()).hexdigest()[:12]
+
+
+def mascherato(categoria, valore):
+    if categoria in ("parola-vietata", "nome-file", "non-ispezionabile", "foto-con-posizione"):
+        return valore
+    if categoria in ("email", "ip", "cartella-utente", "rete-privata"):
+        return valore
+    return valore[:3] + "…(nascosto)"
+
+
+def valori_del_mac(privato):
+    """Dati veri di questo Mac, da non far uscire: valori sensibili dei .env, nome del computer, email di git."""
+    valori = {}
+    for cartella in (privato, os.path.expanduser("~/house-config"), os.path.expanduser("~/.house-config")):
+        if not os.path.isdir(cartella):
+            continue
+        for nome in os.listdir(cartella):
+            if not (nome == ".env" or nome.endswith(".env") or nome.startswith(".env.")) or "example" in nome:
+                continue
+            with open(os.path.join(cartella, nome), encoding="utf-8", errors="replace") as f:
+                for riga in f:
+                    m = re.match(r"\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*(.*)", riga)
+                    if not m or not re.search(SENSIBILI, m.group(1).upper()):
+                        continue
+                    v = m.group(2).strip().strip("\"'")
+                    if len(v) >= 8 and not re.fullmatch(r"(?i)(https?://)?(localhost|127\.0\.0\.1|0\.0\.0\.0|sonarcloud\.io)(:\d+)?/?", v):
+                        valori[v] = "valore-del-env"
+    for comando in (["scutil", "--get", "LocalHostName"], ["scutil", "--get", "ComputerName"],
+                    ["git", "config", "--global", "user.email"]):
+        try:
+            v = subprocess.run(comando, capture_output=True, text=True, timeout=20).stdout.strip()
+        except OSError:
+            continue
+        if len(v) >= 6 and v != PROPRIO_NOREPLY and v.lower() not in ("macbook", "macbook air", "macbook pro"):
+            valori[v] = "dato-del-mac"
+    return valori
+
+
+def email_di_esempio(valore):
+    dominio = valore.lower().rsplit("@", 1)[1]
+    if dominio.rsplit(".", 1)[-1] in ("png", "jpg", "jpeg", "svg", "webp", "gif"):
+        return True  # nomi di immagini come logo@2x.png
+    if valore.lower() in (PROPRIO_NOREPLY, "noreply@anthropic.com", "git@github.com"):
+        return True
+    return bool(re.search(r"(^|\.)(example\.(com|org|net)|esempio\.(it|com)|example|test|invalid|localhost)$", dominio))
+
+
+def ip_innocuo(valore, percorso):
+    try:
+        ip = ipaddress.ip_address(valore)
+    except ValueError:
+        return True  # non è un indirizzo (es. numeri di versione fuori scala)
+    if valore == UFFICIO_FINTO and percorso == "tests/test_ufficio_host.py":
+        return True  # indirizzo finto messo dalla sostituzione
+    if ip.is_loopback or ip.is_unspecified or ip.is_multicast or valore.startswith("255."):
+        return True
+    documentazione = ("192.0.2.", "198.51.100.", "203.0.113.")
+    return valore.startswith(documentazione) or valore in ("8.8.8.8", "8.8.4.4", "1.1.1.1", "169.254.169.254")
+
+
+def iban_valido(valore):
+    s = valore.replace(" ", "")
+    if not 15 <= len(s) <= 34:
+        return False
+    return int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1
+
+
+def luhn(valore):
+    cifre = [int(c) for c in valore if c.isdigit()]
+    return sum(c if i % 2 == 0 else (c * 2 - 9 if c > 4 else c * 2) for i, c in enumerate(reversed(cifre))) % 10 == 0
+
+
+def ha_posizione(dati):
+    """Cerca nei metadati EXIF (JPEG, PNG, WebP, HEIC) il riferimento ai dati GPS."""
+    for m in re.finditer(rb"(II\*\x00|MM\x00\*)", dati):
+        base = m.start()
+        ordine = "<" if dati[base:base + 2] == b"II" else ">"
+        try:
+            inizio = base + struct.unpack(ordine + "I", dati[base + 4:base + 8])[0]
+            quanti = struct.unpack(ordine + "H", dati[inizio:inizio + 2])[0]
+            for i in range(min(quanti, 200)):
+                if struct.unpack(ordine + "H", dati[inizio + 2 + 12 * i:inizio + 4 + 12 * i])[0] == 0x8825:
+                    return True
+        except struct.error:
+            continue
+    return False
+
+
+def contenuti(percorso, dati, livello=0):
+    """Dà (nome, byte, problema) per il file e per ciò che contiene di compresso."""
+    yield percorso, dati, None
+    try:
+        if dati[:4] == b"PK\x03\x04":
+            with zipfile.ZipFile(io.BytesIO(dati)) as z:
+                for info in z.infolist():
+                    if info.flag_bits & 1 or info.file_size > LIMITE or livello > 2:
+                        yield percorso, b"", "archivio protetto o troppo grande"
+                    elif not info.is_dir():
+                        yield from contenuti(f"{percorso}!{info.filename}", z.read(info), livello + 1)
+        elif dati[:2] == b"\x1f\x8b":
+            aperto = gzip.GzipFile(fileobj=io.BytesIO(dati)).read(LIMITE + 1)
+            if len(aperto) > LIMITE or livello > 2:
+                yield percorso, b"", "archivio troppo grande"
+            else:
+                yield from contenuti(percorso + "!contenuto", aperto, livello + 1)
+        elif dati[257:262] == b"ustar":
+            with tarfile.open(fileobj=io.BytesIO(dati)) as t:
+                for membro in t.getmembers():
+                    if membro.isfile() and membro.size <= LIMITE and livello <= 2:
+                        yield from contenuti(f"{percorso}!{membro.name}", t.extractfile(membro).read(), livello + 1)
+                    elif membro.isfile():
+                        yield percorso, b"", "archivio troppo grande"
+        elif dati[:5] == b"%PDF-":
+            if b"/Encrypt" in dati:
+                yield percorso, b"", "PDF protetto"
+            for n, m in enumerate(re.finditer(rb"stream\r?\n(.*?)endstream", dati, re.S)):
+                try:
+                    yield f"{percorso}!flusso{n}", zlib.decompressobj().decompress(m.group(1), LIMITE), None
+                except zlib.error:
+                    continue
+    except (zipfile.BadZipFile, tarfile.TarError, OSError, EOFError, zlib.error, NotImplementedError, RuntimeError):
+        yield percorso, b"", "archivio illeggibile"
+
+
+def casi_nel_testo(testo, percorso, personali):
+    """Dà (categoria, posizione, valore)."""
+    for categoria, regola in [*SEGRETI, ("parola-vietata", PAROLE), *ALTRI]:
+        for m in re.finditer(regola, testo):
+            yield categoria, m.start(), m.group()
+    for m in re.finditer(EMAIL_RE, testo):
+        if not email_di_esempio(m.group()):
+            yield "email", m.start(), m.group()
+    for m in re.finditer(IPV4_RE, testo):
+        if not ip_innocuo(m.group(), percorso):
+            yield "ip", m.start(), m.group()
+    for m in re.finditer(CASA_RE, testo):
+        if m.group(1).lower().rstrip(".") not in CASE_FINTE:
+            yield "cartella-utente", m.start(), m.group()
+    for m in re.finditer(IBAN_RE, testo):
+        if iban_valido(m.group()):
+            yield "iban", m.start(), m.group()
+    for m in re.finditer(CARTA_RE, testo):
+        if luhn(m.group()) and re.sub(r"\D", "", m.group()) not in CARTE_DI_PROVA:
+            yield "carta", m.start(), m.group()
+    basso = testo.lower()
+    for valore, categoria in personali.items():
+        dove = basso.find(valore.lower())
+        if dove >= 0:
+            yield categoria, dove, valore
+
+
+def scansiona(file_trovati, ammessi, personali):
+    """file_trovati: coppie (percorso intero, percorso relativo). Dà (categoria, file, riga, mostrato, impronta)."""
+    trovati, visti = [], set()
+
+    def segna(categoria, rel, riga, valore):
+        chiave = impronta(categoria, rel, valore)
+        if chiave not in ammessi and chiave not in visti:
+            visti.add(chiave)
+            trovati.append((categoria, rel, riga, mascherato(categoria, valore), chiave))
+
+    for intero, rel in file_trovati:
+        if re.search(NOMI_VIETATI, rel):
+            segna("nome-file", rel, 0, rel)
+        if re.search(OPACHI, rel):
+            segna("non-ispezionabile", rel, 0, "tipo di file che non so leggere")
+        for categoria, _, valore in casi_nel_testo(rel, rel, personali):
+            segna(categoria, rel, 0, valore)
+        if os.path.islink(intero):
+            dati = os.readlink(intero).encode()
+        else:
+            with open(intero, "rb") as f:
+                dati = f.read()
+        for nome, pezzo, problema in contenuti(rel, dati):
+            if problema:
+                segna("non-ispezionabile", nome, 0, problema)
+            if ha_posizione(pezzo):
+                segna("foto-con-posizione", nome, 0, "coordinate GPS nei metadati")
+            testi = [pezzo.decode("utf-8", errors="replace")]
+            if pezzo[:2] in (b"\xff\xfe", b"\xfe\xff"):
+                testi.append(pezzo.decode("utf-16", errors="replace"))
+            for testo in testi:
+                for categoria, dove, valore in casi_nel_testo(testo, rel, personali):
+                    segna(categoria, nome, testo.count("\n", 0, dove) + 1, valore)
+    return trovati
