@@ -1929,9 +1929,24 @@ def clean_sessions(dry_run: bool = False) -> list[str]:
             project = Path(common).parent
             workspace.remove_worktree(project, worktree)
             if branch and branch != "HEAD":
-                workspace.git(project, "branch", "-D", branch, check=False)
+                _togli_ramo_sessione(project, branch, session)
         removed.append(session)
     return removed
+
+
+def _togli_ramo_sessione(project: Path, branch: str, session: str) -> None:
+    """Cancella il ramo locale di una sessione solo se il suo lavoro è al sicuro, altrimenti lo tiene e lo dice.
+
+    Al sicuro vuol dire: già tutto su GitHub (in origin/<ramo> o nel ramo base) oppure unito nel ramo
+    attuale del progetto (`git branch -d`, con la d minuscola, rifiuta da solo un ramo non unito).
+    """
+    for rif in (f"refs/remotes/origin/{branch}", ramo_base.riferimento()):
+        if workspace.git(project, "rev-list", "--count", f"refs/heads/{branch}", "--not", rif, check=False).strip() == "0":
+            workspace.git(project, "branch", "-D", branch, check=False)  # ogni commit è già su GitHub
+            return
+    workspace.git(project, "branch", "-d", branch, check=False)
+    if workspace.git(project, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).strip():
+        print(f"   📌 {session}: ramo tenuto: il lavoro non è pubblicato ({branch})")
 
 
 def main():

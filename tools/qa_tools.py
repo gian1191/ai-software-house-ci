@@ -1,11 +1,13 @@
 """Tool (function calling) del QA_Agent della Ai-Software-House.
 
-Quattro tool, ognuno con il suo JSON Schema in formato OpenAI (TOOL_SCHEMAS):
+Tre tool per i modelli, ognuno con il suo JSON Schema in formato OpenAI (TOOL_SCHEMAS):
 
     test_code_quality_sonar   Quality Gate, bug e vulnerabilità della PR da SonarCloud
     interactive_mobile_test   avvia l'app sul simulatore iPhone, screenshot + griglia + analisi Vision
     mobile_action_execute     tap / swipe / type sul simulatore tramite Appium
-    github_automation_tool    branch di sviluppo, push dei commit, draft PR, attesa dell'analisi Sonar
+
+github_automation_tool (branch, push, draft PR, attesa di Sonar) lo chiama solo il codice della casa:
+non sta in TOOLS e execute_tool lo rifiuta sempre.
 
 I valori del progetto (chiave Sonar, bundle id, repository...) arrivano da house-config.json
 tramite ToolContext: il modello passa solo ciò che decide lui (coordinate, testo, titoli).
@@ -26,6 +28,7 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 import requests
@@ -717,7 +720,7 @@ def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = N
                 pr.edit(body=body, **({"title": title} if title else {}))
             else:
                 from tools import percorsi_ordini, tetto_pr
-                tetto = tetto_pr.leggi_tetto(percorsi_ordini.cartella_ordini(Path("runs")))
+                tetto = tetto_pr.leggi_tetto(percorsi_ordini.cartella_ordini(HOUSE_DIR / "runs"))
                 if pieno := tetto_pr.motivo_repo(repo, tetto):
                     return {"ok": False, "error": f"PR non aperta: {pieno}"}
                 # Draft finché il QA non approva: SonarCloud la analizza, nessuno la unisce per sbaglio.
@@ -805,37 +808,12 @@ TOOL_SCHEMAS = [
             },
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "github_automation_tool",
-            "description": "Gestisce il codice del progetto su GitHub: crea il branch di sviluppo, pubblica i "
-                           "file cambiati (solo con apply_patches attivo), apre o aggiorna la draft PR e "
-                           "aspetta l'analisi di SonarCloud.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string",
-                               "enum": ["create_branch", "push_files", "open_pull_request", "wait_sonar_check"]},
-                    "branch": {"type": "string", "description": "Nome del branch; se omesso quello della sessione."},
-                    "title": {"type": "string", "description": "Titolo della Pull Request."},
-                    "summary": {"type": "string", "description": "Descrizione delle modifiche per la PR."},
-                    "visual_report": {"type": "string", "description": "Esito dei test visivi su iPhone."},
-                    "sha": {"type": "string", "description": "Commit di cui aspettare l'analisi Sonar."},
-                    "ready": {"type": "boolean", "description": "Togli la PR dallo stato draft."},
-                },
-                "required": ["action"],
-                "additionalProperties": False,
-            },
-        },
-    },
 ]
 
 TOOLS = {
     "test_code_quality_sonar": test_code_quality_sonar,
     "interactive_mobile_test": interactive_mobile_test,
     "mobile_action_execute": mobile_action_execute,
-    "github_automation_tool": github_automation_tool,
 }
 
 
@@ -845,18 +823,58 @@ def schemas(*names: str) -> list[dict]:
     return [s for s in TOOL_SCHEMAS if not name_set or s["function"]["name"] in name_set]  # type: ignore[index]
 
 
-def execute_tool(name: str, arguments: str | dict, ctx: ToolContext) -> dict:
-    """Esegue la chiamata di un tool chiesta dal modello."""
-    if name not in TOOLS:
-        return {"ok": False, "error": f"Tool sconosciuto: {name}"}
+# Gli attrezzi che il collaudatore del telefono riceve (orchestrator.mobile_inspection): gli unici eseguibili
+# se chi chiama non dice altro. github_automation_tool non sta in TOOLS: lo chiama solo il codice della casa.
+ATTREZZI_TELEFONO = ("interactive_mobile_test", "mobile_action_execute")
+SOLO_CASA = frozenset({"github_automation_tool"})
+_TIPI: dict[str, Any] = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}
+
+
+def _parametri(name: str) -> dict | None:
+    """Lo schema degli argomenti dell'attrezzo, None se non ne ha uno."""
+    return next((s["function"]["parameters"] for s in TOOL_SCHEMAS if s["function"]["name"] == name), None)  # type: ignore[index]
+
+
+def _difetto_valore(chiave: str, valore: Any, regola: dict) -> str | None:
+    """Cosa non va in un argomento rispetto alla sua regola nello schema, None se va bene."""
+    tipo = regola.get("type")
+    if valore is None:  # i modelli mandano null per i campi facoltativi: vale come «non dato», come prima
+        return None
+    if tipo in _TIPI and (not isinstance(valore, _TIPI[tipo]) or (isinstance(valore, bool) and tipo != "boolean")):
+        return f"{chiave} deve essere di tipo {tipo}"
+    if "enum" in regola and valore not in regola["enum"]:
+        return f"{chiave} deve essere uno tra {regola['enum']}"
+    if not regola.get("minimum", valore) <= valore <= regola.get("maximum", valore):
+        return f"{chiave} fuori misura"
+    return None
+
+
+def _difetto_argomenti(args: dict, schema: dict) -> str | None:
+    """Controlla gli argomenti con lo schema: campi in più, obbligatori mancanti, tipo, elenco e misura."""
+    regole = schema.get("properties", {})
+    if schema.get("additionalProperties") is False and (in_piu := sorted(set(args) - set(regole))):
+        return "campi non previsti: " + ", ".join(in_piu)
+    if mancanti := [k for k in schema.get("required", []) if args.get(k) is None]:
+        return "campi obbligatori mancanti: " + ", ".join(mancanti)
+    return next((d for k, v in args.items() if (d := _difetto_valore(k, v, regole.get(k, {})))), None)
+
+
+def execute_tool(name: str, arguments: str | dict, ctx: ToolContext,
+                 permessi: Iterable[str] = ATTREZZI_TELEFONO) -> dict:
+    """Esegue la chiamata di un tool chiesta dal modello, solo se è tra i permessi e con argomenti giusti."""
+    schema = _parametri(name)
+    if name in SOLO_CASA or name not in set(permessi) or name not in TOOLS or schema is None:
+        return {"ok": False, "error": f"attrezzo non permesso: {name}"}
     try:
         args = json.loads(arguments or "{}") if isinstance(arguments, str) else dict(arguments)
     except json.JSONDecodeError as err:
-        return {"ok": False, "error": f"Argomenti non validi: {err}"}
+        return {"ok": False, "error": f"Argomenti non validi per {name}: JSON rotto ({err})"}
     if not isinstance(args, dict):
         return {"ok": False, "error": "Gli argomenti devono essere un oggetto JSON"}
+    if difetto := _difetto_argomenti(args, schema):
+        return {"ok": False, "error": f"Argomenti non validi per {name}: {difetto}"}
     try:
         func: Any = TOOLS[name]
         return func(ctx, **args)  # type: ignore[operator]
-    except TypeError as err:  # argomenti inventati dal modello
+    except TypeError as err:  # argomenti che lo schema ammette ma la funzione no
         return {"ok": False, "error": f"Argomenti non validi per {name}: {err}"}

@@ -1,0 +1,4 @@
+{
+ "nota": "Voto di ogni file già misurato da tools/mutazioni_tutte.py (percentuale di errori finti visti). Si aggiorna con --aggiorna-base <file>.",
+ "voti": {}
+}

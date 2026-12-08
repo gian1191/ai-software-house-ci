@@ -222,3 +222,10 @@ tools/revisione_land_firmata.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L141, ordine C82: il Revisore legge il voto di Sonar)
 tools/revisore_controlli.py
 tools/revisore_sonar_gate.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ha detto sì nella scheda (sessione L171, ordine B64: tutti gli errori finti di un file)
+tools/mutazioni_tutte.py
+tools/mutazioni_importanti.txt
+tools/mutazioni_base.json
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
+orchestrator.py
+tools/pulizia_automatica.py
