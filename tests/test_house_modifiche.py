@@ -161,6 +161,12 @@ class EditsTest(unittest.TestCase):
         self.assertIsNotNone(workspace.check_path("/etc/passwd", protected))
         self.assertIsNone(workspace.check_path("src/a.js", protected))
 
+    def test_percorso_in_eccezione_passa_anche_se_protetto(self):
+        """Ordine S15: un percorso messo tra le eccezioni si può toccare; senza eccezione resta bloccato."""
+        self.assertIsNotNone(workspace.check_path("tools/x.py", ["tools/*"]))
+        with mock.patch.object(workspace, "ECCEZIONI_PROTETTI", frozenset({"tools/x.py"})):
+            self.assertIsNone(workspace.check_path("tools/x.py", ["tools/*"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,14 @@ class PromozioneAvvisoTest(unittest.TestCase):
         self.assertEqual(promozione_avviso.voci(["a" * 200, "a" * 200, "b."]) [1], "b")
         self.assertTrue(promozione_avviso.voci(["a" * 200])[0].endswith("…"))
 
+    def test_troppe_voci_finiscono_con_piu_altri(self):
+        """Ordine S15: oltre il tetto l'elenco si ferma e l'ultima riga dice quante voci restano fuori."""
+        tetto = promozione_avviso.MAX_RIGHE
+        elenco = promozione_avviso.voci([f"lavoro {n}" for n in range(tetto + 3)])
+        self.assertEqual(len(elenco), tetto + 1)
+        self.assertEqual(elenco[:tetto], [f"lavoro {n}" for n in range(tetto)])
+        self.assertEqual(elenco[-1], "+ altri 3")
+
     def test_fallita_avvisa_una_volta_finche_il_motivo_non_cambia(self):
         self.manda(NO)
         self.manda(NO.replace("12", "13"))  # cambia solo un numero: stesso motivo

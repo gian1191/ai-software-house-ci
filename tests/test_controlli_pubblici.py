@@ -336,6 +336,16 @@ class NumeroProvatoTest(Base):
                        "+refs/heads/sviluppo:refs/remotes/origin/sviluppo"], comandi)
         self.assertEqual(cp._PROVATI["ai/x"], self.PROVATO)
 
+    def test_se_il_foglietto_non_si_scrive_il_controllo_non_si_rompe(self):
+        """Ordine S15: disco pieno o git che non risponde mentre si scrive la prova non devono fermare il controllo."""
+        from tools import verde_pubblico_prova
+        for errore in (OSError("disco pieno"), subprocess.SubprocessError("git muto")):
+            with self.subTest(errore=errore):
+                cp._PROVATI["ai/x"] = self.PROVATO
+                scrivi = self.toppa(verde_pubblico_prova, "scrivi", side_effect=errore)
+                cp._scrivi_prova("ai/x")  # non alza niente
+                scrivi.assert_called_once_with(self.cartella, "x", self.PROVATO)
+
 
 LUCCHETTO = ("error: cannot lock ref 'refs/remotes/origin/sviluppo': is at 1111111 but expected 2222222\n"
              " ! 2222222..1111111  sviluppo   -> origin/sviluppo  (unable to update local ref)\n")
