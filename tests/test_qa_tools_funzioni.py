@@ -86,14 +86,14 @@ class ContestoETool(unittest.TestCase):
     def test_argomenti_non_validi(self):
         ctx = qa_tools.ToolContext(project_path=Path("."))
         nome = next(iter(qa_tools.TOOLS))
-        self.assertIn("Argomenti non validi", qa_tools.execute_tool(nome, "{rotto", ctx)["error"])
-        self.assertIn("oggetto JSON", qa_tools.execute_tool(nome, "[1]", ctx)["error"])
-        self.assertIn("Argomenti non validi per", qa_tools.execute_tool(nome, {"inventato": 1}, ctx)["error"])
+        self.assertIn("Argomenti non validi", qa_tools.execute_tool(nome, "{rotto", ctx, permessi=[nome])["error"])
+        self.assertIn("oggetto JSON", qa_tools.execute_tool(nome, "[1]", ctx, permessi=[nome])["error"])
+        self.assertIn("Argomenti non validi per", qa_tools.execute_tool(nome, {"inventato": 1}, ctx, permessi=[nome])["error"])
 
     def test_esegue_il_tool_chiesto(self):
         ctx = qa_tools.ToolContext(project_path=Path("."))
-        with mock.patch.dict(qa_tools.TOOLS, {"finto": lambda c, valore: {"ok": True, "v": valore}}):
-            self.assertEqual(qa_tools.execute_tool("finto", '{"valore": 3}', ctx), {"ok": True, "v": 3})
+        with mock.patch.dict(qa_tools.TOOLS, {"interactive_mobile_test": lambda c, goal: {"ok": True, "v": goal}}):
+            self.assertEqual(qa_tools.execute_tool("interactive_mobile_test", '{"goal": "3"}', ctx), {"ok": True, "v": "3"})
 
 
 class Github(unittest.TestCase):
