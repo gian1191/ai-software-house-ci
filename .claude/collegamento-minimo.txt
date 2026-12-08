@@ -214,3 +214,5 @@ tools/workspace.py
 tools/controllo_canale_notifiche.py
 tools/mutazioni_critici.py
 tools/notifica_cliccabile.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L111, ordine S16: un solo Sonar per invio)
+.github/workflows/ci.yml
