@@ -224,5 +224,47 @@ class RouterMissingConfigTest(unittest.TestCase):
         self.assertEqual(chain, ["role-chain"])
 
 
+def _testi_delle_prove(*nomi: str) -> list[str]:
+    """Tutti i testi scritti nelle prove indicate (S13): servono per confrontare la ricerca nuova con quella vecchia."""
+    import ast
+    from pathlib import Path as _P
+    testi: set[str] = set()
+    for nome in nomi:
+        albero = ast.parse((_P(__file__).parent / nome).read_text(encoding="utf-8"))
+        testi |= {n.value for n in ast.walk(albero) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    return sorted(testi)
+
+
+_TESTI_FATTI_APPOSTA = ["a/" * 25000, "a." * 25000, "-" * 50000]
+
+
+class PercorsiFileSenzaRitorniTest(unittest.TestCase):
+    """S13: la ricerca dei nomi di file dà gli stessi risultati di prima, ma non rallenta sui testi fatti apposta."""
+
+    VECCHIA = __import__("re").compile(
+        r"(?<![\w/.-])(?:[\w.-]+/)*[\w-]+\.(?:py|js|css|html|json|md|sh|ya?ml|toml|txt|swift|plist)\b")
+    CASI = ["tools/a.py, b.js e ./c.css", "a/b.py/c", "x.pyc tools/y.py.bak", "a//b.py", "-a/b-c.yml.", ".github/w.yaml",
+            "../x.md", "dir.v2/sub/nome-file.toml!", "a.py-b.js", "ù/è.txt", "a/b/", "file.PY", "a.b/c.d/e.swift"]
+
+    def test_stessi_risultati_della_ricerca_vecchia(self):
+        from tools.router import percorsi_file
+        testi = _testi_delle_prove("test_router.py", "test_router_ordine_semplice.py") + self.CASI
+        for testo in testi:
+            self.assertEqual(percorsi_file(testo), self.VECCHIA.findall(testo), testo[:80])
+
+    def test_testi_fatti_apposta_in_meno_di_un_secondo(self):
+        import time
+        from tools.router import percorsi_file
+        for testo in _TESTI_FATTI_APPOSTA + [t + "!.py" for t in _TESTI_FATTI_APPOSTA]:
+            atteso = self.VECCHIA.findall(testo)
+            inizio = time.perf_counter()
+            trovati = percorsi_file(testo)
+            self.assertLess(time.perf_counter() - inizio, 1.0)
+            self.assertEqual(trovati, atteso)
+            inizio = time.perf_counter()
+            classify(testo)
+            self.assertLess(time.perf_counter() - inizio, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -493,16 +493,44 @@ def _create_branch(repo, ctx: ToolContext, branch: str | None, base_sha: str | N
     return {"ok": True, "branch": branch, "base": base, "created": created}
 
 
+def _uguale_alla_base(repo, merged: str, f: dict) -> bool:
+    """Vero se il file è identico (o cancellato come) nel commit base unito: è il ramo base, non l'aiutante."""
+    from github import GithubException
+
+    try:
+        base = repo.get_contents(f["path"], ref=merged)
+    except GithubException as err:
+        if err.status == 404:
+            return f["content"] is None
+        raise
+    return not isinstance(base, list) and f["content"] is not None and base.decoded_content == f["content"]
+
+
+def _protetti_da_inviare(repo, files: list[dict], merged: str | None) -> list[str]:
+    """I file protetti fra quelli da inviare, tolti quelli arrivati uguali dal ramo base unito."""
+    from tools import uscita_protetta, workspace
+
+    protetti = set(uscita_protetta.protetti_toccati([f["path"] for f in files], workspace.DEFAULT_PROTECTED))
+    return [f["path"] for f in files
+            if f["path"] in protetti and not (merged and _uguale_alla_base(repo, merged, f))]
+
+
 def _push_files(repo, branch: str, files: list[dict], message: str, merged: str | None = None) -> dict:
     """Salva i file cambiati nel worktree in un unico commit sul branch, via Git Data API.
 
-    Rispetta il modo git (eseguibili, link) e carica i file non testuali in base64.
+    Rispetta il modo git degli eseguibili e carica i file non testuali in base64. I link simbolici
+    (modo 120000) sono rifiutati: sono porte verso cartelle fuori dal progetto (K09).
     `merged` è il commit del ramo base unito nel worktree: diventa il secondo genitore, così il conflitto sparisce.
     """
     from github import InputGitTreeElement
 
     if not files and not merged:
         return {"ok": True, "skipped": "nessun file cambiato"}
+    if link := [f["path"] for f in files if f.get("mode") == "120000"]:
+        return {"ok": False, "error": "ramo non pubblicato: percorso con link simbolico: " + ", ".join(link)}
+    if bloccati := _protetti_da_inviare(repo, files, merged):
+        # K17: il ramo non si pubblica, nemmeno se un salvataggio fatto di nascosto ha passato commit_all.
+        return {"ok": False, "error": "ramo non pubblicato: file protetti nel lavoro: " + ", ".join(bloccati)}
     elements = []
     for f in files:
         if f["content"] is None:
