@@ -251,6 +251,65 @@ test("office: dettaglio di un evento", async () => {
   await dormi();
 });
 
+// B89: i pezzi di un evento si mostrano come testo; un collegamento c'è solo se l'indirizzo comincia con https://.
+const CATTIVO = "<img src=x onerror=alert(1)>";
+const pericolosi = (radice) => {
+  const tutti = [radice, ...radice.querySelectorAll("*")];
+  return {
+    img: radice.querySelectorAll("img").length,
+    on: tutti.filter((el) => Object.keys(el.attributes || {}).some((a) => /^on/i.test(a))).length,
+    href: tutti.filter((el) => el.hasAttribute && el.hasAttribute("href")).length,
+  };
+};
+
+test("office: un evento finto nel dettaglio resta testo e non apre collegamenti pericolosi", async () => {
+  const finto = { id: "e", session: "s1", phase: "llm", ts: 1, text: "t", model: "m", prompt_tokens: CATTIVO, completion_tokens: CATTIVO, seconds: CATTIVO,
+    cycle: CATTIVO, pr_url: "javascript:alert(1)", sonar: { quality_gate: "OK", bugs: CATTIVO, vulnerabilities: CATTIVO } };
+  const f = await ufficio({ "/api/event": finto });
+  val(f, 'openDetail("e", "s1")');
+  await dormi();
+  const box = f.document.querySelector(".modal");
+  assert.ok(box);
+  assert.deepStrictEqual(pericolosi(box), { img: 0, on: 0, href: 0 });
+  assert.doesNotMatch(box.innerHTML, /<img/i);
+  assert.match(box.textContent, /onerror=alert\(1\)/);
+  assert.doesNotMatch(box.textContent, /Pull Request/);
+  const fine = await ufficio({ "/api/event": { ...finto, phase: "end" } });
+  val(fine, 'openDetail("e", "s1")');
+  await dormi();
+  assert.deepStrictEqual(pericolosi(fine.document.querySelector(".modal")), { img: 0, on: 0, href: 0 });
+});
+
+test("office: il collegamento Pull Request del dettaglio si apre solo con https://", async () => {
+  for (const [indirizzo, atteso] of [["https://github.com/a/b/pull/1", "https://github.com/a/b/pull/1"], ["http://x", null], ["javascript:alert(1)", null], [" javascript:x", null], ["//x", null]]) {
+    const f = await ufficio({ "/api/event": { id: "e", session: "s1", phase: "end", ts: 1, text: "t", pr_url: indirizzo } });
+    val(f, 'openDetail("e", "s1")');
+    await dormi();
+    const link = f.document.querySelector(".modal a");
+    assert.strictEqual(link ? link.getAttribute("href") : null, atteso, indirizzo);
+  }
+});
+
+test("office: il pulsante Pull Request in alto si apre solo con https://", async () => {
+  const cattiva = sessione({ pr_url: "javascript:alert(1)" });
+  const brutto = await ufficio({ "/api/state": stato({ session: cattiva, sessions: [cattiva] }) });
+  const pr = brutto.document.getElementById("pr");
+  assert.ok(!pr.href);
+  assert.strictEqual(pr.getAttribute("href"), null);
+  assert.strictEqual(pr.hidden, true);
+  const buono = await ufficio({ "/api/state": stato({ session: sessione({ pr_url: "https://github.com/a/b/pull/2" }) }) });
+  assert.strictEqual(buono.document.getElementById("pr").href, "https://github.com/a/b/pull/2");
+  assert.strictEqual(buono.document.getElementById("pr").hidden, false);
+});
+
+test("office: la schermata resta dentro /shot/ anche con un nome di sessione strano", async () => {
+  const f = await ufficio();
+  for (const nome of ["//evil.example/x", "https://evil.example/x", "../../etc"]) {
+    val(f, `showScreenshot({session: ${JSON.stringify(nome)}, mtime: 1})`);
+    assert.match(f.document.getElementById("shot").src, /^\/shot\/[^/]+\?v=1$/, nome);
+  }
+});
+
 const ordini = [
   { state: "ok", task: "compito", title: "Titolo", started: 1, ended: 2, steps: [{ state: "ok", title: "p1", label: "L", cycle: 2, tries: 3, text: "t", checks: "c", verdict: "v" }, { state: "boh", title: "p2", label: "L" }] },
   { state: "wip", started: 3, steps: [] },
