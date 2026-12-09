@@ -1,10 +1,14 @@
 """Scelta delle prove per land e promozione: sul Mac mai la suite intera (quella la fa GitHub su sviluppo).
 
-Per ogni file cambiato partono le prove che lo nominano, più i controlli rapidi (tools/prove_di_regola.py);
-se resta posto, anche le prove dei moduli che importano il file cambiato (chi lo usa può rompersi con lui):
+Per ogni file cambiato partono le prove che lo nominano (prima quelle che lo importano, poi le altre, in ordine
+alfabetico a parità), più i controlli rapidi (tools/prove_di_regola.py);
+se resta posto, anche le prove dei moduli che importano il file cambiato (chi lo usa può rompersi con lui).
+Per `__init__.py` e `__main__.py`, che con il nome della cartella darebbero quasi tutte le prove, partono
+le prove dei moduli che il file importa (e di chi lo importa, se resta posto):
   - file Python senza prove: ferma tutto e lo dice;
   - altro file (.sh, .txt, .plist...) senza prove: si segnala e si va avanti; i .md si ignorano;
-  - oltre MASSIMO prove mirate ne parte solo una parte, almeno una per ogni file finché ci stanno.
+  - oltre MASSIMO prove mirate (dirette e dei vicini insieme, i controlli rapidi esclusi) ne parte solo una parte,
+    almeno una per ogni file finché ci stanno; le altre le fa il progetto pubblico e il rapporto dice quante.
 """
 from __future__ import annotations
 
@@ -24,9 +28,10 @@ SENZA_NOME = {"__init__.py", "__main__.py"}  # come vicini darebbero «tools» o
 @dataclass
 class Scelta:
     moduli: list[str] = field(default_factory=list)  # mirate (entro MASSIMO) e controlli rapidi
+    dirette: list[str] = field(default_factory=list)  # prove scelte perché nominano il file cambiato (o i moduli che importa)
     bloccanti: list[str] = field(default_factory=list)  # file Python senza prove
     senza_prove: list[str] = field(default_factory=list)  # altri file senza prove: solo segnalati
-    tagliate: int = 0  # prove mirate lasciate a GitHub
+    tagliate: int = 0  # prove mirate lasciate al progetto pubblico
     dai_vicini: list[str] = field(default_factory=list)  # prove scelte perché nominano chi importa il file
     illeggibili: list[str] = field(default_factory=list)  # file .py saltati nella ricerca dei vicini
 
@@ -39,12 +44,12 @@ class Scelta:
         """Il rapporto a schermo."""
         elenco = " ".join(f"{pacchetto}.{m}" for m in self.moduli) or "nessuno"
         righe = [f"Test mirati ({len(self.moduli)}): {elenco}"]
+        righe.append(f"Prove scelte: {len(self.dirette)} dirette, {len(self.dai_vicini)} dei vicini, "
+                     f"{self.tagliate} lasciate al progetto pubblico (limite {MASSIMO}).")
         if self.dai_vicini:
             righe.append(f"Prove di chi lo usa ({len(self.dai_vicini)}): {', '.join(self.dai_vicini)}")
         if self.illeggibili:
             righe.append(f"File saltati perché non si leggono: {', '.join(self.illeggibili)}")
-        if self.tagliate:
-            righe.append(f"Prove scelte solo in parte: {self.tagliate} lasciate a GitHub (limite {MASSIMO}).")
         if self.senza_prove:
             righe.append(f"Senza prove (non fermano): {', '.join(self.senza_prove)}")
         if motivo := self.motivo_blocco():
@@ -64,12 +69,43 @@ def _nomi(percorso: Path) -> list[str]:
     return nomi
 
 
+def _prima_chi_importa(prove: list[str], percorso: Path, testi: dict[str, str]) -> list[str]:
+    """Le prove che importano il file (lettura con `ast`) passano davanti a quelle che lo nominano soltanto;
+    a parità resta l'ordine di prima (alfabetico)."""
+    nome, corto = _nome_modulo(percorso), percorso.stem
+    importa = [p for p in prove if _importati(testi[p]) & {nome, corto}]
+    return importa + [p for p in prove if p not in importa]
+
+
 def _prove_del_file(cartella: str, percorso: str, testi: dict[str, str]) -> list[str]:
     p = Path(percorso)
     if p.parent.as_posix() == cartella and p.name.startswith("test_") and p.suffix == ".py":
         return [p.stem] if p.stem in testi else []  # una prova tolta non si lancia
     parole = re.compile("|".join(rf"(?<!\w){re.escape(n)}(?!\w)" for n in _nomi(p)))
-    return [nome for nome, testo in testi.items() if parole.search(testo)]
+    trovate = [nome for nome, testo in testi.items() if parole.search(testo)]
+    return _prima_chi_importa(trovate, p, testi) if p.suffix == ".py" and p.name not in SENZA_NOME else trovate
+
+
+def _prove_dei_moduli_importati(worktree: Path, percorso: str, cartella: str, testi: dict[str, str]) -> list[list[str]]:
+    """Per `__init__.py` e `__main__.py`: una lista di prove per ogni modulo del progetto che il file importa."""
+    file = worktree / percorso
+    if not file.is_file():
+        return []
+    liste: list[list[str]] = []
+    visti = {Path(percorso).as_posix()}
+    for nome in sorted(_importati(file.read_text(encoding="utf-8", errors="replace"))):
+        base = Path(*nome.split("."))
+        for candidato in (base.with_suffix(".py"), base / "__init__.py"):
+            relativo = candidato.as_posix()
+            if relativo in visti or candidato.parts[:1] == (cartella,) or not (worktree / candidato).is_file():
+                continue
+            visti.add(relativo)
+            if candidato.name in SENZA_NOME:
+                continue
+            if prove := _prove_del_file(cartella, relativo, testi):
+                liste.append(prove)
+            break
+    return liste
 
 
 def _nome_modulo(percorso: Path) -> str:
@@ -153,6 +189,12 @@ def scegli(worktree: Path, cambiati: list[str], cartella: str = "tests") -> Scel
         file = worktree / percorso
         if file.name == "__init__.py" and file.is_file() and not file.read_text(errors="replace").strip():
             continue
+        if file.name in SENZA_NOME:
+            # Il nome della cartella è nominato da quasi tutte le prove: contano i moduli che il file importa.
+            # Solo se non ne trova, si torna al nome (un pacchetto piccolo, con un nome suo).
+            if moduli := _prove_dei_moduli_importati(worktree, percorso, cartella, testi):
+                altre.extend(moduli)
+                continue
         trovate = _prove_del_file(cartella, percorso, testi)
         if trovate:
             (dirette if trovate == [Path(percorso).stem] else altre).append(trovate)
@@ -164,6 +206,7 @@ def scegli(worktree: Path, cambiati: list[str], cartella: str = "tests") -> Scel
     tutte = {m for prove in dirette + altre + vicine for m in prove}
     mirate = _distribuisci(dirette + altre, MASSIMO)
     gia = set(mirate)
+    scelta.dirette = mirate
     scelta.dai_vicini = _distribuisci([[m for m in prove if m not in gia] for prove in vicine],
                                       MASSIMO - len(mirate))
     regole = set(prove_di_regola.moduli(worktree, cartella))
@@ -192,5 +235,6 @@ def _prove_dei_vicini(worktree: Path, cambiati: list[str], cartella: str, testi:
         nome = Path(chi).stem
         prove = [prova for prova, dentro in parole.items() if nome in dentro]
         proprie = [p for p in prove if p == f"test_{nome}"]
-        vicine.append(proprie + [p for p in prove if p not in proprie])
+        altre = [p for p in prove if p not in proprie]
+        vicine.append(proprie + _prima_chi_importa(altre, Path(chi), testi))
     return vicine
