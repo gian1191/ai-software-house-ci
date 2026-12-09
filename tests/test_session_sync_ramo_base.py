@@ -29,7 +29,7 @@ class TestRamoBase(unittest.TestCase):
         (self.root / "tools" / "__init__.py").write_text("")  # K04: il land prende tools/ dalla base
         (self.root / "file.txt").write_text("uno\n")
         (self.root / "runs").mkdir()
-        (self.root / ".gitignore").write_text("runs/\nwork/\n")
+        (self.root / ".gitignore").write_text("runs/\nwork/\n__pycache__/\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")
         git(self.root, "push", "-q", "origin", "HEAD:main")

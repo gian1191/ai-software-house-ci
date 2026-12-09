@@ -33,7 +33,7 @@ class TestSessionSyncScenari(unittest.TestCase):
         (self.root / "skills" / "a.txt").write_text("x\n", encoding="utf-8")
         (self.root / "file.txt").write_text("uno\n")
         (self.root / "runs").mkdir()
-        (self.root / ".gitignore").write_text("runs/\nwork/\n")
+        (self.root / ".gitignore").write_text("runs/\nwork/\n__pycache__/\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")
         git(self.root, "push", "-q", "origin", "HEAD:main")
