@@ -22,7 +22,11 @@ def tema_pr(numero: int) -> str:
 
 
 def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:
-    """Ricetta ordinata per unire la richiesta: cartella, unione, salvataggio, revisione firmata, pubblica, chiudi, cancella ramo."""
+    """Ricetta ordinata per unire la richiesta: verde della copia pubblica, cartella, unione, salvataggio, revisione
+    firmata, pubblica, chiudi, cancella ramo.
+
+    Il primo passo chiede il «sì» a tools/verde_per_unire.py (ordine S12): chi esegue i passi in fila e si ferma al
+    primo che non riesce, con un «no» non lancia nessun comando di unione."""
     if not _RAMO_VALIDO.match(ramo):
         raise ValueError("nome ramo non valido")
     if protetto(ramo) or ramo == ramo_base():
@@ -31,7 +35,9 @@ def passi_pr(numero: int, ramo: str, radice: str, richiesta: str) -> list[dict]:
     lavoro = f"{radice}/work/{tema}"
     controllo_sonar = [sys.executable, "-m", "tools.sonar_conteggio", "controlla"]
     controllo_duplicazione = [sys.executable, "-m", "tools.sonar_duplicazione", "controlla"]
+    verde = [sys.executable, "-m", "tools.verde_per_unire", str(int(numero))]
     return [
+        {"nome": "verde della copia pubblica", "comando": verde, "cartella": radice},
         {"nome": "crea cartella di lavoro", "comando": ["tools/session_sync.sh", "start", tema], "cartella": radice},
         {"nome": "Sonar prima", "comando": controllo_sonar, "cartella": radice},
         {"nome": "issue Sonar della PR", "comando": [sys.executable, "-m", "tools.sonar_pr", str(numero)], "cartella": radice},

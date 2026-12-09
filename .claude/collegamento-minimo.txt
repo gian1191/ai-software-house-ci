@@ -272,3 +272,10 @@ tools/sonar_copertura.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L213, ordine G11)
+tools/titoli_pubblici.py
+# 9/12/2026: Titolare ha risposto «Sì» nel thread, il 9/12 alle 20:50, alla regola dei lavori riservati da aggiungere in CLAUDE.md (sessione L213, ordine G11)
+CLAUDE.md
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 20:49 ha risposto «Sì» a questa riga (sessione L93, ordine S12: in sviluppo si entra solo con il verde della copia pubblica, e lo dice un comando)
+tools/unione_pr.py
+tools/verde_per_unire.py
