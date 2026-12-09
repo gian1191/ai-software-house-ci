@@ -115,8 +115,44 @@ def prepare_worktree(project_path: Path, worktree: Path, branch: str, base_branc
     return {"base": base_branch, "base_sha": base_sha, "reused": False}
 
 
-def remove_worktree(project_path: Path, worktree: Path) -> None:
-    git(project_path, "worktree", "remove", "--force", str(worktree), check=False)
+def remove_worktree(project_path: Path, worktree: Path, forza: bool = False) -> str:
+    """Toglie la cartella di lavoro. Senza forza git rifiuta se ci sono file non salvati.
+
+    Ritorna "" se l'ha tolta, altrimenti il motivo del rifiuto (la cartella resta).
+    """
+    res = subprocess.run(["git", "worktree", "remove", *(["--force"] if forza else []), str(worktree)],
+                         cwd=project_path, capture_output=True, text=True)
+    if res.returncode == 0:
+        return ""
+    return f"git worktree remove non riuscito: {(res.stderr or res.stdout).strip()}"
+
+
+def sha_su_github(project_path: Path, ramo: str) -> str | None:
+    """Il commit del ramo su GitHub adesso, non il ricordo locale origin/<ramo>.
+
+    "" se lì il ramo non c'è (più); None se GitHub non risponde.
+    """
+    try:
+        res = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{ramo}"], cwd=project_path,
+                             capture_output=True, text=True, timeout=60,
+                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    return res.stdout.split("\t", 1)[0].strip()
+
+
+def file_non_salvati(worktree: Path) -> list[str] | None:
+    """I file nuovi o cambiati e non ancora salvati in un commit (gli ignorati no); None se git non risponde."""
+    try:
+        res = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
+                             cwd=worktree, capture_output=True, text=True)
+    except OSError:
+        return None
+    if res.returncode != 0:
+        return None
+    return [riga[3:] for riga in res.stdout.splitlines() if riga.strip()]
 
 
 # --- Contesto per il Developer -----------------------------------------------------------

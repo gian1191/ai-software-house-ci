@@ -225,3 +225,7 @@ tools/revisore_sonar_gate.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
 orchestrator.py
 tools/pulizia_automatica.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L186, ordini B80 e B81: la pulizia a mano non butta file non salvati né lavoro tolto da GitHub)
+orchestrator.py
+tools/pulizia_automatica.py
+tools/workspace.py
