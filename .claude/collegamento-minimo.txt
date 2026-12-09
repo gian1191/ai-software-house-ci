@@ -274,3 +274,5 @@ tools/rami_locali.py
 tools/rami_locali_pubblica.sh
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L213, ordine G11)
 tools/titoli_pubblici.py
+# 9/12/2026: Titolare ha risposto «Sì» nel thread, il 9/12 alle 20:50, alla regola dei lavori riservati da aggiungere in CLAUDE.md (sessione L213, ordine G11)
+CLAUDE.md
