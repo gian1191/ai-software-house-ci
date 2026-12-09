@@ -116,6 +116,18 @@ class Sospette(unittest.TestCase):
         self.assertEqual(self.motivi(), {("tests/test_righe.py", 2, pb.RIGHE),
                                          ("tests/test_variabile.py", 2, pb.RIGHE)})
 
+    def test_righe_contate_anche_se_il_testo_ha_un_segnaposto(self):
+        """Un testo con segnaposto (f"...") che comincia con un a capo conta come gli altri. Questa prova non
+        dipende dall'elenco in docs/architettura: nella copia pubblica quella cartella non c'è, la prova
+        dell'elenco si salta e questo caso restava senza prova (promozione del 9/12 ferma per una riga)."""
+        segnaposto = 'f"\\' + 'n{nome} = 1"'
+        self.scrivi("test_segnaposto.py", f"nome = 'x'\n{COMPILA}{segnaposto}, 'f', 'exec'), {{}})\n")
+        self.scrivi("test_segnaposto_in_variabile.py",
+                    f"nome = 'x'\ncodice = {segnaposto}\n{COMPILA}codice, 'f', 'exec'), {{}})\n")
+        self.scrivi("test_segnaposto_pulito.py", f"nome = 'x'\n{COMPILA}f'{{nome}} = 1', 'f', 'exec'), {{}})\n")
+        self.assertEqual(self.motivi(), {("tests/test_segnaposto.py", 2, pb.RIGHE),
+                                         ("tests/test_segnaposto_in_variabile.py", 3, pb.RIGHE)})
+
     def test_file_pulito_non_e_sospetto(self):
         self.scrivi("test_buono.py", "import unittest\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        pass\n")
         self.assertEqual(pb.sospette(self.tests), [])
