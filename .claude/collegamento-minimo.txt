@@ -236,6 +236,12 @@ tools/pulizia_automatica.py
 orchestrator.py
 tools/pulizia_automatica.py
 tools/workspace.py
+# 9/12/2026: Titolare ha detto sì («Sì, tutto», scheda di scelta) a cambiare CLAUDE.md e le tre pagine, ordini B72 e B73 (sessione L179)
+CLAUDE.md
+README.md
+docs/architettura/01-panoramica.md
+docs/guida/02-come-si-usa.md
+tests/test_claude_ramo_base.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e alla richiesta per questa riga ha risposto «sì» (sessione L89, ordini K43, K62: cartella provvisoria privata nel recinto, Node senza memoria dei programmi già letti)
 tools/ambiente_pulito.py
 tools/controlli_qui.py
