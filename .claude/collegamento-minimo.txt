@@ -185,6 +185,9 @@ tools/controlli_qui.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L77, ordine S10: prove di regola di nuovo verdi)
 tools/land_automatico.py
 tools/recinto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L78, ordini C39-C42)
+tools/prove_ballerine.py
+tools/prove_senza_suite.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
 docs/architettura/prove-ballerine.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L85, ordini K57, C59: main e sviluppo non si cancellano, comunque sia scritto il nome)

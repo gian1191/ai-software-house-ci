@@ -83,9 +83,21 @@ class RamiTest(unittest.TestCase):
         from youtube_tool import visual
         with mock.patch.dict(sys.modules, {"youtube_tool.transcript": None, "youtube_tool.navigate": None}):
             # I nomi di typing servono con Python 3.13: lì le annotazioni si calcolano subito (dalla 3.14 no).
-            esegui_blocchi(visual, ["get_transcript:", "try:\n    from youtube_tool.transcript",
-                                    "video_info:", "try:\n    from youtube_tool.navigate"],
-                           {"Any": Any, "Callable": Callable, "Optional": Optional})
+            spazio_video = esegui_blocchi(visual, ["get_transcript:", "try:\n    from youtube_tool.transcript",
+                                                   "video_info:", "try:\n    from youtube_tool.navigate"],
+                                          {"Any": Any, "Callable": Callable, "Optional": Optional})
+        self.assertIsNone(spazio_video["get_transcript"])
+        self.assertIsNone(spazio_video["video_info"])
+        # Con i moduli presenti i due nomi arrivano davvero da lì (un nome importato sbagliato resterebbe vuoto).
+        trascrivi, informa = object(), object()
+        finti = {"youtube_tool.transcript": types.SimpleNamespace(get_transcript=trascrivi),
+                 "youtube_tool.navigate": types.SimpleNamespace(video_info=informa)}
+        with mock.patch.dict(sys.modules, finti):
+            spazio_video = esegui_blocchi(visual, ["get_transcript:", "try:\n    from youtube_tool.transcript",
+                                                   "video_info:", "try:\n    from youtube_tool.navigate"],
+                                          {"Any": Any, "Callable": Callable, "Optional": Optional})
+        self.assertIs(spazio_video["get_transcript"], trascrivi)
+        self.assertIs(spazio_video["video_info"], informa)
         with mock.patch.dict(sys.modules, {"mlx_whisper": None}):
             spazio = esegui_blocchi(transcript, ["try:\n    import mlx_whisper"], {})
         self.assertIsNone(spazio["mlx_whisper"])
