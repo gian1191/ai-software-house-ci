@@ -1,0 +1,46 @@
+# File «importanti» per tools/mutazioni_tutte.py (python -m tools.mutazioni_tutte --elenco).
+# Sono i file dove una rilettura ha trovato un errore «molto» o «abbastanza»: accanto la sigla della rilettura.
+# C71 = prima rilettura, C80 = seconda rilettura. B63 (terza rilettura) aggiungerà i suoi quando sarà fatta.
+# Fuori elenco tools/session_sync.sh (C80): l'attrezzo prova solo file .py e .js.
+model_gateway.py  C80
+orchestrator.py  C80
+start_house.py  C80
+templates/office/app_pr_aperte.js  C80
+templates/office/rilancia_pulsante.js  C80
+tools/comandi_distruttivi_regola.py  C71
+tools/copertura_js.py  C80
+tools/copertura_non_peggiora.py  C71
+tools/copertura_pubblico_auto.py  C71
+tools/doppioni_python.py  C71
+tools/gate.py  C71
+tools/hooks/attese_ravvicinate.py  C71
+tools/hooks/main_protetto.py  C80
+tools/hooks/revisione_land.py  C71
+tools/hooks/unioni_ferme.py  C71
+tools/imagegen.py  C71
+tools/land_automatico.py  C80
+tools/land_checks.py  C80
+tools/land_senza_rifare.py  C71
+tools/link_check.py  C71
+tools/pr_bozze_ferme.py  C71
+tools/pulizia_automatica.py  C80
+tools/pulizia_non_pronti.py  C71
+tools/pulizia_runs.py  C80
+tools/push_unico.py  C71
+tools/qa_tools.py  C80
+tools/qa_verdetto.py  C80
+tools/rea_tool.py  C80
+tools/render_check.py  C71
+tools/revisione_firma.py  C71
+tools/revisore_testo.py  C80
+tools/sanitize.py  C80
+tools/sonar_copertura.py  C80
+tools/sonar_segnalazioni.py  C71
+tools/spezza_dopo_bocciature.py  C71
+tools/spezzatore.py  C71
+tools/telegram_testi.py  C71
+tools/ufficio_pr_stato.py  C71
+tools/untrusted.py  C71
+tools/visual_office.py  C80
+tools/workspace.py  C80
+youtube_tool/visual.py  C80
