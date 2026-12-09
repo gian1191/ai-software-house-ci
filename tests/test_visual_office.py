@@ -467,7 +467,8 @@ class ServerTest(unittest.TestCase):
                 self.assertIn("default-src 'self'", csp)
                 self.assertIn("img-src 'self' data:", csp)
                 self.assertIn("style-src 'self' 'unsafe-inline'", csp)
-                self.assertIn("script-src 'self' 'unsafe-inline'", csp)
+                self.assertIn("script-src 'self'", csp)
+                self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)  # B89: niente codice scritto dentro la pagina
         finally:
             server.shutdown()
             thread.join(timeout=2)

@@ -404,6 +404,11 @@ function escapeHtml(text) {
   return String(text ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
+/** B89: un collegamento preso da un evento vale solo se comincia con https:// (come in git.js); altrimenti "". */
+function safeHttps(url) {
+  return typeof url === "string" && /^https:\/\//i.test(url) ? url : "";
+}
+
 function resetOffice() {
   generation++; lastSquad = null;
   stage = Promise.resolve();
@@ -478,8 +483,10 @@ function setSession(s) {
       + (models ? ` · ${models}` : "")
     : "";
   const pr = $("pr");
-  pr.hidden = !s.pr_url;
-  if (s.pr_url) pr.href = s.pr_url;
+  const prUrl = safeHttps(s.pr_url);
+  pr.hidden = !prUrl;
+  if (prUrl) pr.href = prUrl;
+  else pr.removeAttribute("href");
 }
 
 /** Un evento dal vivo entra in fila: cronaca e omini lo mostrano insieme, al suo turno. */
@@ -564,11 +571,12 @@ async function openDetail(id, session) {
   }
   const meta = [
     ev.model && `modello <b>${escapeHtml(ev.model)}</b>${ev.provider ? ` via ${escapeHtml(ev.provider)}` : ""}`,
-    ev.prompt_tokens != null && ev.phase === "llm" && `${ev.prompt_tokens}→${ev.completion_tokens} token · ${ev.seconds}s`,
-    ev.seconds && ev.phase === "end" && `durata ${ev.seconds}s`,
-    ev.cycle && `ciclo ${ev.cycle}`,
+    ev.prompt_tokens != null && ev.phase === "llm"
+      && `${escapeHtml(ev.prompt_tokens)}→${escapeHtml(ev.completion_tokens)} token · ${escapeHtml(ev.seconds)}s`,
+    ev.seconds && ev.phase === "end" && `durata ${escapeHtml(ev.seconds)}s`,
+    ev.cycle && `ciclo ${escapeHtml(ev.cycle)}`,
     ev.next && `prossimo: ${escapeHtml(NODE_LABEL[ev.next] || ev.next)}`,
-    ev.pr_url && `<a href="${escapeHtml(ev.pr_url)}" target="_blank" rel="noopener">Pull Request</a>`,
+    safeHttps(ev.pr_url) && `<a href="${escapeHtml(safeHttps(ev.pr_url))}" target="_blank" rel="noopener noreferrer">Pull Request</a>`,
     ev.rebuilt && "ricostruito dai checkpoint (senza chiamate ai modelli)",
   ].filter(Boolean).join(" · ");
   const files = (ev.files || []).map((f) => typeof f === "string"
@@ -578,7 +586,7 @@ async function openDetail(id, session) {
     + `${ev.tests.skipped ? ` · ${escapeHtml(ev.tests.skipped)}` : ""}${ev.tests.note ? ` · ${escapeHtml(ev.tests.note)}` : ""}</p>`
     + (ev.tests.output ? `<pre>${escapeHtml(ev.tests.output)}</pre>` : "") : "";
   const sonar = ev.sonar ? `<p>Quality Gate <b>${escapeHtml(ev.sonar.quality_gate ?? (ev.sonar.skipped ? "saltato" : "n/d"))}</b>`
-    + `${ev.sonar.bugs != null ? ` · bug ${ev.sonar.bugs} · vulnerabilità ${ev.sonar.vulnerabilities}` : ""}`
+    + `${ev.sonar.bugs != null ? ` · bug ${escapeHtml(ev.sonar.bugs)} · vulnerabilità ${escapeHtml(ev.sonar.vulnerabilities)}` : ""}`
     + `${ev.sonar.skipped ? ` · ${escapeHtml(ev.sonar.skipped)}` : ""}</p>`
     + `<ul>${(ev.sonar.failed_conditions || []).map((c) => `<li>${escapeHtml(c.metric)} = ${escapeHtml(c.actual)} (soglia ${escapeHtml(c.comparator)} ${escapeHtml(c.threshold)})</li>`).join("")}`
     + `${(ev.sonar.issues || []).map((i) => `<li>${escapeHtml(i.type)} ${escapeHtml(i.severity)} ${escapeHtml(i.file)}:${escapeHtml(i.line)} ${escapeHtml(i.message)}</li>`).join("")}</ul>` : "";

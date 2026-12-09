@@ -70,6 +70,9 @@ TEMPLATES = HOUSE_DIR / "templates" / "office"
 RUNS_DIR = HOUSE_DIR / "runs"
 EVENTS_FILE = "events.jsonl"
 HOST, PORT = "127.0.0.1", 3002
+# B89: gli script vengono solo dai file dell'ufficio (niente 'unsafe-inline'); la pagina non sta in riquadri di altri siti.
+OFFICE_CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
+              "frame-ancestors 'none'")
 
 TASK_LIMIT = 600         # titolo di un ordine nelle liste (prima 160 e finiva troncato)
 ORDER_TEXT_LIMIT = 6000  # testo completo di un ordine, di un compito o di un verdetto nel tab Ordini
@@ -1341,6 +1344,11 @@ def make_handler(office: Office, templates: Path):
             self.send_error(403, "Host non ammesso")
             return False
 
+        def _send_page_policy(self):
+            """B89: solo i programmi dell'ufficio, mai codice scritto dentro la pagina; nessun altro sito la mette in un riquadro."""
+            self.send_header("Content-Security-Policy", OFFICE_CSP)
+            self.send_header("X-Frame-Options", "DENY")
+
         def send_json(self, data, status: int = 200):
             testo = json.dumps(data, ensure_ascii=False, default=str)
             for carattere, sicuro in (("&", "\\u0026"), ("<", "\\u003c"), (">", "\\u003e")):
@@ -1352,7 +1360,7 @@ def make_handler(office: Office, templates: Path):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+            self._send_page_policy()
             self.end_headers()
             self.wfile.write(body)
 
@@ -1585,7 +1593,7 @@ def make_handler(office: Office, templates: Path):
             self.send_header("Content-Length", str(path.stat().st_size))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+            self._send_page_policy()
             self.end_headers()
             with path.open("rb") as handle:
                 shutil.copyfileobj(handle, self.wfile)

@@ -24,7 +24,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import threading
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -978,8 +977,12 @@ def auto_check(worktree: Path, name: str) -> dict:
         if name == "lint":  # errori di sintassi, nomi non definiti, confronti sbagliati
             return {"tool": tool, "command": f"{py} -m ruff check --isolated --no-cache --select E9,F63,F7,F82 "
                                              "--exclude .venv,venv,node_modules ."}
-        return {"tool": tool, "command": f"{py} -m mypy --ignore-missing-imports --no-error-summary "
-                                         f"--cache-dir={shlex.quote(str(cache_controlli.cartella_cache('mypy')))} "
+        # La memoria comune di mypy nel recinto si legge soltanto (K43): mypy lavora su una copia
+        # nella cartella provvisoria del comando, che se ne va con lei.
+        comune = shlex.quote(str(cache_controlli.cartella_cache('mypy')))
+        return {"tool": tool, "command": f'cp -R {comune} "$TMPDIR/mypy" 2>/dev/null; '
+                                         f"{py} -m mypy --ignore-missing-imports --no-error-summary "
+                                         '--cache-dir="$TMPDIR/mypy" '
                                          "--exclude '(^|/)(\\.?venv|node_modules|riferimenti)/' ."}
     binary = worktree / "node_modules" / ".bin" / tool
     if not binary.exists():
@@ -1011,17 +1014,16 @@ def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int
     if not command:
         return {"passed": True, "skipped": "nessun comando di test trovato per questo progetto (tests.command in house-config.json)"}
     try:
-        # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, scrive solo qui (K03).
+        # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, scrive solo qui e nella
+        # sua cartella provvisoria, buttata alla fine (K03, K43). Una suite alla volta sul Mac.
         # Nemmeno l'installazione ha la rete: legge solo la scorta scaricata dalla casa (K40).
-        argv = recinto.comando(command, worktree, scorta=getattr(command, "scorta", None))
+        with recinto.chiuso(command, worktree, scorta=getattr(command, "scorta", None)) as dentro, \
+                load_guard.slot("suite", label="test del progetto"):
+            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
+            res = subprocess.run(dentro.argv, cwd=worktree, capture_output=True, text=True,
+                                 timeout=timeout, env=ambiente_pulito.ambiente(dentro.casa_finta))
     except recinto.RecintoMancante as errore:
         return {"passed": False, "command": command, "exit_code": None, "output": str(errore)}
-    try:
-        with load_guard.slot("suite", label="test del progetto"), \
-                tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:  # una suite alla volta sul Mac
-            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
-            res = subprocess.run(argv, cwd=worktree, capture_output=True, text=True,
-                                 timeout=timeout, env=ambiente_pulito.ambiente(Path(casa_finta)))
     except subprocess.TimeoutExpired:
         return {"passed": False, "command": command, "exit_code": None,
                 "output": f"Test interrotti dopo {timeout} secondi."}
@@ -1312,8 +1314,9 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         else:
             # Solo dalla memoria di npm scaricata nella scorta; niente script, niente git (K03, K40).
             # La scorta nel recinto si legge e basta, e npm senza lockfile scrive nella sua memoria:
-            # la si copia nella temporanea (che il recinto lascia scrivere) e la si toglie alla fine.
-            commands.append(f"(cd {shlex.quote(str(path.parent))} && m=$(mktemp -d) && "
+            # la si copia nella provvisoria del comando (K43, l'unica che il recinto lascia scrivere) e
+            # la si toglie alla fine. La cartella si nomina: il mktemp del Mac non guarda TMPDIR.
+            commands.append(f"(cd {shlex.quote(str(path.parent))} && m=$(mktemp -d \"${{TMPDIR:-/tmp}}/npm.XXXXXX\") && "
                             f"cp -R {shlex.quote(str(scorta / 'npm'))} \"$m/npm\" && "
                             f"npm install --offline --cache \"$m/npm\" --ignore-scripts "
                             f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund; "
