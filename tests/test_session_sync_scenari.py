@@ -27,12 +27,13 @@ class TestSessionSyncScenari(unittest.TestCase):
         git(self.root, "config", "user.name", "t")
         (self.root / "tools").mkdir()
         shutil.copy(SCRIPT, self.root / "tools" / "session_sync.sh")
+        (self.root / "tools" / "__init__.py").write_text("")  # K04: il land prende tools/ dalla base
         (self.root / "tools" / "sync_skills_globali.py").write_text('print("skill sincronizzate")\n', encoding="utf-8")
         (self.root / "skills").mkdir()
         (self.root / "skills" / "a.txt").write_text("x\n", encoding="utf-8")
         (self.root / "file.txt").write_text("uno\n")
         (self.root / "runs").mkdir()
-        (self.root / ".gitignore").write_text("runs/\nwork/\n")
+        (self.root / ".gitignore").write_text("runs/\nwork/\n__pycache__/\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")
         git(self.root, "push", "-q", "origin", "HEAD:main")
@@ -68,12 +69,12 @@ class TestSessionSyncScenari(unittest.TestCase):
         self.assertIn("Sonar è peggiorato", r.stderr)
 
     def test_prove_di_regola_e_skill_globali(self):
+        # K04: le prove di regola girano se ci sono nella base (copia fidata), non nel lavoro
+        (self.root / "tools" / "prove_di_regola.py").write_text("")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "regola")
+        git(self.root, "push", "-q", "origin", "HEAD:main")
         self._tema()
-        wt = self.root / "work" / "t1"
-        (wt / "tools").mkdir(exist_ok=True)
-        (wt / "tools" / "prove_di_regola.py").write_text("")
-        git(wt, "add", "-A")
-        git(wt, "commit", "-qm", "regola")
         r = self.sync("land", "t1")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("Prove di regola ...", r.stdout)
