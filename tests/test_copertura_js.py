@@ -80,6 +80,25 @@ class TestCoperturaJs(unittest.TestCase):
             self.assertEqual(cj.main(["origin/main"]), 1)
 
     @unittest.skipIf(shutil.which("node") is None, "node non installato")
+    def test_node_parte_senza_la_memoria_dei_programmi_gia_letti(self):
+        # K62: il node della copertura gira fuori dal recinto: non usa la memoria della cartella provvisoria.
+        chiamate = []
+
+        def finto(argv, **opzioni):
+            chiamate.append(opzioni.get("env"))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict("os.environ", {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata"}), \
+                mock.patch.object(cj.subprocess, "run", side_effect=finto):
+            (Path(d) / "tests" / "js").mkdir(parents=True)
+            (Path(d) / "tests" / "js" / "a.test.js").write_text("")
+            cj.misura(Path(d))
+        self.assertEqual(len(chiamate), 1)
+        self.assertEqual(chiamate[0]["NODE_DISABLE_COMPILE_CACHE"], "1")
+        self.assertNotIn("NODE_COMPILE_CACHE", chiamate[0])
+        self.assertIn("PATH", chiamate[0])
+
     def test_le_prove_javascript_passano(self):
         esito = subprocess.run(["node", "--test", *sorted(str(p) for p in (RADICE / "tests" / "js").glob("*.test.js"))],
                                cwd=RADICE, capture_output=True, text=True, check=False)
