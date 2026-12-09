@@ -29,6 +29,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -43,6 +44,7 @@ from array import array
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from tools import cache_breve
 from tools import claude_al_lavoro
 from tools import lingua
 from tools import notifica_mac
@@ -55,6 +57,7 @@ from tools import notifiche_http
 from tools import fila_casa
 from tools import fila_vista
 from tools import revisore_stato
+from tools import risposta_compressa
 from tools import rilancio
 from tools import unioni_stato
 from tools import sessioni_unite
@@ -84,6 +87,14 @@ OPEN = ("in corso", "errore", "ferma?")  # stati di una sessione ancora aperta
 RECENT_LIMIT = 3000        # eventi tenuti per la diretta (riprese dopo una disconnessione)
 KEEP_CLOSED = 12           # sessioni chiuse con gli eventi in memoria; le altre solo col riassunto
 HEAVY = ("detail", "diff", "tests", "sonar")  # campi che non viaggiano nella diretta, solo su richiesta
+# U03: per quanti secondi il server tiene a mente la risposta delle rotte lente, invece di rifare i conti
+CACHE_SECONDI = {"claude": 5, "fila": 5, "pubblicazione": 15}
+# U06: i file della pagina che viaggiano schiacciati e non si riscaricano se non sono cambiati
+FILE_LEGGERI = (".js", ".css", ".html", ".json")
+# U07: gli errori del server finiscono qui, con il traceback (sul Mac: nel registro dell'ufficio)
+log = logging.getLogger(__name__)
+# Il browser ha chiuso la linea: non è un errore del server e non c'è nessuno a cui rispondere
+LINEA_CADUTA = (ConnectionResetError, BrokenPipeError, TimeoutError)
 
 # Nodo del grafo -> omino che lo rappresenta (e stanza in cui lavora).
 AVATAR_OF = {
@@ -1323,6 +1334,8 @@ def ora_pagina(templates: Path) -> str:
 def make_handler(office: Office, templates: Path):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # U03: una memoria breve per ogni rotta lenta (una per server: le prove non se la passano)
+        memoria = {nome: cache_breve.CacheBreve(secondi) for nome, secondi in CACHE_SECONDI.items()}
 
         def log_message(self, *args):
             pass
@@ -1355,16 +1368,59 @@ def make_handler(office: Office, templates: Path):
                 testo = testo.replace(carattere, sicuro)
             # & < > sono già \uXXXX: html.escape non cambia i dati, ma è il passaggio che Sonar riconosce (S5131)
             body = html.escape(testo, quote=False).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            # «è uguale a prima» vale solo per una lettura riuscita: mai per un errore o per un comando
+            richiesta = self.headers if status == 200 and self.command == "GET" \
+                else {"Accept-Encoding": self.headers.get("Accept-Encoding", "")}
+            self.send_leggera(status, "text/plain; charset=utf-8", body, "no-store", richiesta)
+
+        def send_leggera(self, status: int, kind: str, body: bytes, cache: str, richiesta, pagina: bool = True):
+            """U06: il corpo viaggia schiacciato se il browser lo sa leggere; se ha già questa versione
+            la risposta è 304 senza corpo. `pagina` aggiunge le regole di sicurezza della pagina."""
+            corpo, intestazioni = risposta_compressa.prepara(body, richiesta)
+            self.send_response(304 if corpo is None else status)
+            for nome, valore in intestazioni.items():
+                self.send_header(nome, valore)
+            self.send_header("Cache-Control", cache)
             self.send_header("X-Content-Type-Options", "nosniff")
-            self._send_page_policy()
+            if pagina:
+                self._send_page_policy()
+            if corpo is None:  # una risposta 304 non ha corpo: il browser usa la copia che ha
+                return self.end_headers()
+            self.send_header("Content-Type", kind)
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(corpo)
+
+        def end_headers(self):
+            self.intestazioni_partite = True  # U07: da qui in poi la risposta è cominciata
+            super().end_headers()
+
+        def _protetta(self, rotte):
+            """U07: se una rotta sbaglia, la pagina riceve «errore del server» (stato 500) invece di una linea caduta."""
+            self.intestazioni_partite = False
+            try:
+                return rotte()
+            except LINEA_CADUTA:
+                raise
+            except Exception:
+                path = self.path.partition("?")[0]
+                log.exception("Errore del server sulla rotta %s", path)
+                if self.intestazioni_partite:
+                    # la risposta è già cominciata: non si può più dire 500, si chiude la linea
+                    self.close_connection = True
+                    return None
+                self._headers_buffer = []  # intestazioni preparate ma non partite: si buttano
+                if self.command != "GET":
+                    # il corpo del comando può essere rimasto a metà sulla linea: dopo la risposta si chiude
+                    self.close_connection = True
+                return self.send_json({"error": "errore del server", "rotta": path}, 500)
 
         def do_POST(self):
+            return self._protetta(self._rotte_post)
+
+        def do_GET(self):
+            return self._protetta(self._rotte_get)
+
+        def _rotte_post(self):
             path, _, query = self.path.partition("?")
             params = urllib.parse.parse_qs(query)
             session = params.get("session", [None])[0]
@@ -1375,6 +1431,7 @@ def make_handler(office: Office, templates: Path):
                 body = self.rfile.read(content_length)
                 intestazione = self.headers.get("X-Ufficio", "")
                 code, data = fila_casa.in_testa_da_richiesta(office.runs_dir, body, intestazione)
+                self.memoria["fila"].dimentica("fila")  # la fila è appena cambiata: la pagina la rivede subito
                 return self.send_json(data, code)
             
             # Eventi da fuori (script, altri strumenti): finiscono nello stesso file della sessione
@@ -1405,7 +1462,7 @@ def make_handler(office: Office, templates: Path):
             office.scan()
             self.send_json({"ok": True})
 
-        def do_GET(self):
+        def _rotte_get(self):
             path, _, query = self.path.partition("?")
             params = urllib.parse.parse_qs(query)
             session = params.get("session", [None])[0]
@@ -1433,7 +1490,7 @@ def make_handler(office: Office, templates: Path):
             if path == "/api/revisioni":
                 return self.send_json(revisore_stato.elenco(office.runs_dir.parent))
             if path == "/api/fila":
-                return self.send_json(fila_vista.elenco(office.runs_dir))
+                return self.send_json(self.memoria["fila"].prendi("fila", lambda: fila_vista.elenco(office.runs_dir)))
             risposta_notifiche = notifiche_http.gestisci("GET", path, office.runs_dir)
             if risposta_notifiche is not None:
                 return self.send_json(risposta_notifiche[1], risposta_notifiche[0])
@@ -1455,9 +1512,9 @@ def make_handler(office: Office, templates: Path):
                     self.end_headers()
                     return shutil.copyfileobj(io.BytesIO(data), self.wfile)
             if path == "/api/claude":
-                return self.send_json(claude_al_lavoro.sessions())
+                return self.send_json(self.memoria["claude"].prendi("claude", claude_al_lavoro.sessions))
             if path == "/api/pubblicazione":
-                return self.send_json(claude_al_lavoro.publishing())
+                return self.send_json(self.memoria["pubblicazione"].prendi("pubblicazione", claude_al_lavoro.publishing))
             if path == "/api/campaigns":
                 return self.send_json(office.campaigns())
             if path == "/api/orders" and session:
@@ -1588,6 +1645,9 @@ def make_handler(office: Office, templates: Path):
             if not path.is_file() or not self._allowed_path(path):
                 return self.send_json({"error": "non trovato"}, 404)
             kind = self._safe_content_type(path)
+            if path.suffix.lower() in FILE_LEGGERI:
+                # «no-cache»: il browser chiede ogni volta se il file è cambiato, ma non lo riscarica
+                return self.send_leggera(200, kind, path.read_bytes(), "no-cache", self.headers)
             self.send_response(200)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(path.stat().st_size))
@@ -1609,19 +1669,8 @@ def make_handler(office: Office, templates: Path):
                 dati = static_unico.unisci(templates, nomi)
             except (ValueError, OSError):
                 return self.send_json({"error": "non trovato"}, 404)
-            etag = f'"{static_unico.impronta(dati)}"'
-            chiesti = {v.strip().removeprefix("W/") for v in (self.headers.get("If-None-Match") or "").split(",")}
-            uguale = etag in chiesti
-            self.send_response(304 if uguale else 200)
-            self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            if uguale:  # una risposta 304 non ha corpo: il browser usa la copia che ha
-                return self.end_headers()
-            self.send_header("Content-Type", "text/javascript; charset=utf-8")
-            self.send_header("Content-Length", str(len(dati)))
-            self.end_headers()
-            self.wfile.write(dati)
+            # U06: il pacco è il file più grosso della pagina, viaggia schiacciato anche lui
+            self.send_leggera(200, "text/javascript; charset=utf-8", dati, "no-cache", self.headers, pagina=False)
 
         def stream(self):
             """Server-Sent Events: eventi nuovi (leggeri), riassunti delle sessioni toccate e
