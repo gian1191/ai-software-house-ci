@@ -24,14 +24,12 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -314,22 +312,43 @@ def _cartella_per_la_copia() -> Path:
     return cartella
 
 
+def _estrai(worktree: Path, albero: str, cartella: Path) -> None:
+    """Scrive i file dell'albero nella cartella con un indice provvisorio (mai quello del lavoro). Non `git archive`:
+    ubbidisce a .gitattributes del lavoro (export-ignore), che così potrebbe nascondere i suoi file alla misura."""
+    with tempfile.TemporaryDirectory() as appoggio:
+        ambiente = {**os.environ, "GIT_INDEX_FILE": os.path.join(appoggio, "indice")}
+        for comando in (["read-tree", albero], ["checkout-index", "-a", f"--prefix={cartella}{os.sep}"]):
+            r = subprocess.run(["git", *comando], cwd=worktree, env=ambiente, capture_output=True, text=True, check=False)
+            if r.returncode != 0:
+                raise RuntimeError(f"git {comando[0]}: {r.stderr.strip()}")
+
+
+def _mancanti(worktree: Path, albero: str, cartella: Path) -> list[str]:
+    """I file dell'albero che nella copia non ci sono."""
+    r = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", albero], cwd=worktree, capture_output=True,
+                       text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"git ls-tree: {r.stderr.strip()}")
+    return [nome for nome in r.stdout.split("\0") if nome and not (cartella / nome).is_file()]
+
+
 @contextlib.contextmanager
 def copia_pubblica(worktree: Path, base: str):
     """Il lavoro come sarà nella copia pubblica: solo i file dell'elenco già approvato della base (la stessa strada
-    di controlli_pubblici.albero), estratto in una cartella nuova e tolto alla fine."""
+    di controlli_pubblici.albero), scritto in una cartella nuova e tolto alla fine. Se manca anche un file: rosso."""
+    cartella = None
     try:
         with contextlib.chdir(worktree):
             albero = promuovi.albero_filtrato("HEAD", manifesto_da=riferimento_git.sicuro(base))
-        archivio = subprocess.run(["git", "archive", "--format=tar", albero], cwd=worktree, capture_output=True, check=False)
-        if archivio.returncode != 0:
-            raise RuntimeError(archivio.stderr.decode(errors="replace").strip())
+        cartella = Path(tempfile.mkdtemp(prefix="copia-pubblica-", dir=_cartella_per_la_copia()))
+        _estrai(worktree, albero, cartella)
+        if mancanti := _mancanti(worktree, albero, cartella):
+            raise RuntimeError("nella copia mancano " + _elenco(mancanti))
     except (RuntimeError, OSError) as errore:
+        if cartella is not None:
+            shutil.rmtree(cartella, ignore_errors=True)
         raise CoperturaNonLetta(f"{NON_MISURATO}: non riesco a fare la copia come quella pubblica ({errore})") from errore
-    cartella = Path(tempfile.mkdtemp(prefix="copia-pubblica-", dir=_cartella_per_la_copia()))
     try:
-        with tarfile.open(fileobj=io.BytesIO(archivio.stdout)) as pacco:
-            pacco.extractall(cartella, filter="data")
         yield cartella
     finally:
         shutil.rmtree(cartella, ignore_errors=True)

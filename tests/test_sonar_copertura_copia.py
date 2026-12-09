@@ -136,6 +136,39 @@ class CopiaPubblicaDaVero(unittest.TestCase):
         with mock.patch.object(promuovi, "albero_filtrato", return_value="0" * 40):
             self.assertIn(sc.NON_MISURATO, self.motivo())
 
+    def test_file_nascosto_con_gitattributes_resta_misurato(self):
+        self.scrivi(promuovi.MANIFESTO, "tools/\ntests/\n.gitattributes\n")
+        self.scrivi(".gitattributes", "*.md text\n")
+        self.salva("elenco con .gitattributes")
+        self.git("tag", "base4")
+        self.scrivi("tools/conto.py", CODICE)
+        self.scrivi(".gitattributes", "*.md text\ntools/conto.py export-ignore\n")
+        self.salva("prova a nascondere il codice alla copia")
+        motivo = self.motivo("base4")
+        self.assertIsNotNone(motivo)
+        self.assertIn("tools/conto.py", motivo)
+
+    def test_elenco_dei_file_dalla_base_non_dal_lavoro(self):
+        self.scrivi("tools/conto.py", CODICE)
+        self.scrivi(promuovi.MANIFESTO, "tools/\ntests/\n!tools/conto.py\n")
+        self.salva("il lavoro toglie il suo codice dall'elenco")
+        motivo = self.motivo()
+        self.assertIsNotNone(motivo)
+        self.assertIn("tools/conto.py", motivo)
+
+    def test_copia_a_cui_manca_un_file_e_rossa(self):
+        self.scrivi("tools/conto.py", CODICE)
+        self.scrivi("tests/test_conto.py", PROVA_SENZA_DOCS)
+        self.salva("lavoro")
+        with mock.patch.object(sc, "_estrai", return_value=None):  # la copia resta vuota
+            motivo = self.motivo()
+        self.assertIn(sc.NON_MISURATO, motivo)
+        self.assertIn("tools/conto.py", motivo)
+
+    def test_elenco_dei_file_che_git_non_da(self):
+        with self.assertRaisesRegex(RuntimeError, "ls-tree"):
+            sc._mancanti(self.radice, "0" * 40, self.radice)
+
     def test_la_copia_non_resta_sul_disco(self):
         self.scrivi("tools/conto.py", CODICE)
         self.scrivi("tests/test_conto.py", PROVA_SENZA_DOCS)
