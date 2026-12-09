@@ -272,3 +272,5 @@ tools/sonar_copertura.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L69, ordini K42, K41, K45: il recinto chiude tutta la cartella personale e parte da «tutto vietato»)
+tools/recinto.py
