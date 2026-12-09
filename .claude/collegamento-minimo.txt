@@ -267,3 +267,5 @@ tools/workspace.py
 templates/office/index.html
 templates/office/office.js
 tools/visual_office.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L222, ordini G21, G22: righe nuove misurate nella copia pubblica, prove saltate con il motivo)
+tools/sonar_copertura.py
