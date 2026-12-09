@@ -54,6 +54,18 @@ class Ufficio(unittest.TestCase):
             with err:
                 return err.code, json.loads(err.read() or b"{}")
 
+    def test_pagine_non_eseguono_codice_in_linea_e_non_si_incorniciano(self):
+        """B89: niente 'unsafe-inline' negli script, la pagina non va dentro un riquadro di un altro sito."""
+        for percorso in ("/", "/index.html", "/git", "/api/sessions"):
+            with self.subTest(percorso=percorso):
+                stato, _, intestazioni = self.get(percorso)
+                self.assertEqual(stato, 200)
+                csp = intestazioni.get("Content-Security-Policy", "")
+                script = next((p.strip() for p in csp.split(";") if p.strip().startswith("script-src")), "")
+                self.assertEqual(script, "script-src 'self'")
+                self.assertIn("frame-ancestors 'none'", csp)
+                self.assertEqual(intestazioni.get("X-Frame-Options"), "DENY")
+
     def test_rotta_sconosciuta(self):
         self.assertEqual(self.get("/api/non-esiste")[0], 404)
         self.assertEqual(self.post("/api/non-esiste", {})[0], 404)

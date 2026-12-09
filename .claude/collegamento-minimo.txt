@@ -263,3 +263,7 @@ tools/recinto.py
 tools/revisore_controlli.py
 tools/safe_shell.py
 tools/workspace.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 15:17 ha risposto «sì» a questa riga (sessione L193, ordine B89: la pagina dell'ufficio non esegue mai codice arrivato dentro un evento)
+templates/office/index.html
+templates/office/office.js
+tools/visual_office.py
