@@ -83,7 +83,7 @@ Le chiavi più utili:
 | `checks.secrets` | Cerca chiavi e password nelle righe aggiunte dal Developer prima dei test (attivo di default). |
 | `workflow.apply_patches` + `github.enabled` | Pubblica i commit su GitHub e apre la draft PR. |
 | `workflow.qa_checklist` | Checklist di revisione nel prompt del QA (attiva di default): boccia solo con problemi CRITICO o ALTO, i MEDIO e BASSO finiscono nelle note della PR. |
-| `workflow.protected_paths` | Percorsi in più vietati al Developer (`.git`, `.github/`, `sonar-project.properties`, `house-config.json`, `.claude/` e `.env` lo sono già; eccezioni volute: `.github/workflows/ci.yml` e `sonar-project.properties`). |
+| `workflow.protected_paths` | Percorsi in più vietati al Developer (`.git`, `.github/`, `sonar-project.properties`, `house-config.json`, `.claude/` e `.env` lo sono già; eccezioni: nessuna (dal 7/12/2026); l'elenco completo è `DEFAULT_PROTECTED` in `tools/workspace.py`). |
 | `workflow.recursion_limit` | Numero massimo di passi del grafo prima di chiudere la sessione come non approvata (default 60). |
 | `models.chain`, `models.vision_chain`, `models.roles` | Cascata dei modelli e limiti di contesto per ruolo. |
 | `models.anthropic` | **A pagamento, spento di default.** Con `enabled: true` e `ANTHROPIC_API_KEY` nel `.env`, i ruoli in `roles` (es. `["Developer_Agent"]`, `"*"` = tutti) provano prima `model` (default `claude-opus-5-5`; `claude-sonnet-5-5` e `claude-haiku-5-5` costano meno) e, se fallisce, la cascata gratuita. `budget_usd` (default 2) è la spesa massima per sessione: superata, Claude si spegne da solo. Senza chiave o con `enabled: false` tutto resta gratuito. Un modello `claude-*` si può anche mettere a mano in una `chain`. |

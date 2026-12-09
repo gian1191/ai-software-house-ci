@@ -1911,7 +1911,8 @@ def run(config: dict, task: str | None, thread_id: str) -> dict:
 def clean_sessions(dry_run: bool = False) -> list[str]:
     """Rimuove worktree e branch locali delle sessioni concluse (quelle interrotte restano).
 
-    Una sessione è conclusa quando run() ha scritto runs/<sessione>/finished. Il riassunto
+    Una sessione è conclusa quando run() ha scritto runs/<sessione>/finished. Una cartella con file
+    nuovi o cambiati e non salvati resta dov'è, con il suo ramo, e lo si dice. Il riassunto
     in memoria, gli screenshot e l'eventuale branch su GitHub restano: si cancella solo la
     copia di lavoro locale.
     """
@@ -1921,26 +1922,48 @@ def clean_sessions(dry_run: bool = False) -> list[str]:
         if not (run_dir / "finished").exists():
             print(f"   ⏸️  {session}: non conclusa, la tengo per poterla riprendere")
             continue
+        non_salvati = workspace.file_non_salvati(worktree)
+        if non_salvati is None or non_salvati:
+            print(f"   📌 {session}: cartella tenuta: {_spiega_non_salvati(non_salvati)}")
+            continue
         common = workspace.git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir",
                                check=False).strip()
         branch = workspace.git(worktree, "rev-parse", "--abbrev-ref", "HEAD", check=False).strip()
         print(f"   🧹 {session}: rimuovo il worktree" + (f" e il branch locale {branch}" if branch else ""))
         if not dry_run and common:
             project = Path(common).parent
-            workspace.remove_worktree(project, worktree)
+            rifiuto = workspace.remove_worktree(project, worktree)  # senza forza: git non butta file non salvati
+            if rifiuto:
+                print(f"   📌 {session}: cartella tenuta: {rifiuto}")
+                continue
             if branch and branch != "HEAD":
                 _togli_ramo_sessione(project, branch, session)
         removed.append(session)
     return removed
 
 
+def _spiega_non_salvati(non_salvati: list[str] | None) -> str:
+    """«ha N file non salvati» con i primi tre nomi, oppure perché non si è potuto guardare."""
+    if non_salvati is None:
+        return "non riesco a leggere lo stato dei file (git status), nel dubbio la tengo"
+    nomi = ", ".join(non_salvati[:3]) + (", …" if len(non_salvati) > 3 else "")
+    quanti = "1 file non salvato" if len(non_salvati) == 1 else f"{len(non_salvati)} file non salvati"
+    return f"ha {quanti} ({nomi})"
+
+
 def _togli_ramo_sessione(project: Path, branch: str, session: str) -> None:
     """Cancella il ramo locale di una sessione solo se il suo lavoro è al sicuro, altrimenti lo tiene e lo dice.
 
-    Al sicuro vuol dire: già tutto su GitHub (in origin/<ramo> o nel ramo base) oppure unito nel ramo
-    attuale del progetto (`git branch -d`, con la d minuscola, rifiuta da solo un ramo non unito).
+    Al sicuro vuol dire: già tutto su GitHub (nel ramo com'è adesso su GitHub o nel ramo base) oppure
+    unito nel ramo attuale del progetto (`git branch -d`, con la d minuscola, rifiuta da solo un ramo
+    non unito). Un ramo unito solo in locale si toglie: il suo lavoro resta nel ramo attuale del progetto.
+    Il ricordo locale origin/<ramo> non basta, perché il ramo su GitHub può essere stato cancellato:
+    si chiede a GitHub, e se non risponde si passa alla strada prudente (`-d`).
+    Il confronto con il ramo base usa quello della casa (ramo_base.riferimento()), non quello del
+    progetto: va bene così, perché nel dubbio si tiene un ramo in più.
     """
-    for rif in (f"refs/remotes/origin/{branch}", ramo_base.riferimento()):
+    sha = workspace.sha_su_github(project, branch)
+    for rif in ([sha] if sha else []) + [ramo_base.riferimento()]:
         if workspace.git(project, "rev-list", "--count", f"refs/heads/{branch}", "--not", rif, check=False).strip() == "0":
             workspace.git(project, "branch", "-D", branch, check=False)  # ogni commit è già su GitHub
             return

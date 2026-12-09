@@ -10,7 +10,7 @@ Poi installare le dipendenze Python (una volta sola):
 python3 -m venv ~/Ai-Software-House/.venv && ~/Ai-Software-House/.venv/bin/pip install -r ~/Ai-Software-House/requirements.txt
 ```
 La configurazione `house-config.json` nel progetto viene creata automaticamente al primo avvio
-(da `house-config.example.json`, deduciendo nome, repo, branch, comandi test/lint/typecheck, chiave Sonar).
+(da `house-config.example.json`, deducendo nome, repo, branch, comandi test/lint/typecheck, chiave Sonar).
 Per crearla a mano senza lanciare nulla:
 ```bash
 python3 ~/Ai-Software-House/tools/project_config.py <percorso-progetto>
@@ -39,6 +39,7 @@ Per pulire i worktree delle sessioni concluse:
 - `--free` &nbsp; Usa **solo** modelli gratuiti per questa sessione (ignora Claude se acceso in config).
 - `--claude opus|sonnet|haiku` &nbsp; Usa il tuo abbonamento Anthropic (vince su config); `--claude-ruoli`
   limita a certi agenti (default: tutti `*`).
+- `--claude-login` &nbsp; Collega una volta Claude Code al tuo abbonamento (si apre il browser).
 - `--thread-claude <nome>` &nbsp; Dice quale thread di Claude ha lanciato il lavoro: l'ufficio lo mostra.
 - `--sfondo` &nbsp; Lavora in processo staccato che sopravvive alla chiusura del terminale; log in `runs/house-<ora>.log`.
 
