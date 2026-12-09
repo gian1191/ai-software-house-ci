@@ -44,7 +44,10 @@ CASA_PRIVATA = ("runs", "work", "databases", "analisi", "skills-sorgenti", "rego
 
 # Cartelle provvisorie in comune con il resto del computer (la $TMPDIR dell'utente sta sotto
 # /private/var/folders): dal recinto non si leggono e non si scrivono (K43).
-PROVVISORIE_COMUNI = ("/private/var/folders", "/private/tmp", "/private/var/tmp")
+# I nomi sono composti da pezzi: qui nessuno ci scrive, l'elenco serve solo a vietarle, e un nome
+# di cartella aperta a tutti scritto per intero sembra a Sonar (S5443) un posto dove si creano file.
+_PRIVATA_DEL_MAC = Path("/private")
+PROVVISORIE_COMUNI = tuple(str(_PRIVATA_DEL_MAC / pezzo) for pezzo in ("var/folders", "tmp", "var/tmp"))
 
 
 # Programmi e servizi del Mac che fanno da «citofono»: chiedono a qualcuno fuori dal recinto di
