@@ -2,7 +2,6 @@ import logging
 import os
 import shlex
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Dict, Any
 
@@ -89,32 +88,29 @@ def run_allowed(worktree: Path, command: str, timeout: int = 30, tail: int = 300
                 _logger.warning("Comando rifiutato: percorso fuori dal worktree %s", arg)
                 return {'ok': False, 'output': f'Comando rifiutato: percorso fuori dal worktree {arg}'}
 
-    # Regola 5: ambiente ridotto (TMPDIR: la cartella temporanea è l'unica scrivibile fuori dal lavoro)
-    env = {
-        'PATH': os.environ.get('PATH', ''),
-        'HOME': str(worktree),
-        'TMPDIR': tempfile.gettempdir(),
-        'CI': '1'
-    }
-
-    # Regola 7: il comando gira nel recinto, niente rete e niente chiavi (K03)
+    # Regola 7: il comando gira nel recinto, niente rete e niente chiavi (K03), con una cartella
+    # provvisoria solo sua, l'unica scrivibile fuori dal lavoro, buttata alla fine (K43).
+    # Regola 5: ambiente ridotto. Regola 2 (continua): esecuzione.
     try:
-        argv = recinto.comando(args, worktree)
+        with recinto.chiuso(args, worktree) as dentro:
+            env = {
+                'PATH': os.environ.get('PATH', ''),
+                'HOME': str(worktree),
+                'TMPDIR': str(dentro.provvisoria),
+                'CI': '1'
+            }
+            result = subprocess.run(
+                dentro.argv,
+                cwd=str(worktree),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                shell=False
+            )
     except recinto.RecintoMancante as e:
         _logger.warning("Comando non eseguito: %s", e)
         return {'ok': False, 'output': f'Comando rifiutato: {e}'}
-
-    # Regola 2 (continua): esecuzione
-    try:
-        result = subprocess.run(
-            argv,
-            cwd=str(worktree),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            shell=False
-        )
     except subprocess.TimeoutExpired:
         _logger.warning("Comando scaduto: %s", command)
         return {'ok': False, 'output': 'Comando rifiutato: timeout scaduto'}

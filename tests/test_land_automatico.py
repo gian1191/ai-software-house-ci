@@ -47,7 +47,7 @@ VERDE = [("tools.controlli_pubblici", (0, "True\n", "")), ("rev-parse HEAD", (0,
 
 
 def pubblicazioni(e):
-    return [c for c in e.chiamate if c.startswith("tools/session_sync.sh")]
+    return [c for c in e.chiamate if c.split(" ", 1)[0].endswith("tools/session_sync.sh")]  # K04: script della radice
 
 
 def giro(risposte, avvisi=None):
