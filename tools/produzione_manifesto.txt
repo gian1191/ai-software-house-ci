@@ -28,6 +28,7 @@ DESIGN.md
 CLAUDE.md
 AGENTS.md
 .gitignore
+.gitattributes
 .env.example
 !regole/non-approvate-*
 !**/__pycache__/*

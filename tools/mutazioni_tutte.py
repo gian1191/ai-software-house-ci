@@ -4,9 +4,16 @@
 `tools/mutazioni_critici.py` prova ogni notte otto errori a caso: un assaggio. Qui si provano TUTTI i punti di un
 file (un `==` che diventa `!=`, un `and` che diventa `or`, un `True` che diventa `False`...), in ordine di riga.
 Per ognuno, su una copia del progetto, si lanciano solo le prove che nominano il file: se una diventa rossa
-l'errore è «vista», se restano tutte verdi è «sfuggita». Dopo ogni errore lo stato si salva in
+l'errore è «vista», se restano tutte verdi è «sfuggita». Se le prove non finiscono più entro il tempo massimo
+l'errore conta come visto «per tempo scaduto» (la regola degli attrezzi di questo tipo), ma solo se le stesse prove
+sul file non rovesciato finiscono entro un terzo del tempo massimo: altrimenti è «non misurabile» e resta fuori dal
+voto. `not in` e `is not` sono un solo segno (`not in` ↔ `in`, `is` ↔ `is not`); il `in` di un `for` non si
+rovescia. Un errore finto che rende il file illeggibile non si conta, ma il rapporto lo elenca con il motivo.
+All'avvio si cancellano le copie del progetto rimaste nella cartella temporanea da un lancio interrotto
+(prefisso `mutazioni-tutte-`, ferme da più di un'ora). Dopo ogni errore lo stato si salva in
 runs/mutazioni-tutte/<nome>.json, così un lancio interrotto riprende da dove era arrivato. Alla fine il rapporto
-runs/mutazioni-tutte/<nome>.md dice totale, viste, sfuggite, percentuale e l'elenco delle sfuggite.
+runs/mutazioni-tutte/<nome>.md dice il totale, i visti da una prova rossa, i visti per tempo scaduto, gli sfuggiti,
+la percentuale e l'elenco degli sfuggiti; un file senza punti da rovesciare dà «niente da misurare».
 Il voto si confronta con tools/mutazioni_base.json: se scende lo scrive in cima e manda un avviso.
 Vale anche per i file .js della pagina, con le prove tests/js/*.test.js. Solo libreria standard; uguale su
 Mac e Linux.
@@ -18,22 +25,28 @@ Uso:  python -m tools.mutazioni_tutte <file> [--massimo-minuti N] [--da-capo]
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 import zlib
 from pathlib import Path
 from typing import Callable
 
-from tools import load_guard, notifica_esito
+from tools import load_guard, notifica_esito, percorsi
 from tools import mutazioni_critici as critici
 
 RADICE = Path(__file__).resolve().parent.parent
-CARTELLA = RADICE / "runs" / "mutazioni-tutte"
+CARTELLA = percorsi.cartella_ordini().parent / "mutazioni-tutte"  # runs/ come lo trova tools/percorsi.py
+PREFISSO = "mutazioni-tutte-"  # le copie del progetto nella cartella temporanea: solo queste si puliscono
+UN_ORA = 3600
+CONTRARI_PY = {**critici.CONTRARI, "not in": "in", "is": "is not", "is not": "is"}
 BASE = RADICE / "tools" / "mutazioni_base.json"
 IMPORTANTI = RADICE / "tools" / "mutazioni_importanti.txt"
 CONTRARI_JS = {"===": "!==", "!==": "===", "==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">",
@@ -43,6 +56,7 @@ _SEGNI_JS = re.compile(r"(?<=\s)(?:===|!==|==|!=|<=|>=|<|>)(?=\s)|&&|\|\|")
 _PAROLE_JS = re.compile(r"(?<![\w$.])(?:true|false)(?![\w$])")
 _PRIMA_DI_REGEX = set("(,=:[!&|?{};+-*%<>~^")
 ESITI = {"rosse": "vista", "verdi": "sfuggita", "tempo": "tempo scaduto"}
+_MODULO_JS = re.compile(r"^\s*(?:import\b(?!\s*\()|export\b)", re.M)
 
 
 def _fine_testo(testo: str, i: int, chiusura: str, a_capo_chiude: bool) -> int:
@@ -100,13 +114,44 @@ def e_js(modulo: str) -> bool:
     return modulo.endswith(".js")
 
 
+def punti_py(testo: str, modulo: str) -> list[critici.Mutazione]:
+    """I punti del .py: `not in` e `is not` sono un solo segno; il `in` di un `for` (anche dentro [...]) non si tocca."""
+    try:
+        pezzi = [p for p in tokenize.generate_tokens(io.StringIO(testo).readline)
+                 if p.type in (tokenize.OP, tokenize.NAME)]
+    except (tokenize.TokenError, SyntaxError):
+        return []
+    trovati, for_aperti, profondita, salta = [], set(), 0, False
+    for p, dopo in zip(pezzi, [*pezzi[1:], None]):
+        if p.string in "([{" and p.type == tokenize.OP:
+            profondita += 1
+        elif p.string in ")]}" and p.type == tokenize.OP:
+            for_aperti.discard(profondita)
+            profondita -= 1
+        if salta:
+            salta = False
+            continue
+        if p.string == "for":
+            for_aperti.add(profondita)
+            continue
+        if p.string == "in" and profondita in for_aperti:
+            for_aperti.discard(profondita)
+            continue
+        segno = p.string
+        if dopo is not None and dopo.start[0] == p.end[0] and (segno, dopo.string) in (("not", "in"), ("is", "not")):
+            segno, salta = p.line[p.start[1]:dopo.end[1]], True
+        if " ".join(segno.split()) in CONTRARI_PY and "__name__" not in p.line:
+            trovati.append(critici.Mutazione(modulo, p.start[0], p.start[1], segno))
+    return trovati
+
+
 def punti(testo: str, modulo: str) -> list[critici.Mutazione]:
     """TUTTI i punti del file dove si può rovesciare qualcosa, in ordine di riga e di colonna."""
-    return punti_js(testo, modulo) if e_js(modulo) else critici.punti(testo, modulo)
+    return punti_js(testo, modulo) if e_js(modulo) else punti_py(testo, modulo)
 
 
 def contrario(m: critici.Mutazione) -> str:
-    return (CONTRARI_JS if e_js(m.modulo) else critici.CONTRARI)[m.prima]
+    return CONTRARI_JS[m.prima] if e_js(m.modulo) else CONTRARI_PY[" ".join(m.prima.split())]
 
 
 def muta(testo: str, m: critici.Mutazione) -> str:
@@ -141,21 +186,48 @@ def lancia(argv: list[str], copia: Path, limite: float) -> str:
     return "verdi" if esito.returncode == 0 else "rosse"
 
 
-def valido(mutato: str, modulo: str) -> bool:
-    """Vero se il file mutato si legge ancora: un errore di sintassi non è un errore finto.
+def perche_non_valido(mutato: str, modulo: str) -> str:
+    """"" se il file mutato si legge ancora, altrimenti il motivo: un errore di sintassi non è un errore finto.
 
-    Il .js passa a node dall'ingresso, non come percorso: nessun nome di file finisce tra gli argomenti del comando."""
+    Il .js passa a node dall'ingresso, non come percorso: nessun nome di file finisce tra gli argomenti del comando.
+    Un .js con `import`/`export` si controlla come modulo, gli altri come CommonJS."""
     if not e_js(modulo):
         try:
             compile(mutato, modulo, "exec")
-        except SyntaxError:
-            return False
-        return True
+        except SyntaxError as errore:
+            return f"Python: {errore.msg}"
+        return ""
+    argv = ["node", "--check", *(["--input-type=module"] if _MODULO_JS.search(mutato) else [])]
     try:
-        return subprocess.run(["node", "--check"], input=mutato.encode("utf-8"), capture_output=True, check=False,
-                              timeout=60).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+        esito = subprocess.run(argv, input=mutato.encode("utf-8"), capture_output=True, check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError) as errore:
+        return f"node non risponde: {type(errore).__name__}"
+    righe = [r for r in esito.stderr.decode("utf-8", "replace").splitlines() if "Error" in r]
+    return "" if esito.returncode == 0 else f"node: {righe[0].strip() if righe else 'non si legge'}"
+
+
+def valido(mutato: str, modulo: str) -> bool:
+    return not perche_non_valido(mutato, modulo)
+
+
+def pulisci_copie(cartella: Path | None = None, adesso: float | None = None, say: Callable[[str], None] = print) -> int:
+    """Cancella le copie del progetto lasciate da un lancio interrotto: solo cartelle `mutazioni-tutte-*`, ferme da
+    più di un'ora (un lancio vivo le ritocca dopo ogni errore finto). Restituisce quante ne ha tolte."""
+    cartella = Path(cartella or tempfile.gettempdir())
+    adesso = time.time() if adesso is None else adesso
+    tolte = 0
+    for voce in cartella.glob(f"{PREFISSO}*"):
+        try:
+            vecchia = voce.is_dir() and not voce.is_symlink() and adesso - voce.stat().st_mtime > UN_ORA
+        except OSError:
+            continue
+        if vecchia:
+            shutil.rmtree(voce, ignore_errors=True)
+            tolte += 1
+    if tolte:
+        say(f"Tolte {tolte} copie del progetto rimaste da lanci interrotti." if tolte > 1
+            else "Tolta 1 copia del progetto rimasta da un lancio interrotto.")
+    return tolte
 
 
 def nome_di(modulo: str) -> str:
@@ -198,11 +270,19 @@ def leggi_stato(percorso: Path, modulo: str, impronta: int, da_capo: bool, say: 
 
 
 def conti(stato: dict) -> dict:
+    """Visti = da una prova rossa + per tempo scaduto; il voto è visti su provati. I non misurabili e i non validi
+    restano fuori dal voto."""
     fatti = [f["esito"] for f in stato["fatti"]]
-    viste, sfuggite, tempo = fatti.count("vista"), fatti.count("sfuggita"), fatti.count("tempo scaduto")
-    provati = viste + sfuggite + tempo
-    return {"provati": provati, "viste": viste, "sfuggite": sfuggite, "tempo": tempo,
-            "non_validi": fatti.count("non valida"), "voto": round(100 * viste / provati) if provati else None}
+    rosse, sfuggite, tempo = fatti.count("vista"), fatti.count("sfuggita"), fatti.count("tempo scaduto")
+    viste = rosse + tempo
+    provati = viste + sfuggite
+    return {"provati": provati, "viste": viste, "rosse": rosse, "tempo": tempo, "sfuggite": sfuggite,
+            "non_misurabili": fatti.count("non misurabile"), "non_validi": fatti.count("non valida"),
+            "voto": round(100 * viste / provati) if provati else None}
+
+
+def quanti(n: int, uno: str, tanti: str) -> str:
+    return f"{n} {uno if n == 1 else tanti}"
 
 
 def leggi_base(percorso: Path = BASE) -> dict:
@@ -220,17 +300,26 @@ def rapporto(stato: dict, base: dict) -> str:
     prima = base.get(modulo)
     if isinstance(prima, int) and c["voto"] is not None and c["voto"] < prima:
         righe += [f"⚠️ Voto sceso da {prima}% a {c['voto']}%.", ""]
-    if stato.get("base_rossa"):
+    if not stato.get("totale", len(stato["fatti"])):
+        righe.append(f"{modulo}: niente da misurare (nessun punto da rovesciare).")
+    elif stato.get("base_rossa"):
         righe.append(f"{modulo}: le prove sono rosse (o troppo lente) già senza errori finti: non si può misurare.")
     elif stato.get("senza_prove"):
         righe.append(f"{modulo}: nessuna prova nomina questo file: non si può misurare.")
+    elif not c["provati"]:
+        righe.append(f"{modulo}: niente da misurare (nessun errore finto si è potuto provare).")
     else:
-        riga = (f"{modulo}: {c['provati']} errori finti provati, {c['viste']} visti ({c['voto'] or 0}%), "
-                f"{c['sfuggite']} sfuggiti")
-        riga += f", {c['tempo']} con tempo scaduto" if c["tempo"] else ""
-        righe.append(riga + ".")
-        if c["non_validi"]:
-            righe.append(f"Non contati, perché il file non si leggeva più: {c['non_validi']}.")
+        righe.append(f"{modulo}: {quanti(c['provati'], 'errore finto provato', 'errori finti provati')}, "
+                     f"{quanti(c['viste'], 'visto', 'visti')} ({c['voto']}%): {c['rosse']} da una prova rossa, "
+                     f"{c['tempo']} per tempo scaduto; {quanti(c['sfuggite'], 'sfuggito', 'sfuggiti')}.")
+    if c["non_misurabili"]:
+        righe.append(f"Non misurabili, fuori dal voto (tempo scaduto, ma le prove erano lente già senza errori "
+                     f"finti): {c['non_misurabili']}.")
+    non_validi = [f for f in stato["fatti"] if f["esito"] == "non valida"]
+    if non_validi:
+        righe.append(f"Non contati, perché il file non si leggeva più: {len(non_validi)}.")
+        righe += [f"- riga {f['riga']}: «{f['prima']}» → «{f['dopo']}»: {f.get('motivo') or 'non si legge'}"
+                  for f in non_validi]
     sfuggite = [f for f in stato["fatti"] if f["esito"] == "sfuggita"]
     if sfuggite:
         righe += ["", "## Sfuggiti", ""]
@@ -251,7 +340,7 @@ def chiudi(stato: dict, cartella: Path, base_percorso: Path = BASE) -> str:
 
 def misura(modulo: str, radice: Path = RADICE, cartella: Path = CARTELLA, massimo_minuti: float | None = None,
            da_capo: bool = False, say: Callable[[str], None] = print, base: Path = BASE,
-           orologio: Callable[[], float] = time.monotonic) -> dict:
+           orologio: Callable[[], float] = time.monotonic, temporanea: Path | None = None) -> dict:
     """Prova gli errori finti del file a partire dal primo non ancora fatto; lo stato si salva dopo ognuno."""
     testo = (radice / modulo).read_text(encoding="utf-8")
     tutti = punti(testo, modulo)
@@ -259,38 +348,56 @@ def misura(modulo: str, radice: Path = RADICE, cartella: Path = CARTELLA, massim
     stato = leggi_stato(stato_percorso, modulo, zlib.crc32(testo.encode("utf-8")), da_capo, say)
     stato["totale"] = len(tutti)
     inizio = orologio()
-    with load_guard.slot("suite", say=say, label=f"errori finti in {modulo}"), tempfile.TemporaryDirectory() as d:
+    with load_guard.slot("suite", say=say, label=f"errori finti in {modulo}"):
+        pulisci_copie(temporanea, say=say)
+        if tutti:
+            _prova_tutti(modulo, radice, testo, tutti, stato, stato_percorso, massimo_minuti, say, orologio, inizio,
+                         temporanea)
+        stato["finito"] = stato["finito"] or not tutti
+    scrivi_sicuro(stato_percorso, json.dumps(stato, ensure_ascii=False, indent=1) + "\n")
+    if stato["finito"]:
+        say(chiudi(stato, cartella, base).rstrip())
+    return stato
+
+
+def _prova_tutti(modulo: str, radice: Path, testo: str, tutti: list, stato: dict, stato_percorso: Path,
+                 massimo_minuti: float | None, say: Callable[[str], None], orologio: Callable[[], float],
+                 inizio: float, temporanea: Path | None) -> None:
+    with tempfile.TemporaryDirectory(prefix=PREFISSO, dir=temporanea) as d:
         copia = Path(d) / "copia"
         critici.copia_repo(radice, copia)
         prove = prove_di(modulo, copia)
         stato["senza_prove"] = not prove
         partenza = time.monotonic()
         stato["base_rossa"] = bool(prove) and lancia(comando(modulo, prove), copia, critici.LIMITE_BASE) != "verdi"
+        durata = time.monotonic() - partenza
+        # il tempo scaduto conta come «visto» solo se le prove, senza errori finti, stanno in un terzo del massimo
+        stato["base_lenta"] = durata > critici.LIMITE_BASE / 3
         if not prove or stato["base_rossa"]:
             stato["finito"] = True
-        limite = 10 + 3 * (time.monotonic() - partenza)  # un errore finto può far girare il codice all'infinito
+        limite = 10 + 3 * durata  # un errore finto può far girare il codice all'infinito
         percorso = copia / modulo
         for m in tutti[len(stato["fatti"]):] if not stato["finito"] else []:
             if massimo_minuti is not None and orologio() - inizio >= 60 * massimo_minuti:
                 say(f"Tempo finito: {len(stato['fatti'])} su {len(tutti)}; il prossimo lancio riprende da qui.")
                 break
             mutato = muta(testo, m)
+            motivo = perche_non_valido(mutato, modulo)
             percorso.write_text(mutato, encoding="utf-8")
             try:
-                esito = ESITI[lancia(comando(modulo, prove), copia, limite)] if valido(mutato, modulo) else "non valida"
+                esito = "non valida" if motivo else ESITI[lancia(comando(modulo, prove), copia, limite)]
             finally:
                 percorso.write_text(testo, encoding="utf-8")
+            if esito == "tempo scaduto" and stato["base_lenta"]:
+                esito = "non misurabile"
             stato["fatti"].append({"riga": m.riga, "colonna": m.colonna, "prima": m.prima, "dopo": contrario(m),
                                    "esito": esito, "testo_prima": testo.split("\n")[m.riga - 1],
-                                   "testo_dopo": mutato.split("\n")[m.riga - 1]})
+                                   "testo_dopo": mutato.split("\n")[m.riga - 1], **({"motivo": motivo} if motivo else {})})
             stato["finito"] = len(stato["fatti"]) == len(tutti)
             scrivi_sicuro(stato_percorso, json.dumps(stato, ensure_ascii=False, indent=1) + "\n")
+            os.utime(d)  # la copia è viva: la pulizia di un altro avvio non la tocca
         else:
             stato["finito"] = True
-    scrivi_sicuro(stato_percorso, json.dumps(stato, ensure_ascii=False, indent=1) + "\n")
-    if stato["finito"]:
-        say(chiudi(stato, cartella, base).rstrip())
-    return stato
 
 
 def aggiorna_base(modulo: str, cartella: Path = CARTELLA, base: Path = BASE) -> int | None:

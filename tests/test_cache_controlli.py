@@ -24,7 +24,9 @@ class CacheControlliTest(unittest.TestCase):
             auto = workspace.auto_check(Path(tmp), "typecheck")
             if auto.get("missing"):
                 self.skipTest("mypy non installato")
-            self.assertIn("--cache-dir=/tmp/casa-cache/mypy", auto["command"])
+            # K43: la memoria comune si copia nella provvisoria del comando; mypy scrive solo nella copia
+            self.assertIn("cp -R /tmp/casa-cache/mypy \"$TMPDIR/mypy\"", auto["command"])
+            self.assertIn('--cache-dir="$TMPDIR/mypy"', auto["command"])
 
     def test_lint_non_scrive_cache_nel_progetto(self):
         with tempfile.TemporaryDirectory() as tmp:
