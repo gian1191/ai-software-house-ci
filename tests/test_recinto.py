@@ -22,6 +22,8 @@ from tools import recinto, safe_shell, revisore_controlli, scarico_pacchetti, wo
 from tools.exit_criteria import run_exit_criteria
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
+# Una casa che non sta nella cartella provvisoria in comune, su nessun computer (non viene creata).
+CASA_DAL_POSTO_FISSO = str(Path(os.sep) / "casa-di-prova")
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
                 "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
 
@@ -252,12 +254,35 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
         # Un lavoro non può essere (né contenere) la cartella delle provvisorie: un altro recinto
         # non la apre mai in scrittura.
         cartella = recinto.cartella_provvisorie()
-        self.assertNotIn(Path(tempfile.gettempdir()).resolve(), [cartella, *cartella.parents])
+        # Sta dentro la casa, non nella provvisoria in comune del computer. Il posto si guarda con
+        # una casa dal posto fisso: la promozione prova i file in una copia che sta proprio nella
+        # provvisoria in comune (tools/promozione_verifica.py), e lì la casa è quella copia.
+        self.assertEqual(cartella, recinto.casa_della_casa() / "runs" / ".provvisorie")
+        with mock.patch.dict(os.environ, {"ASH_HOME": CASA_DAL_POSTO_FISSO}):
+            fissa = recinto.cartella_provvisorie()
+        self.assertEqual(fissa, Path(CASA_DAL_POSTO_FISSO).resolve() / "runs" / ".provvisorie")
+        self.assertNotIn(Path(tempfile.gettempdir()).resolve(), [fissa, *fissa.parents])
         with self.assertRaises(recinto.LavoroNonAmmesso):
             recinto._controlla_lavoro(cartella / "x")
         with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
             with self.assertRaises(recinto.LavoroNonAmmesso):
                 recinto._controlla_lavoro(dentro.provvisoria)
+
+    def test_le_provvisorie_reggono_anche_se_la_casa_e_una_copia_nella_provvisoria_in_comune(self):
+        # Così la promozione prova i file prima di pubblicarli: la casa è una copia sotto la
+        # provvisoria in comune. Le regole restano le stesse, dentro quella copia.
+        copia = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, copia, True)
+        with mock.patch.dict(os.environ, {"ASH_HOME": str(copia)}):
+            cartella = recinto.cartella_provvisorie()
+            self.assertEqual(cartella, copia / "runs" / ".provvisorie")
+            with self.assertRaises(recinto.LavoroNonAmmesso):
+                recinto._controlla_lavoro(cartella / "x")
+            with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+                self.assertEqual(dentro.provvisoria.parent, cartella)
+                with self.assertRaises(recinto.LavoroNonAmmesso):
+                    recinto._controlla_lavoro(dentro.provvisoria)
+            self.assertFalse(dentro.provvisoria.exists())
 
 
 class LavoroAParteTest(unittest.TestCase):
