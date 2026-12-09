@@ -7,13 +7,15 @@ bloccano nessuno, quelli nuovi sì. Due gruppi:
     dopo il push: sonar-scanner non è installato in locale).
 
     python -m tools.land_checks [base]      # base predefinita: origin/main
+    python -P -m tools.land_checks --repo <cartella> [base]   # K04: controllore della casa, lavoro guardato da fuori
 
 Una riga può essere esclusa con il commento `land-ok` (da usare solo con un buon motivo).
-Esce con 1 se c'è almeno un problema.
+Esce con 1 se c'è almeno un problema, con 2 se gli argomenti non vanno.
 """
 from __future__ import annotations
 
 import ast
+import os
 import re
 import subprocess
 import sys
@@ -141,8 +143,8 @@ def tool_findings(files: list[str], added: dict[str, dict[int, str]]) -> list[tu
         return []
     found: list[tuple[str, int, str]] = []
     commands = (
-        ([sys.executable, "-m", "ruff", "check", "--isolated", "--select", "E9,F63,F7,F82", "--output-format", "concise", *py], "stile"),
-        ([sys.executable, "-m", "mypy", "--ignore-missing-imports", "--follow-imports=silent", "--no-error-summary",
+        ([sys.executable, "-P", "-m", "ruff", "check", "--isolated", "--select", "E9,F63,F7,F82", "--output-format", "concise", *py], "stile"),
+        ([sys.executable, "-P", "-m", "mypy", "--ignore-missing-imports", "--follow-imports=silent", "--no-error-summary",
           "--cache-dir=/dev/null", *py], "tipi"),
     )
     for argv, label in commands:
@@ -180,7 +182,7 @@ def privacy_findings(added: dict[str, dict[int, str]]) -> list[tuple[str, int, s
     return found
 
 
-def main(base: str | None = None) -> int:
+def controlla(base: str | None = None) -> int:
     base = base or riferimento()
     added = added_lines(base)
     files = sorted(added)
@@ -202,5 +204,37 @@ def main(base: str | None = None) -> int:
     return 1
 
 
+def leggi_argomenti(argv: list[str]) -> tuple[str | None, str | None, str]:
+    """(base, cartella di --repo, errore). K04: il controllore della casa guarda il lavoro da fuori con --repo."""
+    base: str | None = None
+    repo: str | None = None
+    resto = list(argv)
+    while resto:
+        voce = resto.pop(0)
+        if voce == "--repo":
+            if not resto:
+                return None, None, "manca la cartella dopo --repo"
+            repo = resto.pop(0)
+        elif base is None:
+            base = voce
+    return base, repo, ""
+
+
+def main(*argv: str) -> int:
+    """`main(base)` o, da riga di comando, con --repo i comandi git e i file letti sono quelli della cartella data.
+    Il codice del controllore resta quello da cui si parte (lanciato con `python -P`, non dal lavoro)."""
+    base, repo, errore = leggi_argomenti(list(argv))
+    if errore:
+        print(f"Controlli di qualità: {errore}")
+        return 2
+    if repo is not None:
+        try:
+            os.chdir(repo)
+        except OSError as problema:
+            print(f"Controlli di qualità: non posso entrare in {repo}: {problema}")
+            return 2
+    return controlla(base)
+
+
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:2]))
+    sys.exit(main(*sys.argv[1:]))

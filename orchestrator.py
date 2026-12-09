@@ -1279,10 +1279,18 @@ class HouseNodes:
                 return self.fail(state, f"Installazione delle dipendenze non riuscita (`{install}`):\n"
                                  + setup["output"])
         import shlex
-        gate = workspace.run_tests(worktree, f"PYTHONPATH={shlex.quote(str(HOUSE_DIR))} {shlex.quote(sys.executable)} -m tools.land_checks {shlex.quote(state['base_sha'])}", 300)
+        # K04: il controllore è quello della casa (cd nella casa, `-P`: la cartella del lavoro non entra negli import);
+        # il lavoro lo guarda da fuori con --repo. Il cancello si apre solo con «tutto bene» (codice 0).
+        casa = shlex.quote(str(HOUSE_DIR))
+        gate = workspace.run_tests(worktree, f"cd {casa} && PYTHONPATH={casa} {shlex.quote(sys.executable)} -P -m tools.land_checks "
+                                   f"--repo {shlex.quote(str(worktree))} {shlex.quote(state['base_sha'])}", 300)
         if gate.get("exit_code") == 1:
             visual_office.emit(CHECKS, "say", "🛡️ Controllo di qualità: il diff introduce problemi che Sonar segnalerebbe")
             return self.fail(state, "Il codice nuovo introduce problemi che Sonar segnala. Correggili senza aggiungerne altri:\n" + gate["output"])
+        if gate.get("exit_code") != 0:
+            visual_office.emit(CHECKS, "say", "🛡️ Controllo di qualità non riuscito: il lavoro resta fermo")
+            return self.fail(state, f"Il controllo di qualità non è riuscito (codice {gate.get('exit_code')}): "
+                             "nel dubbio il lavoro resta fermo.\n" + str(gate.get("output", "")))
         mirato = test_mirati.comando_mirato(config["tests"]["command"], worktree, state.get("suite_sha"))
         if mirato:
             print(f"   🎯 Dal secondo ciclo solo i test dei file toccati: {mirato}")

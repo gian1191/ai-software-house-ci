@@ -200,8 +200,9 @@ def verde_scritto(ramo: str, wt: Path, esegui=subprocess.run) -> bool:
 
 def pubblica(tema: str, wt: Path, esegui=subprocess.run) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "RAMO_BASE"}
-    return esegui(["tools/session_sync.sh", "land", tema], capture_output=True, text=True, cwd=str(wt), env=env,
-                  check=False)
+    # K04: lo script di land è quello della radice (la casa), non quello del worktree: il lavoro non sceglie il suo cancello.
+    return esegui([str(RADICE / "tools" / "session_sync.sh"), "land", tema], capture_output=True, text=True, cwd=str(wt),
+                  env=env, check=False)
 
 
 def lavora(tema: str, base: str = "sviluppo", wt: Path | None = None, esegui=subprocess.run, dormi=time.sleep,
