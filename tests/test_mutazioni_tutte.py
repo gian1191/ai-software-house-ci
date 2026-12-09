@@ -216,11 +216,10 @@ class TestJs(Base):
         self.assertEqual([(f["prima"], f["esito"]) for f in stato["fatti"]], [(">", "vista"), ("&&", "sfuggita"), ("true", "vista")])
 
     def test_js_che_non_si_legge_e_node_assente(self):
-        percorso = self.d / "x.js"
-        percorso.write_text("a = ;\n", encoding="utf-8")
-        self.assertFalse(mt.valido("a = ;\n", percorso, "x.js"))
+        self.assertFalse(mt.valido("a = ;\n", "x.js"))
+        self.assertTrue(mt.valido("module.exports = 1;\nreturn;\n", "x.js"))
         with mock.patch.object(mt.subprocess, "run", side_effect=OSError):
-            self.assertFalse(mt.valido("", percorso, "x.js"))
+            self.assertFalse(mt.valido("", "x.js"))
             self.assertEqual(mt.lancia(["node"], self.d, 5), "rosse")
 
 

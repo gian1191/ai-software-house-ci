@@ -141,8 +141,10 @@ def lancia(argv: list[str], copia: Path, limite: float) -> str:
     return "verdi" if esito.returncode == 0 else "rosse"
 
 
-def valido(mutato: str, percorso: Path, modulo: str) -> bool:
-    """Vero se il file mutato (già scritto in percorso) si legge ancora: un errore di sintassi non è un errore finto."""
+def valido(mutato: str, modulo: str) -> bool:
+    """Vero se il file mutato si legge ancora: un errore di sintassi non è un errore finto.
+
+    Il .js passa a node dall'ingresso, non come percorso: nessun nome di file finisce tra gli argomenti del comando."""
     if not e_js(modulo):
         try:
             compile(mutato, modulo, "exec")
@@ -150,7 +152,8 @@ def valido(mutato: str, percorso: Path, modulo: str) -> bool:
             return False
         return True
     try:
-        return subprocess.run(["node", "--check", str(percorso)], capture_output=True, check=False, timeout=60).returncode == 0
+        return subprocess.run(["node", "--check"], input=mutato.encode("utf-8"), capture_output=True, check=False,
+                              timeout=60).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -274,7 +277,7 @@ def misura(modulo: str, radice: Path = RADICE, cartella: Path = CARTELLA, massim
             mutato = muta(testo, m)
             percorso.write_text(mutato, encoding="utf-8")
             try:
-                esito = ESITI[lancia(comando(modulo, prove), copia, limite)] if valido(mutato, percorso, modulo) else "non valida"
+                esito = ESITI[lancia(comando(modulo, prove), copia, limite)] if valido(mutato, modulo) else "non valida"
             finally:
                 percorso.write_text(testo, encoding="utf-8")
             stato["fatti"].append({"riga": m.riga, "colonna": m.colonna, "prima": m.prima, "dopo": contrario(m),
