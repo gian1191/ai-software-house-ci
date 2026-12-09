@@ -86,7 +86,8 @@ class LandSaltaLeProveSoloConFoglioRecente(unittest.TestCase):
 
     def test_skip_tests_vale_solo_con_il_foglio_di_meno_di_un_ora(self):
         rotta = "import unittest\nclass R(unittest.TestCase):\n    def test_rosso(self):\n        self.fail('rossa')\n"
-        testa = self.lavoro({"tests/test_rosso.py": rotta})
+        # il repo finto ignora __pycache__: il primo giro lancia le prove, e Python può lasciarlo nel worktree
+        testa = self.lavoro({"tests/test_rosso.py": rotta, ".gitignore": ".venv/\nruns/\nwork/\n__pycache__/\n"})
         self.emergenza(minuti_fa=120)
         esito = self.land(SKIP_TESTS="1")
         self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
