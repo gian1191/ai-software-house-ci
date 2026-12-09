@@ -110,6 +110,14 @@ class EsitoSessione(unittest.TestCase):
         self.assertEqual(ug.esito_sessione(RAMO, [TROPPI]), "interrotta")
         self.assertEqual(ug.esito_sessione(RAMO, [TROPPI_SENZA_SEGNO]), "non approvato")
 
+    def test_parole_con_la_maiuscola(self):
+        riga = f"a: finito x ⏹ Troppi passaggi nel ciclo (sessione '{SESSIONE}')"
+        self.assertEqual(ug.esito_sessione(RAMO, [riga]), "non approvato")
+        riga = f"a: finito x Non approvato (sessione '{SESSIONE}')"
+        self.assertEqual(ug.esito_sessione(RAMO, [riga]), "non approvato")
+        riga = f"a: finito x Interrotta a metà (sessione '{SESSIONE}')"
+        self.assertEqual(ug.esito_sessione(RAMO, [riga]), "interrotta")
+
     def test_interrotta(self):
         self.assertEqual(ug.esito_sessione(RAMO, [INTERROTTA]), "interrotta")
         riga = f"a: finito x sessione interrotta a metà (sessione '{SESSIONE}')"
@@ -176,6 +184,13 @@ class LavoroVuoto(unittest.TestCase):
 
     def test_file_vuoto_insieme_a_lavoro_vero(self):
         self.assertIsNone(ug.lavoro_vuoto(DIFF_404 + DIFF_VERO))
+
+    def test_righe_che_sembrano_testate_dentro_un_pezzo(self):
+        # Una riga aggiunta «++ x» diventa «+++ x» nel diff: dentro un pezzo è lavoro, non una testata.
+        diff = "diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1,1 +1,3 @@\n x\n+x\n+++ x\n"
+        self.assertIsNone(ug.lavoro_vuoto(diff))
+        diff = "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n x\n+x\n--- \n"
+        self.assertIsNone(ug.lavoro_vuoto(diff))
 
     def test_righe_tolte_sono_lavoro(self):
         diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,1 @@\n x = 1\n-y = 2\n"
@@ -356,6 +371,10 @@ class RigaDiComando(unittest.TestCase):
         self.assertEqual(self.lancia("abc", RAMO)[0], 1)
         self.assertEqual(self.lancia("393")[0], 1)
         self.assertEqual(self.lancia("393", "ai-house/x; rm")[0], 1)
+        self.assertEqual(self.lancia("393", "--output=/tmp/x")[0], 1)
+        codice, testo = self.lancia("393", "-x")
+        self.assertEqual(codice, 1)
+        self.assertIn("uso:", testo)
 
 
 if __name__ == "__main__":

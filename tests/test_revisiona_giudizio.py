@@ -63,6 +63,21 @@ class RevisionaGiudizio(unittest.TestCase):
         self.assertEqual(self.chiamate, [])
         self.assertFalse((Path(self.radice) / "runs" / "revisioni" / "pr-7.json").exists())
 
+    def test_registro_mancante_non_chiama_il_modello(self):
+        self.ramo("pr-7", "Unione PR 7 (ai-house/S)")
+        ok, motivo = self.revisiona("pr-7")
+        self.assertFalse(ok)
+        self.assertIn("senza esito", motivo)
+        self.assertEqual(self.chiamate, [])
+
+    def test_registro_illeggibile_non_chiama_il_modello(self):
+        (self.cartella / "fila-stato.txt").mkdir()
+        self.ramo("pr-7", "Unione PR 7 (ai-house/S)")
+        ok, motivo = self.revisiona("pr-7")
+        self.assertFalse(ok)
+        self.assertIn("senza esito", motivo)
+        self.assertEqual(self.chiamate, [])
+
     def test_con_il_si_di_titolare_si_va_avanti(self):
         (self.cartella / "fila-stato.txt").write_text(NON_APPROVATO, encoding="utf-8")
         (self.cartella / "unioni-permesse.txt").write_text("SI-TITOLARE pr-7\n", encoding="utf-8")

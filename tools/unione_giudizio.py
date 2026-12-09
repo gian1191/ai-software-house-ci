@@ -9,18 +9,19 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from tools.percorsi_ordini import cartella_ordini
 from tools.ramo_base import riferimento
 
 PREFISSO_CASA = "ai-house/"
-_RAMO_VALIDO = re.compile(r"^[A-Za-z0-9/_-]+$")
-_TEMA_RICHIESTA = re.compile(r"^pr-(\d{1,9})$")
+_RAMO_VALIDO = re.compile(r"[A-Za-z0-9][A-Za-z0-9/_-]{0,200}")
+_TEMA_RICHIESTA = re.compile(r"pr-(\d{1,9})")
 # «approvato» conta solo con il segno ✅ subito prima e a parola intera: «non approvato» non vale mai.
-_APPROVATO = re.compile(r"✅\s*approvat[oa]\b")
-_NON_APPROVATO = re.compile(r"\bnon\s+approvat[oa]\b|⚠️|❌|\btroppi passaggi\b")
-_INTERROTTA = re.compile(r"⛔|\binterrott[ao]\b")
+_APPROVATO = re.compile(r"✅\s*approvat[oa]\b", re.IGNORECASE)
+_NON_APPROVATO = re.compile(r"\bnon\s+approvat[oa]\b|⚠️|❌|\btroppi passaggi\b", re.IGNORECASE)
+_INTERROTTA = re.compile(r"⛔|\binterrott[ao]\b", re.IGNORECASE)
 # Commenti per tipo di file: «#» è un titolo nei .md, quindi lì non conta come commento.
 _COMMENTI = {
     (".py", ".sh", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".txt"): ("#",),
@@ -66,41 +67,52 @@ def _commento(nome: str, riga: str) -> bool:
     return False
 
 
-def _file_del_diff(diff: str) -> list[dict]:
-    """Divide il diff unificato per file: nome, se è nuovo, righe tolte, aggiunte e già presenti."""
-    files: list[dict] = []
-    corrente = None
+@dataclass
+class _File:
+    """Un file del diff: nome, se è nuovo o cambiato in altro modo, righe tolte, aggiunte e già presenti."""
+    nome: str
+    nuovo: bool = False
+    altro: bool = False
+    tolte: int = 0
+    pezzi: int = 0
+    aggiunte: list[str] = field(default_factory=list)
+    presenti: list[str] = field(default_factory=list)
+
+
+def _file_del_diff(diff: str) -> list[_File]:
+    """Divide il diff unificato per file."""
+    files: list[_File] = []
+    corrente: _File | None = None
     for riga in diff.splitlines():
         if riga.startswith("diff --git "):
-            corrente = {"nome": riga.rsplit(" b/", 1)[-1], "nuovo": False, "altro": False,
-                        "aggiunte": [], "tolte": 0, "presenti": [], "pezzi": 0}
+            corrente = _File(riga.rsplit(" b/", 1)[-1])
             files.append(corrente)
         elif corrente is None:
             continue
         elif riga.startswith("new file mode"):
-            corrente["nuovo"] = True
+            corrente.nuovo = True
         elif riga.startswith(("deleted file mode", "Binary files", "rename from", "old mode")):
-            corrente["altro"] = True
-        elif riga.startswith(("--- ", "+++ ")):
+            corrente.altro = True
+        elif not corrente.pezzi and riga.startswith(("--- ", "+++ ")):
             continue
         elif riga.startswith("@@"):
-            corrente["pezzi"] += 1
+            corrente.pezzi += 1
         elif riga.startswith("+"):
-            corrente["aggiunte"].append(riga[1:])
+            corrente.aggiunte.append(riga[1:])
         elif riga.startswith("-"):
-            corrente["tolte"] += 1
+            corrente.tolte += 1
         elif riga.startswith(" "):
-            corrente["presenti"].append(riga[1:])
+            corrente.presenti.append(riga[1:])
     return files
 
 
-def _righe_vere(file: dict) -> list[str]:
+def _righe_vere(file: _File) -> list[str]:
     """Righe aggiunte che portano qualcosa: non vuote, non commenti, non doppie di un'altra riga del file."""
-    tutte = file["presenti"] + file["aggiunte"]
+    tutte = file.presenti + file.aggiunte
     vere = []
-    for riga in file["aggiunte"]:
+    for riga in file.aggiunte:
         pulita = riga.strip()
-        if not pulita or _commento(file["nome"], pulita):
+        if not pulita or _commento(file.nome, pulita):
             continue
         if tutte.count(riga) > 1:
             continue
@@ -115,18 +127,18 @@ def lavoro_vuoto(diff: str) -> str | None:
         return "il lavoro non cambia nessun file"
     motivi = set()
     for file in files:
-        if file["altro"] or file["tolte"]:
+        if file.altro or file.tolte:
             return None
-        if not file["aggiunte"]:
-            if file["nuovo"] or not file["pezzi"]:
-                motivi.add(f"file di zero righe ({file['nome']})")
+        if not file.aggiunte:
+            if file.nuovo or not file.pezzi:
+                motivi.add(f"file di zero righe ({file.nome})")
                 continue
         if _righe_vere(file):
             return None
-        if any(r.strip() and not _commento(file["nome"], r.strip()) for r in file["aggiunte"]):
-            motivi.add(f"solo righe doppie, già presenti nello stesso file ({file['nome']})")
-        elif file["aggiunte"]:
-            motivi.add(f"solo righe vuote e commenti ({file['nome']})")
+        if any(r.strip() and not _commento(file.nome, r.strip()) for r in file.aggiunte):
+            motivi.add(f"solo righe doppie, già presenti nello stesso file ({file.nome})")
+        elif file.aggiunte:
+            motivi.add(f"solo righe vuote e commenti ({file.nome})")
     return "; ".join(sorted(motivi)) or None
 
 
@@ -156,8 +168,9 @@ def permessa(numero: int, ramo: str, righe_stato, diff: str, si_di_titolare) -> 
                    f"Per unirlo lo stesso scrivi «SI-TITOLARE pr-{numero}» in unioni-permesse.txt")
 
 
-def _ultimo_commit(radice: str, tema: str) -> str:
-    risposta = subprocess.run(["git", "-C", radice, "log", "-1", "--format=%s", f"ai/{tema}", "--"],
+def _ultimo_commit(radice: str, numero: int) -> str:
+    # Il ramo si costruisce dal numero (un intero), mai dal testo del tema: niente argomenti strani per git.
+    risposta = subprocess.run(["git", "-C", radice, "log", "-1", "--format=%s", "--end-of-options", f"ai/pr-{int(numero)}", "--"],
                               capture_output=True, text=True, check=False)
     return risposta.stdout.strip() if risposta.returncode == 0 else ""
 
@@ -165,11 +178,11 @@ def _ultimo_commit(radice: str, tema: str) -> str:
 def giudizio_richiesta(radice: str, tema: str, diff: str) -> tuple[bool, str] | None:
     """Per il Revisore: None se il tema non è una richiesta «pr-<N>»; altrimenti (si può unire?, motivo).
     Numero e ramo vengono dall'ultimo commit di ai/<tema>, «Unione PR <N> (<ramo>)» (allinea-pr.sh)."""
-    trovato = _TEMA_RICHIESTA.match(tema or "")
+    trovato = _TEMA_RICHIESTA.fullmatch(tema or "")
     if not trovato:
         return None
     numero = int(trovato[1])
-    unione = re.match(rf"^Unione PR {numero} \((?P<ramo>[A-Za-z0-9/_-]+)\)$", _ultimo_commit(radice, tema))
+    unione = re.match(rf"^Unione PR {numero} \((?P<ramo>[A-Za-z0-9/_-]+)\)$", _ultimo_commit(radice, numero))
     if not unione:
         return False, f"non unito: nell'ultimo commit non trovo «Unione PR {numero} (<ramo>)» (PR {numero})"
     ordini = cartella_ordini(Path(radice) / "runs")
@@ -184,16 +197,26 @@ def _leggi(percorso: Path) -> list[str]:
         return []
 
 
+def _ramo_remoto(cartella: str, ramo: str) -> str:
+    """«origin/<ramo>» come lo scrive git stesso, se quel ramo è stato scaricato; altrimenti stringa vuota.
+    A git va il nome letto dal suo elenco, non il testo arrivato dalla riga di comando."""
+    elenco = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"],
+                            cwd=cartella, capture_output=True, text=True, check=False)
+    cercato = f"origin/{ramo}"
+    return next((nome for nome in elenco.stdout.splitlines() if nome == cercato), "")
+
+
 def main(argomenti: list[str], cartella: str = ".") -> int:
-    if len(argomenti) != 2 or not argomenti[0].isdigit() or not _RAMO_VALIDO.match(argomenti[1]):
+    if len(argomenti) != 2 or not argomenti[0].isdigit() or not _RAMO_VALIDO.fullmatch(argomenti[1]):
         print("uso: python -m tools.unione_giudizio <numero PR> <ramo>")
         return 1
     numero, ramo = int(argomenti[0]), argomenti[1]
     ordini = cartella_ordini(Path(cartella) / "runs")
-    risposta = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "-U1000000",
-                               f"{riferimento()}...origin/{ramo}"],
-                              cwd=cartella, capture_output=True, text=True, check=False)
-    if risposta.returncode != 0:
+    remoto = _ramo_remoto(cartella, ramo)
+    risposta = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "-U1000000", "--end-of-options",
+                               f"{riferimento()}...{remoto}", "--"],
+                              cwd=cartella, capture_output=True, text=True, check=False) if remoto else None
+    if risposta is None or risposta.returncode != 0:
         print(f"non unito: non riesco a leggere il lavoro del ramo {ramo} (PR {numero})")
         return 1
     ok, motivo = permessa(numero, ramo, _leggi(ordini / "fila-stato.txt"), risposta.stdout,
