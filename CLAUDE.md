@@ -3,8 +3,8 @@
 Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
 
 1. **Mai modificare file nel checkout condiviso** (`~/Ai-Software-House`): è solo la copia di riferimento di `main` (sta sul ramo `cartella-condivisa`, che segue `origin/main`), usata anche da ufficio e casa.
-2. **Ogni thread ha il suo worktree e il suo ramo**: `tools/session_sync.sh start <tema>` crea `work/<tema>` (ramo `ai/<tema>`) da `origin/main` e stampa il percorso. Lavora e fai commit solo lì.
-3. **Per pubblicare**: `tools/session_sync.sh land <tema>`. Prende un lock, fa rebase su `origin/main`, lancia i test, spinge su `main` solo in fast-forward e allinea il checkout condiviso (se è pulito). Se c'è un conflitto o i test falliscono non pubblica: risolvi nel worktree e rilancia.
+2. **Ogni thread ha il suo worktree e il suo ramo**: `tools/session_sync.sh start <tema>` crea `work/<tema>` (ramo `ai/<tema>`) dal ramo base (oggi `sviluppo`) e stampa il percorso. Lavora e fai commit solo lì.
+3. **Per pubblicare**: `tools/session_sync.sh land <tema>`. Prende un lock, fa rebase sul ramo base (oggi `sviluppo`, deciso da `runs/ramo-base.txt`; se il file manca, `main`), lancia le prove, spinge sul ramo base solo in fast-forward. La cartella condivisa la muove solo la promozione. `land` ha bisogno di `SONAR_TOKEN`; senza, non pubblica. Se c'è un conflitto o i test falliscono non pubblica: risolvi nel worktree e rilancia.
 4. **Mai `push --force`** su `main`, mai commit diretti su `main`.
 5. A lavoro pubblicato: `tools/session_sync.sh finish <tema>`. Per vedere lo stato di tutti: `tools/session_sync.sh status`.
 6. Prima di finire il turno niente modifiche non committate: o commit + `land`, o lo dici esplicitamente.
@@ -12,10 +12,10 @@ Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
 7. **Pulizia**: le PR che non servono vanno sempre chiuse e subito dopo si cancella il loro branch; ogni branch non più necessario (dopo unione o chiusura PR) va cancellato. Mai cancellare `main` né rami con lavoro non unito e non abbandonato: in dubbio chiedere.
 
 I rami `ai-house/*` e le cartelle `runs/` sono della casa (orchestrator): non toccarli.
-Test: `.venv/bin/python -m unittest discover -s tests`.
+Test: `.venv/bin/python -m tools.prove_di_regola` più le prove dei file toccati. La suite intera la fa la copia pubblica.
 
 ## Carico del Mac
-Lavori pesanti (sessioni della casa, ricerche con whisper/ffmpeg, suite di test) passano da `tools/load_guard.py`: una ricerca alla volta, al massimo due sessioni di sviluppo, una suite alla volta; se il Mac è carico aspettano e lo dicono. Per una suite a mano: `.venv/bin/python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests`. `session_sync.sh land` lo fa già. Mai lanciare più suite o più ricerche in parallelo saltando la coda.
+Lavori pesanti (sessioni della casa, ricerche con whisper/ffmpeg, suite di test) passano da `tools/load_guard.py`: una ricerca alla volta, al massimo due sessioni di sviluppo, una suite alla volta; se il Mac è carico aspettano e lo dicono. La suite intera non si lancia a mano di routine: la fa la copia pubblica. `session_sync.sh land` lo fa già. Mai lanciare più suite o più ricerche in parallelo saltando la coda.
 
 ## Titolo delle PR: a cosa serve
 Il titolo di ogni PR (anche per i thread Claude) dice **a cosa serve** il lavoro, in parole semplici, non il gesto tecnico: «Per: leggere i dati salvati dall'app», non «prepariamo una funzione che legge un testo JSON». La casa lo prende dalla riga `SCOPO:` dell'ordine (o dalla «SPIEGAZIONE SEMPLICE:»); lo stesso scopo apre «Cosa cambia» e diventa «Verde per: …» sul repo pubblico.

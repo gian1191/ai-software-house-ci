@@ -236,3 +236,9 @@ tools/pulizia_automatica.py
 orchestrator.py
 tools/pulizia_automatica.py
 tools/workspace.py
+# 9/12/2026: Titolare ha detto sì («Sì, tutto», scheda di scelta) a cambiare CLAUDE.md e le tre pagine, ordini B72 e B73 (sessione L179)
+CLAUDE.md
+README.md
+docs/architettura/01-panoramica.md
+docs/guida/02-come-si-usa.md
+tests/test_claude_ramo_base.py
