@@ -19,3 +19,5 @@ Lavori pesanti (sessioni della casa, ricerche con whisper/ffmpeg, suite di test)
 
 ## Titolo delle PR: a cosa serve
 Il titolo di ogni PR (anche per i thread Claude) dice **a cosa serve** il lavoro, in parole semplici, non il gesto tecnico: «Per: leggere i dati salvati dall'app», non «prepariamo una funzione che legge un testo JSON». La casa lo prende dalla riga `SCOPO:` dell'ordine (o dalla «SPIEGAZIONE SEMPLICE:»); lo stesso scopo apre «Cosa cambia» e diventa «Verde per: …» sul repo pubblico.
+
+**Lavori riservati.** Un lavoro è riservato quando ripara un errore di sicurezza «molto» o «abbastanza» grave che non è ancora pubblicato in `main`. Il suo titolo (PR e commit) comincia con «Per (riservato): …». Nel progetto privato resta il titolo vero; nella copia pubblica diventa «Verde per: un lavoro della casa». Il nome del ramo non descrive il buco, e la riga di commento in `.claude/collegamento-minimo.txt` dice solo data, sessione e sigla dell'ordine. Il codice e le prove restano visibili nella copia pubblica: per questo le riparazioni gravi si uniscono e si pubblicano in fretta.
