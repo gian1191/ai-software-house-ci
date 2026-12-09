@@ -11,14 +11,14 @@ from unittest import mock
 from tools import recinto
 
 
-def _passante(cmd, worktree, piattaforma=None, *, scorta=None):
+def _passante(cmd, worktree, piattaforma=None, *, scorta=None, **_):
     return ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
 
 
 def senza_recinto_dove_manca():
     """Da chiamare in setUpModule: dove il recinto manca, lo sostituisce fino alla fine del modulo."""
     try:
-        recinto.comando("true", tempfile.gettempdir())
+        recinto.comando("true", tempfile.gettempdir(), provvisoria=tempfile.gettempdir())
         return
     except recinto.RecintoMancante:
         pass

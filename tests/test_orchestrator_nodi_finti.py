@@ -182,7 +182,8 @@ class SessioniTest(unittest.TestCase):
             (casa / "runs" / "senza-worktree").mkdir()
             with mock.patch.object(orch, "HOUSE_DIR", casa), \
                     mock.patch.object(orch.workspace, "git", side_effect=lambda *a, **k: "/proj/.git" if "--git-common-dir" in a else "ramo"), \
-                    mock.patch.object(orch.workspace, "remove_worktree") as togli, redirect_stdout(io.StringIO()) as out:
+                    mock.patch.object(orch.workspace, "file_non_salvati", return_value=[]), \
+                    mock.patch.object(orch.workspace, "remove_worktree", return_value="") as togli, redirect_stdout(io.StringIO()) as out:
                 tolte = orch.clean_sessions()
                 a_secco = orch.clean_sessions(dry_run=True)
         self.assertEqual(tolte, ["a", "c"])

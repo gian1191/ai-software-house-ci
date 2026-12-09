@@ -383,7 +383,8 @@ class InstallazioneSenzaReteTest(unittest.TestCase):
         with mock.patch.object(recinto, "comando", side_effect=finto):
             workspace.run_tests(self.tmp, "echo prove")
             workspace.run_tests(self.tmp, workspace.Installazione("npm install --offline", self.scorta))
-        self.assertEqual(chiamate, [{"scorta": None}, {"scorta": self.scorta}])
+        self.assertEqual([opzioni["scorta"] for opzioni in chiamate], [None, self.scorta])
+        self.assertTrue(all("rete" not in opzioni for opzioni in chiamate))
 
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()

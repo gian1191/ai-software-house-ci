@@ -6,7 +6,6 @@ in italiano per ogni comando fallito.
 """
 
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import List, Tuple
 
@@ -44,23 +43,21 @@ def run_exit_criteria(
 
     for cmd in commands:
         try:
-            # Il codice dei modelli gira nel recinto: niente rete, niente chiavi (K03).
-            argv = recinto.comando(cmd, worktree_path)
-        except recinto.RecintoMancante as errore:
-            return False, f"Comando non eseguito: {cmd}\n{errore}"
-        try:
-            # Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
-            with tempfile.TemporaryDirectory(prefix="casa-finta-") as casa_finta:
+            # Il codice dei modelli gira nel recinto: niente rete, niente chiavi, una provvisoria
+            # solo sua (K03, K43). Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
+            with recinto.chiuso(cmd, worktree_path) as dentro:
                 result = subprocess.run(
-                    argv,
+                    dentro.argv,
                     cwd=worktree,
                     capture_output=True,
                     text=True,
                     timeout=timeout,
-                    env=ambiente(Path(casa_finta)),
+                    env=ambiente(dentro.casa_finta),
                 )
             exit_code = result.returncode
             output = (result.stdout or "") + (result.stderr or "")
+        except recinto.RecintoMancante as errore:
+            return False, f"Comando non eseguito: {cmd}\n{errore}"
         except subprocess.TimeoutExpired as e:
             exit_code = -1
             output = f"timeout scaduto dopo {timeout} secondi"
