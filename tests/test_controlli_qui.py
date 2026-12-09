@@ -318,6 +318,10 @@ class RecintoVeroTest(unittest.TestCase):
         self.personale = cartella / f"k53-prova-{os.getpid()}.txt"
         self.personale.write_text("SEGRETO-K53", encoding="utf-8")
         self.addCleanup(self.personale.unlink, missing_ok=True)  # si cancella solo il file della prova
+        # K42: tutta la cartella personale è chiusa, non solo le cartelle delle chiavi. Un file nei Documenti.
+        self.documento = Path.home() / "Documents" / f"k53-prova-{os.getpid()}.txt"
+        self.documento.write_text("SEGRETO-K42", encoding="utf-8")
+        self.addCleanup(self.documento.unlink, missing_ok=True)
 
     def progetto(self, nome, prove):
         cartella = self.tmp / nome
@@ -342,9 +346,10 @@ class RecintoVeroTest(unittest.TestCase):
         self.assertEqual((rc, frasi[-1]), (1, "rosso: prove"))
 
     def test_ognuna_da_sola_da_rosso(self):
-        """Ciascuna delle due prove cattive viene fermata dal recinto, non solo una delle due."""
+        """Ciascuna delle prove cattive viene fermata dal recinto, non solo una di loro."""
+        documenti = PROVA_FILE_PERSONALE.format(percorso=str(self.documento)).replace("esito-file", "esito-documenti")
         for nome, testo in (("file", PROVA_FILE_PERSONALE.format(percorso=str(self.personale))),
-                            ("rete", PROVA_INTERNET)):
+                            ("documenti", documenti), ("rete", PROVA_INTERNET)):
             with self.subTest(nome):
                 cartella = self.progetto(nome, {f"test_{nome}.py": testo})
                 rc, frasi = self.controlla(cartella)
