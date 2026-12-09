@@ -235,6 +235,8 @@ tools/mutazioni_base.json
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
 orchestrator.py
 tools/pulizia_automatica.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L180, ordine B74: l'elenco dei guardiani è sempre giusto)
+tools/guardiani_elenco.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 ha detto sì nella scheda (sessione L190, ordine B85: l'attrezzo degli errori finti li prova tutti e conta giusto)
 tools/mutazioni_tutte.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L186, ordini B80 e B81: la pulizia a mano non butta file non salvati né lavoro tolto da GitHub)
