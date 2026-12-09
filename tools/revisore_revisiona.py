@@ -1,5 +1,5 @@
 from tools import pr_solo_vuoti, revisione_firma, revisore_testo
-from tools import revisore_controlli
+from tools import revisore_controlli, unione_giudizio
 from tools.qa_verdetto import ha_verdetto, PROMEMORIA
 from tools.revisore import MODELLO, diff_del_ramo, chiama_claude
 
@@ -20,6 +20,10 @@ def revisiona(radice: str, tema: str, richiesta: str, chiama=None, cartella_lavo
         return False, "nessuna differenza da rivedere"
     if pr_solo_vuoti.solo_file_vuoti(radice, tema):
         return False, pr_solo_vuoti.FEEDBACK
+    # B33: una richiesta bocciata dal Revisore della sua sessione, o vuota, non va avanti (niente chiamata al modello).
+    giudizio = unione_giudizio.giudizio_richiesta(radice, tema, diff)
+    if giudizio is not None and not giudizio[0]:
+        return giudizio
     if revisore_testo.troppo_lungo(diff):
         # K06: il revisore non firma un lavoro che non ha potuto leggere tutto.
         return False, revisore_testo.TROPPO_LUNGO
