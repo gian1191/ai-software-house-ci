@@ -26,6 +26,7 @@ class TestRamoBase(unittest.TestCase):
         git(self.root, "config", "user.name", "t")
         (self.root / "tools").mkdir()
         shutil.copy(SCRIPT, self.root / "tools" / "session_sync.sh")
+        (self.root / "tools" / "__init__.py").write_text("")  # K04: il land prende tools/ dalla base
         (self.root / "file.txt").write_text("uno\n")
         (self.root / "runs").mkdir()
         (self.root / ".gitignore").write_text("runs/\nwork/\n")

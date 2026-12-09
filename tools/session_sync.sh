@@ -14,6 +14,8 @@
 # Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
 # Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
+# K04: i controlli (DOC_CMD, REGOLE_CMD, CHECK_CMD, TEST_CMD) girano con tools/ di origin/$BASE (copia fidata, python -P):
+# cambiare un controllore nel proprio ramo non cambia il controllo del proprio land.
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso), SKIP_TESTS=1 salta i test; SKIP_CHECKS=1 salta i controlli di qualità (tools/land_checks.py); TEST_CMD cambia il comando di test.
 set -euo pipefail
 
@@ -24,12 +26,14 @@ LOCK="$GITDIR/session-sync.lock"
 PY="$ROOT/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
 [[ -n "${RAMO_BASE:-}" ]] || RAMO_BASE="$([[ -f "$ROOT/runs/ramo-base.txt" ]] && tr -d '[:space:]' < "$ROOT/runs/ramo-base.txt" || true)"  # interruttore unico: runs/ramo-base.txt
 BASE="${RAMO_BASE:-main}"  # ramo dove si pubblica: main oggi, sviluppo dopo il passaggio (RAMO_BASE=sviluppo)
+# K04: «$PYF» è python con i soli tools/ della copia fidata ($IMPORT, preparata da copia_fidata a ogni giro del land).
+PYF="env PYTHONPATH=\"\$IMPORT\" $PY -P"
 # Prove di regola (controlli rapidi su tutto il repository): girano sempre, anche se TEST_CMD lancia solo alcuni test.
-REGOLE_CMD="${REGOLE_CMD:-$PY -m tools.load_guard run suite -- env -u RAMO_BASE $PY -m tools.prove_di_regola}"
+REGOLE_CMD="${REGOLE_CMD:-$PYF -m tools.load_guard run suite -- env -u RAMO_BASE $PYF -m tools.prove_di_regola}"
 # Una sola suite alla volta sul Mac: le altre aspettano in coda (tools/load_guard.py).
-DOC_CMD="${DOC_CMD:-$PY -m tools.doc_obbligatoria origin/$BASE && $PY -m tools.doc_costanti}"
-CHECK_CMD="${CHECK_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.land_checks origin/$BASE && $PY -m tools.non_rompere origin/$BASE && $PY -m tools.copertura_js origin/$BASE && $PY -m tools.copertura_shell --controlla origin/$BASE && $PY -m tools.sonar_copertura land origin/$BASE}"
-TEST_CMD="${TEST_CMD:-$PY -m tools.load_guard run suite -- $PY -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
+DOC_CMD="${DOC_CMD:-$PYF -m tools.doc_obbligatoria origin/$BASE && $PYF -m tools.doc_costanti}"
+CHECK_CMD="${CHECK_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.land_checks origin/$BASE && $PYF -m tools.non_rompere origin/$BASE && $PYF -m tools.copertura_js origin/$BASE && $PYF -m tools.copertura_shell --controlla origin/$BASE && $PYF -m tools.sonar_copertura land origin/$BASE}"
+TEST_CMD="${TEST_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
 
 esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?}: $*" >> "$ROOT/runs/land-esiti.log" || true; }
 avvisa_land() { [[ "${cmd:-}" == land ]] && (cd "${wt:-$ROOT}" && "${PY:-python3}" -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*") >/dev/null 2>&1 || true; }
@@ -92,6 +96,25 @@ sync_skills() {
   rm -rf "$d"
 }
 
+# K04: la copia fidata per i controlli. FIDATA è il lavoro (il suo commit) con tools/ preso da origin/$BASE, tranne gli
+# script shell (quelli si misurano, non controllano). Sta in work/ come un worktree: le misure che guardano la loro
+# cartella (copertura_js, copertura_shell, sonar_copertura) vedono il lavoro. IMPORT contiene solo «tools» (un
+# collegamento a FIDATA/tools): nel PYTHONPATH non entra nient'altro del lavoro. Si toglie a ogni uscita.
+copia_fidata() {
+  rm -rf "${FIDATA:-}" "${IMPORT:-}"
+  FIDATA="$(mktemp -d "$ROOT/work/.fidata-$tema.XXXXXX")" && IMPORT="$(mktemp -d "${TMPDIR:-/tmp}/fidata-import.XXXXXX")" \
+    || die "non riesco a preparare la copia fidata dei controlli: non pubblico"
+  git -C "$wt" archive HEAD | tar -x -C "$FIDATA" || die "non riesco a copiare il lavoro per i controlli: non pubblico"
+  rm -rf "$FIDATA/tools"
+  git -C "$ROOT" archive "origin/$BASE" tools | tar -x -C "$FIDATA" || die "non riesco a prendere tools/ da origin/$BASE: non pubblico"
+  [[ -f "$FIDATA/tools/__init__.py" ]] || die "la copia fidata di tools/ da origin/$BASE è vuota: non pubblico"
+  find "$FIDATA/tools" -name '*.sh' -type f -delete
+  if [[ -n "$(git -C "$wt" ls-files -- ':(glob)tools/**/*.sh')" ]]; then
+    git -C "$wt" archive HEAD -- ':(glob)tools/**/*.sh' | tar -x -C "$FIDATA" || die "non riesco a copiare gli script del lavoro: non pubblico"
+  fi
+  ln -s "$FIDATA/tools" "$IMPORT/tools"
+}
+
 cmd="${1:-}"; tema="${2:-}"
 case "$cmd" in
   start)
@@ -120,16 +143,18 @@ case "$cmd" in
     fi
     [[ ! -f "$wt/tools/sovrapposizioni.py" ]] || (cd "$wt" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") || true  # solo avviso
     lock
+    trap 'rm -rf "$LOCK" "${FIDATA:-}" "${IMPORT:-}"' EXIT  # K04: anche la copia fidata, a ogni uscita
     provata=""  # main su cui sono già passati controlli e suite in un giro precedente
     for _ in 1 2 3; do
       git -C "$wt" fetch --quiet origin "$BASE"
       git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { conf="$(git -C "$wt" diff --name-only --diff-filter=U | head -5 | tr '\n' ' ')"; git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto vero nel rebase su origin/$BASE (file: ${conf:-?}): risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
+      copia_fidata
       salta=0
-      if [[ -n "$provata" ]] && (cd "$wt" && "$PY" -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
+      if [[ -n "$provata" ]] && (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
       base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
       echo "Documentazione obbligatoria e numeri dei documenti ..."
       (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata (DOC_OBBLIGATORIA=avviso solo per un periodo di prova): non pubblico"
-      if [[ "$salta" != 1 && -f "$wt/tools/prove_di_regola.py" ]]; then
+      if [[ "$salta" != 1 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
         echo "Prove di regola ..."
         (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
       fi
