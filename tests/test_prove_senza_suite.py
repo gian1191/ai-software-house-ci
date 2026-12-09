@@ -56,7 +56,7 @@ class Scegli(unittest.TestCase):
         self.assertEqual(len(s.moduli), ps.MASSIMO + 1)  # più il controllo rapido
         self.assertTrue({"test_alfa", "test_script", "test_regola"} <= set(s.moduli))
         self.assertGreater(s.tagliate, 0)
-        self.assertIn("lasciate a GitHub", "\n".join(s.righe()))
+        self.assertIn("lasciate al progetto pubblico", "\n".join(s.righe()))
 
 
 class ProveDeiVicini(unittest.TestCase):
@@ -134,6 +134,98 @@ class ProveDeiVicini(unittest.TestCase):
         s = ps.scegli(self.wt, ["tools/solo.py"])
         self.assertEqual(s.bloccanti, ["tools/solo.py"])
         self.assertEqual(s.dai_vicini, ["test_usa_solo"])
+
+
+class PezziCentrali(unittest.TestCase):
+    """Per i pezzi usati da tanti: la scelta mette davanti le prove che li usano davvero (ordine C42)."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.wt = Path(cartella.name)
+        self.scrivi("tests/test_regola.py", "# prova-di-regola\n")
+
+    def scrivi(self, nome, testo=""):
+        file = self.wt / nome
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(testo)
+
+    def test_un_vicino_senza_prova_propria_porta_prima_chi_lo_importa(self):
+        self.scrivi("tools/base.py", "X = 1\n")
+        self.scrivi("tests/test_base.py", "from tools import base\n")
+        self.scrivi("tools/vicino.py", "from tools import base\n")  # nessuna prova col suo nome
+        for i in range(80):
+            self.scrivi(f"tests/test_a{i:03}.py", "# cita vicino, ma non lo importa\n")
+        for i in range(3):
+            self.scrivi(f"tests/test_z{i}.py", "from tools import vicino\n")  # in fondo all'ordine alfabetico
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(s.dai_vicini[:3], ["test_z0", "test_z1", "test_z2"])
+        self.assertEqual(s.dai_vicini[3:6], ["test_a000", "test_a001", "test_a002"])  # poi l'alfabeto
+        self.assertEqual(len(s.dai_vicini), ps.MASSIMO - len(s.dirette))
+
+    def test_fra_le_dirette_chi_importa_il_file_passa_davanti(self):
+        self.scrivi("tools/base.py", "X = 1\n")
+        for i in range(ps.MASSIMO + 10):
+            self.scrivi(f"tests/test_a{i:03}.py", "# parla di base\n")
+        self.scrivi("tests/test_zeta.py", "from tools import base\n")
+        s = ps.scegli(self.wt, ["tools/base.py"])
+        self.assertEqual(s.dirette[0], "test_zeta")
+        self.assertEqual(len(s.dirette), ps.MASSIMO)
+
+    def test_se_cambia_init_contano_i_moduli_che_importa_non_il_nome_della_cartella(self):
+        self.scrivi("tools/__init__.py", "from tools import uno, due\n")
+        self.scrivi("tools/uno.py")
+        self.scrivi("tools/due.py")
+        self.scrivi("tests/test_uno.py", "from tools import uno\n")
+        self.scrivi("tests/test_due.py", "from tools import due\n")
+        for i in range(100):
+            self.scrivi(f"tests/test_t{i:03}.py", "# prove degli attrezzi: tools\n")
+        s = ps.scegli(self.wt, ["tools/__init__.py"])
+        self.assertEqual(s.dirette, ["test_due", "test_uno"])
+        self.assertTrue({"test_uno", "test_due", "test_regola"} <= set(s.moduli))
+        self.assertNotIn("test_t000", s.moduli)
+        self.assertEqual(s.bloccanti, [])
+        self.assertLessEqual(len(set(s.moduli) - {"test_regola"}), ps.MASSIMO)
+
+    def test_tetto_in_tutto_e_rapporto_con_i_tre_numeri(self):
+        self.scrivi("tools/__init__.py", "from tools import alfa\n")
+        self.scrivi("tools/alfa.py")
+        for i in range(ps.MASSIMO + 40):
+            self.scrivi(f"tests/test_m{i:03}.py", "from tools import alfa\n")
+        for i in range(30):
+            self.scrivi(f"tools/usa_alfa{i}.py", "from tools import alfa\n")
+            self.scrivi(f"tests/test_usa_alfa{i}.py", f"from tools import usa_alfa{i}\n")
+        s = ps.scegli(self.wt, ["tools/alfa.py", "tools/__init__.py"])
+        scelte = set(s.moduli) - {"test_regola"}
+        self.assertLessEqual(len(scelte), ps.MASSIMO)
+        self.assertEqual(len(s.dirette) + len(s.dai_vicini), len(scelte))
+        self.assertGreater(s.tagliate, 0)
+        riga = [r for r in s.righe() if r.startswith("Prove scelte:")]
+        self.assertEqual(len(riga), 1)
+        self.assertIn(f"{len(s.dirette)} dirette, {len(s.dai_vicini)} dei vicini, "
+                      f"{s.tagliate} lasciate al progetto pubblico", riga[0])
+
+    def test_init_tolto_non_ha_moduli_importati(self):
+        self.assertEqual(ps._prove_dei_moduli_importati(self.wt, "tools/__init__.py", "tests", {}), [])
+
+    def test_init_che_importa_cose_fuori_dal_progetto_o_se_stesso_le_salta(self):
+        self.scrivi("tools/__init__.py", "import os\nfrom tools import uno\nimport tools\n")
+        self.scrivi("tools/uno.py")
+        self.scrivi("tests/test_uno.py", "from tools import uno\n")
+        testi = {"test_uno": "from tools import uno\n"}
+        self.assertEqual(ps._prove_dei_moduli_importati(self.wt, "tools/__init__.py", "tests", testi), [["test_uno"]])
+
+    def test_un_sottopacchetto_importato_non_porta_prove_col_nome_della_cartella(self):
+        self.scrivi("tools/__init__.py", "from tools import sotto\n")
+        self.scrivi("tools/sotto/__init__.py", "X = 1\n")
+        testi = {"test_sotto": "# sotto\n"}
+        self.assertEqual(ps._prove_dei_moduli_importati(self.wt, "tools/__init__.py", "tests", testi), [])
+
+    def test_pacchetto_senza_moduli_importati_torna_al_nome(self):
+        self.scrivi("pezzo/__init__.py", "X = 1\n")
+        self.scrivi("tests/test_pezzo.py", "import pezzo\n")
+        s = ps.scegli(self.wt, ["pezzo/__init__.py"])
+        self.assertIn("test_pezzo", s.moduli)
 
 
 class NienteCodiceNienteVicini(unittest.TestCase):

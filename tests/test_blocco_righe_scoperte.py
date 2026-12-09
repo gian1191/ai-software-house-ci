@@ -30,6 +30,7 @@ class LandDaVero(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.scrivi("tools/__init__.py", "")
         self.scrivi("tests/__init__.py", "")
+        self.scrivi(promuovi.MANIFESTO, "tools/\ntests/\n")  # si misura nella copia pubblica (G21)
         self.salva("base")
         self.git("tag", "base")
 

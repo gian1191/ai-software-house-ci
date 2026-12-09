@@ -41,8 +41,9 @@ def _lancia_con_limite(argv, cwd=None, env=None, **_):
     Il recinto chiude la rete e le tue cose; se manca alza recinto.RecintoMancante e il passo non parte.
     """
     cartella = Path(cwd or ".").resolve()  # percorso intero: «cd -» o «cd -P» porterebbero in un'altra cartella
-    dentro = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(cartella), *recinto.comando(argv, cartella)]
-    codice = limite_tempo.esegui_con_limite(dentro, load_guard.secondi_massimi("suite"), env=env)
+    with recinto.chiuso(argv, cartella) as chiuso:  # una provvisoria solo per questo passo, buttata alla fine (K43)
+        dentro = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(cartella), *chiuso.argv]
+        codice = limite_tempo.esegui_con_limite(dentro, load_guard.secondi_massimi("suite"), env=env)
     return SimpleNamespace(returncode=codice, stdout="", stderr="")
 
 

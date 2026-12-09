@@ -7,8 +7,10 @@ Legge la copertura da SonarCloud (progetto gian1191_ai-software-house) e BLOCCA,
   - alla promozione: sviluppo ha anche una sola riga nuova scoperta (le elenca);
   - al land: la copertura di sviluppo, già analizzata da Sonar nella PR, è più bassa di main, oppure un file di codice
     toccato non ha nessun test che lo nomina (le righe nuove resterebbero scoperte);
-  - al land: misurando qui con coverage i test dei file toccati, resta scoperta anche una sola riga nuova o cambiata
-    (questo blocco non si scavalca con SONAR_CORREZIONE=1 né perché la modifica porta test).
+  - al land: misurando con coverage i test dei file toccati, resta scoperta anche una sola riga nuova o cambiata
+    (questo blocco non si scavalca con SONAR_CORREZIONE=1 né perché la modifica porta test). Si misura in una copia
+    fatta come quella pubblica (solo i file dell'elenco approvato della base), la stessa che Sonar misura alla
+    promozione: se la copia non si fa, «non misurato» e si blocca.
 Con sviluppo già peggiorato al land passa solo una correzione (SONAR_CORREZIONE=1 o una modifica che porta test),
 con avviso e riga in runs/land-forzati.log; a Claude l'hook chiede conferma per SONAR_CORREZIONE=1. In main
 non entra comunque: lì il blocco della promozione si scavalca solo con --accetto-peggioramento.
@@ -22,18 +24,21 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
 
-from tools import copertura_righe_nuove, load_guard, riferimento_git, test_mirati
+from tools import copertura_righe_nuove, load_guard, promuovi, recinto, riferimento_git, test_mirati
 
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
@@ -48,6 +53,8 @@ MISURATI_SINGOLI = ("orchestrator.py", "model_gateway.py", "start_house.py", "sc
 # le prove misurate non devono ereditare le scelte del land in corso né il token vero di Sonar
 VARIABILI_DEL_LAND = ("RAMO_BASE", "TEST_CMD", "CHECK_CMD", "DOC_CMD", "SONAR_CORREZIONE", "SONAR_TOKEN")
 ELENCO_MASSIMO = 50
+NON_MISURATO = "non misurato"
+SOLO_FUORI = "provata solo da una prova che nella copia pubblica si salta"
 
 
 class CoperturaNonLetta(Exception):
@@ -296,23 +303,73 @@ def misura_locale(worktree: Path, moduli: list[str], esegui=subprocess.run) -> d
         return copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8"))
 
 
+def _cartella_per_la_copia() -> Path:
+    """Dove nasce la copia: mai nelle cartelle provvisorie in comune del Mac (le prove del recinto rifiutano una
+    casa che sta lì); in quel caso runs/.provvisorie della casa."""
+    comune = Path(tempfile.gettempdir()).resolve()
+    if not any(comune == Path(p) or Path(p) in comune.parents for p in recinto.PROVVISORIE_COMUNI):
+        return comune
+    cartella = recinto.cartella_provvisorie()
+    cartella.mkdir(parents=True, exist_ok=True)
+    return cartella
+
+
+@contextlib.contextmanager
+def copia_pubblica(worktree: Path, base: str):
+    """Il lavoro come sarà nella copia pubblica: solo i file dell'elenco già approvato della base (la stessa strada
+    di controlli_pubblici.albero), estratto in una cartella nuova e tolto alla fine."""
+    try:
+        with contextlib.chdir(worktree):
+            albero = promuovi.albero_filtrato("HEAD", manifesto_da=riferimento_git.sicuro(base))
+        archivio = subprocess.run(["git", "archive", "--format=tar", albero], cwd=worktree, capture_output=True, check=False)
+        if archivio.returncode != 0:
+            raise RuntimeError(archivio.stderr.decode(errors="replace").strip())
+    except (RuntimeError, OSError) as errore:
+        raise CoperturaNonLetta(f"{NON_MISURATO}: non riesco a fare la copia come quella pubblica ({errore})") from errore
+    cartella = Path(tempfile.mkdtemp(prefix="copia-pubblica-", dir=_cartella_per_la_copia()))
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archivio.stdout)) as pacco:
+            pacco.extractall(cartella, filter="data")
+        yield cartella
+    finally:
+        shutil.rmtree(cartella, ignore_errors=True)
+
+
+def _eseguita(misure: dict[str, dict[int, int]], nome: str, righe) -> bool:
+    return any(misure.get(nome, {}).get(riga, 0) > 0 for riga in righe)
+
+
 def motivo_righe_nuove(worktree: Path, base: str, misura=misura_locale) -> str | None:
-    """None se ogni riga nuova o cambiata è eseguita da una prova; altrimenti quali mancano."""
+    """None se ogni riga nuova o cambiata è eseguita da una prova nella copia pubblica; altrimenti quali mancano.
+    Per le righe che nel progetto intero invece sono eseguite lo dice: la prova che le esegue nella copia si salta."""
     try:
         nuove = righe_da_coprire(worktree, base)
         if not nuove:
             return None
         cambiati = test_mirati.file_cambiati(worktree, base)
         moduli = prove_dei_file(worktree, [*nuove, *(c for c in cambiati if c.startswith("tests/"))])
-        print(f"Copertura locale delle righe nuove: {len(nuove)} file, {len(moduli)} moduli di test ...", flush=True)
-        misure = misura(worktree, moduli) if moduli else {}
+        with copia_pubblica(worktree, base) as copia:
+            nuove = {n: r for n, r in nuove.items() if (copia / n).is_file()}  # Sonar misura solo i file pubblici
+            presenti = [m for m in moduli if (copia / (m.replace(".", "/") + ".py")).is_file()]
+            print(f"Copertura delle righe nuove nella copia pubblica: {len(nuove)} file, {len(presenti)} moduli di test ...",
+                  flush=True)
+            misure = misura(copia, presenti) if nuove and presenti else {}
+        _, _, scoperte = copertura_righe_nuove.calcola(nuove, misure)
+        mai = [n for n in sorted(nuove) if n not in misure and ha_istruzioni(worktree / n)]
+        if not scoperte and not mai:
+            return None
+        fuori = misura(worktree, moduli) if moduli else {}
     except (CoperturaNonLetta, OSError, ValueError) as errore:
         return str(errore)
-    _, _, scoperte = copertura_righe_nuove.calcola(nuove, misure)
-    mai = [f"{n} (mai eseguito dalle prove)" for n in sorted(nuove) if n not in misure and ha_istruzioni(worktree / n)]
-    if not scoperte and not mai:
-        return None
-    return f"righe nuove o cambiate non coperte da nessuna prova: {_elenco(scoperte + mai)}. Aggiungi le prove, poi rilancia"
+    voci = []
+    for voce in scoperte:
+        nome, _, riga = voce.rpartition(":")
+        voci.append(f"{voce} ({SOLO_FUORI})" if _eseguita(fuori, nome, [int(riga)]) else voce)
+    for nome in mai:
+        voci.append(f"{nome} (mai eseguito dalle prove; {SOLO_FUORI})" if _eseguita(fuori, nome, nuove[nome])
+                    else f"{nome} (mai eseguito dalle prove)")
+    return (f"righe nuove o cambiate non coperte da nessuna prova nella copia pubblica: {_elenco(voci)}. "
+            "Aggiungi le prove, poi rilancia")
 
 
 def registra_passaggio(motivo: str, perche: str) -> None:

@@ -185,6 +185,9 @@ tools/controlli_qui.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L77, ordine S10: prove di regola di nuovo verdi)
 tools/land_automatico.py
 tools/recinto.py
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L78, ordini C39-C42)
+tools/prove_ballerine.py
+tools/prove_senza_suite.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
 docs/architettura/prove-ballerine.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L85, ordini K57, C59: main e sviluppo non si cancellano, comunque sia scritto il nome)
@@ -232,6 +235,10 @@ tools/mutazioni_base.json
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
 orchestrator.py
 tools/pulizia_automatica.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L180, ordine B74: l'elenco dei guardiani è sempre giusto)
+tools/guardiani_elenco.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 ha detto sì nella scheda (sessione L190, ordine B85: l'attrezzo degli errori finti li prova tutti e conta giusto)
+tools/mutazioni_tutte.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L186, ordini B80 e B81: la pulizia a mano non butta file non salvati né lavoro tolto da GitHub)
 orchestrator.py
 tools/pulizia_automatica.py
@@ -242,3 +249,19 @@ README.md
 docs/architettura/01-panoramica.md
 docs/guida/02-come-si-usa.md
 tests/test_claude_ramo_base.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K04: i controlli li fa una copia fidata)
+orchestrator.py
+tools/land_automatico.py
+tools/land_checks.py
+tools/session_sync.sh
+# 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e alla richiesta per questa riga ha risposto «sì» (sessione L89, ordini K43, K62: cartella provvisoria privata nel recinto, Node senza memoria dei programmi già letti)
+tools/ambiente_pulito.py
+tools/controlli_qui.py
+tools/copertura_js.py
+tools/exit_criteria.py
+tools/recinto.py
+tools/revisore_controlli.py
+tools/safe_shell.py
+tools/workspace.py
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L222, ordini G21, G22: righe nuove misurate nella copia pubblica, prove saltate con il motivo)
+tools/sonar_copertura.py

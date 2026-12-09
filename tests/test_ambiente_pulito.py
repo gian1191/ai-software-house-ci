@@ -27,9 +27,18 @@ class TestAmbientePulito(unittest.TestCase):
     def test_solo_le_voci_ammesse(self):
         with tempfile.TemporaryDirectory() as casa, mock.patch.dict(os.environ, SEGRETI):
             env = ambiente_pulito.ambiente(Path(casa))
-        self.assertLessEqual(set(env), {"PATH", "LANG", "LC_ALL", "TMPDIR", "CI", "HOME"})
+        self.assertLessEqual(set(env), {"PATH", "LANG", "LC_ALL", "TMPDIR", "CI", "HOME", "NODE_DISABLE_COMPILE_CACHE"})
         self.assertEqual(env["CI"], "1")
         self.assertEqual(env["HOME"], str(casa))
+
+    def test_node_non_usa_la_memoria_dei_programmi_gia_letti(self):
+        # K62: Node non prende per buona la memoria lasciata nella cartella provvisoria da chiunque.
+        voci = {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata", "NODE_DISABLE_COMPILE_CACHE": "0"}
+        with tempfile.TemporaryDirectory() as casa, mock.patch.dict(os.environ, voci):
+            env = ambiente_pulito.ambiente(Path(casa))
+        self.assertEqual(env["NODE_DISABLE_COMPILE_CACHE"], "1")
+        self.assertNotIn("NODE_COMPILE_CACHE", env)
+        self.assertNotIn("NODE_COMPILE_CACHE", ambiente_pulito.VOCI_AMMESSE)
 
     def test_exit_criteria_non_passa_le_chiavi(self):
         with tempfile.TemporaryDirectory() as cartella, mock.patch.dict(os.environ, SEGRETI):
