@@ -181,7 +181,7 @@ class TestRamiLocaliPubblica(unittest.TestCase):
         for t in temi:
             (radice / "work" / t).mkdir(parents=True)
         python = radice / ".venv" / "bin" / "python"
-        python.write_text(f'#!/bin/bash\ncase "$2" in tools.rami_locali) printf "%s\\n" {" ".join(temi)};; tools.revisore_cli) exit {0 if revisore_ok else 1};; esac\n', encoding="utf-8")
+        python.write_text(f'#!/bin/bash\ncase " $* " in *" tools.rami_locali "*) printf "%s\\n" {" ".join(temi)};; *" tools.revisore_cli "*) exit {0 if revisore_ok else 1};; esac\n', encoding="utf-8")  # B88: il Revisore ora parte con -P
         python.chmod(0o755)
         sync = radice / "tools" / "session_sync.sh"
         sync.write_text(f'#!/bin/bash\necho "sync $*" >> "{a.chiamate}"\n[ "$1" = land ] && exit {0 if land_ok else 1}\nexit 0\n', encoding="utf-8")
