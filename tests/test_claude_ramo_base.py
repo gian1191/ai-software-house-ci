@@ -1,3 +1,4 @@
+# prova-di-regola
 """B72: CLAUDE.md dice che il lavoro parte dal ramo base, non più da origin/main."""
 import unittest
 from pathlib import Path
