@@ -254,6 +254,9 @@ orchestrator.py
 tools/land_automatico.py
 tools/land_checks.py
 tools/session_sync.sh
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K07)
+tools/promuovi.py
+tools/session_sync.sh
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e alla richiesta per questa riga ha risposto «sì» (sessione L89, ordini K43, K62: cartella provvisoria privata nel recinto, Node senza memoria dei programmi già letti)
 tools/ambiente_pulito.py
 tools/controlli_qui.py
@@ -276,3 +279,6 @@ tools/rami_locali_pubblica.sh
 tools/titoli_pubblici.py
 # 9/12/2026: Titolare ha risposto «Sì» nel thread, il 9/12 alle 20:50, alla regola dei lavori riservati da aggiungere in CLAUDE.md (sessione L213, ordine G11)
 CLAUDE.md
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 20:49 ha risposto «Sì» a questa riga (sessione L93, ordine S12: in sviluppo si entra solo con il verde della copia pubblica, e lo dice un comando)
+tools/unione_pr.py
+tools/verde_per_unire.py

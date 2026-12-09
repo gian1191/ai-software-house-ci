@@ -18,8 +18,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+
+from tools import percorsi_ordini
 
 MANIFESTO = "tools/produzione_manifesto.txt"
 # modi git che non sono file veri: collegamento simbolico e progetto git annidato. Non entrano mai nella copia.
@@ -177,7 +180,34 @@ def avvisa(esito: str, titoli: list[str]) -> None:
         pass
 
 
+# K07: le scorciatoie valgono solo con il foglio di emergenza recente, come in `session_sync.sh land`.
+SCORCIATOIE = ("--senza-prove", "--senza-ci", "--accetto-peggioramento")
+_QUI = Path(__file__).resolve().parent.parent
+RADICE_CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI  # la casa, non la cartella da cui si lancia
+EMERGENZA_VALE = 3600  # secondi: un foglio più vecchio di 1 ora non vale
+
+
+def foglio_emergenza(radice: Path) -> Path:
+    return percorsi_ordini.cartella_ordini(radice / "runs") / "EMERGENZA.txt"
+
+
+def emergenza_recente(radice: Path, adesso: float | None = None) -> bool:
+    """Vero se il foglio EMERGENZA.txt nella cartella degli ordini c'è ed è di meno di 1 ora."""
+    try:
+        eta = (time.time() if adesso is None else adesso) - foglio_emergenza(radice).stat().st_mtime
+    except OSError:
+        return False
+    return eta < EMERGENZA_VALE
+
+
 def main(argv: list[str]) -> int:
+    scorciatoie = [o for o in SCORCIATOIE if o in argv]
+    if scorciatoie:
+        if not emergenza_recente(RADICE_CASA):
+            print(f"Promozione rifiutata: {' '.join(scorciatoie)} vale solo con {foglio_emergenza(RADICE_CASA)} "
+                  "di meno di 1 ora (K07).")
+            return 1
+        print(f"ATTENZIONE: EMERGENZA, promozione con {' '.join(scorciatoie)}: controlli ridotti.")
     try:
         pubblica = "--pubblica" in argv
         copia = False
