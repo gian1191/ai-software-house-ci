@@ -13,7 +13,8 @@ for T in $("$PY" -m tools.rami_locali); do
   grep -qx "$T" "$RIV" 2>/dev/null && { say "$T: già in rami-da-rivedere.txt, salto"; continue; }
   pgrep -f "start_house.py" >/dev/null && { say "ferma: la casa sta lavorando, riprovo al prossimo giro"; exit 0; }
   say "$T: avvio la revisione firmata"
-  (cd "work/$T" && "$PY" -m tools.revisore_cli "$T" --richiesta "Revisione del ramo locale $T") >>"$S" 2>&1 || { say "$T: il Revisore non ha approvato, messo in rami-da-rivedere.txt"; echo "$T" >> "$RIV"; continue; }
+  # B88: il Revisore è sempre quello della casa ($R, python -P), mai la copia che il lavoro porta in work/$T.
+  (cd "$R" && PYTHONPATH="$R" "$PY" -P -m tools.revisore_cli "$T" --richiesta "Revisione del ramo locale $T") >>"$S" 2>&1 || { say "$T: il Revisore non ha approvato, messo in rami-da-rivedere.txt"; echo "$T" >> "$RIV"; continue; }
   if ! tools/session_sync.sh land "$T" >>"$S" 2>&1; then
     K=$(grep -c "^$T$" "$TENT" 2>/dev/null); echo "$T" >> "$TENT"
     [[ "${K:-0}" -ge 2 ]] && { echo "$T" >> "$RIV"; say "$T: pubblicazione fallita 3 volte, messo in rami-da-rivedere.txt"; } || say "$T: pubblicazione non riuscita, riprovo al prossimo giro"

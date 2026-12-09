@@ -6,12 +6,14 @@ import runpy
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from tools import mutazioni_tutte as mt
+from tools import percorsi
 
 # Un modulo di dieci righe: le prove guardano grande() e pari(), nessuna guarda segno().
 CODICE = ("def grande(a):\n    return a > 1\n\n\ndef pari(n):\n    return n % 2 == 0 and n != 7\n\n\n"
@@ -21,6 +23,11 @@ PROVA_GRANDE = ("import unittest\nfrom tools import calcolo\n\n\nclass T(unittes
 PROVA_PARI = ("import unittest\nfrom tools import calcolo\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n"
               "        self.assertTrue(calcolo.pari(4))\n        self.assertFalse(calcolo.pari(3))\n"
               "        self.assertFalse(calcolo.pari(7))\n")
+# `not in` e `is not` sono un solo segno; il `in` dei `for` (anche dentro [...]) non è un punto.
+SEGNI = ("def f(a, b):\n    return a not in b and a is not None or b is None\n\n\n"
+         "def g(c):\n    return [x for x in c if x in (1, 2)] + [y for y, z in c]\n\n\nfor k in []:\n    pass\n")
+SEGNI_ATTESI = [(2, "not in", "in"), (2, "and", "or"), (2, "is not", "is"), (2, "or", "and"), (2, "is", "is not"),
+                (6, "in", "not in")]
 ATTESI = [(2, ">"), (6, "=="), (6, "and"), (6, "!="), (10, ">="), (10, "or"), (10, "False")]
 JS = "function grande(a) {\n  return a > 1 && true;\n}\nmodule.exports = { grande };\n"
 PROVA_JS = ('"use strict";\nconst test = require("node:test");\nconst assert = require("node:assert");\n'
@@ -80,6 +87,28 @@ class TestPunti(unittest.TestCase):
         p = mt.punti(CODICE, "tools/calcolo.py")[2]
         self.assertEqual(mt.muta(CODICE, p).split("\n")[5], "    return n % 2 == 0 or n != 7")
 
+    def test_not_in_is_e_is_not_tutti_leggibili(self):
+        trovati = mt.punti(SEGNI, "tools/segni.py")
+        self.assertEqual([(m.riga, m.prima, mt.contrario(m)) for m in trovati], SEGNI_ATTESI)
+        for m in trovati:
+            self.assertEqual(mt.perche_non_valido(mt.muta(SEGNI, m), "tools/segni.py"), "", m)
+        self.assertEqual(mt.muta(SEGNI, trovati[0]).split("\n")[1], "    return a in b and a is not None or b is None")
+        self.assertEqual(mt.muta(SEGNI, trovati[2]).split("\n")[1], "    return a not in b and a is None or b is None")
+        largo = [(m.prima, mt.contrario(m)) for m in mt.punti("a = b not  in c\n", "t.py")]
+        self.assertEqual(largo, [("not  in", "in")])
+        self.assertEqual(mt.punti("x = (\n", "t.py"), [])
+        self.assertEqual(mt.punti("a = not \\\n  b\n", "t.py"), [])  # `not` da solo (a capo) non è un punto
+
+    def test_file_vero_nessun_punto_scartato(self):
+        modulo = "tools/ufficio_pr_stato.py"
+        testo = (mt.RADICE / modulo).read_text(encoding="utf-8")
+        trovati = mt.punti(testo, modulo)
+        self.assertIn("not in", [m.prima for m in trovati])
+        self.assertEqual([m for m in trovati if not mt.valido(mt.muta(testo, m), modulo)], [])
+
+    def test_motivo_se_non_si_legge(self):
+        self.assertEqual(mt.perche_non_valido("x = (\n", "t.py")[:8], "Python: ")
+
 
 class TestMisura(Base):
     def test_viste_e_sfuggite_con_riga_e_testo(self):
@@ -87,9 +116,11 @@ class TestMisura(Base):
         self.assertTrue(stato["finito"])
         self.assertEqual([(f["riga"], f["prima"]) for f in stato["fatti"]], ATTESI)
         self.assertEqual([f["esito"] for f in stato["fatti"]], ["vista"] * 4 + ["sfuggita"] * 3)
-        self.assertEqual(mt.conti(stato), {"provati": 7, "viste": 4, "sfuggite": 3, "tempo": 0, "non_validi": 0, "voto": 57})
+        self.assertEqual(mt.conti(stato), {"provati": 7, "viste": 4, "rosse": 4, "tempo": 0, "sfuggite": 3,
+                                           "non_misurabili": 0, "non_validi": 0, "voto": 57})
         testo = self.rapporto()
-        self.assertIn("tools/calcolo.py: 7 errori finti provati, 4 visti (57%), 3 sfuggiti.", testo)
+        self.assertIn("tools/calcolo.py: 7 errori finti provati, 4 visti (57%): 4 da una prova rossa, "
+                      "0 per tempo scaduto; 3 sfuggiti.", testo)
         self.assertIn("- riga 10: «>=» → «<»\n  - prima: `return x >= 0 or False`\n  - dopo:  `return x < 0 or False`", testo)
         self.assertNotIn("sceso", testo)
         self.assertEqual((self.radice / "tools" / "calcolo.py").read_text(encoding="utf-8"), CODICE)
@@ -124,7 +155,7 @@ class TestMisura(Base):
         self.assertEqual(mutati, ATTESI[3:])
         self.assertIn("Riprendo tools/calcolo.py dall'errore finto numero 4.", self.detti)
         self.assertEqual((mt.conti(stato)["provati"], mt.conti(stato)["viste"]), (7, 4))
-        self.assertIn("7 errori finti provati, 4 visti (57%), 3 sfuggiti", self.rapporto())
+        self.assertIn("7 errori finti provati, 4 visti (57%): 4 da una prova rossa", self.rapporto())
 
     def test_da_capo_e_misura_nuova(self):
         self.interrompi_dopo(3)
@@ -172,15 +203,66 @@ class TestMisura(Base):
         self.assertFalse(stato["finito"])
         self.assertIn("Tempo finito: 1 su 7; il prossimo lancio riprende da qui.", self.detti)
 
-    def test_tempo_scaduto_e_non_valida(self):
-        with mock.patch.object(mt, "lancia", side_effect=["verdi"] + ["tempo"] * 7):
-            self.misura()
-        self.assertIn("0 visti (0%), 0 sfuggiti, 7 con tempo scaduto.", self.rapporto())
-        (self.radice / "tools" / "calcolo.py").write_text(CODICE + "y = [x for x in [1] if x]\n", encoding="utf-8")
-        with mock.patch.object(mt, "lancia", return_value="verdi"):
-            self.misura()
-        self.assertIn("7 errori finti provati, 0 visti (0%), 7 sfuggiti.\nNon contati, perché il file non si leggeva più: 1.",
+    def test_tempo_scaduto_conta_come_visto_e_nel_totale(self):
+        with mock.patch.object(mt, "lancia", side_effect=["verdi", "rosse", "verdi"] + ["tempo"] * 5):
+            stato = self.misura()
+        self.assertFalse(stato["base_lenta"])
+        self.assertEqual(mt.conti(stato), {"provati": 7, "viste": 6, "rosse": 1, "tempo": 5, "sfuggite": 1,
+                                           "non_misurabili": 0, "non_validi": 0, "voto": 86})
+        self.assertIn("7 errori finti provati, 6 visti (86%): 1 da una prova rossa, 5 per tempo scaduto; 1 sfuggito.",
                       self.rapporto())
+
+    def test_prove_lente_in_partenza_non_misurabile(self):
+        with mock.patch.object(mt.critici, "LIMITE_BASE", 0), \
+                mock.patch.object(mt, "lancia", side_effect=["verdi", "rosse"] + ["tempo"] * 6):
+            stato = self.misura()
+        self.assertTrue(stato["base_lenta"])
+        self.assertEqual([f["esito"] for f in stato["fatti"]], ["vista"] + ["non misurabile"] * 6)
+        self.assertEqual((mt.conti(stato)["provati"], mt.conti(stato)["voto"]), (1, 100))
+        self.assertIn("1 errore finto provato, 1 visto (100%): 1 da una prova rossa, 0 per tempo scaduto; 0 sfuggiti.\n"
+                      "Non misurabili, fuori dal voto (tempo scaduto, ma le prove erano lente già senza errori finti): 6.",
+                      self.rapporto())
+        with mock.patch.object(mt.critici, "LIMITE_BASE", 0), \
+                mock.patch.object(mt, "lancia", side_effect=["verdi"] + ["tempo"] * 7):
+            self.misura()
+        self.assertIn("niente da misurare (nessun errore finto si è potuto provare)", self.rapporto())
+        self.assertIsNone(mt.aggiorna_base("tools/calcolo.py", self.runs, self.base))
+        esiti = iter(["verdi", "rosse"] + ["tempo"] * 6)
+
+        def piano(*_):  # 0,05 secondi senza errori finti: più di un terzo del massimo (0,1), meno del massimo intero
+            esito = next(esiti)
+            time.sleep(0.05 if esito == "verdi" else 0)
+            return esito
+        with mock.patch.object(mt.critici, "LIMITE_BASE", 0.1), mock.patch.object(mt, "lancia", side_effect=piano):
+            self.assertTrue(self.misura()["base_lenta"])
+
+    def test_non_validi_elencati_con_il_motivo(self):
+        with mock.patch.object(mt, "perche_non_valido", side_effect=["Python: invalid syntax"] + [""] * 6), \
+                mock.patch.object(mt, "lancia", return_value="verdi"):
+            stato = self.misura()
+        self.assertEqual(stato["fatti"][0]["motivo"], "Python: invalid syntax")
+        self.assertIn("6 errori finti provati, 0 visti (0%): 0 da una prova rossa, 0 per tempo scaduto; 6 sfuggiti.\n"
+                      "Non contati, perché il file non si leggeva più: 1.\n"
+                      "- riga 2: «>» → «<=»: Python: invalid syntax", self.rapporto())
+
+    def test_segni_nuovi_tutti_provati(self):
+        (self.radice / "tools" / "calcolo.py").write_text(SEGNI, encoding="utf-8")
+        with mock.patch.object(mt, "lancia", side_effect=["verdi"] + ["rosse"] * 6):
+            stato = self.misura()
+        self.assertEqual([(f["riga"], f["prima"], f["dopo"], f["esito"]) for f in stato["fatti"]],
+                         [(*a, "vista") for a in SEGNI_ATTESI])
+        self.assertNotIn("Non contati", self.rapporto())
+
+    def test_niente_da_misurare(self):
+        (self.radice / "tools" / "calcolo.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+        with mock.patch.object(mt, "lancia") as lancia:
+            stato = self.misura()
+        lancia.assert_not_called()
+        self.assertTrue(stato["finito"])
+        self.assertEqual(self.rapporto(), "# Errori finti in tools/calcolo.py\n\n"
+                                          "tools/calcolo.py: niente da misurare (nessun punto da rovesciare).\n")
+        self.assertIsNone(mt.aggiorna_base("tools/calcolo.py", self.runs, self.base))
+        self.assertFalse(self.base.exists())
 
     def test_tempo_scaduto_vero(self):
         self.assertEqual(mt.lancia([sys.executable, "-c", "import time; time.sleep(5)"], self.d, 0.3), "tempo")
@@ -194,6 +276,54 @@ class TestMisura(Base):
         stato = self.misura()
         self.assertTrue(stato["base_rossa"] and stato["finito"])
         self.assertIn("le prove sono rosse (o troppo lente) già senza errori finti", self.rapporto())
+
+    def test_copie_vecchie_tolte_all_avvio(self):
+        tmp = self.d / "tmp"
+        vecchio = time.time() - 2 * mt.UN_ORA
+        for nome in ("mutazioni-tutte-vecchia", "mutazioni-tutte-altra", "mutazioni-tutte-nuova", "altra-vecchia"):
+            (tmp / nome / "copia").mkdir(parents=True)
+            if nome != "mutazioni-tutte-nuova":
+                os.utime(tmp / nome, (vecchio, vecchio))
+        (tmp / "mutazioni-tutte-file").write_text("x", encoding="utf-8")
+        os.utime(tmp / "mutazioni-tutte-file", (vecchio, vecchio))
+        os.symlink(tmp / "altra-vecchia", tmp / "mutazioni-tutte-link")
+        copie = []
+
+        def finto(argv, copia, limite):
+            copie.append(copia)
+            return "rosse" if len(copie) > 1 else "verdi"
+        with mock.patch.object(mt, "lancia", side_effect=finto):
+            self.misura(temporanea=tmp)
+        self.assertEqual(sorted(p.name for p in tmp.iterdir()),
+                         ["altra-vecchia", "mutazioni-tutte-file", "mutazioni-tutte-link", "mutazioni-tutte-nuova"])
+        self.assertIn("Tolte 2 copie del progetto rimaste da lanci interrotti.", self.detti)
+        self.assertTrue(all(c.parent.parent == tmp and c.parent.name.startswith("mutazioni-tutte-") for c in copie))
+        self.assertEqual(len(copie), 8)
+        (tmp / "mutazioni-tutte-sola").mkdir()
+        os.utime(tmp / "mutazioni-tutte-sola", (vecchio, vecchio))
+        self.assertEqual(mt.pulisci_copie(tmp, say=self.detti.append), 1)
+        self.assertIn("Tolta 1 copia del progetto rimasta da un lancio interrotto.", self.detti)
+        self.assertEqual(mt.pulisci_copie(tmp, adesso=time.time() + 2 * mt.UN_ORA, say=self.detti.append), 1)
+        self.assertEqual(mt.pulisci_copie(self.d / "non-c-e"), 0)
+        (tmp / "mutazioni-tutte-sparita").mkdir()  # sparita tra l'elenco e la lettura dell'ora: si lascia stare
+        with mock.patch.object(mt.Path, "stat", side_effect=FileNotFoundError), \
+                mock.patch.object(mt.Path, "is_dir", return_value=True):
+            self.assertEqual(mt.pulisci_copie(tmp, say=self.detti.append), 0)
+        self.assertTrue((tmp / "mutazioni-tutte-sparita").is_dir())
+
+    def test_copia_viva_ritoccata(self):
+        tmp = self.d / "tmp"
+        tmp.mkdir()
+        with mock.patch.object(mt, "lancia", side_effect=["verdi"] + ["rosse"] * 7), \
+                mock.patch.object(mt.os, "utime", wraps=os.utime) as tocco:
+            self.misura(temporanea=tmp)
+        vive = [Path(c.args[0]) for c in tocco.call_args_list if Path(c.args[0]).parent == tmp]
+        self.assertEqual(len(vive), 7)  # dopo ogni errore finto, la cartella della copia
+        self.assertTrue(vive[0].name.startswith("mutazioni-tutte-"))
+
+    def test_cartella_da_percorsi(self):
+        self.assertEqual(mt.CARTELLA, percorsi.cartella_ordini().parent / "mutazioni-tutte")
+        self.assertEqual(mt.CARTELLA, mt.RADICE / "runs" / "mutazioni-tutte")
 
     def test_passa_dal_limite_di_carico(self):
         with mock.patch.object(mt.load_guard, "slot", wraps=mt.load_guard.slot) as posto, \
@@ -217,10 +347,22 @@ class TestJs(Base):
 
     def test_js_che_non_si_legge_e_node_assente(self):
         self.assertFalse(mt.valido("a = ;\n", "x.js"))
+        self.assertTrue(mt.perche_non_valido("a = ;\n", "x.js").startswith("node: SyntaxError"))
         self.assertTrue(mt.valido("module.exports = 1;\nreturn;\n", "x.js"))
+        self.assertTrue(mt.valido("const m = import('y');\nreturn;\n", "x.js"))
         with mock.patch.object(mt.subprocess, "run", side_effect=OSError):
             self.assertFalse(mt.valido("", "x.js"))
+            self.assertEqual(mt.perche_non_valido("", "x.js"), "node non risponde: OSError")
             self.assertEqual(mt.lancia(["node"], self.d, 5), "rosse")
+        with mock.patch.object(mt.subprocess, "run", return_value=mock.Mock(returncode=1, stderr=b"")):
+            self.assertEqual(mt.perche_non_valido("", "x.js"), "node: non si legge")
+
+    def test_js_modulo_controllato_come_modulo(self):
+        modulo = "export function grande(a) {\n  return a > 1;\n}\nimport { x } from './y.js';\n"
+        self.assertTrue(mt.valido(modulo, "x.js"))
+        self.assertFalse(mt.valido(modulo + "return;\n", "x.js"))  # come modulo, `return` fuori da una funzione no
+        self.assertEqual([m.prima for m in mt.punti(modulo, "x.js")], [">"])
+        self.assertTrue(all(mt.valido(mt.muta(modulo, m), "x.js") for m in mt.punti(modulo, "x.js")))
 
 
 class TestBaseElencoMain(Base):

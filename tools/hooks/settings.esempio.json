@@ -1,6 +1,42 @@
 {
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/sessione_troppo_lunga.py"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/ci_rossa_notifica.py"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
+      {
+        "matcher": "ScheduleWakeup|CronCreate|Monitor|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/attese_ravvicinate.py"
+          }
+        ]
+      },
+      {
+        "matcher": "ScheduleWakeup|CronCreate|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/sessione_troppo_lunga.py"
+          }
+        ]
+      },
       {
         "matcher": "Edit|Write|NotebookEdit",
         "hooks": [
@@ -15,6 +51,27 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/codice_a_mano.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/nomi_ordine.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/dati_privati.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|mcp__.*create_pull_request",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/tetto_pr_aperte.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/verde_repo_pubblico.py"
           }
         ]
       },
@@ -24,6 +81,10 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/main_protetto.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/non_peggiorare.py"
           },
           {
             "type": "command",
@@ -47,11 +108,35 @@
           },
           {
             "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/registro_novita.py"
+          },
+          {
+            "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/casa_al_lavoro.py"
           },
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/performance.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/comandi_distruttivi_hook.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/test_mirati_hook.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/rete_regressioni.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/copertura_nuovi.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/land_verde_pubblico.py"
           }
         ]
       },
@@ -63,9 +148,45 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/usa_la_casa.py"
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*post_message",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/doc_nei_messaggi.py"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*device_bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/rete_mac_vm.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|Bash|mcp__.*device_bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/script_pubblicazione.py"
+          }
+        ]
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/rifacimenti_in_testa.py"
+          }
+        ]
+      },
       {
         "matcher": "Edit|Write",
         "hooks": [
@@ -94,6 +215,10 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/pulizia_automatica.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/unioni_ferme.py"
           }
         ]
       }

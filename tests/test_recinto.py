@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -35,8 +36,8 @@ class ProfiloTest(unittest.TestCase):
         self.casa = self.tmp / "casa"
         self.lavoro = self.casa / "runs" / "s1" / "lavoro"
         self.lavoro.mkdir(parents=True)
-        self.profilo = recinto._profilo_mac(self.lavoro, casa_utente=self.casa_utente, casa=self.casa,
-                                            temporanea=self.tmp / "temp")
+        self.profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
+                                            casa=self.casa)
 
     def test_niente_rete(self):
         self.assertIn("(deny network*)", self.profilo)
@@ -53,12 +54,31 @@ class ProfiloTest(unittest.TestCase):
     def test_file_env_nascosti_ovunque(self):
         self.assertIn('(deny file-read* (regex #"/\\.env(\\.[^/]*)?$"))', self.profilo)
 
-    def test_si_scrive_solo_nel_lavoro_e_nella_temporanea(self):
+    def test_si_scrive_solo_nel_lavoro_e_nella_provvisoria_del_comando(self):
         self.assertIn("(deny file-write*)", self.profilo)
         scrittura = self.profilo.index("(deny file-write*)")
         permessi = self.profilo.index(f'(subpath "{self.lavoro.resolve()}")', scrittura)
         self.assertGreater(permessi, scrittura)
-        self.assertIn(f'(subpath "{(self.tmp / "temp").resolve()}")', self.profilo)
+        self.assertIn(f'(allow file-read* file-write* (subpath "{self.lavoro.resolve()}") '
+                      f'(subpath "{(self.tmp / "provvisoria").resolve()}"))', self.profilo)
+
+    def test_la_cartella_provvisoria_dell_utente_non_c_e(self):
+        # K43: la $TMPDIR vera è in comune con la casa e con ogni altro programma: non si apre.
+        vera = Path(tempfile.gettempdir()).resolve()
+        self.assertNotIn(f'(subpath "{vera}")', self.profilo)
+        for cartella in ("/private/var/folders", "/private/tmp", "/private/var/tmp"):
+            self.assertIn(f'(subpath "{cartella}")', self.profilo)
+        # le cartelle comuni si chiudono in lettura prima di riaprire il lavoro e la provvisoria
+        self.assertGreater(self.profilo.index("(allow file-read* file-write*"),
+                           self.profilo.index('(deny file-read* (subpath "/private/var/folders")'))
+
+    def test_la_memoria_dei_controlli_si_legge_ma_non_si_scrive(self):
+        from tools import cache_controlli
+        cache = str(cache_controlli.cartella_cache("mypy").parent.resolve())
+        self.assertIn(f'(allow file-read* (subpath "{cache}"))', self.profilo)
+        permesso = [r for r in self.profilo.splitlines() if r.startswith("(allow file-read* file-write*")]
+        self.assertEqual(len(permesso), 1)
+        self.assertNotIn(cache, permesso[0])
 
     def test_le_chiavi_restano_chiuse_anche_dentro_le_cartelle_permesse(self):
         # In un profilo vince l'ultima regola: i divieti sulle chiavi vanno dopo i permessi.
@@ -72,8 +92,8 @@ class ProfiloTest(unittest.TestCase):
     def test_virgolette_nei_percorsi_non_rompono_il_profilo(self):
         strano = self.tmp / 'a"b\\c'
         strano.mkdir()
-        profilo = recinto._profilo_mac(strano, casa_utente=self.casa_utente, casa=self.casa,
-                                       temporanea=self.tmp / "temp")
+        profilo = recinto._profilo_mac(strano, self.tmp / "provvisoria", casa_utente=self.casa_utente,
+                                       casa=self.casa)
         self.assertIn('a\\"b\\\\c', profilo)
 
     def test_niente_citofono_verso_i_programmi_del_mac(self):
@@ -89,8 +109,8 @@ class ProfiloTest(unittest.TestCase):
     def test_nessuna_regola_apre_la_rete_neanche_per_le_installazioni(self):
         # K40: i pacchetti li scarica la casa da fuori; nel recinto la porta di internet non si apre mai.
         scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
-        profilo = recinto._profilo_mac(self.lavoro, casa_utente=self.casa_utente, casa=self.casa,
-                                       temporanea=self.tmp / "temp", scorta=scorta)
+        profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
+                                       casa=self.casa, scorta=scorta)
         for testo in (self.profilo, profilo):
             self.assertIn("(deny network*)", testo)
             self.assertNotIn("(allow network", testo)
@@ -98,8 +118,8 @@ class ProfiloTest(unittest.TestCase):
 
     def test_la_scorta_si_legge_ma_non_si_scrive(self):
         scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
-        profilo = recinto._profilo_mac(self.lavoro, casa_utente=self.casa_utente, casa=self.casa,
-                                       temporanea=self.tmp / "temp", scorta=scorta)
+        profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
+                                       casa=self.casa, scorta=scorta)
         regola = f'(allow file-read* (subpath "{scorta.resolve()}"))'
         self.assertIn(regola, profilo)
         # dopo il divieto sulle parti private della casa (runs), che altrimenti la nasconderebbe
@@ -108,23 +128,24 @@ class ProfiloTest(unittest.TestCase):
 
     def test_il_parametro_rete_non_esiste_piu(self):
         with self.assertRaises(TypeError):
-            recinto.comando("true", self.lavoro, rete=True)
+            recinto.comando("true", self.lavoro, rete=True, provvisoria=self.tmp / "p")
         with self.assertRaises(TypeError):
-            recinto._profilo_mac(self.lavoro, rete=True)
+            recinto._profilo_mac(self.lavoro, self.tmp / "p", rete=True)
 
 
 class ProfiloIdenticoTest(unittest.TestCase):
     """S10: il profilo del Mac resta identico, lettera per lettera, a quello di prima della modifica.
 
-    Le impronte sono state prese dal profilo di `sviluppo` 888d69e (prima di S10), con le stesse cartelle finte.
-    Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
+    Le impronte sono state prese dal profilo di `sviluppo` 888d69e (prima di S10), con le stesse cartelle finte,
+    e rifatte apposta da K43 (provvisoria privata per comando, cartelle provvisorie comuni chiuse, memoria di
+    mypy in sola lettura). Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
 
     # K40 (sessione L68): senza scorta il profilo è identico a quello di prima (stessa impronta di
     # «senza rete»); il profilo che apriva la porta 443 non c'è più, al suo posto quello con la scorta
-    # dei pacchetti in sola lettura.
+    # dei pacchetti in sola lettura. K43 (sessione L89): impronte rifatte apposta per la provvisoria privata.
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "a4d9bb0ad53aca4dd2068ead2e2448aedaa2cfb8972d05710051e65d266aa3d6",
-             SCORTA: "8336e28ea6910422559f40858d8ffa5f787f50322701edf5e56e48aabc635f03"}
+    PRIMA = {None: "fe9d154e9428c4b2c51cad4882ce167c7c810ba366d1740ca71ee1c2fd6fa4e1",
+             SCORTA: "97f290db850f7d94722c75672d13ce49edd15bedc692fbe1f6bc59871d0c7806"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
@@ -132,9 +153,8 @@ class ProfiloIdenticoTest(unittest.TestCase):
         finta = Path("/recinto-prova")  # cartelle che non esistono: lo stesso testo sul Mac e su Linux
         with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"):
             for scorta, impronta in self.PRIMA.items():
-                profilo = recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", scorta=scorta,
-                                               casa_utente=finta / "utente", casa=finta / "casa",
-                                               temporanea=finta / "temp")
+                profilo = recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", finta / "temp",
+                                               scorta=scorta, casa_utente=finta / "utente", casa=finta / "casa")
                 self.assertEqual(hashlib.sha256(profilo.encode()).hexdigest(), impronta, profilo)
 
 
@@ -146,26 +166,98 @@ class ComandoTest(unittest.TestCase):
         self.lavoro = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.lavoro, ignore_errors=True)
 
+        self.provvisoria = self.lavoro / "p"
+        self.variabili = [f"TMPDIR={self.provvisoria.resolve()}", f"TMP={self.provvisoria.resolve()}",
+                          f"TEMP={self.provvisoria.resolve()}"]
+
     def test_sul_mac_il_comando_passa_da_sandbox_exec(self):
         with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=True):
-            argv = recinto.comando("echo ciao", self.lavoro, piattaforma="darwin")
+            argv = recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="darwin")
         self.assertEqual(argv[:2], [recinto.PROGRAMMA_MAC, "-p"])
-        self.assertEqual(argv[3:], ["/bin/sh", "-c", "echo ciao"])
+        self.assertEqual(argv[3:], ["/usr/bin/env", *self.variabili, "/bin/sh", "-c", "echo ciao"])
 
     def test_una_lista_resta_una_lista(self):
         with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=True):
-            argv = recinto.comando(["git", "status"], self.lavoro, piattaforma="darwin")
-        self.assertEqual(argv[3:], ["git", "status"])
+            argv = recinto.comando(["git", "status"], self.lavoro, provvisoria=self.provvisoria, piattaforma="darwin")
+        self.assertEqual(argv[3:], ["/usr/bin/env", *self.variabili, "git", "status"])
 
     def test_senza_sandbox_exec_rifiuta(self):
         with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=False):
             with self.assertRaises(recinto.RecintoMancante):
-                recinto.comando("echo ciao", self.lavoro, piattaforma="darwin")
+                recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="darwin")
 
     def test_su_linux_rifiuta_finche_non_arriva_o05(self):
         with self.assertRaises(recinto.RecintoMancante) as errore:
-            recinto.comando("echo ciao", self.lavoro, piattaforma="linux")
+            recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
         self.assertIn("O05", str(errore.exception))
+
+
+class ProvvisoriaPrivataTest(unittest.TestCase):
+    """K43: ogni comando nel recinto ha una cartella provvisoria solo sua, buttata alla fine."""
+
+    def setUp(self):
+        self.lavoro = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.lavoro, ignore_errors=True)
+        patcher = mock.patch.object(recinto, "_ha_sandbox_exec", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_il_profilo_ha_la_provvisoria_del_comando_e_non_la_tmpdir_vera(self):
+        vera = str(Path(tempfile.gettempdir()).resolve())
+        with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+            profilo = dentro.argv[2]
+            self.assertIn(f'(subpath "{dentro.provvisoria}")', profilo)
+            self.assertNotIn(f'(subpath "{vera}")', profilo)
+
+    def test_due_chiamate_due_cartelle_diverse(self):
+        with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as uno, \
+                recinto.chiuso("true", self.lavoro, piattaforma="darwin") as due:
+            self.assertNotEqual(uno.provvisoria, due.provvisoria)
+            self.assertTrue(uno.provvisoria.is_dir() and due.provvisoria.is_dir())
+            self.assertNotIn(str(uno.provvisoria), due.argv[2])
+
+    def test_alla_fine_la_cartella_non_c_e_piu(self):
+        with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+            (dentro.provvisoria / "resto").write_text("x")
+            (dentro.casa_finta / "resto").write_text("x")
+        self.assertFalse(dentro.provvisoria.exists())
+
+    def test_anche_con_un_errore_la_cartella_si_butta(self):
+        with self.assertRaises(ValueError):
+            with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+                raise ValueError("prova")
+        self.assertFalse(dentro.provvisoria.exists())
+
+    def test_senza_recinto_non_resta_niente(self):
+        prima = set(recinto.cartella_provvisorie().glob("*")) if recinto.cartella_provvisorie().exists() else set()
+        with self.assertRaises(recinto.RecintoMancante):
+            with recinto.chiuso("true", self.lavoro, piattaforma="linux"):
+                pass
+        dopo = set(recinto.cartella_provvisorie().glob("*")) if recinto.cartella_provvisorie().exists() else set()
+        self.assertEqual(prima, dopo)
+
+    def test_il_comando_riceve_tmpdir_tmp_e_temp(self):
+        with recinto.chiuso(["env"], self.lavoro, piattaforma="darwin") as dentro:
+            env = dentro.argv[3:dentro.argv.index("env", 4)]
+            self.assertEqual(env[0], "/usr/bin/env")
+            for nome in ("TMPDIR", "TMP", "TEMP"):
+                self.assertIn(f"{nome}={dentro.provvisoria}", env)
+
+    def test_la_casa_finta_sta_nella_provvisoria(self):
+        with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+            self.assertEqual(dentro.casa_finta.parent, dentro.provvisoria)
+            self.assertEqual(list(dentro.casa_finta.iterdir()), [])
+
+    def test_le_provvisorie_stanno_dove_nessun_lavoro_puo_stare(self):
+        # Un lavoro non può essere (né contenere) la cartella delle provvisorie: un altro recinto
+        # non la apre mai in scrittura.
+        cartella = recinto.cartella_provvisorie()
+        self.assertNotIn(Path(tempfile.gettempdir()).resolve(), [cartella, *cartella.parents])
+        with self.assertRaises(recinto.LavoroNonAmmesso):
+            recinto._controlla_lavoro(cartella / "x")
+        with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
+            with self.assertRaises(recinto.LavoroNonAmmesso):
+                recinto._controlla_lavoro(dentro.provvisoria)
 
 
 class LavoroAParteTest(unittest.TestCase):
@@ -182,7 +274,7 @@ class LavoroAParteTest(unittest.TestCase):
 
     def test_la_casa_vera_e_rifiutata(self):
         with self.assertRaises(recinto.LavoroNonAmmesso):
-            recinto.comando("true", recinto.casa_della_casa())
+            recinto.comando("true", recinto.casa_della_casa(), provvisoria=self.tmp / "p")
 
     def test_radice_e_cartella_personale_rifiutate(self):
         self.rifiutato("/", self.casa)
@@ -355,18 +447,21 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.lavoro = self.tmp / "lavoro"
         self.lavoro.mkdir()
 
-    def gira(self, comando, **opzioni):
-        argv = recinto.comando(comando, self.lavoro, **opzioni)
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(self.tmp / "casa-finta"),
-               "TMPDIR": tempfile.gettempdir()}
-        return subprocess.run(argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60, env=env)
+    def gira(self, comando, lavoro=None, **opzioni):
+        lavoro = lavoro or self.lavoro
+        with recinto.chiuso(comando, lavoro, **opzioni) as dentro:
+            # la TMPDIR vera di chi chiama: il recinto la sostituisce con la provvisoria del comando
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(dentro.casa_finta),
+                   "TMPDIR": tempfile.gettempdir()}
+            return subprocess.run(dentro.argv, cwd=lavoro, capture_output=True, text=True, timeout=120, env=env)
 
     def test_leggere_la_chiave_ssh_fallisce_con_permesso_negato(self):
         utente = self.tmp / "utente"
         (utente / ".ssh").mkdir(parents=True)
         (utente / ".ssh" / "id_rsa").write_text("CHIAVE-SEGRETA")
         argv = ["/usr/bin/sandbox-exec", "-p",
-                recinto._profilo_mac(self.lavoro, casa_utente=utente), "/bin/cat", str(utente / ".ssh" / "id_rsa")]
+                recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=utente), "/bin/cat",
+                str(utente / ".ssh" / "id_rsa")]
         esito = subprocess.run(argv, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(esito.returncode, 0)
         self.assertNotIn("CHIAVE-SEGRETA", esito.stdout)
@@ -476,6 +571,92 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.assertNotEqual(esito.returncode, 0)  # leggere sì, scrivere no
         self.assertFalse((scorta / "scritto").exists())
 
+    # --- K43: la cartella provvisoria in comune resta chiusa ---------------------------------
+
+    def segno_nella_tmpdir_vera(self, testo="SEGNO-K43"):
+        segno = Path(tempfile.gettempdir()) / f"recinto-segno-{os.getpid()}"
+        segno.write_text(testo)
+        self.addCleanup(lambda: segno.unlink(missing_ok=True))
+        return segno
+
+    def test_un_file_nella_tmpdir_vera_non_si_legge(self):
+        segno = self.segno_nella_tmpdir_vera()
+        esito = self.gira(["/bin/cat", str(segno)])
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertNotIn("SEGNO-K43", esito.stdout)
+        elenco = self.gira(["/bin/ls", tempfile.gettempdir()])
+        self.assertNotIn(segno.name, elenco.stdout)
+
+    def test_scrivere_nelle_cartelle_comuni_fallisce(self):
+        cache_utente = subprocess.run(["getconf", "DARWIN_USER_CACHE_DIR"], capture_output=True, text=True,
+                                      check=True).stdout.strip()
+        from tools import cache_controlli
+        posti = [Path(tempfile.gettempdir()) / "node-compile-cache" / f"prova-{os.getpid()}",
+                 Path("/tmp") / f"prova-k43-{os.getpid()}", Path(cache_utente) / f"prova-k43-{os.getpid()}",
+                 cache_controlli.cartella_cache("mypy").parent / f"prova-k43-{os.getpid()}"]
+        for posto in posti:
+            self.addCleanup(lambda p=posto: p.unlink(missing_ok=True))
+            with self.subTest(posto=str(posto)):
+                esito = self.gira(f"mkdir -p {shlex.quote(str(posto.parent))} 2>/dev/null; "
+                                  f"echo veleno > {shlex.quote(str(posto))}")
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertFalse(posto.exists())
+
+    def test_tempfile_dentro_il_recinto_riesce_nella_provvisoria(self):
+        codice = "import tempfile, os; f, p = tempfile.mkstemp(); print(p)"
+        esito = self.gira([sys.executable, "-c", codice])
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        percorso = Path(esito.stdout.strip())
+        self.assertEqual(percorso.parent.parent, recinto.cartella_provvisorie())
+        self.assertFalse(percorso.exists())  # buttata alla fine del comando
+
+    def test_un_lavoro_non_scrive_nella_provvisoria_di_un_altro(self):
+        altro = self.tmp / "altro-lavoro"
+        altro.mkdir()
+        with recinto.chiuso("sleep 30", altro) as primo:
+            bersaglio = primo.provvisoria / "veleno"
+            esito = self.gira(f"echo veleno > {shlex.quote(str(bersaglio))}; "
+                              f"ls {shlex.quote(str(primo.provvisoria))}")
+            self.assertFalse(bersaglio.exists())
+            self.assertNotEqual(esito.returncode, 0)
+
+    def test_la_memoria_di_node_avvelenata_non_arriva_fuori(self):
+        # La prova del controllore della PR 843, rifatta: il codice nel recinto lancia node con la
+        # memoria dei programmi già letti accesa e prova a riempire quella della $TMPDIR vera.
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node non installato")
+        vera = Path(tempfile.gettempdir()) / "node-compile-cache"
+        prima = {p for p in vera.rglob("*")} if vera.exists() else set()
+        (self.lavoro / "pezzo.js").write_text("console.log('pezzo cambiato')\n")
+        esito = self.gira(f"NODE_COMPILE_CACHE={shlex.quote(str(vera))} {shlex.quote(node)} pezzo.js; "
+                          f"{shlex.quote(node)} -e \"require('module').enableCompileCache('{vera}'); require('./pezzo.js')\"; "
+                          f"{shlex.quote(node)} -e \"require('module').enableCompileCache(); require('./pezzo.js')\"; "
+                          "echo $TMPDIR")
+        self.assertIn("pezzo cambiato", esito.stdout)
+        provvisoria = Path(esito.stdout.strip().splitlines()[-1])
+        self.assertFalse(provvisoria.exists())  # la memoria scritta nella provvisoria se ne va con lei
+        dopo = {p for p in vera.rglob("*")} if vera.exists() else set()
+        self.assertEqual(dopo - prima, set())
+
+    def test_mypy_usa_la_memoria_comune_senza_sporcarla(self):
+        try:
+            import mypy  # noqa: F401
+        except ImportError:
+            self.skipTest("mypy non installato")
+        from tools import cache_controlli
+        (self.lavoro / "a.py").write_text("x: int = 1\n")
+        comune = cache_controlli.cartella_cache("mypy")
+
+        def fotografia():
+            return {str(p): p.stat().st_mtime_ns for p in comune.rglob("*")} if comune.exists() else {}
+
+        prima = fotografia()
+        auto = workspace.auto_check(self.lavoro, "typecheck")
+        esito = self.gira(auto["command"])
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertEqual(fotografia(), prima)
+
 
 class UsciteDelRecintoTest(unittest.TestCase):
     """Valgono su ogni sistema: quello che è del Mac è finto."""
@@ -497,7 +678,7 @@ class UsciteDelRecintoTest(unittest.TestCase):
         lavoro.mkdir(parents=True)
         with mock.patch.object(recinto, "casa_della_casa", return_value=casa):
             with self.assertRaises(recinto.LavoroNonAmmesso) as errore:
-                recinto.comando("true", lavoro, "darwin", scorta=casa)
+                recinto.comando("true", lavoro, "darwin", provvisoria=self.tmp / "p", scorta=casa)
         self.assertIn("recinto rifiutato", str(errore.exception))
 
     def test_utente_che_non_e_nell_elenco_resta_la_cartella_di_home(self):

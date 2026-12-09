@@ -13,6 +13,7 @@ Se node manca e hai toccato JavaScript, il land si ferma (non passa in silenzio)
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -76,8 +77,13 @@ def misura(radice: Path = RADICE) -> dict[str, dict[int, int]]:
         return {}
     with tempfile.TemporaryDirectory() as cartella:
         destinazione = Path(cartella) / "copertura.lcov"
+        # Node gira fuori dal recinto: niente memoria dei programmi già letti, che sta nella cartella
+        # provvisoria e chiunque potrebbe averci lasciato qualcosa (K62).
+        env = {nome: valore for nome, valore in os.environ.items() if nome != "NODE_COMPILE_CACHE"}
+        env["NODE_DISABLE_COMPILE_CACHE"] = "1"
         esito = subprocess.run(["node", "--test", "--experimental-test-coverage", "--test-reporter=lcov",
-                                f"--test-reporter-destination={destinazione}", *prove], cwd=radice, capture_output=True, text=True, check=False)
+                                f"--test-reporter-destination={destinazione}", *prove], cwd=radice, capture_output=True,
+                               text=True, check=False, env=env)
         if esito.returncode != 0:
             raise RuntimeError("una prova JavaScript è rossa:\n" + (esito.stdout + esito.stderr)[-1500:])
         return leggi_lcov(destinazione.read_text(encoding="utf-8")) if destinazione.exists() else {}
