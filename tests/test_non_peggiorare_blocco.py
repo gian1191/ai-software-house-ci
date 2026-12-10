@@ -9,6 +9,19 @@ from pathlib import Path
 from unittest import mock
 
 from tools import promozione_giro, promuovi, sonar_copertura
+
+
+# K07: --senza-prove, --senza-ci e --accetto-peggioramento valgono solo con il foglio di emergenza recente:
+# queste prove guardano cosa fanno le opzioni, quindi il foglio c'è (finto).
+_EMERGENZA = mock.patch.object(promuovi, "emergenza_recente", return_value=True)
+
+
+def setUpModule():
+    _EMERGENZA.start()
+
+
+def tearDownModule():
+    _EMERGENZA.stop()
 from tools.hooks import non_peggiorare
 
 RADICE = Path(__file__).resolve().parent.parent
