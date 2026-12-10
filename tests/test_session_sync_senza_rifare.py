@@ -25,7 +25,7 @@ class LandSenzaRifareTest(unittest.TestCase):
         for cfg in (("user.email", "t@t"), ("user.name", "t")):
             git(self.root, "config", *cfg)
         (self.root / "tools").mkdir()
-        for nome in ("session_sync.sh", "land_senza_rifare.py"):
+        for nome in ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py"):  # K07: land chiede il verde
             shutil.copy(REPO / "tools" / nome, self.root / "tools" / nome)
         (self.root / "tools" / "__init__.py").write_text("")
         (self.root / "requirements.txt").write_text("a\n")
@@ -37,6 +37,9 @@ class LandSenzaRifareTest(unittest.TestCase):
         for cfg in (("user.email", "t@t"), ("user.name", "t")):
             git(self.altro, "config", *cfg)
         (self.root / "runs").mkdir()  # lo script ci scrive il blocco Sonar se manca il controllo
+        # K07: i comandi finti (TEST_CMD ecc.) valgono solo con il foglio di emergenza recente
+        (self.root / "runs" / "cotti-ordini").mkdir()
+        (self.root / "runs" / "cotti-ordini" / "EMERGENZA.txt").write_text("prova\n")
         self.conta = self.tmp / "conta.txt"
         self.conta.write_text("")
 

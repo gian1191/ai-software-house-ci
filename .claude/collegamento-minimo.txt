@@ -254,6 +254,9 @@ orchestrator.py
 tools/land_automatico.py
 tools/land_checks.py
 tools/session_sync.sh
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K07)
+tools/promuovi.py
+tools/session_sync.sh
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e alla richiesta per questa riga ha risposto «sì» (sessione L89, ordini K43, K62: cartella provvisoria privata nel recinto, Node senza memoria dei programmi già letti)
 tools/ambiente_pulito.py
 tools/controlli_qui.py
