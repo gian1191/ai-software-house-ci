@@ -74,7 +74,8 @@ def percentuale(totale: int, coperte: int) -> float:
 
 def diff_rispetto(base: str) -> str:
     risultato = subprocess.run(
-        ["git", "diff", "-U0", riferimento_git.sicuro(base), "--", "*.py"], capture_output=True, text=True, check=False
+        ["git", *riferimento_git.diff_testo("-U0", riferimento_git.sicuro(base), "--", "*.py")],
+        capture_output=True, text=True, errors="replace", check=False,
     )
     return risultato.stdout
 

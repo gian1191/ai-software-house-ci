@@ -6,6 +6,7 @@ Si estrae l'albero da promuovere in una cartella temporanea, si controlla che il
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -44,11 +45,16 @@ def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.
 
     Di norma lancia solo i test dei file cambiati tra `main` e `albero` (stesso criterio del land, tools/prove_senza_suite.py);
     la suite intera solo con mirati=False (richiesta esplicita --suite-intera)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        archivio = esegui(["git", "archive", albero], cwd=str(cartella) if cartella else None, capture_output=True)
-        if archivio.returncode != 0:
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cartella_indice:
+        # G15: niente `git archive`, che salta i file con «export-ignore» nel foglietto .gitattributes. L'albero si
+        # legge in un indice provvisorio (mai quello del progetto) e i file si scrivono tutti, così come sono salvati.
+        dove = str(cartella) if cartella else None
+        ambiente = {**os.environ, "GIT_INDEX_FILE": str(Path(cartella_indice) / "index")}
+        letto = esegui(["git", "read-tree", albero], cwd=dove, env=ambiente, capture_output=True)
+        if letto.returncode != 0:
             return "non riesco a estrarre i file da promuovere"
-        estratto = esegui(["tar", "-x", "-C", tmp], input=archivio.stdout, capture_output=True)
+        estratto = esegui(["git", "checkout-index", "--all", f"--prefix={tmp}{os.sep}"], cwd=dove, env=ambiente,
+                          capture_output=True)
         if estratto.returncode != 0:
             return "non riesco ad aprire i file da promuovere"
         sintassi = esegui([sys.executable, "-m", "compileall", "-q", "-x", r"(\.venv|node_modules)", tmp],

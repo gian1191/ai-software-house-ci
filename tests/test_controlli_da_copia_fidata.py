@@ -46,6 +46,22 @@ radice = Path(__file__).resolve().parent.parent
 ok = (radice / "tests").is_dir() and radice.parent.name == "work"
 raise SystemExit(0 if ok else 1)
 """
+# G15: la misura degli script (in piccolo): ogni tools/**/*.sh della copia deve essere nominato da una prova.
+SCRIPT_CON_PROVA = """from pathlib import Path
+radice = Path(__file__).resolve().parent.parent
+prove = " ".join(p.read_text() for p in (radice / "tests").glob("test_*.py"))
+senza = sorted(p.name for p in (radice / "tools").rglob("*.sh") if p.name != "session_sync.sh" and p.name not in prove)
+print("script senza prova: " + " ".join(senza) if senza else "script tutti provati")
+raise SystemExit(1 if senza else 0)
+"""
+# G15: un git che, dopo aver scritto la copia (checkout-index --prefix=…), ne toglie un file.
+GIT_CHE_TOGLIE = """#!/bin/bash
+"$GIT_VERO" "$@"; esito=$?
+for a in "$@"; do
+  case "$a" in --prefix=*) [[ $esito == 0 ]] && rm -f "${a#--prefix=}docs/nota.md" ;; esac
+done
+exit $esito
+"""
 # Moduli finti del RAMO: il lavoro li cambia per dire sempre «ok».
 OK_SEMPRE = 'print("ok"); raise SystemExit(0)\n'
 
@@ -68,7 +84,7 @@ class LandConCopiaFidata(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="k04-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def prepara(self, base_land_checks: str = PASSA) -> None:
+    def prepara(self, base_land_checks: str = PASSA, base_copertura_shell: str = RADICE_COL_LAVORO) -> None:
         origin, casa = self.tmp / "origin.git", self.tmp / "casa"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "sviluppo", str(origin)], check=True)
         subprocess.run(["git", "init", "-q", "-b", "sviluppo", str(casa)], check=True)
@@ -82,7 +98,7 @@ class LandConCopiaFidata(unittest.TestCase):
             "tools/__init__.py": "", "tools/load_guard.py": LOAD_GUARD_BASE, "tools/land_checks.py": base_land_checks,
             "tools/test_mirati_land.py": TEST_MIRATI_BASE, "tools/prove_di_regola.py": REGOLE_BASE,
             "tools/doc_obbligatoria.py": PASSA, "tools/doc_costanti.py": PASSA, "tools/non_rompere.py": PASSA,
-            "tools/copertura_js.py": RADICE_COL_LAVORO, "tools/copertura_shell.py": RADICE_COL_LAVORO,
+            "tools/copertura_js.py": RADICE_COL_LAVORO, "tools/copertura_shell.py": base_copertura_shell,
             "tools/sonar_copertura.py": RADICE_COL_LAVORO,
             "tests/__init__.py": "", "tests/test_base.py": "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n",
             ".gitignore": ".venv/\nruns/\nwork/\n",
@@ -107,11 +123,12 @@ class LandConCopiaFidata(unittest.TestCase):
         _git(self.wt, "commit", "-q", "-m", "lavoro")
         return _git(self.wt, "rev-parse", "HEAD")
 
-    def land(self) -> subprocess.CompletedProcess:
+    def land(self, **in_piu: str) -> subprocess.CompletedProcess:
         ambiente = {k: v for k, v in os.environ.items()
                     if k not in {"CHECK_CMD", "TEST_CMD", "DOC_CMD", "REGOLE_CMD", "SKIP_CHECKS", "SKIP_TESTS",
                                  "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE"}}
         ambiente["RAMO_BASE"] = "sviluppo"
+        ambiente.update(in_piu)
         return subprocess.run(["bash", str(self.casa / "tools" / "session_sync.sh"), "land", TEMA], cwd=self.casa,
                               env=ambiente, capture_output=True, text=True, timeout=120, check=False)
 
@@ -155,6 +172,47 @@ class LandConCopiaFidata(unittest.TestCase):
         self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
         self.assertEqual(self.pubblicato(), testa)
         self.assertEqual(sorted(p.name for p in (self.casa / "work").iterdir()), [TEMA])
+
+    # G15: il foglietto .gitattributes del lavoro non toglie file alla copia dei controlli.
+
+    def test_script_senza_prova_fermato_anche_senza_foglietto(self):
+        """Confronto: senza trucchi lo script senza prova ferma il land."""
+        self.prepara(base_copertura_shell=SCRIPT_CON_PROVA)
+        self.lavoro({"tools/nuovo.sh": "echo nuovo\n"})
+        esito = self.land()
+        self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("script senza prova: nuovo.sh", esito.stdout)
+        self.assertEqual(self.pubblicato(), self.base_sha)
+
+    def test_export_ignore_non_nasconde_lo_script_ai_controlli(self):
+        """Criterio di G15: con «tools/nuovo.sh export-ignore» il land ferma il lavoro come senza quella riga."""
+        self.prepara(base_copertura_shell=SCRIPT_CON_PROVA)
+        self.lavoro({"tools/nuovo.sh": "echo nuovo\n", ".gitattributes": "tools/nuovo.sh export-ignore\n"})
+        esito = self.land()
+        self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("controlli di qualità non superati", esito.stderr)
+        self.assertIn("script senza prova: nuovo.sh", esito.stdout)
+        self.assertEqual(self.pubblicato(), self.base_sha)
+
+    def test_export_ignore_su_un_documento_lo_lascia_nella_copia(self):
+        """Il foglietto non cambia la copia: il lavoro pulito con export-ignore si pubblica, e nessun file manca."""
+        self.prepara()
+        testa = self.lavoro({"docs/nota.md": "nota\n", ".gitattributes": "docs/nota.md export-ignore\n"})
+        esito = self.land()
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertEqual(self.pubblicato(), testa)
+
+    def test_un_file_tolto_dalla_copia_ferma_il_land_con_il_suo_nome(self):
+        self.prepara()
+        self.lavoro({"docs/nota.md": "nota\n"})
+        finto = self.tmp / "bin"
+        finto.mkdir()
+        (finto / "git").write_text(GIT_CHE_TOGLIE, encoding="utf-8")
+        (finto / "git").chmod(0o755)
+        esito = self.land(PATH=f"{finto}{os.pathsep}{os.environ['PATH']}", GIT_VERO=shutil.which("git"))
+        self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("nella copia per i controlli mancano dei file (docs/nota.md): non pubblico", esito.stderr)
+        self.assertEqual(self.pubblicato(), self.base_sha)
 
 
 class GateDellaCasa(unittest.TestCase):

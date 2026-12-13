@@ -9,3 +9,14 @@ def sicuro(valore: str) -> str:
     if not _RIFERIMENTO.fullmatch(valore):
         raise ValueError(f"riferimento git non valido: {valore!r}")
     return valore
+
+
+# G15: il foglietto «.gitattributes» del lavoro può dire a git «questi file sono binari» (`*.py -diff`) o far passare
+# le righe da un convertitore: un `git diff` normale allora non mostra le righe nuove. Queste tre opzioni le mostrano
+# sempre come testo, così come sono salvate.
+TESTO = ("--text", "--no-ext-diff", "--no-textconv")
+
+
+def diff_testo(*argomenti: str) -> list[str]:
+    """Gli argomenti per `git diff` che mostra sempre tutte le righe come testo: ["diff", --text…, *argomenti]."""
+    return ["diff", *TESTO, *argomenti]
