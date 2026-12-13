@@ -47,7 +47,7 @@ Per avere lo stesso comportamento anche dove la modifica non gira, non si vede o
 
 ## effort-auto
 
-**Cosa fa la modifica sul computer:** prima di ogni messaggio sceglie quanto deve ragionare Claude (low, medium, high, xhigh), cambia lo sforzo da sola e dice quale ha scelto e perché.
+**Cosa fa la modifica sul computer:** per i messaggi che Titolare scrive alla tastiera nel Terminale sceglie quanto deve ragionare Claude (low, medium, high, xhigh), cambia lo sforzo da sola e dice quale ha scelto e perché. Non fa niente per i comandi automatici, per i messaggi che arrivano da lontano, nell'app, nei thread del progetto e nelle sessioni aperte con lo sforzo già scelto: lì resta lo sforzo della sessione.
 
 **La stessa cosa nel cloud, a parole:**
 
@@ -60,5 +60,6 @@ Per avere lo stesso comportamento anche dove la modifica non gira, non si vede o
 2. Un messaggio corto come «ok», «vai», «fallo» prende lo sforzo del lavoro proposto subito prima: non si rivaluta.
 3. Se lo sforzo giusto è **high** o **xhigh**, dillo in una riga in cima alla risposta, con il perché in sei parole al massimo. Esempio: «Sforzo consigliato: xhigh, perché tocca la sicurezza.» Per low e medium non scrivere niente.
 4. **Non cambiare lo sforzo da solo.** Nel cloud lo sforzo della sessione si cambia solo quando Titolare lo chiede con parole sue. Se risponde «sì, cambialo» o nomina un livello, allora si cambia.
+5. **Mai consigliare di abbassare lo sforzo.** Una sessione aperta con uno sforzo già scelto lo tiene: i thread del progetto chiedono «alto». Se la sessione ha già lo sforzo giusto o uno più alto, non scrivere la riga.
 
-**Cosa nel cloud non si può avere:** il cambio automatico a ogni messaggio e l'avviso che compare da solo. Al loro posto c'è la riga di consiglio, e il cambio lo decide Titolare.
+**Cosa nel cloud non si può avere:** il cambio automatico e l'avviso che compare da solo. Al loro posto c'è la riga di consiglio, e il cambio lo decide Titolare.

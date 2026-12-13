@@ -15,12 +15,56 @@ const answer = (body: unknown) => ({
   value: { isAnswered: true as const, text: JSON.stringify(body), usage: USAGE },
 })
 
+type On = Parameters<TestBody>[1]
+
+// How the session was opened, as the engine tells a mod: the launch variable, the settings whoever
+// opened it passed for this session alone (`flag`), and the ones saved in the person's files.
+// `unreadable`: an engine that will not say.
+type Opening =
+  | { variable?: string; flag?: Record<string, unknown>; saved?: Record<string, unknown> }
+  | 'unreadable'
+
+// Where the session draws; `unknown`: an engine that cannot say.
+type Surfaces = readonly RenderSurface[] | 'unknown'
+
+const TERMINAL: Surfaces = ['terminal']
+
+// A session at a terminal with no effort chosen for it, unless told otherwise.
+const opened = (on: On, how: () => Opening = () => ({}), surfaces: Surfaces = TERMINAL) => {
+  on('session.surfaces', () => {
+    if (surfaces === 'unknown') {
+      throw new Error('this engine names no surfaces')
+    }
+
+    return { value: surfaces }
+  })
+  on('env.get', (_, e) => {
+    const now = how()
+
+    if (now === 'unreadable') {
+      throw new Error('this engine reads no variable')
+    }
+
+    return { value: e.name === 'CLAUDE_CODE_EFFORT_LEVEL' ? now.variable : undefined }
+  })
+  on('settings.read', (_, e) => {
+    const now = how()
+
+    if (now === 'unreadable') {
+      throw new Error('this engine reads no settings')
+    }
+
+    return { value: e.source === 'flag' ? (now.flag ?? {}) : { ...now.saved, ...now.flag } }
+  })
+}
+
 test('auto mode: the turn starts with the effort Haiku picked, and a toast says why', async ($, on) => {
   const toasts: string[] = []
   const efforts: unknown[] = []
   let asked: { model?: string; effort?: string } = {}
 
   mock.store(on)
+  opened(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'effort-auto' } }))
   on('session.messages', () => ({ value: [] }))
@@ -68,6 +112,7 @@ test('work on files or data is never below medium, whatever Haiku says', async (
   const toasts: string[] = []
 
   mock.store(on)
+  opened(on)
   on('session.messages', () => ({ value: [] }))
   on('model.complete', () =>
     answer({ modifies: true, effort: 'low', reason: 'domanda veloce' }),
@@ -88,6 +133,7 @@ test('a quick question stays low', async ($, on) => {
   const toasts: string[] = []
 
   mock.store(on)
+  opened(on)
   on('session.messages', () => ({ value: [] }))
   on('model.complete', () =>
     answer({ modifies: false, effort: 'low', reason: 'domanda veloce' }),
@@ -109,6 +155,7 @@ test('a failed Haiku call leaves the session effort alone', async ($, on) => {
   let calls = 0
 
   mock.store(on)
+  opened(on)
   on('session.messages', () => ({ value: [] }))
   on('model.complete', () => ({
     value: {
@@ -136,6 +183,7 @@ test('a failed Haiku call leaves the session effort alone', async ($, on) => {
 
 test('/effort-auto switches to confirm mode and back', async ($, on) => {
   mock.store(on)
+  opened(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'effort-auto' } }))
 
@@ -150,32 +198,49 @@ test('/effort-auto switches to confirm mode and back', async ($, on) => {
   expect((await run('')).text).toMatch(/modalità automatica/)
   expect((await run('conferma')).text).toMatch(/modalità conferma/)
   expect((await run('boh')).text).toMatch(/Uso: \/effort-auto/)
+  // At a terminal the mod does choose: nothing more to say.
+  expect((await run('auto')).text).not.toMatch(/solo nel Terminale/)
 })
+
+for (const surfaces of [['desktop'], [], 'unknown'] as const) {
+  test(`/effort-auto away from a terminal (${surfaces === 'unknown' ? 'unknown' : `[${surfaces.join(', ')}]`}) says it chooses at a terminal only`, async ($, on) => {
+    mock.store(on)
+    opened(on, undefined, surfaces)
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('command.register', () => ({ value: { command: 'effort-auto' } }))
+
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+    const origin = { kind: 'composer' } as const
+    const presentation = { isFullscreen: false, columns: 80 }
+    const run = (args: string) =>
+      $.command.run({ command: 'effort-auto', args, origin, presentation } as never)
+
+    expect((await run('conferma')).text).toMatch(/modalità conferma.*solo nel Terminale/)
+    expect((await run('auto')).text).toMatch(/modalità automatica.*solo nel Terminale/)
+  })
+}
 
 // Answers the dialog the way a person would: by the question's own text.
 const confirmed = (
   $: Parameters<TestBody>[0],
   on: Parameters<TestBody>[1],
   answers: { first: string; second?: string } | 'dismissed',
-  // Where the session draws; `unknown`: an engine that cannot say.
-  surfaces: readonly RenderSurface[] | 'unknown' = ['terminal'],
+  surfaces: Surfaces = TERMINAL,
 ) => {
   const questions: string[] = []
   const toasts: string[] = []
   const sent: string[] = []
+  const seen = { judged: 0 }
 
   mock.store(on, { mode: 'confirm' })
-  on('session.surfaces', () => {
-    if (surfaces === 'unknown') {
-      throw new Error('this engine names no surfaces')
-    }
-
-    return { value: surfaces }
-  })
+  opened(on, undefined, surfaces)
   on('session.messages', () => ({ value: [] }))
-  on('model.complete', () =>
-    answer({ modifies: true, effort: 'high', reason: 'tocca più file' }),
-  )
+  on('model.complete', () => {
+    seen.judged += 1
+
+    return answer({ modifies: true, effort: 'high', reason: 'tocca più file' })
+  })
   on('ui.toast', (_, e) => {
     toasts.push(e.text)
 
@@ -199,7 +264,7 @@ const confirmed = (
     return { result: { answers: { [question]: pick } } } as never
   })
 
-  return { $, questions, toasts, sent }
+  return { $, questions, toasts, sent, seen }
 }
 
 test('confirm mode: Parti starts with the proposed effort', async ($, on) => {
@@ -231,47 +296,443 @@ test('confirm mode: closing the dialog starts as proposed', async ($, on) => {
   expect(run.toasts).toEqual(['Effort high: tocca più file'])
 })
 
-// ---- Confirm mode asks only where someone can answer: typed at a terminal's keyboard.
+// ---- Away from a terminal nothing is judged: the effort is whoever opened the session's.
 
-const AFAR: readonly (readonly [string, PromptOrigin])[] = [
-  ['a program driving the session', { kind: 'sdk' }],
-  ['Remote Control on a phone or the web', { kind: 'bridge' }],
-  ['a source the engine cannot name', { kind: 'unclassified' }],
-  ['a plugin speaking as the person', { kind: 'plugin', name: 'altro', asUser: true }],
+// Every place a session draws that is no terminal, and the two where it cannot be known.
+const NO_TERMINAL: readonly (readonly [string, Surfaces])[] = [
+  ['the desktop app', ['desktop']],
+  ['a phone', ['mobile']],
+  ['VS Code', ['vscode']],
+  ['the app and a phone', ['desktop', 'mobile']],
+  ['no surface at all (claude -p, the Agent SDK)', []],
+  ['an engine that names no surfaces', 'unknown'],
 ]
 
-for (const [who, origin] of AFAR) {
-  test(`confirm mode: a prompt from ${who} is not asked about, and starts as proposed`, async ($, on) => {
-    // A dialog here would never be answered: `Cambia` proves it was not even asked.
-    const run = confirmed($, on, { first: 'Cambia', second: 'low' }, ['terminal', 'desktop'])
-
-    await $.prompt.submit({ text: 'sistema i test', wait: false, origin })
-
-    expect(run.questions).toEqual([])
-    expect(run.sent).toEqual(['sistema i test'])
-    expect(run.toasts).toEqual(['Effort high: tocca più file'])
-  })
-}
-
-for (const surfaces of [['desktop'], ['mobile'], ['desktop', 'mobile'], [], 'unknown'] as const) {
-  const where = surfaces === 'unknown' ? 'an engine that names no surfaces' : `[${surfaces.join(', ')}] attached`
-
-  test(`confirm mode with no terminal (${where}): no question, the prompt starts as proposed`, async ($, on) => {
+for (const [where, surfaces] of NO_TERMINAL) {
+  test(`confirm mode under ${where}: no question, no call to Haiku, the prompt goes as it is`, async ($, on) => {
     // Under an app the engine stamps a prompt relayed from afar as the person's own.
     const run = confirmed($, on, { first: 'Cambia', second: 'low' }, surfaces)
 
     await $.prompt.submit({ text: 'sistema i test', wait: false, origin: person })
 
     expect(run.questions).toEqual([])
+    expect(run.seen.judged).toBe(0)
     expect(run.sent).toEqual(['sistema i test'])
-    expect(run.toasts).toEqual(['Effort high: tocca più file'])
+    expect(run.toasts).toEqual([])
   })
 }
+
+// ---- Only the person's own typed message is judged; a session opened with its effort keeps it.
+
+// A session whose own effort is `high`, with Haiku ready to say `low`: what was judged, said and
+// sent, and the effort each step of the main loop went out with.
+const lowering = (
+  $: Parameters<TestBody>[0],
+  on: On,
+  how?: () => Opening,
+  surfaces: Surfaces = TERMINAL,
+) => {
+  const seen = { judged: 0, toasts: [] as string[], sent: [] as string[], efforts: [] as unknown[] }
+
+  mock.store(on)
+  opened(on, how, surfaces)
+  on('session.messages', () => ({ value: [] }))
+  on('model.complete', () => {
+    seen.judged += 1
+
+    return answer({ modifies: false, effort: 'low', reason: 'domanda veloce' })
+  })
+  on('ui.toast', (_, e) => {
+    seen.toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    seen.sent.push(e.text)
+
+    return { text: e.text }
+  })
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.step', async function* (_, e) {
+    seen.efforts.push(e.effort)
+
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: '',
+      toolUses: [],
+      stopReason: 'end_turn' as const,
+      usage: null,
+    }
+  })
+  on('turn.complete', () => ({ text: '' }))
+
+  // One whole turn of the main loop, two steps long, as the session's own effort asks for it.
+  const turn = async (turnId: string) => {
+    const step = { turnId, model: 'm', messageCount: 1, effort: 'high' as const }
+
+    await $.turn.start({ text: '', turnId })
+    for await (const _ of $.turn.step({ ...step, index: 0 })) void _
+    for await (const _ of $.turn.step({ ...step, index: 1 })) void _
+    await $.turn.complete({ turnId, answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  }
+
+  return { seen, turn }
+}
+
+const HAS_ITS_OWN = (level: string) => `Effort: questa sessione ha già il suo (${level}), non lo cambio`
+
+test('the person\'s own typed message is judged, and its turn goes out with the effort chosen', async ($, on) => {
+  const { seen, turn } = lowering($, on)
+
+  await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+  await turn('t1')
+
+  expect(seen.judged).toBe(1)
+  expect(seen.toasts).toEqual(['Effort low: domanda veloce'])
+  expect(seen.efforts).toEqual(['low', 'low'])
+})
+
+test('at a terminal with the app or a phone attached too, the person\'s typed message is still judged', async ($, on) => {
+  const { seen, turn } = lowering($, on, undefined, ['terminal', 'desktop', 'mobile'])
+
+  await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+  await turn('t1')
+
+  expect(seen.judged).toBe(1)
+  expect(seen.efforts).toEqual(['low', 'low'])
+})
+
+for (const [where, surfaces] of NO_TERMINAL) {
+  test(`under ${where} a message stamped as the person's keeps the session effort: no call to Haiku, no toast, no rewrite`, async ($, on) => {
+    const { seen, turn } = lowering($, on, undefined, surfaces)
+
+    await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+    await turn('t1')
+    await $.prompt.submit({ text: 'e git merge?', wait: false, origin: person })
+    await turn('t2')
+
+    expect(seen.judged).toBe(0)
+    expect(seen.toasts).toEqual([])
+    expect(seen.sent).toEqual(['cosa fa git rebase?', 'e git merge?'])
+    expect(seen.efforts).toEqual(['high', 'high', 'high', 'high'])
+  })
+}
+
+// What the desktop app does, as seen on the Mac on 13/12/2026: a project thread runs with the
+// effort it was asked for and nothing a mod can read says so (no variable, no setting); a session
+// of the Code tab is launched with `--effort`, which shows nowhere either. Both draw on `desktop`,
+// and both get the wake of a message written in the project stamped `composer`.
+const OPENED_BY_THE_APP: readonly (readonly [string, Opening])[] = [
+  ['a project thread on the Mac that asked for high', {}],
+  ['a Code tab session launched with --effort high', {}],
+  ['a Code tab session whose effort was changed in the app', { flag: { effortLevel: 'xhigh' } }],
+  ['an app session with a saved default of low', { saved: { effortLevel: 'low' } }],
+]
+
+for (const [what, opening] of OPENED_BY_THE_APP) {
+  test(`${what} is never lowered: its messages are not judged`, async ($, on) => {
+    const { seen, turn } = lowering($, on, () => opening, ['desktop'])
+
+    await $.prompt.submit({ text: '<wake reason="mention">cosa fa git rebase?</wake>', wait: false, origin: person })
+    await turn('t1')
+    // The coordinator's relay to the thread, as the app stamps it.
+    await $.prompt.submit({ text: 'continua', wait: false, origin: { kind: 'projects-relay' } })
+    await turn('t2')
+
+    expect(seen.judged).toBe(0)
+    expect(seen.toasts).toEqual([])
+    expect(seen.efforts).toEqual(['high', 'high', 'high', 'high'])
+  })
+}
+
+test('a choice still waiting for its turn is dropped once the session shows no terminal', async ($, on) => {
+  let surfaces: readonly RenderSurface[] = ['terminal']
+  const efforts: unknown[] = []
+  let judged = 0
+
+  mock.store(on)
+  on('env.get', () => ({ value: undefined }))
+  on('settings.read', () => ({ value: {} }))
+  on('session.surfaces', () => ({ value: surfaces }))
+  on('session.messages', () => ({ value: [] }))
+  on('model.complete', () => {
+    judged += 1
+
+    return answer({ modifies: false, effort: 'low', reason: 'domanda veloce' })
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.step', async function* (_, e) {
+    efforts.push(e.effort)
+
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: '',
+      toolUses: [],
+      stopReason: 'end_turn' as const,
+      usage: null,
+    }
+  })
+
+  // Judged at the terminal, but its turn has not run when the terminal is gone.
+  await $.prompt.submit({ text: 'uno', wait: false, origin: person })
+  surfaces = ['desktop']
+  await $.prompt.submit({ text: 'due', wait: false, origin: person })
+  await $.turn.start({ text: 'due', turnId: 't2' })
+  for await (const _ of $.turn.step({ turnId: 't2', model: 'm', messageCount: 1, effort: 'high', index: 0 })) void _
+
+  expect(judged).toBe(1)
+  expect(efforts).toEqual(['high'])
+})
+
+// Every origin but the person's own Enter: the automatic commands, and whatever comes from afar.
+const NOT_TYPED: readonly (readonly [string, PromptOrigin])[] = [
+  ['an automatic command (claude -p, the Agent SDK)', { kind: 'sdk' }],
+  ['Remote Control on a phone or the web', { kind: 'bridge' }],
+  ['a source the engine cannot name', { kind: 'unclassified' }],
+  ['a plugin speaking as the person', { kind: 'plugin', name: 'altro', asUser: true }],
+  ['a plugin under its own name', { kind: 'plugin', name: 'altro' }],
+  ['another Claude session', { kind: 'peer' }],
+  ['another session\'s SendMessage', { kind: 'peer-send-message' }],
+  ['a relay to this session', { kind: 'projects-relay' }],
+  ['a coordinating session', { kind: 'coordinator' }],
+  ['a channel (Slack, Telegram)', { kind: 'channel', server: 'telegram' }],
+  ['a scheduled task', { kind: 'scheduled-trigger' }],
+  ['a background task\'s notification', { kind: 'task-notification' }],
+  ['an observer agent', { kind: 'observer' }],
+  ['an observer\'s digest', { kind: 'observer-activity' }],
+  ['a follow-up the engine sends by itself', { kind: 'auto-continuation' }],
+  ['a ping from Slack', { kind: 'slack-ping' }],
+]
+
+for (const [who, origin] of NOT_TYPED) {
+  test(`a prompt from ${who} keeps the session effort: no call to Haiku, no toast, no rewrite`, async ($, on) => {
+    const { seen, turn } = lowering($, on)
+
+    await $.prompt.submit({ text: 'sistema i test', wait: false, origin })
+    await turn('t1')
+
+    expect(seen.judged).toBe(0)
+    expect(seen.toasts).toEqual([])
+    expect(seen.sent).toEqual(['sistema i test'])
+    expect(seen.efforts).toEqual(['high', 'high'])
+  })
+}
+
+test('a prompt with no origin at all keeps the session effort', async ($, on) => {
+  const { seen, turn } = lowering($, on)
+
+  await $.prompt.submit({ text: 'sistema i test', wait: false } as never)
+  await turn('t1')
+
+  expect(seen.judged).toBe(0)
+  expect(seen.efforts).toEqual(['high', 'high'])
+})
+
+for (const [who, origin] of NOT_TYPED.slice(0, 4)) {
+  test(`confirm mode: a prompt from ${who} is neither asked about nor judged`, async ($, on) => {
+    // A dialog here would never be answered: `Cambia` proves it was not even asked.
+    const run = confirmed($, on, { first: 'Cambia', second: 'low' }, ['terminal', 'desktop'])
+
+    await $.prompt.submit({ text: 'sistema i test', wait: false, origin })
+
+    expect(run.questions).toEqual([])
+    expect(run.seen.judged).toBe(0)
+    expect(run.sent).toEqual(['sistema i test'])
+    expect(run.toasts).toEqual([])
+  })
+}
+
+// At a terminal, whoever opens the session may choose its effort where a mod can read it: the
+// launch variable, or the settings passed for this session alone (`--settings`).
+const CHOSEN_AT_OPEN: readonly (readonly [string, Opening, string])[] = [
+  ['the launch variable', { variable: 'high' }, 'high'],
+  ['the launch variable, with spaces around', { variable: ' xhigh\n' }, 'xhigh'],
+  ['the launch variable set to send none', { variable: 'unset' }, 'unset'],
+  ['the settings passed for this session (the app, a project thread)', { flag: { effortLevel: 'high' } }, 'high'],
+  ['the session\'s settings over a saved default', { flag: { effortLevel: 'max' }, saved: { effortLevel: 'low' } }, 'max'],
+  ['both, the variable named first', { variable: 'medium', flag: { effortLevel: 'high' } }, 'medium'],
+]
+
+for (const [how, opening, level] of CHOSEN_AT_OPEN) {
+  test(`a session opened with its effort chosen by ${how} keeps it, and says so once`, async ($, on) => {
+    const { seen, turn } = lowering($, on, () => opening)
+
+    await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+    await turn('t1')
+    await $.prompt.submit({ text: 'e git merge?', wait: false, origin: person })
+    await turn('t2')
+
+    expect(seen.judged).toBe(0)
+    expect(seen.sent).toEqual(['cosa fa git rebase?', 'e git merge?'])
+    expect(seen.efforts).toEqual(['high', 'high', 'high', 'high'])
+    expect(seen.toasts).toEqual([HAS_ITS_OWN(level)])
+  })
+}
+
+// What is not a choice made for this session: the person's saved default, an empty value.
+const NOT_CHOSEN: readonly (readonly [string, Opening])[] = [
+  ['an effort saved in the person\'s settings files', { saved: { effortLevel: 'xhigh' } }],
+  ['a blank launch variable', { variable: '  ' }],
+  ['an empty level in the session\'s settings', { flag: { effortLevel: '' } }],
+  ['a level cleared in the session\'s settings', { flag: { effortLevel: null } }],
+  ['a level that is no text', { flag: { effortLevel: 3 } }],
+  ['session settings that name no effort', { flag: { model: 'opus' } }],
+]
+
+for (const [what, opening] of NOT_CHOSEN) {
+  test(`${what} is not an effort chosen at open: the person's message is judged`, async ($, on) => {
+    const { seen, turn } = lowering($, on, () => opening)
+
+    await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+    await turn('t1')
+
+    expect(seen.judged).toBe(1)
+    expect(seen.toasts).toEqual(['Effort low: domanda veloce'])
+    expect(seen.efforts).toEqual(['low', 'low'])
+  })
+}
+
+test('an engine that will not say how the session was opened: the effort is left alone', async ($, on) => {
+  const { seen, turn } = lowering($, on, () => 'unreadable')
+
+  await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+  await turn('t1')
+  await $.prompt.submit({ text: 'e git merge?', wait: false, origin: person })
+  await turn('t2')
+
+  expect(seen.judged).toBe(0)
+  expect(seen.efforts).toEqual(['high', 'high', 'high', 'high'])
+  expect(seen.toasts).toEqual(['Effort: non so se questa sessione ha già il suo, non lo cambio'])
+})
+
+test('an effort chosen for the session later on is kept from then, and judged again once cleared', async ($, on) => {
+  let opening: Opening = {}
+  const { seen, turn } = lowering($, on, () => opening)
+
+  // Judged, but its turn has not run when the app sets the session's effort.
+  await $.prompt.submit({ text: 'uno', wait: false, origin: person })
+  expect(seen.judged).toBe(1)
+
+  opening = { flag: { effortLevel: 'high' } }
+  await $.prompt.submit({ text: 'due', wait: false, origin: person })
+  await turn('t2')
+
+  // The choice made for `uno` does not fall on a turn of the session that now has its own.
+  expect(seen.judged).toBe(1)
+  expect(seen.efforts).toEqual(['high', 'high'])
+
+  opening = { flag: { effortLevel: 'xhigh' } }
+  await $.prompt.submit({ text: 'tre', wait: false, origin: person })
+  await turn('t3')
+
+  expect(seen.judged).toBe(1)
+  expect(seen.efforts).toEqual(['high', 'high', 'high', 'high'])
+
+  opening = { flag: { effortLevel: null } }
+  await $.prompt.submit({ text: 'quattro', wait: false, origin: person })
+  await turn('t4')
+
+  expect(seen.judged).toBe(2)
+  expect(seen.efforts).toEqual(['high', 'high', 'high', 'high', 'low', 'low'])
+
+  opening = { flag: { effortLevel: 'xhigh' } }
+  await $.prompt.submit({ text: 'cinque', wait: false, origin: person })
+
+  expect(seen.toasts).toEqual([
+    'Effort low: domanda veloce',
+    HAS_ITS_OWN('high'),
+    HAS_ITS_OWN('xhigh'),
+    'Effort low: domanda veloce',
+    HAS_ITS_OWN('xhigh'),
+  ])
+})
+
+test('confirm mode in a session opened with its effort: no question, no call to Haiku', async ($, on) => {
+  const questions: string[] = []
+  let judged = 0
+
+  mock.store(on, { mode: 'confirm' })
+  opened(on, () => ({ flag: { effortLevel: 'high' } }))
+  on('session.messages', () => ({ value: [] }))
+  on('model.complete', () => {
+    judged += 1
+
+    return answer({ modifies: false, effort: 'low', reason: 'x' })
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    questions.push(e.questions[0]?.question ?? '')
+
+    return { deny: 'dismissed' }
+  })
+
+  await $.prompt.submit({ text: 'sistema i test', wait: false, origin: person })
+
+  expect(questions).toEqual([])
+  expect(judged).toBe(0)
+})
+
+test('a turn that started while Haiku was asked is somebody else\'s: the choice waits for the person\'s turn', async ($, on) => {
+  const efforts: unknown[] = []
+
+  mock.store(on)
+  opened(on)
+  on('session.messages', () => ({ value: [] }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('model.complete', async () => {
+    // A schedule fires while the person's prompt is still being judged: its turn starts first.
+    // It hands part of its work to a subagent, whose own turn is not the main loop's.
+    await $.turn.start({ text: 'giro a orario', turnId: 'altro' })
+    await $.turn.start({ text: 'cerca', turnId: 'sotto', agentId: 'a1' })
+
+    return answer({ modifies: false, effort: 'low', reason: 'domanda veloce' })
+  })
+  on('ui.toast', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('turn.step', async function* (_, e) {
+    efforts.push(`${e.turnId}:${e.effort}`)
+
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: '',
+      toolUses: [],
+      stopReason: 'end_turn' as const,
+      usage: null,
+    }
+  })
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.prompt.submit({ text: 'cosa fa git rebase?', wait: false, origin: person })
+
+  const step = { model: 'm', messageCount: 1, effort: 'high' as const }
+  const done = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
+
+  for await (const _ of $.turn.step({ ...step, turnId: 'altro', index: 0 })) void _
+  for await (const _ of $.turn.step({ ...step, turnId: 'altro', index: 1 })) void _
+  await $.turn.complete({ ...done, turnId: 'altro' })
+
+  await $.turn.start({ text: 'cosa fa git rebase?', turnId: 'mio' })
+  for await (const _ of $.turn.step({ ...step, turnId: 'mio', index: 0 })) void _
+  await $.turn.complete({ ...done, turnId: 'mio' })
+
+  // The turn after the person's is nobody's choice again.
+  await $.turn.start({ text: '', turnId: 'dopo' })
+  for await (const _ of $.turn.step({ ...step, turnId: 'dopo', index: 0 })) void _
+
+  expect(efforts).toEqual(['altro:high', 'altro:high', 'mio:low', 'dopo:high'])
+})
 
 test('prompts that are not the person\'s own words keep the session effort', async ($, on) => {
   let judged = 0
 
   mock.store(on)
+  opened(on)
   on('session.messages', () => ({ value: [] }))
   on('model.complete', () => {
     judged += 1
