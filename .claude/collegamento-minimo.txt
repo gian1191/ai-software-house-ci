@@ -297,3 +297,5 @@ tools/recinto.py
 tools/controllo_canale_notifiche.py
 tools/mutazioni_critici.py
 tools/notifica_cliccabile.py
+# 13/12/2026: Titolare il 13/12 alle 12:40, nel thread «Correggere la PR 903 modifiche di Claude», ha risposto «Sì e aggiorna claude da terminale» alla domanda «Vuoi che aggiunga le cartelle `mods/` e `.claude-plugin/` all'elenco dei file che vanno in `main` e nel progetto pubblico?» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaVayaqvHWogZkJXQUzrfBwE; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: due righe nuove nell'elenco, `mods/` e `.claude-plugin/`)
+tools/produzione_manifesto.txt
