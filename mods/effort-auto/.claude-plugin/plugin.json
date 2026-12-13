@@ -1,0 +1,5 @@
+{
+  "name": "effort-auto",
+  "version": "0.1.1",
+  "description": "Per ogni prompt, Haiku sceglie l'effort (low, medium, high, xhigh); un toast dice quale e perché. /effort-auto passa alla conferma con Parti / Cambia, chiesta solo a chi scrive alla tastiera nel Terminale."
+}

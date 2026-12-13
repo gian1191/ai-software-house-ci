@@ -1,0 +1,15 @@
+{
+  "name": "prompt-brief",
+  "version": "0.3.0",
+  "description": "Sui prompt lunghi: fino a tre domande in un pannello, poi riscrittura in quattro parti (il lavoro, il perché, i paletti, cosa vuol dire finito). Trattiene solo i prompt scritti alla tastiera nel Terminale, e quelli partono solo con il tuo clic su Invia; tutti gli altri passano come sono.",
+  "types": "./types/index.d.ts",
+  "engines": { "claude-code": ">=2.1.341" },
+  "userConfig": {
+    "minWords": {
+      "type": "number",
+      "title": "Parole minime",
+      "description": "Il mod si attiva solo sui prompt con più parole di così.",
+      "default": 120
+    }
+  }
+}
