@@ -278,7 +278,10 @@ def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
         "StandardOutPath": str(casa / "Library" / "Logs" / "ai-software-house-mutazioni.log"),
         "StandardErrorPath": str(casa / "Library" / "Logs" / "ai-software-house-mutazioni.log"),
     }))
-    subprocess.run(["launchctl", "load", "-w", str(percorso)], check=False, capture_output=True)
+    # il Mac tiene in memoria il lavoro già caricato: prima si toglie, poi si rimette, se no resta la versione vecchia
+    dominio = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{dominio}/{ETICHETTA}"], check=False, capture_output=True)
+    subprocess.run(["launchctl", "bootstrap", dominio, str(percorso)], check=True, capture_output=True)
     return percorso
 
 
@@ -292,7 +295,11 @@ def base_in_parole(esito: dict) -> str:
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--installa"]:
-        print(f"Installato: {installa()}")
+        try:
+            print(f"Installato: {installa()}")
+        except (OSError, subprocess.CalledProcessError) as errore:
+            print(f"NON installato: il Mac non ha caricato il lavoro notturno ({errore})")
+            return 1
         return 0
     if argv[:1] != ["--forza"] and datetime.datetime.now().hour not in ORE_NOTTE:
         print("Non è notte: niente da fare (usa --forza per lanciarlo ora).")

@@ -1,5 +1,7 @@
 """C68: l'avviso notturno «prove sulle prove» arriva dal canale giusto, in tre righe, solo quando serve."""
+import contextlib
 import datetime
+import io
 import json
 import plistlib
 import subprocess
@@ -53,6 +55,33 @@ class CanaleTest(unittest.TestCase):
             percorso = mc.installa(Path(d) / "r", Path(d) / "casa")
             dati = plistlib.loads(percorso.read_bytes())
         self.assertEqual(dati["EnvironmentVariables"]["PATH"], "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+
+
+class RimetteIlLavoroTest(unittest.TestCase):
+    """Il Mac tiene in memoria il lavoro già caricato: se non lo si toglie prima, resta la versione vecchia."""
+
+    def test_prima_toglie_il_lavoro_vecchio_poi_lo_rimette(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(subprocess, "run") as finto, \
+                mock.patch.object(mc.os, "getuid", return_value=501):
+            percorso = mc.installa(Path(d) / "r", Path(d) / "casa")
+        comandi = [c.args[0] for c in finto.call_args_list]
+        self.assertEqual(comandi, [["launchctl", "bootout", f"gui/501/{mc.ETICHETTA}"],
+                                   ["launchctl", "bootstrap", "gui/501", str(percorso)]])
+        # togliere un lavoro che non c'è non è un errore; non riuscire a rimetterlo sì
+        self.assertEqual([c.kwargs["check"] for c in finto.call_args_list], [False, True])
+
+    def test_se_il_mac_non_lo_carica_non_dice_installato(self):
+        def lancia(comando, **_):
+            if comando[1] == "bootstrap":
+                raise subprocess.CalledProcessError(5, comando)
+            return mock.DEFAULT
+
+        scritto = io.StringIO()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(subprocess, "run", side_effect=lancia), \
+                mock.patch.object(Path, "home", return_value=Path(d)), contextlib.redirect_stdout(scritto):
+            self.assertEqual(mc.main(["--installa"]), 1)
+        self.assertTrue(scritto.getvalue().startswith("NON installato"))
+        self.assertNotIn("Installato:", scritto.getvalue())
 
 
 class AvvisoTest(unittest.TestCase):

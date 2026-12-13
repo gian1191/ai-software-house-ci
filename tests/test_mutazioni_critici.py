@@ -125,7 +125,7 @@ class TestGiroEAvvisi(unittest.TestCase):
             percorso = mc.installa(Path(d) / "r", Path(d) / "casa")
             self.assertEqual(percorso.name, "com.ai-software-house.mutazioni-critici.plist")
             self.assertIn(b"mutazioni_critici", percorso.read_bytes())
-            self.assertEqual(finto.call_args.args[0][:2], ["launchctl", "load"])
+            self.assertEqual(finto.call_args.args[0][:2], ["launchctl", "bootstrap"])
             (Path(d) / "r" / ".venv" / "bin").mkdir(parents=True)
             (Path(d) / "r" / ".venv" / "bin" / "python").write_text("", encoding="utf-8")
             mc.installa(Path(d) / "r", Path(d) / "casa")
