@@ -33,8 +33,10 @@
   async function aggiorna() {
     try {
       const risposta = await root.fetch("/api/claude");
+      // il server ha sbagliato: la risposta non è un elenco di sessioni, e dire «nessuna sessione» sarebbe falso
+      if (!risposta.ok) return;
       const lista = await risposta.json();
-      striscia.textContent = riassunto(lista);
+      if (Array.isArray(lista)) striscia.textContent = riassunto(lista);
     } catch {
       // se il fetch fallisce non fa nulla
     }
