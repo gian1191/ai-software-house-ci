@@ -239,6 +239,16 @@ class TestFindSecretsCaratteriNascosti(unittest.TestCase):
         self.assertIn("@@ -1 +1,3 @@\n", diff)
         self.assertEqual(find_secrets(diff), [{"file": "tools/uno.py", "line": 3, "kind": "chiave AWS"}])
 
+    def test_righe_fuori_dai_pezzi_danno_l_allarme_e_si_leggono_lo_stesso(self):
+        # Senza riga «@@» git non scrive mai righe «+»: allarme, ma le chiavi si cercano comunque, riga per riga.
+        diff = f'+++ b/tools/uno.py\n+aws = "{CHIAVE_AWS}"\n+gh = "{TOKEN_GITHUB}"\n'
+        self.assertEqual(find_secrets(diff), [
+            {"file": "tools/uno.py", "line": 0, "kind": DIFF_NON_LEGGIBILE},
+            {"file": "tools/uno.py", "line": 0, "kind": "chiave AWS"},
+            {"file": "tools/uno.py", "line": 1, "kind": DIFF_NON_LEGGIBILE},
+            {"file": "tools/uno.py", "line": 1, "kind": "token GitHub"},
+        ])
+
     def test_pezzo_tagliato_in_fondo_da_l_allarme(self):
         diff = '--- /dev/null\n+++ b/uno.py\n@@ -0,0 +1,3 @@\n+a = 1\n'
         self.assertEqual(find_secrets(diff), [{"file": "uno.py", "line": 2, "kind": DIFF_NON_LEGGIBILE}])
