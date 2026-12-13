@@ -1,0 +1,81 @@
+# Misura delle prove (ordine B79): tutti gli errori finti di un file, sulla copia pubblica, gratis e a Mac spento.
+# Parte a mano con il nome del file (python -m tools.mutazioni_pubbliche lancia <file>) oppure di notte con il
+# prossimo file di tools/mutazioni_importanti.txt (prima una misura a metà, poi uno mai misurato, poi il voto più
+# vecchio). Se non fa in tempo, lo stato resta nella cache e il giro dopo riprende da lì.
+# Il rapporto va nel riassunto del giro e nel registro: dal cloud si legge con
+# python -m tools.mutazioni_pubbliche leggi <file>.
+# Gira SOLO nella copia pubblica: nel progetto privato i minuti sono finiti. Nessuna chiave, sola lettura.
+# La cache della notte (ramo main) si vede anche dai giri lanciati a mano su sviluppo; il contrario no.
+name: Misura delle prove
+run-name: "Misura delle prove: ${{ inputs.file || 'file della notte' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "Il file da misurare (.py o .js), per esempio tools/ramo_base.py"
+        required: true
+        type: string
+  schedule:
+    - cron: "17 1 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: misura-delle-prove
+  cancel-in-progress: false
+
+jobs:
+  misura:
+    name: Misura delle prove
+    if: ${{ github.repository == 'gian1191/ai-software-house-ci' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      LOAD_GUARD_OFF: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: Installa le dipendenze (versioni e impronte fissate in requirements-ci.txt)
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements-ci.txt
+      - name: Riprende lo stato delle misure di prima
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runs/mutazioni-tutte
+          key: misura-delle-prove-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            misura-delle-prove-
+      - name: Sceglie il file
+        id: scelta
+        env:
+          FILE_CHIESTO: ${{ inputs.file }}
+        run: |
+          file="$(python -m tools.mutazioni_pubbliche scegli "$FILE_CHIESTO")"
+          echo "Misuro $file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "nome=${file//\//__}" >> "$GITHUB_OUTPUT"
+      - name: Misura gli errori finti (al massimo 320 minuti, poi riprende al giro dopo)
+        env:
+          FILE: ${{ steps.scelta.outputs.file }}
+        run: |
+          python -m tools.mutazioni_tutte "$FILE" --massimo-minuti 320
+      - name: Scrive il rapporto (nel riassunto del giro e qui nel registro)
+        if: ${{ always() && steps.scelta.outputs.file != '' }}
+        env:
+          FILE: ${{ steps.scelta.outputs.file }}
+        run: |
+          python -m tools.mutazioni_pubbliche rapporto "$FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Salva lo stato per il giro dopo
+        if: ${{ always() && steps.scelta.outputs.file != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runs/mutazioni-tutte
+          key: misura-delle-prove-${{ steps.scelta.outputs.nome }}-${{ github.sha }}-${{ github.run_id }}

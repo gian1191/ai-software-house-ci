@@ -22,8 +22,7 @@ def righe_nuove(diff: str) -> dict[str, set[int]]:
     file_corrente = None
     for riga in diff.splitlines():
         if riga.startswith("+++ "):
-            nome = riga[4:].strip()
-            file_corrente = nome[2:] if nome.startswith("b/") else None
+            file_corrente = riferimento_git.percorso_nuovo(riga)
             continue
         trovato = INTESTAZIONE.match(riga)
         if trovato and file_corrente:
@@ -74,7 +73,8 @@ def percentuale(totale: int, coperte: int) -> float:
 
 def diff_rispetto(base: str) -> str:
     risultato = subprocess.run(
-        ["git", "diff", "-U0", riferimento_git.sicuro(base), "--", "*.py"], capture_output=True, text=True, check=False
+        ["git", *riferimento_git.diff_testo("-U0", riferimento_git.sicuro(base), "--", "*.py")],
+        capture_output=True, text=True, errors="replace", check=False,
     )
     return risultato.stdout
 

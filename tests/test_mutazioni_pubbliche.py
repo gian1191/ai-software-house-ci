@@ -1,0 +1,399 @@
+"""La misura lunga sulla copia pubblica (tools/mutazioni_pubbliche.py), con un `gh` finto: niente rete, niente GitHub."""
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from tools import controlli_pubblici
+from tools import mutazioni_pubbliche as mp
+
+FILE = "tools/ramo_base.py"
+TITOLO = f"{mp.TITOLO}: {FILE}"
+NOTTE = f"{mp.TITOLO}: {mp.NOTTE}"
+
+
+def giro(numero, titolo=TITOLO, stato="completed", esito="success"):
+    return {"databaseId": numero, "status": stato, "conclusion": esito, "displayTitle": titolo,
+            "url": f"https://github.com/{mp.REPO_COPIA}/actions/runs/{numero}", "createdAt": "2026-12-13T22:00:00Z"}
+
+
+def registro(*righe, passo="Scrive il rapporto"):
+    """Un registro come lo stampa `gh run view --log`: lavoro, passo, ora e testo, separati da tabulazioni."""
+    return "".join(f"Misura delle prove\t{passo}\t﻿2026-12-13T22:{i:02d}:00.1234567Z {r}\n"
+                   for i, r in enumerate(righe))
+
+
+FINITO = registro("Preparo il rapporto", mp.INIZIO, f"File: {FILE}", f"# Errori finti in {FILE}", "",
+                  f"{FILE}: 412 errori finti provati, 371 visti (90%): 360 da una prova rossa, 11 per tempo scaduto; "
+                  "41 sfuggiti.", "", f"Voto: visti 371 su 412 (90%). Sfuggiti: 41. Errori finti nel file: 415.",
+                  mp.FINE, "Fatto")
+A_META = registro(mp.INIZIO, f"File: {FILE}", f"Misura a metà di {FILE}: fatti 120 su 415 errori finti; il prossimo giro riprende da qui.",
+                  mp.FINE)
+
+
+class GhFinto:
+    """Risponde ai comandi `gh` come la copia pubblica; si ricorda ogni comando ricevuto."""
+
+    def __init__(self, giri=(), registri=None, rotto=None):
+        self.giri, self.registri, self.rotto, self.chiamate, self.opzioni = list(giri), registri or {}, rotto, [], []
+
+    def __call__(self, argv, **kw):
+        self.chiamate.append(argv)
+        self.opzioni.append(kw)
+        if self.rotto and self.rotto in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 403: rifiutato")
+        if argv[1:3] == ["run", "list"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.giri), "")
+        if argv[1:3] == ["run", "view"]:
+            numero = int(argv[3])
+            if numero not in self.registri:
+                return subprocess.CompletedProcess(argv, 1, "", "log not found")
+            return subprocess.CompletedProcess(argv, 0, self.registri[numero], "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.d = Path(cartella.name)
+        self.radice = self.d / "r"
+        (self.radice / "tools").mkdir(parents=True)
+        for nome in ("ramo_base.py", "gate.py", "pulizia.py", "app.js"):
+            (self.radice / "tools" / nome).write_text("x = 1\n", encoding="utf-8")
+        self.cartella = self.d / "stato"
+        self.base = self.d / "base.json"
+        self.detti: list[str] = []
+
+    def say(self, testo):
+        self.detti.append(testo)
+
+
+class LanciaTest(Base):
+    def test_chiama_il_giro_giusto_con_il_nome_del_file(self):
+        gh = GhFinto()
+        self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, say=self.say), 0)
+        self.assertEqual(gh.chiamate, [["gh", "workflow", "run", "mutazioni.yml", "-R", "gian1191/ai-software-house-ci",
+                                        "--ref", "sviluppo", "-f", f"file={FILE}"]])
+        self.assertEqual(gh.opzioni, [{"capture_output": True, "text": True, "timeout": 120, "check": False}])
+        self.assertIn("leggi tools/ramo_base.py", self.detti[-1])
+
+    def test_un_altro_ramo_si_puo_scegliere(self):
+        gh = GhFinto()
+        mp.lancia(FILE, esegui=gh, radice=self.radice, ramo="casa/claude-l185-lavoro", say=self.say)
+        self.assertIn("casa/claude-l185-lavoro", gh.chiamate[0])
+
+    def test_un_nome_strano_non_parte(self):
+        for nome in ("../fuori.py", "tools/a;b.py", "tools/gate.txt", "-f.py", "tools/manca.py", "", "/etc/x.py"):
+            with self.subTest(nome=nome):
+                gh = GhFinto()
+                self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 2)
+                self.assertEqual(gh.chiamate, [])
+
+    def test_gh_che_rifiuta_lo_dice(self):
+        gh = GhFinto(rotto="workflow")
+        self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, say=self.say), 1)
+        self.assertIn("HTTP 403", self.detti[-1])
+
+    def test_gh_che_rifiuta_senza_dire_perche(self):
+        def muto(argv, **kw):
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        self.assertEqual(mp.lancia(FILE, esegui=muto, radice=self.radice, say=self.say), 1)
+        self.assertIn("nessun messaggio", self.detti[-1])
+
+    def test_l_esito_non_si_cambia(self):
+        with self.assertRaises(AttributeError):
+            mp.Esito("finito").stato = "altro"
+
+    def test_gh_che_manca_lo_dice(self):
+        def manca(argv, **kw):
+            raise FileNotFoundError("gh")
+        self.assertEqual(mp.lancia(FILE, esegui=manca, radice=self.radice, say=self.say), 1)
+        self.assertIn("gh", self.detti[-1])
+
+    def test_il_repo_e_quello_dei_controlli_pubblici(self):
+        self.assertEqual(mp.REPO_COPIA, controlli_pubblici.REPO_COPIA)
+
+
+class LeggiTest(Base):
+    def leggi(self, gh, **kw):
+        return mp.leggi(FILE, esegui=gh, base=self.base, say=self.say, **kw)
+
+    def test_tira_fuori_totale_visti_e_sfuggiti(self):
+        esito = self.leggi(GhFinto([giro(7)], {7: FINITO}))
+        self.assertEqual((esito.stato, esito.totale, esito.visti, esito.sfuggiti, esito.voto),
+                         ("finito", 415, 371, 41, 90))
+        testo = "\n".join(self.detti)
+        self.assertIn("Voto: visti 371 su 412", testo)
+        self.assertIn("# Errori finti in tools/ramo_base.py", testo)
+        self.assertNotIn("Fatto", testo)  # solo il rapporto, non il resto del registro
+        self.assertNotIn("2026-12-13T", testo)
+        self.assertIn("runs/7", testo)
+
+    def test_aggiorna_la_base(self):
+        self.base.write_text(json.dumps({"voti": {"tools/zeta.py": 80}}), encoding="utf-8")
+        gh = GhFinto([giro(7)], {7: FINITO})
+        self.leggi(gh)
+        self.assertEqual(self.base.read_text(encoding="utf-8"),
+                         '{\n "voti": {\n  "tools/ramo_base.py": 90,\n  "tools/zeta.py": 80\n }\n}\n')
+        self.assertFalse(any(c[0] == "git" for c in gh.chiamate))  # senza controlla_cartella git non si chiede
+
+    def test_senza_base_aggiorna_non_tocca_niente(self):
+        self.leggi(GhFinto([giro(7)], {7: FINITO}), aggiorna=False)
+        self.assertFalse(self.base.exists())
+
+    def test_giro_ancora_in_corso(self):
+        gh = GhFinto([giro(9, stato="in_progress", esito=""), giro(7)], {7: FINITO})
+        esito = self.leggi(gh)
+        self.assertEqual(esito.stato, "in corso")
+        self.assertIn("giro ancora in corso", self.detti[-1])
+        self.assertIn("runs/9", self.detti[-1])
+        self.assertFalse(any(c[1:3] == ["run", "view"] for c in gh.chiamate))
+        self.assertFalse(self.base.exists())
+
+    def test_nessun_giro(self):
+        esito = self.leggi(GhFinto(["non un giro", giro(3, titolo=f"{mp.TITOLO}: tools/gate.py")]))
+        self.assertEqual(esito.stato, "nessuno")
+        self.assertIn("nessun giro", self.detti[-1])
+
+    def test_il_giro_della_notte_si_legge_se_ha_misurato_il_file(self):
+        altro = registro(mp.INIZIO, "File: tools/gate.py", "# Errori finti in tools/gate.py", "", "Voto: visti 1 su 2 (50%). Sfuggiti: 1. "
+                         "Errori finti nel file: 2.", mp.FINE)
+        gh = GhFinto([giro(12, titolo=NOTTE, stato="in_progress", esito=""), giro(11, titolo=NOTTE),
+                      giro(10, titolo=NOTTE)], {11: altro, 10: FINITO})
+        esito = self.leggi(gh)
+        self.assertEqual((esito.stato, esito.visti), ("finito", 371))
+        self.assertIn("runs/10", "\n".join(self.detti))
+
+    def test_misura_a_meta(self):
+        esito = self.leggi(GhFinto([giro(7)], {7: A_META}))
+        self.assertEqual((esito.stato, esito.voto), ("a metà", None))
+        self.assertIn("fatti 120 su 415", "\n".join(self.detti))
+        self.assertFalse(self.base.exists())
+
+    def test_giro_finito_senza_rapporto(self):
+        esito = self.leggi(GhFinto([giro(7, esito="failure")], {7: registro("Errore: qualcosa")}))
+        self.assertEqual(esito.stato, "senza rapporto")
+        self.assertIn("failure", self.detti[-1])
+
+    def test_registro_che_non_si_scarica(self):
+        esito = self.leggi(GhFinto([giro(7, esito="cancelled")], {}))
+        self.assertEqual(esito.stato, "senza rapporto")
+
+    def test_la_lista_dei_giri_non_si_legge(self):
+        esito = self.leggi(GhFinto(rotto="list"))
+        self.assertEqual(esito.stato, "errore")
+        self.assertIn("HTTP 403", self.detti[-1])
+
+    def test_la_lista_dei_giri_rovinata(self):
+        def rovinato(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, "non json", "")
+        self.assertEqual(self.leggi(rovinato).stato, "errore")
+
+    def test_un_nome_strano_non_chiede_niente(self):
+        gh = GhFinto()
+        self.assertEqual(mp.leggi("../x.py", esegui=gh, base=self.base, say=self.say).stato, "errore")
+        self.assertEqual(mp.leggi("tools/x.txt", esegui=gh, base=self.base, say=self.say).stato, "errore")
+        self.assertEqual(gh.chiamate, [])
+
+
+class BaseCondivisaTest(Base):
+    def test_la_cartella_condivisa_non_si_scrive(self):
+        def git(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, "cartella-condivisa\n", "")
+        self.assertFalse(mp.base_scrivibile(self.base, esegui=git))
+        visti = []
+
+        def lavoro(argv, **kw):
+            visti.append(kw)
+            return subprocess.CompletedProcess(argv, 0, "ai/x\n", "")
+        self.assertTrue(mp.base_scrivibile(self.base, esegui=lavoro))
+        self.assertEqual(visti, [{"capture_output": True, "text": True, "timeout": 30, "check": False}])
+
+        def rotto(argv, **kw):
+            raise OSError("git non c'è")
+        self.assertFalse(mp.base_scrivibile(self.base, esegui=rotto))
+
+    def test_non_scrive_e_lo_dice(self):
+        def gh_e_git(argv, **kw):
+            if argv[0] == "git":
+                return subprocess.CompletedProcess(argv, 0, "cartella-condivisa\n", "")
+            return GhFinto([giro(7)], {7: FINITO})(argv)
+        mp.leggi(FILE, esegui=gh_e_git, say=self.say, base=self.base, controlla_cartella=True)
+        self.assertFalse(self.base.exists())
+        self.assertIn("cartella condivisa", self.detti[-1])
+
+
+class ScegliTest(Base):
+    def scegli(self, chiesto="", **kw):
+        elenco = self.d / "importanti.txt"
+        elenco.write_text("# commento\ntools/gate.py  C71\ntools/pulizia.py  C80\ntools/app.js  C80\n"
+                          "tools/sparito.py  C80\n", encoding="utf-8")
+        return mp.scegli(chiesto, radice=self.radice, cartella=self.cartella, elenco=elenco, **kw)
+
+    def stato(self, modulo, finito):
+        self.cartella.mkdir(exist_ok=True)
+        (self.cartella / f"{modulo.replace('/', '__')}.json").write_text(
+            json.dumps({"file": modulo, "fatti": [], "finito": finito}), encoding="utf-8")
+
+    def segna(self, **date):
+        self.cartella.mkdir(exist_ok=True)
+        (self.cartella / mp.REGISTRO).write_text(json.dumps({k.replace("_", "/", 1) + ".py": v
+                                                             for k, v in date.items()}), encoding="utf-8")
+
+    def test_il_file_chiesto(self):
+        self.assertEqual(self.scegli(FILE), FILE)
+
+    def test_il_file_chiesto_strano_e_rifiutato(self):
+        for nome in ("../r/tools/gate.py", "tools/gate.txt", "tools/manca.py", "tools/$(x).py"):
+            with self.subTest(nome=nome), self.assertRaises(ValueError):
+                self.scegli(nome)
+
+    def test_di_notte_il_primo_mai_misurato(self):
+        self.assertEqual(self.scegli(), "tools/gate.py")
+
+    def test_di_notte_prima_quello_a_meta(self):
+        self.segna(tools_gate="2026-12-10")
+        self.stato("tools/app.js", finito=False)
+        self.assertEqual(self.scegli(), "tools/app.js")
+
+    def test_di_notte_poi_quello_mai_misurato(self):
+        self.segna(tools_gate="2026-12-10")
+        self.stato("tools/gate.py", finito=True)
+        self.assertEqual(self.scegli(), "tools/pulizia.py")
+
+    def test_di_notte_poi_il_voto_piu_vecchio(self):
+        self.cartella.mkdir()
+        (self.cartella / mp.REGISTRO).write_text(json.dumps({
+            "tools/gate.py": "2026-12-10", "tools/pulizia.py": "2026-12-08", "tools/app.js": "2026-12-12"}),
+            encoding="utf-8")
+        self.assertEqual(self.scegli(), "tools/pulizia.py")
+
+    def test_registro_rovinato_vale_come_vuoto(self):
+        self.cartella.mkdir()
+        (self.cartella / mp.REGISTRO).write_text("[rotto", encoding="utf-8")
+        self.assertEqual(self.scegli(), "tools/gate.py")
+
+    def test_elenco_vuoto(self):
+        elenco = self.d / "vuoto.txt"
+        elenco.write_text("# niente\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            mp.scegli("", radice=self.radice, cartella=self.cartella, elenco=elenco)
+
+
+class RapportoTest(Base):
+    def scrivi_stato(self, finito=True, totale=5):
+        self.cartella.mkdir(exist_ok=True)
+        fatti = [{"esito": e} for e in ("vista", "vista", "tempo scaduto", "sfuggita", "non valida")]
+        stato = {"file": FILE, "fatti": fatti if finito else fatti[:2], "finito": finito, "totale": totale}
+        (self.cartella / "tools__ramo_base.py.json").write_text(json.dumps(stato), encoding="utf-8")
+        (self.cartella / "tools__ramo_base.py.md").write_text(f"# Errori finti in {FILE}\n\nrighe del rapporto\n",
+                                                               encoding="utf-8")
+
+    def test_misura_finita(self):
+        self.scrivi_stato()
+        testo = mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13")
+        righe = testo.splitlines()
+        self.assertEqual((righe[0], righe[-1]), (mp.INIZIO, mp.FINE))
+        self.assertIn("righe del rapporto", testo)
+        self.assertIn("Voto: visti 3 su 4 (75%). Sfuggiti: 1. Errori finti nel file: 5.", testo)
+        (self.cartella / mp.REGISTRO).write_text('{"tools/zeta.py": "2026-12-01"}', encoding="utf-8")
+        mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13")
+        self.assertEqual((self.cartella / mp.REGISTRO).read_text(encoding="utf-8"),
+                         '{\n "tools/ramo_base.py": "2026-12-13",\n "tools/zeta.py": "2026-12-01"\n}\n')
+
+    def test_senza_giorno_usa_oggi(self):
+        self.scrivi_stato()
+        mp.rapporto(FILE, cartella=self.cartella)
+        registro_ = json.loads((self.cartella / mp.REGISTRO).read_text(encoding="utf-8"))
+        self.assertRegex(registro_[FILE], r"^\d{4}-\d\d-\d\d$")
+
+    def test_misura_finita_si_rilegge(self):
+        self.scrivi_stato()
+        testo = registro(*mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13").splitlines())
+        esito = mp.leggi(FILE, esegui=GhFinto([giro(4)], {4: testo}), base=self.base, say=self.say)
+        self.assertEqual((esito.stato, esito.totale, esito.visti, esito.sfuggiti, esito.voto),
+                         ("finito", 5, 3, 1, 75))
+
+    def test_misura_a_meta(self):
+        self.scrivi_stato(finito=False)
+        testo = mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13")
+        self.assertIn(f"Misura a metà di {FILE}: fatti 2 su 5 errori finti", testo)
+        self.assertFalse((self.cartella / mp.REGISTRO).exists())
+        esito = mp.leggi(FILE, esegui=GhFinto([giro(4)], {4: registro(*testo.splitlines())}), base=self.base,
+                         say=self.say)
+        self.assertEqual(esito.stato, "a metà")
+
+    def test_niente_da_misurare_non_ha_voto(self):
+        self.scrivi_stato(totale=0)
+        stato = json.loads((self.cartella / "tools__ramo_base.py.json").read_text(encoding="utf-8"))
+        stato["fatti"] = []
+        (self.cartella / "tools__ramo_base.py.json").write_text(json.dumps(stato), encoding="utf-8")
+        testo = mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13")
+        self.assertIn("Voto: nessuno", testo)
+        esito = mp.leggi(FILE, esegui=GhFinto([giro(4)], {4: registro(*testo.splitlines())}), base=self.base,
+                         say=self.say)
+        self.assertEqual((esito.stato, esito.totale, esito.voto), ("finito", 0, None))
+        self.assertFalse(self.base.exists())
+
+    def test_nessuna_misura(self):
+        testo = mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13")
+        self.assertIn(f"Nessuna misura di {FILE}", testo)
+
+    def test_stato_rovinato(self):
+        self.cartella.mkdir()
+        for rovinato in ("{rotto", "[]", '{"fatti": 3}'):
+            with self.subTest(rovinato=rovinato):
+                (self.cartella / "tools__ramo_base.py.json").write_text(rovinato, encoding="utf-8")
+                self.assertIn("Nessuna misura", mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13"))
+
+
+class MainTest(Base):
+    def main(self, *argv):
+        uscita = io.StringIO()
+        with redirect_stdout(uscita):
+            codice = mp.main(list(argv))
+        return codice, uscita.getvalue()
+
+    def test_senza_comando_spiega(self):
+        codice, testo = self.main()
+        self.assertEqual(codice, 2)
+        self.assertIn("lancia", testo)
+
+    def test_lancia(self):
+        with mock.patch.object(mp, "lancia", return_value=0) as lancia:
+            self.assertEqual(self.main("lancia", FILE, "--ramo", "casa/x")[0], 0)
+        lancia.assert_called_once_with(FILE, ramo="casa/x")
+
+    def test_leggi(self):
+        with mock.patch.object(mp, "leggi", return_value=mp.Esito("finito")) as leggi:
+            self.assertEqual(self.main("leggi", FILE)[0], 0)
+        leggi.assert_called_once_with(FILE, controlla_cartella=True)
+        with mock.patch.object(mp, "leggi", return_value=mp.Esito("nessuno")):
+            self.assertEqual(self.main("leggi", FILE)[0], 1)
+        with mock.patch.object(mp, "leggi", return_value=mp.Esito("in corso")):
+            self.assertEqual(self.main("leggi", FILE)[0], 0)
+
+    def test_scegli(self):
+        with mock.patch.object(mp, "scegli", return_value=FILE):
+            self.assertEqual(self.main("scegli", ""), (0, FILE + "\n"))
+        with mock.patch.object(mp, "scegli", side_effect=ValueError("no")):
+            self.assertEqual(self.main("scegli", "x"), (2, ""))
+
+    def test_rapporto(self):
+        with mock.patch.object(mp, "rapporto", return_value="testo\n"):
+            self.assertEqual(self.main("rapporto", FILE), (0, "testo\n"))
+
+    def test_si_lancia_come_modulo(self):
+        uscita = subprocess.run([os.sys.executable, "-m", "tools.mutazioni_pubbliche"], capture_output=True, text=True,
+                                cwd=Path(__file__).resolve().parent.parent, check=False)
+        self.assertEqual(uscita.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -244,8 +244,8 @@ def e_misurato(percorso: str) -> bool:
 
 def righe_da_coprire(worktree: Path, base: str) -> dict[str, set[int]]:
     """Righe nuove o cambiate da `base` nei file di codice misurati."""
-    r = subprocess.run(["git", "diff", "-U0", "--no-renames", riferimento_git.sicuro(base), "HEAD", "--", "*.py"],
-                       cwd=worktree, capture_output=True, text=True, check=False)
+    r = subprocess.run(["git", *riferimento_git.diff_testo("-U0", "--no-renames", riferimento_git.sicuro(base), "HEAD", "--", "*.py")],
+                       cwd=worktree, capture_output=True, text=True, errors="replace", check=False)
     if r.returncode != 0:
         raise CoperturaNonLetta(f"git non mi dà le righe cambiate rispetto a {base}: non posso misurare la copertura")
     nuove = copertura_righe_nuove.righe_nuove(r.stdout)

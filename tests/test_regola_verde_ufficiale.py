@@ -16,6 +16,7 @@ ECCEZIONI = {
     "git_cruscotto_gh.py": "solo visualizzazione nel cruscotto",
     "push_unico.py": "legge i giri della copia pubblica (non la CI privata) solo per non annullarli con un nuovo invio",
     "pubblico_giro.py": "è il portiere della copia pubblica: legge i giri della copia (non la CI privata), K74",
+    "mutazioni_pubbliche.py": "legge solo i giri «Misura delle prove» della copia pubblica (non la CI privata), B79",
 }
 
 

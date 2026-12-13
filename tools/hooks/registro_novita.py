@@ -7,6 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 from documentazione import COMANDO, _e_codice
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from tools import riferimento_git  # noqa: E402
+
 
 def decidi(comando: str, file_cambiati: list[str], righe_aggiunte_registro: int):
     """
@@ -40,7 +43,9 @@ def da_evento(evento: dict):
                       ("diff", "--name-only", f"{comune.riferimento()}...HEAD")):
         file_cambiati.update(comune.git(cwd, *argomenti).splitlines())
     # Calcola righe aggiunte nel registro delle novità
-    diff_registro = comune.git(cwd, "diff", "--unified=0", f"{comune.riferimento()}...HEAD", "--", "docs/architettura/07-novita-reverse-e-controlli.md")
+    # G15: sempre come testo, anche se il foglietto .gitattributes dice «binario».
+    diff_registro = comune.git(cwd, *riferimento_git.diff_testo("--unified=0", f"{comune.riferimento()}...HEAD", "--",
+                                                               "docs/architettura/07-novita-reverse-e-controlli.md"))
     righe_aggiunte = sum(1 for r in diff_registro.splitlines() if r.startswith("+") and not r.startswith("+++"))
     return decidi(comando, sorted(file_cambiati), righe_aggiunte)
 

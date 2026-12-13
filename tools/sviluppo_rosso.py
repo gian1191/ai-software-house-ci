@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from tools import fila_prossimo, freno_generatori, ordine_da_eseguire, percorso_sicuro, verde_ufficiale
+from tools import fila_prossimo, freno_generatori, ordine_da_eseguire, percorso_sicuro, untrusted, verde_ufficiale
 from tools.percorsi_ordini import cartella_ordini
 
 PREFISSO = "rilavora-sviluppo-"
@@ -46,11 +46,21 @@ def giro_rosso(esegui) -> dict | None:
     return giri[0]
 
 
+def righe_errore(registro: str) -> list[str]:
+    """Solo le righe d'errore riconosciute del registro, senza orari né nomi dei job: il resto non si copia mai."""
+    errori = [r.rsplit("\t", 1)[-1].partition("Z ")[2] or r.rsplit("\t", 1)[-1] for r in registro.splitlines()]
+    return [r for r in errori if r.startswith(("FAIL:", "ERROR:", "##[error]")) or "Error:" in r]
+
+
 def segnale(registro: str, problemi: list[str]) -> str:
     """Il motivo del rosso: le righe d'errore del registro e le segnalazioni, senza orari né nomi dei job."""
-    errori = [r.rsplit("\t", 1)[-1].partition("Z ")[2] or r.rsplit("\t", 1)[-1] for r in registro.splitlines()]
-    errori = [r for r in errori if r.startswith(("FAIL:", "ERROR:", "##[error]")) or "Error:" in r]
-    return "\n".join(errori + problemi) or "nessun errore leggibile"
+    return "\n".join(righe_errore(registro) + problemi) or "nessun errore leggibile"
+
+
+def richieste_nostre(testo: str) -> list[dict]:
+    """Le richieste sviluppo → main aperte dalla copia stessa: quella di un'altra copia (K10) non conta."""
+    return [r for r in _elenco(testo) if isinstance(r, dict) and r.get("isCrossRepository") is False
+            and isinstance(r.get("number"), int)]
 
 
 def gia_in_carico(sha: str, fila: str, stato: list[str]) -> bool:
@@ -99,7 +109,9 @@ def segnalazioni(numero: int, token: str, apri=urllib.request.urlopen, progetto:
 
 
 def testo_ordine(sha: str, registro: str, problemi: list[str], dove: str = "") -> str:
-    coda = "\n".join(r[-300:] for r in registro.splitlines()[-RIGHE_REGISTRO:])
+    """K10: del registro vanno nell'ordine solo le righe d'errore riconosciute, chiuse fra i segni dei dati."""
+    righe = "\n".join(r[-300:] for r in righe_errore(registro)[-RIGHE_REGISTRO:]) or "nessun errore leggibile"
+    coda = f"{untrusted.RULE}\n{untrusted.wrap(righe, 'log CI')}"
     elenco = "\n".join(problemi) or "nessuna segnalazione letta"
     return (f"SPIEGAZIONE SEMPLICE: il ramo sviluppo è rosso al commit {sha}{dove} e blocca il passaggio in main. "
             "Correggi la causa vera, partendo dal ramo sviluppo di adesso.\n\n"
@@ -131,8 +143,9 @@ def passo(cwd: Path, esegui, apri=urllib.request.urlopen) -> list[str]:
         return []
     deposito, _, progetto = sorgente()
     registro = _uscita(esegui, ["gh", "run", "view", str(int(giro["databaseId"])), *deposito, "--log-failed"])
-    richieste = _elenco(_uscita(esegui, ["gh", "pr", "list", *deposito, "--head", "sviluppo", "--base", "main",
-                                         "--state", "open", "--json", "number"]))
+    # gh non accetta «proprietario:ramo» in --head: la richiesta di un'altra copia si scarta con isCrossRepository
+    richieste = richieste_nostre(_uscita(esegui, ["gh", "pr", "list", *deposito, "--head", "sviluppo", "--base", "main",
+                                                  "--state", "open", "--json", "number,isCrossRepository"]))
     token = leggi_token(radice)
     problemi = segnalazioni(richieste[0]["number"], token, apri, progetto) if richieste and token else []
     nome = f"{PREFISSO}{sha}.txt"
