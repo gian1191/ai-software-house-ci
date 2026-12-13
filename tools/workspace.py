@@ -32,7 +32,7 @@ from typing import Any
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import ambiente_pulito, cache_controlli, recinto, scarico_pacchetti
+from tools import ambiente_pulito, cache_controlli, recinto, riferimento_git, scarico_pacchetti
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
@@ -1580,7 +1580,7 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
     words_lower = [w.lower() for w in words] if words else []
     for line in diff.splitlines():
         if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
+            path = riferimento_git.percorso_nuovo(line)  # K80: anche «+++ "b/perch\303\251.py"» e nomi con spazio
         elif line.startswith("@@"):
             match = re.search(r"\+(\d+)", line)
             line_no = int(match.group(1)) if match else 0

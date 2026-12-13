@@ -40,9 +40,16 @@ PROGRAMMA_MAC = "/usr/bin/sandbox-exec"  # solo-mac: ok (scelto con sistema.nome
 # Cartelle dell'utente con le chiavi: mai leggibili dal codice dei modelli, e mai riaperte
 # nemmeno se una loro sottocartella sta nel PATH.
 CARTELLE_CHIAVI = (".ssh", ".config", ".aws", ".gnupg")
+# Altri posti della cartella personale con chiavi (B95): la chiave di Telegram e le parole private
+# della casa, i dati della casa sul Mac, i file sciolti con le password di git, npm e pip.
+# La cartella personale è già tutta chiusa (K42): questi divieti per nome sono la seconda difesa.
+ALTRE_CHIAVI = (".house-notify", "Library/Application Support/AiSoftwareHouse",
+                ".netrc", ".npmrc", ".pypirc", ".git-credentials")
+# Ogni file il cui nome finisce in `.env` (o `.env.qualcosa`), ovunque: `.env`, `telegram.env`, `.env.locale`.
+NOMI_CON_CHIAVI = '(regex #"\\.env(\\.[^/]*)?$")'
 # Cartelle della cartella personale che il PATH non riapre mai (K42): le chiavi, e ~/Library
 # (portachiavi, dati dei browser e delle app).
-MAI_RIAPERTE = ("Library", *CARTELLE_CHIAVI)
+MAI_RIAPERTE = ("Library", *CARTELLE_CHIAVI, ".house-notify")
 # Come si chiama, dentro uno strumento installato, la cartella dei programmi che finisce nel PATH.
 CARTELLE_DEI_PROGRAMMI = ("bin", "sbin")
 
@@ -261,6 +268,11 @@ def _case_utente() -> list[Path]:
     return list(dict.fromkeys(_vero(c) for c in case))
 
 
+def fogli_con_chiavi(*case: Path) -> list[Path]:
+    """I posti con le chiavi nelle cartelle personali date: l'elenco unico, per ogni recinto (Mac e Linux, O05)."""
+    return [c / nome for c in case for nome in (*CARTELLE_CHIAVI, *ALTRE_CHIAVI)]
+
+
 def _sopra(*percorsi: Path) -> list[Path]:
     """Le cartelle che contengono i percorsi dati, senza doppioni."""
     return list(dict.fromkeys(c for p in percorsi for c in p.parents))
@@ -367,8 +379,8 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         f"(allow file-read* {_letterali(DISPOSITIVI_SOLO_LETTI)})",
         # La macchina di git del lavoro resta della casa: niente ganci piantati da dentro.
         f"(deny file-write* (subpath {_stringa(lavoro / '.git')}))",
-        # Le chiavi dell'utente e i file .env: mai, nemmeno dentro le cartelle permesse.
-        f"(deny file-read* {_sottocartelle(c / nome for c in case for nome in CARTELLE_CHIAVI)})",
-        '(deny file-read* (regex #"/\\.env(\\.[^/]*)?$"))',
+        # Le chiavi dell'utente e i file che finiscono in .env: mai, nemmeno dentro le cartelle permesse.
+        f"(deny file-read* {_sottocartelle(fogli_con_chiavi(*case))})",
+        f"(deny file-read* {NOMI_CON_CHIAVI})",
     ]
     return "\n".join(righe) + "\n"
