@@ -28,6 +28,7 @@ import threading
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
@@ -39,6 +40,8 @@ from tools.risposta_file_intero import leggi_file_interi
 # (abilità, hook, controlli, revisione). Chi deve cambiarli lo fa a mano, dichiarandolo.
 # Si aggiungono altri pattern con workflow.protected_paths.
 DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-config.json",
+                     # B87: con una riga («*.py -diff») questo foglio nasconde il codice ai controlli che leggono il diff.
+                     ".gitattributes", "*/.gitattributes",
                      ".claude/*", ".env", ".env.*",
                      "skills/*", "tools/hooks/*", "tools/git-hooks/*", "tools/land_checks.py",
                      "tools/session_sync.sh", "tools/test_mirati*.py", "tools/non_rompere.py",
@@ -66,16 +69,130 @@ class WorkspaceError(RuntimeError):
     """Errore di git o del file system, non del codice scritto dal modello."""
 
 
+# B86: la casa lancia git da sé, fuori dal recinto, sulle cartelle dove hanno scritto i modelli. Git, mentre
+# legge una cartella, può eseguire programmi scritti nella sua configurazione (fsmonitor, ganci, pager).
+# Perciò ogni git della casa parte senza ganci, senza la configurazione dell'utente e senza le chiavi della casa.
+OPZIONI_GIT_SICURE = ("-c", "core.fsmonitor=", "-c", f"core.hooksPath={os.devnull}", "-c", "core.pager=cat",
+                      "-c", f"core.attributesFile={os.devnull}")  # B87: nemmeno il foglio personale degli attributi
+# Le sole variabili che servono a git: dove sono i programmi, la lingua, la cartella provvisoria, chi firma.
+VOCI_PER_GIT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TMPDIR", "TZ", "USER", "LOGNAME",
+                "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
+                "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE")
+# Questi parlano con GitHub: senza la configurazione dell'utente non troverebbero le credenziali.
+COMANDI_GIT_DI_RETE = frozenset({"fetch", "pull", "push", "ls-remote", "clone"})
+# Questi salvano: prima si guarda che nel lavoro non ci sia un «.git» nascosto.
+COMANDI_GIT_CHE_SALVANO = frozenset({"add", "commit"})
+
+
+def _sottocomando(args: tuple[str, ...]) -> str:
+    """Il comando git vero (diff, commit…), saltate le opzioni «-c chiave=valore» messe davanti."""
+    salta = False
+    for voce in args:
+        if salta:
+            salta = False
+        elif voce == "-c":
+            salta = True
+        elif not voce.startswith("-"):
+            return voce
+    return ""
+
+
+def git_sicuro(*args: str) -> tuple[list[str], dict[str, str]]:
+    """Comando e ambiente con cui la casa lancia git: l'unico punto dove si decide come (B86)."""
+    if _sottocomando(args) in COMANDI_GIT_DI_RETE:
+        ambiente = dict(os.environ)
+    else:
+        ambiente = {nome: os.environ[nome] for nome in VOCI_PER_GIT if nome in os.environ}
+        ambiente.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    ambiente["GIT_TERMINAL_PROMPT"] = "0"
+    return ["git", *OPZIONI_GIT_SICURE, *args], ambiente
+
+
+def lancia_git(cwd: Path, *args: str, **opzioni: Any) -> subprocess.CompletedProcess:
+    """Lancia git come dice git_sicuro e ne cattura l'uscita (in byte; testo con text=True)."""
+    comando, ambiente = git_sicuro(*args)
+    return subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente, **opzioni)
+
+
+def git_annidati(worktree: Path) -> list[str]:
+    """Le cartelle, i file e i link di nome «.git» dentro il lavoro, escluso quello vero in cima.
+
+    Il confronto ignora le maiuscole: sul Mac «.GIT» e «.git» sono lo stesso nome.
+    """
+    trovati: list[str] = []
+    for giro, (cartella, sotto, file) in enumerate(os.walk(worktree)):
+        nascosti = [nome for nome in (*sotto, *file) if nome.lower() == ".git"]
+        if giro:
+            trovati += [os.path.relpath(os.path.join(cartella, nome), worktree) for nome in nascosti]
+        sotto[:] = [nome for nome in sotto if nome not in nascosti]
+    return sorted(trovati)
+
+
+def ferma_git_annidati(worktree: Path) -> None:
+    """WorkspaceError se nel lavoro c'è un «.git» nascosto: git, entrandoci, eseguirebbe quello che c'è scritto."""
+    trovati = git_annidati(worktree)
+    if trovati:
+        raise WorkspaceError("nella cartella di lavoro c'è un «.git» nascosto (" + ", ".join(trovati[:5]) + "): git "
+                             "ne eseguirebbe la configurazione fuori dal recinto. Il lavoro non viene salvato: "
+                             "quel «.git» va tolto prima di continuare")
+
+
+# B87: un foglio .gitattributes («*.py -diff») o un byte zero fanno dire a git «Binary files … differ» al posto
+# delle righe. Per un'immagine va bene; per un file di codice vuol dire che i controlli non vedono niente.
+BINARIO_INIZIO, BINARIO_FINE = "Binary files ", " differ"
+ESTENSIONI_CODICE = (".py", ".js", ".sh", ".html", ".css")
+
+
+def codice_nascosto(diff: str) -> list[str]:
+    """I file di codice che in un diff compaiono solo come «Binary files … differ», senza le loro righe."""
+    nascosti: list[str] = []
+    for riga in diff.splitlines():
+        if not (riga.startswith(BINARIO_INIZIO) and riga.endswith(BINARIO_FINE)):
+            continue
+        vecchio, _, nuovo = riga[len(BINARIO_INIZIO):-len(BINARIO_FINE)].rpartition(" and ")
+        nome = _nome_in_patch(vecchio if nuovo == "/dev/null" else nuovo)
+        if nome.lower().endswith(ESTENSIONI_CODICE) and nome not in nascosti:
+            nascosti.append(nome)
+    return nascosti
+
+
+def _righe_come_testo(cwd: Path, args: tuple[str, ...], nome: str) -> str | None:
+    """Lo stesso diff, per un file solo e letto come testo (--text); None se git non lo dà."""
+    prima = args[:args.index("--")] if "--" in args else args
+    res = lancia_git(cwd, *prima, "--text", "--", f":(top,literal){nome}")
+    testo = res.stdout.decode("utf-8", "replace")
+    return testo if res.returncode == 0 and testo.startswith("diff --git ") else None
+
+
+def _diff_leggibile(cwd: Path, args: tuple[str, ...], diff: str) -> str:
+    """Il diff con le righe vere dei file di codice che git aveva nascosto; gli altri file restano come sono.
+
+    Se per un file le righe non si riescono ad avere, la riga «Binary files» resta: chi legge il diff
+    (find_secrets, review_diff) la riconosce e fallisce.
+    """
+    nascosti = codice_nascosto(diff)
+    if not nascosti:
+        return diff
+    pezzi = re.split(r"(?m)^(?=diff --git )", diff)
+    for nome in nascosti:
+        testo = _righe_come_testo(cwd, args, nome)
+        if testo is not None:
+            pezzi = [testo if codice_nascosto(pezzo) == [nome] else pezzo for pezzo in pezzi]
+    return "".join(pezzi)
+
+
 def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> str:
-    res = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, input=input)
+    comando = _sottocomando(args)
+    if comando in COMANDI_GIT_CHE_SALVANO:
+        ferma_git_annidati(cwd)
+    res = lancia_git(cwd, *args, text=True, input=input)
     if check and res.returncode != 0:
         raise WorkspaceError(f"git {' '.join(args[:3])}: {res.stderr.strip() or res.stdout.strip()}")
-    return res.stdout
+    return _diff_leggibile(cwd, args, res.stdout) if comando == "diff" else res.stdout
 
 
 def local_git_branch(project_path: Path) -> str | None:
-    res = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=project_path,
-                         capture_output=True, text=True)
+    res = lancia_git(project_path, "rev-parse", "--abbrev-ref", "HEAD", text=True)
     ramo = res.stdout.strip() if res.returncode == 0 else ""
     if ramo == "cartella-condivisa":  # la cartella condivisa segue main con un nome suo (tools/session_sync.sh)
         return "main"
@@ -101,11 +218,9 @@ def prepare_worktree(project_path: Path, worktree: Path, branch: str, base_branc
         return {"base": base_branch, "base_sha": base_sha, "reused": True}
 
     base_ref = base_branch
-    has_origin = subprocess.run(["git", "remote", "get-url", "origin"], cwd=project_path,
-                                capture_output=True).returncode == 0
+    has_origin = lancia_git(project_path, "remote", "get-url", "origin").returncode == 0
     if has_origin:
-        fetched = subprocess.run(["git", "fetch", "--quiet", "origin", base_branch], cwd=project_path,
-                                 capture_output=True, text=True)
+        fetched = lancia_git(project_path, "fetch", "--quiet", "origin", base_branch, text=True)
         if fetched.returncode == 0:
             base_ref = f"origin/{base_branch}"
     base_sha = git(project_path, "rev-parse", f"{base_ref}^{{commit}}").strip()
@@ -119,8 +234,7 @@ def remove_worktree(project_path: Path, worktree: Path, forza: bool = False) -> 
 
     Ritorna "" se l'ha tolta, altrimenti il motivo del rifiuto (la cartella resta).
     """
-    res = subprocess.run(["git", "worktree", "remove", *(["--force"] if forza else []), str(worktree)],
-                         cwd=project_path, capture_output=True, text=True)
+    res = lancia_git(project_path, "worktree", "remove", *(["--force"] if forza else []), str(worktree), text=True)
     if res.returncode == 0:
         return ""
     return f"git worktree remove non riuscito: {(res.stderr or res.stdout).strip()}"
@@ -132,9 +246,7 @@ def sha_su_github(project_path: Path, ramo: str) -> str | None:
     "" se lì il ramo non c'è (più); None se GitHub non risponde.
     """
     try:
-        res = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{ramo}"], cwd=project_path,
-                             capture_output=True, text=True, timeout=60,
-                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        res = lancia_git(project_path, "ls-remote", "origin", f"refs/heads/{ramo}", text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if res.returncode != 0:
@@ -145,8 +257,7 @@ def sha_su_github(project_path: Path, ramo: str) -> str | None:
 def file_non_salvati(worktree: Path) -> list[str] | None:
     """I file nuovi o cambiati e non ancora salvati in un commit (gli ignorati no); None se git non risponde."""
     try:
-        res = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
-                             cwd=worktree, capture_output=True, text=True)
+        res = lancia_git(worktree, "status", "--porcelain", "--untracked-files=all", text=True)
     except OSError:
         return None
     if res.returncode != 0:
@@ -614,6 +725,9 @@ def check_path(path: str, protected: list[str]) -> str | None:
     p = PurePosixPath(path)
     if p.is_absolute() or ".." in p.parts or not path.strip():
         return f"percorso non ammesso: {path}"
+    if any(parte.lower() == ".git" for parte in p.parts):
+        # B86: un «.git» più in basso è un secondo deposito, e git ne esegue la configurazione quando la casa salva.
+        return f"percorso protetto (.git, a ogni profondità): {path}"
     if path in ECCEZIONI_PROTETTI:
         return None
     # Sul Mac «TOOLS/x.py» e «tools/x.py» sono lo stesso file: il confronto ignora le maiuscole.
@@ -936,8 +1050,7 @@ def apply_diff(worktree: Path, patch: str, protected: list[str]) -> list[str]:
         if reason:
             raise ValueError(reason)
         normalize_path(path, worktree)
-    res = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, text=True,
-                         cwd=worktree, capture_output=True)
+    res = lancia_git(worktree, "apply", "--whitespace=nowarn", "-", input=patch, text=True)
     if res.returncode != 0:
         raise ValueError(f"la patch non si applica: {res.stderr.strip()}")
     return sorted(paths)
@@ -1072,6 +1185,7 @@ def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
     """Diff per il QA: prima l'elenco di tutti i file cambiati, poi i diff file per file finché
     c'è spazio. Mai un file tagliato a metà: un diff troncato faceva credere al QA che
     mancassero file che invece c'erano."""
+    ferma_git_annidati(worktree)
     stat = git(worktree, "diff", "--stat", since, "HEAD", check=False).rstrip()
     parts, skipped, used = [], [], 0
     for path in git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines():
@@ -1081,6 +1195,9 @@ def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
             continue
         parts.append(piece)
         used += len(piece)
+    if nascosti := codice_nascosto("".join(parts)):
+        raise WorkspaceError("git non mostra le righe di " + ", ".join(nascosti) + ": il QA non può giudicare un "
+                             "file di codice che non vede (guarda .gitattributes)")
     text = f"File cambiati (tutti):\n{stat}\n\n```diff\n{''.join(parts)}```"
     if skipped:
         text += ("\n\nEsistono e sono cambiati, ma il diff non entra nello spazio: "
@@ -1336,7 +1453,7 @@ PYTEST_FAIL_RE = re.compile(r"^(?:FAILED|ERROR) ([\w./-]+\.py)(?:::\w+)*::(\w+)"
 
 
 def _file_at(worktree: Path, sha: str, path: str) -> str | None:
-    res = subprocess.run(["git", "show", f"{sha}:{path}"], cwd=worktree, capture_output=True, text=True)
+    res = lancia_git(worktree, "show", f"{sha}:{path}", text=True)
     return res.stdout if res.returncode == 0 else None
 
 
@@ -1368,8 +1485,7 @@ def only_new_tests_fail(worktree: Path, green: str, output: str) -> bool:
 
 
 def is_ancestor(worktree: Path, older: str, newer: str) -> bool:
-    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], cwd=worktree,
-                          capture_output=True).returncode == 0
+    return lancia_git(worktree, "merge-base", "--is-ancestor", older, newer).returncode == 0
 
 
 def commit_all(worktree: Path, message: str, protected: list[str] | None = None) -> str | None:
@@ -1378,8 +1494,10 @@ def commit_all(worktree: Path, message: str, protected: list[str] | None = None)
     Prima si chiede a git l'elenco vero dei file cambiati: un file protetto torna com'era (K17),
     da qualunque strada sia stato cambiato (rinomina, nome strano, prove che lo riscrivono).
     `protected` aggiunge pattern a DEFAULT_PROTECTED, non li sostituisce.
+    Con un «.git» nascosto nel lavoro non si salva niente (B86).
     """
     from tools import uscita_protetta
+    ferma_git_annidati(worktree)
     toccati = uscita_protetta.protetti_toccati(uscita_protetta.cambiati(worktree),
                                                DEFAULT_PROTECTED + list(protected or []))
     for frase in uscita_protetta.rimetti(worktree, toccati):
@@ -1418,6 +1536,9 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
                Default None -> comportamento invariato (solo rilevamento secrets/chiavi).
     """
     found, path, line_no = [], None, 0
+    for nascosto in codice_nascosto(diff):  # B87: righe che non si vedono non si possono dire pulite
+        found.append({"file": nascosto, "line": 0,
+                      "kind": "file di codice che git non mostra: le righe nuove non si possono leggere"})
     words_lower = [w.lower() for w in words] if words else []
     for line in diff.splitlines():
         if line.startswith("+++ "):
@@ -1445,6 +1566,7 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
 
 def changed_files(worktree: Path, since: str) -> list[dict]:
     """File cambiati da `since` a HEAD, con modo git e contenuto in byte (None se cancellati)."""
+    ferma_git_annidati(worktree)
     files: list[dict[str, str | bytes | None]] = []
     for line in git(worktree, "diff", "--name-status", "--no-renames", since, "HEAD").splitlines():
         status, path = line.split("\t", 1)
