@@ -147,7 +147,10 @@
   stanza.append(titoloPubblica, lucchetto, codaPubblica, titoloPr, elencoPr, titoloInMain, elencoInMain);
 
   async function pubblicazione() {
-    const p = await (await root.fetch("/api/pubblicazione")).json();
+    const risposta = await root.fetch("/api/pubblicazione");
+    // il server ha sbagliato: non si sa chi pubblica, e dire «nessuno» sarebbe falso. Resta quello che c'era.
+    if (!risposta.ok) throw new Error(`HTTP ${risposta.status}`);
+    const p = await risposta.json();
     lucchetto.textContent = p.lock
       ? `Sta pubblicando: ${p.lock.tema || "?"} (da ${p.lock.da || "?"})`
       : "Nessuno sta pubblicando in questo momento.";

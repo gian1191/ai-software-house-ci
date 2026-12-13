@@ -66,3 +66,26 @@ test("git.js: disegna pull request, chiuse ed esecuzioni", async () => {
   await pausa();
   assert.match(h.document.getElementById("stato").textContent, /non riesco/);
 });
+
+// La risposta vera del server quando una rotta sbaglia (U07): stato 500 e questo corpo.
+const serverSbaglia = (rotta) => ({ __ko: true, error: "errore del server", rotta });
+
+test("claude_striscia: se il server sbaglia non scrive «Nessuna sessione»", async () => {
+  const prepara = (d) => { const p = d.createElement("div"); p.className = "room-panel"; d.body.append(p); };
+  // primo caricamento con il server che risponde errore: la striscia resta vuota, non dice una cosa falsa
+  const f = carica("claude_striscia.js", { prepara, risposte: { "/api/claude": serverSbaglia("/api/claude") } });
+  await pausa();
+  assert.strictEqual(f.document.getElementById("claude-striscia").textContent, "");
+  // una risposta che non è un elenco di sessioni non è un dato: stessa cosa
+  const g = carica("claude_striscia.js", { prepara, risposte: { "/api/claude": { altro: 1 } } });
+  await pausa();
+  assert.strictEqual(g.document.getElementById("claude-striscia").textContent, "");
+  // il server sbaglia dopo una lettura riuscita: resta l'ultima frase vera
+  let giro = 0;
+  const h = carica("claude_striscia.js", { prepara, risposte: { "/api/claude": () => (giro++ === 0 ? [{ stato: "lavora" }] : serverSbaglia("/api/claude")) } });
+  await pausa();
+  h.intervalli[0].f();
+  await pausa();
+  assert.strictEqual(giro, 2);
+  assert.strictEqual(h.document.getElementById("claude-striscia").textContent, "Claude: 1 al lavoro.");
+});

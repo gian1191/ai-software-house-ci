@@ -101,3 +101,24 @@ test("claude_sala: senza lucchetto né coda, già aperta, errori e ripresa", asy
   carica("claude_sala.js");
   carica("claude_sala.js", { prepara: (d) => con(d, "div", "claude-room") });
 });
+
+test("claude_sala: se il server sbaglia non scrive «Nessuno sta pubblicando»", async () => {
+  // la risposta vera del server quando una rotta sbaglia (U07): stato 500 e questo corpo
+  const sbaglia = { __ko: true, error: "errore del server", rotta: "/api/pubblicazione" };
+  // primo caricamento con il server che risponde errore: il punto resta vuoto
+  const f = carica("claude_sala.js", { prepara: sala(true), risposte: { "/api/claude": sale, "/api/pubblicazione": sbaglia } });
+  await pausa();
+  const stanza = f.document.getElementById("claude-room");
+  assert.match(stanza.textContent, /Pubblicazione in main/);
+  assert.doesNotMatch(stanza.textContent, /Nessuno sta pubblicando/);
+  // il server sbaglia dopo una lettura riuscita: resta scritto chi pubblicava, non «Nessuno»
+  let giro = 0;
+  const g = carica("claude_sala.js", { prepara: sala(true), risposte: { "/api/claude": sale, "/api/pubblicazione": () => (giro++ === 0 ? pub : sbaglia) } });
+  await pausa();
+  g.intervalli[0].f();
+  await pausa();
+  assert.strictEqual(giro, 2);
+  const testo = g.document.getElementById("claude-room").textContent;
+  assert.match(testo, /Sta pubblicando: t \(da d\)/);
+  assert.doesNotMatch(testo, /Nessuno sta pubblicando/);
+});

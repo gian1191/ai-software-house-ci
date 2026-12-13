@@ -432,9 +432,17 @@ function resetOffice() {
   showScreenshot(null);
 }
 
+/** Legge un dato dal server. Se il server ha sbagliato (stato 500) la risposta non è un dato:
+ * vale come una linea caduta, così la pagina non scrive cose false e resta quello che c'era. */
+async function datoVero(url) {
+  const risposta = await fetch(url);
+  if (!risposta.ok) throw new Error(`HTTP ${risposta.status}`);
+  return risposta.json();
+}
+
 /** Carica dal server lo stato della sessione da mostrare (null = la più rilevante). */
 async function load(session) {
-  const state = await (await fetch(apiUrl("/api/state", session))).json();
+  const state = await datoVero(apiUrl("/api/state", session));
   resetOffice();
   current = state.session.session || null;
   const names = new Set(state.sessions.map((s) => s.session));
@@ -862,7 +870,7 @@ async function loadClaude() {
     sel.addEventListener("change", () => { claudeFilter = sel.value; lastClaude = ""; loadClaude().catch(() => {}); });
     $("claude").before(sel);
   }
-  const all = await (await fetch("/api/claude")).json();
+  const all = await datoVero("/api/claude");
   const rank = { lavora: 0, attesa: 1, ferma: 2 };
   const list = all.filter((s) => claudeFilter === "tutte" || s.stato === claudeFilter)
     .sort((a, b) => rank[a.stato] - rank[b.stato] || a.secondi - b.secondi);
@@ -895,7 +903,7 @@ function plainList(id, rows) {
   }));
 }
 async function loadPublishing() {
-  const p = await (await fetch("/api/pubblicazione")).json();
+  const p = await datoVero("/api/pubblicazione");
   $("publish-lock").textContent = p.lock
     ? `Sta pubblicando: ${p.lock.tema || "?"} (da ${p.lock.da || "?"})`
     : "Nessuno sta pubblicando in questo momento.";

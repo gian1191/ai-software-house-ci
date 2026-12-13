@@ -418,3 +418,40 @@ test("office: in automatico passa a un'altra sessione solo se quella mostrata è
   await dormi();
   assert.ok(f.chiamate.some((c) => JSON.stringify(c).includes("/api/state?session=altra")));
 });
+
+test("office: se il server sbaglia non scrive cose false", async () => {
+  // la risposta vera del server quando una rotta sbaglia (U07): stato 500 e questo corpo
+  const sbaglia = (rotta) => ({ __ko: true, error: "errore del server", rotta });
+  const errori = [];
+  const zitta = { console: { error: (e) => errori.push(String(e && e.message)), log() {}, warn() {} } };
+  // primo caricamento con il server che risponde errore: nessun «Nessuno sta pubblicando», il punto resta vuoto
+  const f = await ufficio({ "/api/claude": sbaglia("/api/claude"), "/api/pubblicazione": sbaglia("/api/pubblicazione") }, zitta);
+  f.document.getElementById("claude-empty").hidden = true;  // come nella pagina vera: la frase «nessuna sessione» parte nascosta
+  scheda(f, "claude").click();
+  await dormi();
+  assert.strictEqual(f.document.getElementById("publish-lock").textContent, "");
+  assert.strictEqual(f.document.getElementById("claude").children.length, 0);
+  assert.strictEqual(f.document.getElementById("claude-empty").hidden, true);
+  assert.deepStrictEqual(errori, ["HTTP 500"]);
+  // il server sbaglia dopo una lettura riuscita: resta scritto chi pubblicava
+  let giro = 0;
+  const pub = { lock: { tema: "t", da: "d" }, coda: [], commit: [] };
+  const g = await ufficio({ "/api/pubblicazione": () => (giro++ === 0 ? pub : sbaglia("/api/pubblicazione")) });
+  scheda(g, "claude").click();
+  await dormi();
+  val(g, "loadClaude()");
+  await dormi();
+  assert.strictEqual(giro, 2);
+  assert.match(g.document.getElementById("publish-lock").textContent, /Sta pubblicando: t/);
+  // lo stato dell'ufficio: se il server sbaglia alla ripresa, la cronaca e la sessione mostrata restano quelle vere
+  let stati = 0;
+  const h = await ufficio({ "/api/state": () => (stati++ === 0 ? stato() : sbaglia("/api/state")) }, zitta);
+  assert.strictEqual(h.document.getElementById("feed").children.length, 2);
+  Fonte.ultima.onerror();
+  Fonte.ultima.onopen();
+  await dormi();
+  assert.strictEqual(stati, 2);
+  assert.deepStrictEqual(errori, ["HTTP 500", "HTTP 500"]);
+  assert.strictEqual(h.document.getElementById("feed").children.length, 2);
+  assert.strictEqual(h.document.getElementById("project").textContent, "p");
+});

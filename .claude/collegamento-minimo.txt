@@ -275,6 +275,12 @@ tools/sonar_copertura.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L10, ordini U03, U06, U07: l'ufficio risponde in fretta, manda i file schiacciati e dice quando sbaglia)
+tools/cache_breve.py
+tools/risposta_compressa.py
+tools/visual_office.py
+# 13/12/2026: Titolare alle 17:39 ha risposto «Sì, tieni la correzione» alla scheda del thread del file (richiesta 905, sessione L10, ordini U03 e U07: se il server sbaglia la riga in alto dell'ufficio non scrive più «Nessuna sessione»)
+templates/office/claude_striscia.js
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L213, ordine G11)
 tools/titoli_pubblici.py
 # 9/12/2026: Titolare ha risposto «Sì» nel thread, il 9/12 alle 20:50, alla regola dei lavori riservati da aggiungere in CLAUDE.md (sessione L213, ordine G11)
