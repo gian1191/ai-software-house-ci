@@ -8,9 +8,13 @@ Fornisce due funzioni principali:
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any, Callable, List
+
+from tools import ambiente_pulito
 
 # Parole chiave che indicano un'intenzione di copia/clonazione (case-insensitive)
 PAROLE_COPIA = {
@@ -64,10 +68,15 @@ STRUMENTI_DIRS = [Path(__file__).resolve().parent.parent / 'riferimenti' / 'stru
 JAVA_HOME = '/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home'
 
 
+# K65: le chiavi che rea-agents chiede per funzionare passano per nome, solo queste. Per la versione 6.8.0
+# nessuna: il pacchetto legge solo voci sue (REA_*, GHIDRA_INSTALL_DIR, JAVA_HOME), nessuna chiave dei modelli.
+CHIAVI_PER_REA: tuple = ()
+
+
 def _ambiente() -> Dict[str, str]:
-    """Ambiente minimo per REA: Node dedicato e Ghidra 12.1.x se presenti in riferimenti/strumenti."""
+    """Strumenti per REA: Node dedicato e Ghidra 12.1.x se presenti in riferimenti/strumenti."""
     path = [os.environ.get('PATH', '')]
-    env = {'HOME': os.environ.get('HOME', '')}
+    env: Dict[str, str] = {}
     for nodo in sorted(p for d in STRUMENTI_DIRS for p in d.glob('node-v*-darwin-*/bin')):
         path.insert(0, str(nodo))
     for ghidra in sorted(p for d in STRUMENTI_DIRS for p in d.glob('ghidra_12.1.*_PUBLIC')):
@@ -77,6 +86,46 @@ def _ambiente() -> Dict[str, str]:
         path.insert(0, JAVA_HOME + '/bin')
     env['PATH'] = os.pathsep.join(path)
     return env
+
+
+def _casa_finta(uscita_path: Path) -> Path:
+    """K65: la casa finta, nuova e vuota a ogni analisi, dentro la cartella di uscita.
+
+    Quello che c'era prima (cartella, file o collegamento) si toglie: il collegamento senza seguirlo."""
+    casa = uscita_path / 'casa-finta'
+    if casa.is_symlink() or casa.is_file():
+        casa.unlink()
+    elif casa.exists():
+        shutil.rmtree(casa)
+    casa.mkdir(mode=0o700)
+    return casa
+
+
+def _ambiente_lancio(casa: Path) -> Dict[str, str]:
+    """K65: solo lo stretto necessario (ambiente_pulito, strumenti, chiavi dell'elenco); niente HOME vera."""
+    env = {nome: os.environ[nome] for nome in CHIAVI_PER_REA if nome in os.environ}
+    env.update(ambiente_pulito.ambiente(casa))
+    env.update(_ambiente())
+    return env
+
+
+def _lancia(runner, cmd: List[str], stdout, env: Dict[str, str], timeout: int):
+    """K65: un lancio di npx con una cartella provvisoria nuova, solo sua, tolta alla fine in ogni caso.
+
+    È anche la cartella corrente: npx non trova pacchetti o impostazioni lasciati da altri."""
+    provvisoria = tempfile.mkdtemp(prefix='rea-provvisoria-')
+    try:
+        return runner(cmd, {
+            'cwd': provvisoria,
+            'stdout': stdout,
+            'stderr': subprocess.PIPE,
+            'env': {**env, 'TMPDIR': provvisoria, 'TMP': provvisoria, 'TEMP': provvisoria},
+            'timeout': timeout,
+            'shell': False,
+            'text': True
+        })
+    finally:
+        shutil.rmtree(provvisoria, ignore_errors=True)
 
 
 def analizza_app(
@@ -120,8 +169,8 @@ def analizza_app(
             return subprocess.run(args, **kwargs)
         runner = default_runner
 
-    # Ambiente minimo
-    env = _ambiente()
+    # Ambiente minimo, con una casa finta vuota (K65)
+    env = _ambiente_lancio(_casa_finta(uscita_path))
 
     # Primo comando: analizza file nativo o app JavaScript
     if os.path.isfile(percorso) and not percorso.endswith('.asar'):
@@ -131,15 +180,7 @@ def analizza_app(
 
     try:
         with open(evidence_path, 'w', encoding='utf-8') as f_out:
-            result = runner(cmd_analyze, {
-                'cwd': str(uscita_path),
-                'stdout': f_out,
-                'stderr': subprocess.PIPE,
-                'env': env,
-                'timeout': timeout,
-                'shell': False,
-                'text': True
-            })
+            result = _lancia(runner, cmd_analyze, f_out, env, timeout)
     except subprocess.TimeoutExpired as e:
         stderr = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or '')
         errore = f'Timeout scaduto dopo {timeout} secondi: {stderr[-300:]}'
@@ -173,15 +214,7 @@ def analizza_app(
     ]
 
     try:
-        result_inspect = runner(cmd_inspect, {
-            'cwd': str(uscita_path),
-            'stdout': subprocess.PIPE,
-            'stderr': subprocess.PIPE,
-            'env': env,
-            'timeout': timeout,
-            'shell': False,
-            'text': True
-        })
+        result_inspect = _lancia(runner, cmd_inspect, subprocess.PIPE, env, timeout)
     except subprocess.TimeoutExpired as e:
         stderr = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or '')
         errore = f'Timeout inspect scaduto dopo {timeout} secondi: {stderr[-300:]}'
