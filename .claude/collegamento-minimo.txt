@@ -282,6 +282,10 @@ CLAUDE.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 20:49 ha risposto «Sì» a questa riga (sessione L93, ordine S12: in sviluppo si entra solo con il verde della copia pubblica, e lo dice un comando)
 tools/unione_pr.py
 tools/verde_per_unire.py
+# 13/12/2026: Titolare il 13/12 alle 12:40, nel thread «Correggere la PR 903 modifiche di Claude», ha risposto «Sì e aggiorna claude da terminale» alla domanda «Vuoi che aggiunga le cartelle `mods/` e `.claude-plugin/` all'elenco dei file che vanno in `main` e nel progetto pubblico?» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaVayaqvHWogZkJXQUzrfBwE; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: due righe nuove nell'elenco, `mods/` e `.claude-plugin/`)
+tools/produzione_manifesto.txt
+# 13/12/2026: Titolare il 13/12 alle 12:10, nel thread «Riordinare gli ordini ux in un file unico», ha scritto «si voglio le regole anche in claude e nel momento in cui installerò altre mod voglio che vengano portate anche come regole in cloud» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaTfFoU3suzLiyWg8ugfbTR9; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: capitolo «Modifiche di Claude nel cloud», che richiama `mods/regole-cloud.md`)
+CLAUDE.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L191, ordini B86 e B87)
 tools/workspace.py
 tools/uscita_protetta.py
