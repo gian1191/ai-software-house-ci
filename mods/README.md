@@ -2,7 +2,7 @@
 
 Due mod per Claude Code. Si installano una volta e valgono nelle sessioni dove Claude Code le carica (vedi «Dove girano»).
 
-- **effort-auto**: prima di ogni prompt Haiku sceglie l'effort (low, medium, high, xhigh) e un avviso dice quale e perché. `/effort-auto` passa alla modalità conferma (Parti / Cambia).
+- **effort-auto**: per i messaggi che scrivi tu **alla tastiera nel Terminale** Haiku sceglie l'effort (low, medium, high, xhigh) e un avviso dice quale e perché. Non tocca i comandi automatici, l'app, i thread del progetto e le sessioni aperte con l'effort già scelto. `/effort-auto` passa alla modalità conferma (Parti / Cambia).
 - **prompt-brief**: sui prompt lunghi (oltre 120 parole, regolabile) scritti **alla tastiera nel Terminale** fa fino a tre domande in un pannello e riscrive il prompt in quattro parti. Quando trattiene un prompt, quel prompt parte solo con il tuo clic su Invia.
 
 Dove una mod non gira, o si fa da parte, vale la sua regola scritta a parole: [regole-cloud.md](regole-cloud.md).
@@ -26,11 +26,29 @@ In tutti gli altri casi il prompt passa com'è, subito, senza pannello:
 
 Se nel Terminale il pannello si chiude senza clic, o scegli «Modifica», non parte niente: il testo torna nella casella. Se la casella non riesce a riprenderlo, l'avviso lo dice («va riscritto») invece di dire che è tornato.
 
-## effort-auto
+## effort-auto sceglie solo per i messaggi che scrivi tu
 
-In modalità automatica lavora dappertutto dove è caricato: fa una piccola chiamata in più a ogni prompt e cambia l'effort. Può quindi cambiare anche l'effort scelto da chi ha lanciato un comando o aperto un thread.
+Scelta di Titolare (13/12/2026): «La mod sceglie lo sforzo solo per i messaggi che scrivi tu. Non tocca i comandi automatici della casa né le sessioni aperte con uno sforzo già scelto.»
 
-In modalità conferma la domanda Parti / Cambia compare solo per un prompt scritto alla tastiera nel Terminale. Negli altri casi nessuno potrebbe rispondere: il prompt parte con l'effort proposto.
+La mod sceglie in un caso solo: il messaggio è scritto alla tastiera, dentro Claude Code aperto nel Terminale, e nessuno ha già scelto lo sforzo di quella sessione.
+
+In tutti gli altri casi non fa niente: nessuna chiamata in più, nessun avviso, lo sforzo resta quello della sessione.
+
+- Il messaggio non è scritto da una persona lì davanti: comandi automatici (`claude -p`, quelli della casa), fogli d'ordine, coordinatore, altre sessioni, lavori a orario, telefono, Remote Control.
+- La sessione non gira in un Terminale: app sul Mac (scheda Code), thread del progetto, VS Code, sessioni in cloud.
+- Il Terminale è stato aperto con lo sforzo già scelto: con la variabile `CLAUDE_CODE_EFFORT_LEVEL` o con `--settings` che contiene `effortLevel`. Qui la mod lo dice una volta sola: «questa sessione ha già il suo, non lo cambio».
+- È un comando (`/qualcosa`), oppure lo scrivi mentre Claude sta già lavorando.
+
+**Perché nell'app e nei thread no.** Per due motivi, tutti e due provati con il Claude vero il 13/12/2026.
+
+1. Lì lo sforzo lo sceglie chi apre la sessione: l'app lo passa all'avvio (quello del suo menu), i thread del progetto partono con quello chiesto dal progetto («alto»). La mod non riesce a leggerlo. Prima lo abbassava: una sessione aperta con sforzo alto partiva con sforzo basso.
+2. L'app passa i messaggi che arrivano dal progetto o dal telefono con lo stesso segno di quelli scritti lì alla tastiera. La mod non può sapere se li hai scritti tu.
+
+Nell'app lo sforzo si sceglie dal menu dell'app.
+
+**Un limite che resta.** Se apri il Terminale con `claude --effort high`, la mod non lo vede e sceglie lo stesso (te lo dice con l'avviso). Per tenere fermo lo sforzo aprilo così: `CLAUDE_CODE_EFFORT_LEVEL=high claude`.
+
+In modalità conferma, prima di partire compare la domanda Parti / Cambia. Vale negli stessi casi in cui la mod sceglie. `/effort-auto`, usato fuori dal Terminale, dice che lì la mod non sceglie.
 
 ## Versione di Claude Code
 
@@ -38,10 +56,10 @@ prompt-brief vuole Claude Code **2.1.341 o più nuovo**. Sulle versioni più vec
 
 | Claude Code | prompt-brief | effort-auto |
 |---|---|---|
-| 2.1.346 (Terminale, aggiornato il 13/12/2026) | 42 prove su 42 | 18 su 18 |
-| 2.1.345 (app) | 42 su 42 | 18 su 18 |
-| 2.1.341 (app) | 42 su 42 | 18 su 18 |
-| 2.1.330 (Terminale di prima) | 30 su 42: non usarlo qui | 18 su 18 |
+| 2.1.346 (Terminale, aggiornato il 13/12/2026) | 42 prove su 42 | 68 su 68 |
+| 2.1.345 (app) | 42 su 42 | 68 su 68 |
+| 2.1.341 (app) | 42 su 42 | 68 su 68 |
+| 2.1.330 (Terminale di prima) | 30 su 42: non usarlo qui | 68 su 68 |
 
 Per vedere la versione: `claude --version` nel Terminale, `/status` nell'app. Per aggiornare il Terminale: `claude update`.
 
@@ -51,11 +69,11 @@ Su un Claude troppo vecchio il mod non blocca i prompt: installato da un negozio
 
 | Dove | Le mod si caricano | prompt-brief | effort-auto |
 |---|---|---|---|
-| Terminale sul Mac | sì, se installate sul Mac | trattiene i prompt lunghi scritti alla tastiera | sceglie l'effort; la conferma funziona |
-| App sul Mac (scheda Code) | sì, se installate sul Mac | lascia passare tutto | sceglie l'effort; niente conferma |
-| Thread del progetto che girano sul Mac | sì: prendono i plugin del Mac | lascia passare tutto: vale la regola scritta | sceglie l'effort a ogni messaggio |
-| Comandi automatici (`claude -p`) | sì, se installate sul Mac | lascia passare tutto | sceglie l'effort |
-| Sessioni normali in cloud | solo se installate sull'account | lascia passare tutto: vale la regola scritta | sceglie l'effort |
+| Terminale sul Mac | sì, se installate sul Mac | trattiene i prompt lunghi scritti alla tastiera | sceglie l'effort per i messaggi scritti alla tastiera; la conferma funziona |
+| App sul Mac (scheda Code) | sì, se installate sul Mac | lascia passare tutto | non sceglie: resta l'effort del menu dell'app |
+| Thread del progetto che girano sul Mac | sì: prendono i plugin del Mac | lascia passare tutto: vale la regola scritta | non sceglie: resta l'effort chiesto dal progetto; vale la regola scritta |
+| Comandi automatici (`claude -p`) | sì, se installate sul Mac | lascia passare tutto | non sceglie: resta l'effort del comando |
+| Sessioni normali in cloud | solo se installate sull'account | lascia passare tutto: vale la regola scritta | non sceglie: vale la regola scritta |
 | Thread del progetto che girano in cloud | no | non c'è: vale la regola scritta | non c'è: vale la regola scritta |
 
 Le regole scritte sono in [regole-cloud.md](regole-cloud.md). `CLAUDE.md` le richiama, così ogni sessione le legge.
@@ -63,6 +81,7 @@ Le regole scritte sono in [regole-cloud.md](regole-cloud.md). `CLAUDE.md` le ric
 **Cosa è stato provato e cosa no.**
 
 - Provato con il Claude vero (2.1.345 e 2.1.346): nel Terminale il pannello, le domande, la riscrittura, il clic su Invia e la chiusura senza clic. Fuori dal Terminale: 15 prompt lunghi su 15 arrivati interi a Claude, con schermi collegati, staccati, senza pannelli e con messaggi segnati come quelli dell'app.
+- Provato con il Claude vero (2.1.345 e 2.1.346) e un finto servizio che non costa, per effort-auto: una sessione aperta come fa l'app con sforzo alto, un comando automatico con sforzo alto e un thread del progetto (messaggio del progetto e poi messaggio del coordinatore) partono con il loro sforzo, senza la chiamata in più. Con la mod di prima la sessione dell'app e il comando automatico partivano con sforzo basso. In un Terminale finto il messaggio scritto alla tastiera viene giudicato e parte con lo sforzo scelto; aperto con `CLAUDE_CODE_EFFORT_LEVEL` o con `--settings` resta il suo.
 - Visto, non provato a mano: un thread del progetto che gira sul Mac carica i plugin installati sul Mac. Le due mod lì non sono ancora state usate da Titolare.
 - Non provato: l'installazione sull'account per le sessioni in cloud. I passi qui sotto vengono dalla guida di Claude.
 - Non provato a mano: le mod dentro la finestra dell'app. Le prove sono fatte con il motore dell'app, non facendo clic nell'app.

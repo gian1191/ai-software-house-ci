@@ -8,6 +8,8 @@ const LEVELS: readonly Level[] = ['low', 'medium', 'high', 'xhigh']
 const CLASSIFIER_TIMEOUT_MS = 8000
 const MAX_PROMPT_CHARS = 3000
 const MAX_REASON_CHARS = 60
+const NOT_HERE =
+  'Qui però non scelgo: lo faccio solo nel Terminale. In questa sessione resta lo sforzo che ha già.'
 
 const RULES = `Scegli quanto deve ragionare un assistente di programmazione per rispondere all'ultimo messaggio dell'utente.
 
@@ -126,7 +128,7 @@ async function choose(
   }
 }
 
-// Parti / Cambia before the prompt goes. Escape or no one to ask: it starts as proposed.
+// Parti / Cambia before the prompt goes. Escape, or a dialog that fails: it starts as proposed.
 async function confirm($: EngineInterface, proposal: Choice): Promise<Choice> {
   try {
     const answer = (
@@ -153,15 +155,21 @@ async function confirm($: EngineInterface, proposal: Choice): Promise<Choice> {
   }
 }
 
-// Whether someone is at this keyboard to answer Parti / Cambia: the prompt is stamped as typed
-// by the person, and the session runs under a terminal. Under an app or a program the engine
-// stamps a prompt relayed from a phone or a project thread the same way as one typed there, so
-// a question asked there could wait for an answer nobody gives, and the prompt with it.
-async function isAnswerable($: EngineInterface, origin: { kind: string }): Promise<boolean> {
-  if (origin.kind !== 'composer') {
-    return false
-  }
+// The one prompt this mod judges: the person's own message, typed and sent by them. The engine
+// stamps it `composer`. Every other origin keeps the session's effort, with no call and no
+// toast: a program driving the session (`sdk`: `claude -p`, the Agent SDK), Remote Control from
+// afar (`bridge`), another session, a coordinator, a relay, a schedule, a notification, a
+// plugin (also one speaking as the person), or a source the engine cannot name.
+const isTypedByPerson = (origin: { kind: string }): boolean => origin.kind === 'composer'
 
+// Whether the session runs under a terminal's own prompt box: the one place where `composer`
+// means typed at this keyboard, and where nobody but the person chose the session's effort.
+// Under a program that opens the session (the desktop app, a project thread it runs, VS Code,
+// the Agent SDK, `claude -p`) the effort is that program's: it passes it at launch (`--effort`)
+// or leaves the session its own, and neither shows to a mod. There a message relayed from a
+// phone or a project thread is stamped `composer` too. So away from a terminal this mod judges
+// nothing. An engine that cannot say where it draws counts as no terminal.
+async function atTerminal($: EngineInterface): Promise<boolean> {
   try {
     return (await $.session.surfaces()).includes('terminal')
   } catch {
@@ -169,10 +177,39 @@ async function isAnswerable($: EngineInterface, origin: { kind: string }): Promi
   }
 }
 
+// The effort chosen for this session when it was opened, by name; undefined when none shows.
+// Two places show one: the launch variable, and the settings passed for this session alone
+// (`--settings`, a host's inline settings), which the engine reads as the `flag` source. An
+// effort saved in a settings file is the person's default for every session, not a choice made
+// for this one: it does not count. `unknown`: the engine would not say, and then the effort is
+// left alone too.
+async function effortChosenAtOpen($: EngineInterface): Promise<string | undefined> {
+  try {
+    const variable = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.trim() ?? ''
+
+    if (variable !== '') {
+      return variable
+    }
+
+    const level = (await $.settings.read({ source: 'flag' })).effortLevel
+
+    return typeof level === 'string' && level.trim() !== '' ? level.trim() : undefined
+  } catch {
+    return 'unknown'
+  }
+}
+
 export const register: Register = on => {
   // The effort of the turn that is starting; `turnId` binds it to that turn alone.
   let chosen: Level | undefined
   let turnId: string | undefined
+  // The main loop's turn that started last, and the one that had when the effort was chosen:
+  // that turn is somebody else's (a schedule or a peer that started while Haiku was asked), and
+  // the choice waits for the turn of the prompt it was made for.
+  let started: string | undefined
+  let foreign: string | undefined
+  // The effort chosen at open the person was last told about: said once, not at every prompt.
+  let told: string | undefined
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -198,26 +235,24 @@ export const register: Register = on => {
       arg === 'auto' ? 'auto' : arg === 'conferma' ? 'confirm' : current === 'auto' ? 'confirm' : 'auto'
     await $.store.set('mode', mode)
 
+    // Said where the mode will not show: the mod judges at a terminal only.
+    const here = (await atTerminal($)) ? '' : ` ${NOT_HERE}`
+
     return {
       text:
-        mode === 'confirm'
+        (mode === 'confirm'
           ? "Effort: modalità conferma. Prima di ogni prompt ti propongo l'effort con Parti e Cambia. /effort-auto per tornare all'automatico."
-          : "Effort: modalità automatica. Scelgo io e te lo dico con un toast. /effort-auto per passare alla conferma.",
+          : "Effort: modalità automatica. Scelgo io e te lo dico con un toast. /effort-auto per passare alla conferma.") +
+        here,
     }
   })
 
   on('prompt.submit', async ($, e, next) => {
     // The engine stamps an origin on every prompt; one it cannot name is `unclassified`.
     const origin = e.origin ?? { kind: 'unclassified' }
-    const isPerson =
-      origin.kind === 'composer' ||
-      origin.kind === 'bridge' ||
-      origin.kind === 'sdk' ||
-      origin.kind === 'unclassified' ||
-      (origin.kind === 'plugin' && origin.asUser === true)
     // Slash commands, system messages and prompts typed into a running turn keep the session's effort.
     const isSkipped =
-      !isPerson ||
+      !isTypedByPerson(origin) ||
       e.command !== undefined ||
       e.isMeta === true ||
       e.turnId !== undefined ||
@@ -227,6 +262,35 @@ export const register: Register = on => {
       return next(e)
     }
 
+    // Away from a terminal the effort is whoever opened the session's: nothing is judged or said.
+    if (!(await atTerminal($))) {
+      chosen = undefined
+      turnId = undefined
+
+      return next(e)
+    }
+
+    // A session opened with its effort already chosen keeps it: no call to Haiku, no rewrite.
+    const atOpen = await effortChosenAtOpen($)
+
+    if (atOpen !== undefined) {
+      chosen = undefined
+      turnId = undefined
+
+      if (told !== atOpen) {
+        told = atOpen
+        $.ui.toast(
+          atOpen === 'unknown'
+            ? 'Effort: non so se questa sessione ha già il suo, non lo cambio'
+            : `Effort: questa sessione ha già il suo (${atOpen}), non lo cambio`,
+        )
+      }
+
+      return next(e)
+    }
+
+    told = undefined
+
     const proposal = await choose($, e.text)
 
     if (proposal === undefined) {
@@ -235,14 +299,12 @@ export const register: Register = on => {
       return next(e)
     }
 
-    // Confirm mode asks only where someone can answer; anywhere else it starts as proposed.
-    const final =
-      (await getMode($)) === 'confirm' && (await isAnswerable($, origin))
-        ? await confirm($, proposal)
-        : proposal
+    // Judged means typed at a terminal: the person is there to answer Parti / Cambia.
+    const final = (await getMode($)) === 'confirm' ? await confirm($, proposal) : proposal
 
     chosen = final.effort
     turnId = undefined
+    foreign = started
     $.ui.toast(`Effort ${final.effort}: ${final.reason}`)
 
     const entered = await next(e)
@@ -254,9 +316,17 @@ export const register: Register = on => {
     return entered
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      started = e.turnId
+    }
+
+    return next(e)
+  })
+
   // The main loop's steps ask for the chosen effort; a rewrite lasts one step, so every step carries it.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined || chosen === undefined) {
+    if (e.agentId !== undefined || chosen === undefined || e.turnId === foreign) {
       return yield* next(e)
     }
 
