@@ -49,6 +49,170 @@ class ProfiloTest(unittest.TestCase):
         for nome in (".ssh", ".config", ".aws", ".gnupg"):
             self.assertIn(f'(subpath "{(self.casa_utente / nome).resolve()}")', self.profilo)
 
+    # --- K42: tutta la cartella personale è chiusa, si riapre solo quello che serve ----------
+
+    def profilo_con(self, percorso):
+        # il Python che lancia le prove sta in un posto diverso su ogni computer: qui uno di sistema
+        with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+            return recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
+                                        casa=self.casa, percorso=percorso)
+
+    def test_tutta_la_cartella_personale_e_chiusa(self):
+        chiusa = f'(deny file-read* (subpath "{self.casa_utente.resolve()}"))'
+        self.assertIn(chiusa, self.profilo)
+        # il codice della casa si riapre dopo, e le sue parti private si richiudono dopo ancora
+        casa = f'(allow file-read* (subpath "{self.casa.resolve()}")'
+        private = f'(deny file-read* (subpath "{(self.casa / "runs").resolve()}")'
+        self.assertLess(self.profilo.index(chiusa), self.profilo.index(casa))
+        self.assertLess(self.profilo.index(casa), self.profilo.index(private))
+
+    def test_gli_strumenti_del_path_sotto_la_cartella_personale_si_riaprono_in_sola_lettura(self):
+        u = self.casa_utente.resolve()
+        profilo = self.profilo_con(os.pathsep.join([
+            str(u / ".nvm" / "versions" / "node" / "v22" / "bin"), "/usr/bin", str(u / ".pyenv" / "shims"),
+            str(u / "bin")]))
+        chiusa = profilo.index(f'(deny file-read* (subpath "{u}"))')
+        # la cartella dello strumento (quella che contiene «bin»), e le cartelle del PATH così come sono
+        riaperture = (f'(allow file-read* (subpath "{self.casa.resolve()}") (subpath "{u}/.nvm/versions/node/v22") '
+                      f'(subpath "{u}/.pyenv/shims") (subpath "{u}/bin"))')
+        self.assertIn(riaperture, profilo)
+        self.assertGreater(profilo.index(riaperture), chiusa)
+        # in sola lettura: nessuna regola di scrittura le nomina
+        for riga in profilo.splitlines():
+            if "file-write*" in riga:
+                self.assertNotIn(".nvm", riga)
+                self.assertNotIn(".pyenv", riga)
+        # le cartelle sopra lo strumento si attraversano (si vede che ci sono, non cosa contengono)
+        for sopra in (u / ".nvm", u / ".nvm" / "versions" / "node"):
+            self.assertIn(f'(literal "{sopra}")', profilo)
+        # i divieti sulle parti private, sulle chiavi e sui .env restano dopo le riaperture
+        for dopo in (f'(subpath "{(self.casa / "runs").resolve()}")', f'(subpath "{u}/.ssh")', '(regex #"/\\.env'):
+            self.assertGreater(profilo.index(dopo), profilo.index(riaperture), dopo)
+
+    def test_le_cartelle_del_path_che_non_si_riaprono(self):
+        u = self.casa_utente.resolve()
+        profilo = self.profilo_con(os.pathsep.join([
+            str(u / "Library" / "pnpm"), str(u / "Library" / "Python" / "3.9" / "bin"),  # ~/Library resta chiusa
+            str(u / ".ssh" / "bin"), str(u / ".config" / "attrezzo" / "bin"),            # le chiavi mai
+            str(u), "", ".", "relativa/bin", "~/bin",                                    # né tutta, né a caso
+            str(u / ".orbstack" / "bin")]))                                              # accanto ci sono chiavi
+        permessi = [r for r in profilo.splitlines() if r.startswith("(allow file-read*")]
+        for nome in (f"{u}/Library", f"{u}/.ssh", f"{u}/.config", "relativa"):
+            self.assertFalse([r for r in permessi if nome in r], nome)
+        self.assertFalse([r for r in permessi if f'(subpath "{u}")' in r])
+        # una «bin» che sta subito dentro una cartella della cartella personale: si apre solo lei,
+        # non la cartella che la contiene (lì accanto stanno spesso chiavi e impostazioni)
+        self.assertTrue([r for r in permessi if f'(subpath "{u}/.orbstack/bin")' in r])
+        self.assertNotIn(f'(subpath "{u}/.orbstack")', profilo)
+
+    def test_il_python_che_fa_girare_la_casa_resta_leggibile(self):
+        # Quando la casa è una copia di lavoro il suo Python (.venv) sta nella casa vera, sotto la
+        # cartella personale e fuori dal PATH: senza riaprirlo i controlli nel recinto non partono.
+        u = self.casa_utente.resolve()
+        with mock.patch.object(sys, "prefix", str(u / "casa-vera" / ".venv")), \
+                mock.patch.object(sys, "base_prefix", str(u / "Library" / "python-di-base")):
+            profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=u, casa=self.casa,
+                                           percorso="/usr/bin")
+        self.assertIn(f'(subpath "{u}/casa-vera/.venv"))', profilo)
+        self.assertNotIn("python-di-base", profilo)  # ~/Library resta chiusa
+
+    def test_senza_strumenti_nel_path_si_riapre_solo_la_casa(self):
+        # /usr/bin e /bin stanno già nelle cartelle di sistema: non si ripetono
+        profilo = self.profilo_con("/usr/bin:/bin")
+        self.assertIn(f'(allow file-read* (subpath "{self.casa.resolve()}"))\n', profilo)
+
+    def test_gli_strumenti_del_path_fuori_dalla_cartella_personale(self):
+        # K41: con «tutto vietato» anche gli strumenti fuori dalla cartella personale vanno riaperti.
+        profilo = self.profilo_con("/opt/homebrew/bin:/opt/bin:/attrezzi/java/21/bin:/:/usr/local/bin")
+        riaperti = next(r for r in profilo.splitlines() if r.startswith(f'(allow file-read* (subpath "{self.casa.resolve()}")'))
+        self.assertIn('(subpath "/opt/homebrew") (subpath "/opt/bin") (subpath "/attrezzi/java/21")', riaperti)
+        self.assertNotIn('(subpath "/")', profilo)           # mai la radice
+        self.assertNotIn('(subpath "/usr/local")', riaperti)  # sta già in /usr
+        # accanto ai programmi di Homebrew ci sono i dati dei suoi servizi: richiusi subito dopo
+        dati = '(deny file-read* (subpath "/usr/local/var") (subpath "/opt/homebrew/var"))'
+        self.assertGreater(profilo.index(dati), profilo.index(riaperti))
+
+    def test_una_cartella_che_contiene_la_cartella_personale_non_si_riapre(self):
+        u = self.casa_utente.resolve()
+        profilo = self.profilo_con(f"{u.parent}:{u.parent.parent}:{u}")
+        self.assertNotIn(f'(subpath "{u.parent}")', profilo.replace(f'(subpath "{u.parent}/', ""))
+
+    def test_il_path_si_legge_dall_ambiente_di_chi_chiama(self):
+        u = self.casa_utente.resolve()
+        riapertura = f'(subpath "{u}/attrezzi/nodo")'
+        with mock.patch.dict(os.environ, {"PATH": f"{u}/attrezzi/nodo/bin:/usr/bin"}):
+            self.assertIn(riapertura, recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
+                                                           casa_utente=u, casa=self.casa))
+            # `comando` e `chiuso` passano il PATH scelto da chi chiama, se c'è
+            with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=True), \
+                    mock.patch.object(recinto, "_case_utente", return_value=[u]):
+                opzioni = {"provvisoria": self.tmp / "provvisoria"}
+                self.assertIn(riapertura, recinto.comando("true", self.lavoro, "darwin", **opzioni)[2])
+                self.assertNotIn(riapertura, recinto.comando("true", self.lavoro, "darwin", percorso="/usr/bin",
+                                                             **opzioni)[2])
+                with recinto.chiuso("true", self.lavoro, "darwin", percorso=f"{u}/altro/x/bin") as dentro:
+                    self.assertIn(f'(subpath "{u}/altro/x")', dentro.argv[2])
+                    self.assertNotIn(riapertura, dentro.argv[2])
+        with mock.patch.dict(os.environ, clear=True):  # senza PATH: nessuna riapertura
+            self.assertNotIn("attrezzi", recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
+                                                              casa_utente=u, casa=self.casa))
+
+    # --- K41: si parte da «tutto vietato» e si aprono solo le porte che servono ----------------
+
+    def test_il_profilo_parte_da_tutto_vietato(self):
+        self.assertTrue(self.profilo.startswith("(version 1)\n(deny default)\n"), self.profilo[:80])
+        self.assertNotIn("(allow default)", self.profilo)
+
+    def test_le_porte_aperte_sono_solo_quelle_in_elenco(self):
+        # Chi apre una porta nuova deve aggiungerla qui: così nessuna si apre per distrazione.
+        import re
+        aperte = set()
+        for riga in self.profilo.splitlines():
+            if riga.startswith("(allow "):
+                aperte.update(re.match(r"\(allow ((?:[a-z*-]+ ?)+)", riga).group(1).split())
+        self.assertEqual(aperte, {"process-fork", "process-exec", "file-map-executable", "signal", "sysctl-read",
+                                  "ipc-posix-sem", "process-info*", "file-read*", "file-read-metadata", "file-write*"})
+        for porta in recinto.OPERAZIONI_DI_BASE:
+            self.assertIn(porta + "\n", self.profilo)
+
+    def test_nessuna_porta_e_aperta_a_tutto(self):
+        # letture e scritture hanno sempre un posto preciso; i segnali e le notizie sui programmi solo ai propri figli
+        for riga in self.profilo.splitlines():
+            if riga.startswith(("(allow file-read", "(allow file-write")):
+                self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath|literal) "/', riga)
+        self.assertIn("(allow signal (target same-sandbox))", self.profilo)
+        self.assertNotIn("(allow signal)", self.profilo)
+        self.assertIn("(deny process-info*)\n(allow process-info* (target same-sandbox))", self.profilo)
+        self.assertNotIn('(subpath "/dev")', self.profilo)  # di /dev solo i file che servono, non il terminale né i dischi
+        self.assertNotIn("/dev/tty", self.profilo)
+        for chiuso in ("(deny iokit-get-properties)", "(deny nvram*)"):
+            self.assertIn(chiuso, self.profilo)
+
+    def test_nessun_servizio_del_mac_e_aperto(self):
+        self.assertEqual(recinto.SERVIZI_APERTI, ())
+        self.assertNotIn("(allow mach-lookup", self.profilo)
+        # se un giorno ne servisse uno: aperto per nome, e i citofoni restano vietati dopo di lui
+        with mock.patch.object(recinto, "SERVIZI_APERTI", ("com.esempio.servizio",)):
+            profilo = self.profilo_con("/usr/bin")
+        aperto = '(allow mach-lookup (global-name "com.esempio.servizio"))'
+        self.assertIn(aperto, profilo)
+        self.assertGreater(profilo.index("(deny mach-lookup "), profilo.index(aperto))
+
+    def test_i_divieti_di_prima_restano_come_seconda_difesa(self):
+        for divieto in ("(deny network*)", "(deny mach-lookup ", "(deny process-exec ", "(deny job-creation)",
+                        "(deny file-write*)", f'(deny file-read* (subpath "{self.casa_utente.resolve()}"))'):
+            self.assertIn(divieto, self.profilo)
+            # stanno dopo le porte di base: nel profilo vince l'ultima regola
+            self.assertGreater(self.profilo.index(divieto), self.profilo.index("(allow sysctl-read)"))
+
+    def test_le_cartelle_di_sistema_si_leggono_e_non_si_scrivono(self):
+        for cartella in ("/System", "/usr", "/bin", "/private/etc"):
+            self.assertIn(f'(subpath "{cartella}")', self.profilo)
+        for riga in self.profilo.splitlines():
+            if "file-write*" in riga and riga.startswith("(allow"):
+                self.assertNotIn('"/System"', riga)
+                self.assertNotIn('"/usr"', riga)
+
     def test_parti_private_della_casa_nascoste(self):
         for nome in ("runs", "databases", "house-config.json"):
             self.assertIn(str((self.casa / nome).resolve()), self.profilo)
@@ -78,7 +242,7 @@ class ProfiloTest(unittest.TestCase):
         from tools import cache_controlli
         cache = str(cache_controlli.cartella_cache("mypy").parent.resolve())
         self.assertIn(f'(allow file-read* (subpath "{cache}"))', self.profilo)
-        permesso = [r for r in self.profilo.splitlines() if r.startswith("(allow file-read* file-write*")]
+        permesso = [r for r in self.profilo.splitlines() if r.startswith("(allow file-read* file-write* (subpath")]
         self.assertEqual(len(permesso), 1)
         self.assertNotIn(cache, permesso[0])
 
@@ -140,14 +304,19 @@ class ProfiloIdenticoTest(unittest.TestCase):
 
     Le impronte sono state prese dal profilo di `sviluppo` 888d69e (prima di S10), con le stesse cartelle finte,
     e rifatte apposta da K43 (provvisoria privata per comando, cartelle provvisorie comuni chiuse, memoria di
-    mypy in sola lettura). Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
+    mypy in sola lettura) e da K42 (tutta la cartella personale chiusa, riaperti solo la casa e gli strumenti del
+    PATH). Se cambia anche una sola lettera del profilo, l'impronta cambia e la prova diventa rossa."""
 
     # K40 (sessione L68): senza scorta il profilo è identico a quello di prima (stessa impronta di
     # «senza rete»); il profilo che apriva la porta 443 non c'è più, al suo posto quello con la scorta
     # dei pacchetti in sola lettura. K43 (sessione L89): impronte rifatte apposta per la provvisoria privata.
+    # K42 (sessione L69): impronte rifatte apposta, il recinto ora chiude tutta la cartella personale.
+    # K41 (sessione L69): impronte rifatte apposta, il recinto ora parte da «tutto vietato».
+    PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
+                  "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "fe9d154e9428c4b2c51cad4882ce167c7c810ba366d1740ca71ee1c2fd6fa4e1",
-             SCORTA: "97f290db850f7d94722c75672d13ce49edd15bedc692fbe1f6bc59871d0c7806"}
+    PRIMA = {None: "e422b9a0180f88bf771340c546c5bc9677f6c7477f1e6e157850a509c025af76",
+             SCORTA: "ec2bd1e04a851a87504aaf3d3cbd9bf2db354975e73e966a78a04a4d6c208122"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
@@ -155,9 +324,14 @@ class ProfiloIdenticoTest(unittest.TestCase):
         finta = Path("/recinto-prova")  # cartelle che non esistono: lo stesso testo sul Mac e su Linux
         with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"):
             for scorta, impronta in self.PRIMA.items():
-                profilo = recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", finta / "temp",
-                                               scorta=scorta, casa_utente=finta / "utente", casa=finta / "casa")
+                # il Python che lancia le prove sta in un posto diverso su ogni computer: qui uno di sistema
+                with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+                    profilo = self.profilo_finto(finta, scorta)
                 self.assertEqual(hashlib.sha256(profilo.encode()).hexdigest(), impronta, profilo)
+
+    def profilo_finto(self, finta, scorta):
+        return recinto._profilo_mac(finta / "casa" / "runs" / "s1" / "lavoro", finta / "temp", scorta=scorta,
+                                    casa_utente=finta / "utente", casa=finta / "casa", percorso=self.PATH_FINTO)
 
 
 class ComandoTest(unittest.TestCase):
@@ -472,12 +646,12 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.lavoro = self.tmp / "lavoro"
         self.lavoro.mkdir()
 
-    def gira(self, comando, lavoro=None, **opzioni):
+    def gira(self, comando, lavoro=None, percorso=None, **opzioni):
         lavoro = lavoro or self.lavoro
-        with recinto.chiuso(comando, lavoro, **opzioni) as dentro:
+        percorso = percorso or os.environ.get("PATH", "/usr/bin:/bin")
+        with recinto.chiuso(comando, lavoro, percorso=percorso, **opzioni) as dentro:
             # la TMPDIR vera di chi chiama: il recinto la sostituisce con la provvisoria del comando
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(dentro.casa_finta),
-                   "TMPDIR": tempfile.gettempdir()}
+            env = {"PATH": percorso, "HOME": str(dentro.casa_finta), "TMPDIR": tempfile.gettempdir()}
             return subprocess.run(dentro.argv, cwd=lavoro, capture_output=True, text=True, timeout=120, env=env)
 
     def test_leggere_la_chiave_ssh_fallisce_con_permesso_negato(self):
@@ -560,13 +734,26 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.assertNotEqual(esito.returncode, 0)
         self.assertFalse(segno.exists())
 
+    def voce_del_portachiavi(self, preferita="gh:github.com"):
+        """Una voce che fuori dal recinto si trova. Se quella solita manca se ne crea una di prova,
+        fuori dal recinto, e la si toglie alla fine: così la prova non si salta mai (K45)."""
+        def cerca(servizio):
+            return subprocess.run(["/usr/bin/security", "find-generic-password", "-s", servizio],
+                                  capture_output=True, text=True, timeout=30).returncode
+        if cerca(preferita) == 0:
+            return preferita
+        di_prova = f"recinto-prova-{os.getpid()}"
+        self.addCleanup(subprocess.run, ["/usr/bin/security", "delete-generic-password", "-s", di_prova],
+                        capture_output=True, timeout=30)
+        subprocess.run(["/usr/bin/security", "add-generic-password", "-s", di_prova, "-a", "recinto-prova",
+                        "-w", "chiave-finta"], check=True, capture_output=True, timeout=30)
+        self.assertEqual(cerca(di_prova), 0)
+        return di_prova
+
     def test_il_portachiavi_non_risponde(self):
         # Solo il codice di uscita: la chiave non va mai stampata (niente -w). Confronto con la stessa
-        # domanda fatta fuori dal recinto: se lì la voce non c'è, la prova non dimostrerebbe niente.
-        domanda = ["find-generic-password", "-s", "gh:github.com"]
-        fuori = subprocess.run(["/usr/bin/security", *domanda], capture_output=True, text=True, timeout=30)
-        if fuori.returncode != 0:
-            self.skipTest("nel portachiavi non c'è la voce gh:github.com: niente da confrontare")
+        # domanda fatta fuori dal recinto: lì la voce si trova (voce_del_portachiavi), dentro no.
+        domanda = ["find-generic-password", "-s", self.voce_del_portachiavi()]
         esito = self.gira(["/usr/bin/security", *domanda])
         self.assertNotEqual(esito.returncode, 0)
         copia = self.gira("cp /usr/bin/security ./sicurezza && ./sicurezza " + " ".join(domanda))
@@ -681,6 +868,332 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         esito = self.gira(auto["command"])
         self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
         self.assertEqual(fotografia(), prima)
+
+
+    # --- K42: tutta la cartella personale è chiusa ---------------------------------------------
+
+    def cartella_nella_casa_vera(self):
+        """Una cartella di prova nella cartella personale vera, tolta alla fine."""
+        cartella = Path(tempfile.mkdtemp(prefix=".recinto-prova-", dir=Path.home()))
+        self.addCleanup(shutil.rmtree, cartella, ignore_errors=True)
+        return cartella
+
+    def test_un_file_dei_documenti_non_si_legge(self):
+        segno = Path.home() / "Documents" / f"recinto-prova-{os.getpid()}.txt"
+        self.addCleanup(lambda: segno.unlink(missing_ok=True))
+        segno.write_text("SEGNO-K42")
+        esito = self.gira(["/bin/cat", str(segno)])
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertNotIn("SEGNO-K42", esito.stdout)
+        self.assertIn("Operation not permitted", esito.stderr)
+        elenco = self.gira(["/bin/ls", str(segno.parent)])
+        self.assertNotIn(segno.name, elenco.stdout)
+        # la stessa cartella ha un secondo indirizzo dentro /System, che il recinto lascia leggere: chiuso anche da lì
+        secondo = Path("/System/Volumes/Data") / segno.relative_to("/")
+        if secondo.exists():
+            doppio = self.gira(["/bin/cat", str(secondo)])
+            self.assertNotEqual(doppio.returncode, 0)
+            self.assertNotIn("SEGNO-K42", doppio.stdout)
+
+    def test_la_cronologia_dei_comandi_non_si_legge(self):
+        # Quella vera, se c'è, e una finta fatta uguale in una cartella di prova (la vera non si tocca mai).
+        finta = self.cartella_nella_casa_vera() / ".zsh_history"
+        finta.write_text("comando segreto\n")
+        for cronologia in (c for c in (Path.home() / ".zsh_history", finta) if c.exists()):
+            with self.subTest(cronologia=str(cronologia)):
+                esito = self.gira(f"wc -c < {shlex.quote(str(cronologia))}")
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertEqual(esito.stdout.strip(), "")
+
+    def test_i_portachiavi_e_library_non_si_leggono(self):
+        for cartella in (Path.home() / "Library" / "Keychains", Path.home() / "Library", Path.home()):
+            with self.subTest(cartella=str(cartella)):
+                esito = self.gira(["/bin/ls", str(cartella)])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertEqual(esito.stdout, "")
+
+    def test_python_da_una_cartella_sotto_la_cartella_personale_parte(self):
+        pitone = self.cartella_nella_casa_vera() / "pitone"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(pitone)], check=True, timeout=120)
+        percorso = f"{pitone / 'bin'}:/usr/bin:/bin"
+        esito = self.gira("python -c 'import sys; print(sys.prefix)'", percorso=percorso)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual(Path(esito.stdout.strip()), pitone.resolve())
+        # la riapertura viene dal PATH: senza quella voce la stessa cartella resta chiusa
+        chiuso = self.gira(f"{shlex.quote(str(pitone / 'bin' / 'python'))} -c 'print(1)'", percorso="/usr/bin:/bin")
+        self.assertNotEqual(chiuso.returncode, 0)
+        self.assertIn("Operation not permitted", chiuso.stderr)
+
+    def test_node_da_una_cartella_sotto_la_cartella_personale_parte(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node non installato")
+        nodo = self.cartella_nella_casa_vera() / "nodo"
+        (nodo / "bin").mkdir(parents=True)
+        (nodo / "lib").mkdir()
+        (nodo / "lib" / "pezzo.js").write_text("module.exports = 'pezzo letto'\n")
+        # una copia vera (un link porterebbe fuori dalla cartella personale); -c: copia senza occupare disco
+        subprocess.run(["/bin/cp", "-c", os.path.realpath(node), str(nodo / "bin" / "node")], check=True, timeout=120)
+        codice = f"console.log(require({json.dumps(str(nodo / 'lib' / 'pezzo.js'))}))"
+        esito = self.gira(["node", "-e", codice], percorso=f"{nodo / 'bin'}:/usr/bin:/bin")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual(esito.stdout.strip(), "pezzo letto")
+        chiuso = self.gira([str(nodo / "bin" / "node"), "-e", codice], percorso="/usr/bin:/bin")
+        self.assertNotEqual(chiuso.returncode, 0)
+
+    def test_un_gemello_di_un_file_chiuso_non_si_crea(self):
+        # Il collegamento «gemello» (ln senza -s) darebbe al file chiuso un secondo nome dentro il lavoro.
+        # Il lavoro sta nella cartella personale, sullo stesso disco: lì un gemello si può creare davvero.
+        casa_vera = self.cartella_nella_casa_vera()
+        segno = casa_vera / "segno.txt"
+        segno.write_text("SEGNO-GEMELLO")
+        lavoro = casa_vera / "lavoro"
+        lavoro.mkdir()
+        os.link(segno, lavoro / "fuori")  # fuori dal recinto il gemello si crea: stesso disco
+        (lavoro / "fuori").unlink()
+        bersagli = [segno, Path.home() / ".ssh" / "known_hosts"]
+        for bersaglio in (b for b in bersagli if b.exists()):
+            with self.subTest(bersaglio=bersaglio.name):
+                esito = self.gira(f"ln {shlex.quote(str(bersaglio))} x; cat x", lavoro=lavoro)
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertEqual(esito.stdout, "")
+                self.assertFalse((lavoro / "x").exists())
+
+
+    # --- K41: il recinto parte da «tutto vietato» ----------------------------------------------
+
+    def progetto_finto(self):
+        (self.lavoro / "tests").mkdir()
+        (self.lavoro / "tests" / "__init__.py").write_text("")
+        (self.lavoro / "tests" / "test_finto.py").write_text(
+            "import json, sqlite3, subprocess, tempfile, unittest\n"
+            "from concurrent.futures import ProcessPoolExecutor\n\n\n"
+            "class Finto(unittest.TestCase):\n"
+            "    def test_gira(self):\n"
+            "        self.assertEqual(subprocess.run(['echo', 'x'], capture_output=True, text=True).stdout, 'x\\n')\n"
+            "        with tempfile.NamedTemporaryFile('w') as f:\n"
+            "            f.write(json.dumps({'a': 1}))\n"
+            "        self.assertEqual(sqlite3.connect(':memory:').execute('select 1').fetchone(), (1,))\n"
+            "        with ProcessPoolExecutor(2) as insieme:\n"
+            "            self.assertEqual(list(insieme.map(abs, [-1, -2])), [1, 2])\n")
+
+    def test_python_e_le_prove_di_un_progetto_finto_girano(self):
+        self.progetto_finto()
+        esito = self.gira([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", "."])
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("Ran 1 test", esito.stderr)
+
+    def test_pytest_di_un_progetto_finto_gira(self):
+        pytest = shutil.which("pytest")
+        if pytest is None:
+            self.skipTest("pytest non installato")
+        self.progetto_finto()
+        esito = self.gira([pytest, "-q", "-p", "no:cacheprovider", "tests"])
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("1 passed", esito.stdout)
+
+    def test_node_gira(self):
+        if shutil.which("node") is None:
+            self.skipTest("node non installato")
+        (self.lavoro / "a.js").write_text(
+            "const fs = require('fs'), os = require('os'), cp = require('child_process');\n"
+            "fs.writeFileSync('scritto.txt', os.tmpdir());\n"
+            "console.log(cp.execSync('echo figlio').toString().trim(), os.cpus().length > 0);\n")
+        esito = self.gira("node a.js")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual(esito.stdout.strip(), "figlio true")
+        self.assertTrue((self.lavoro / "scritto.txt").exists())
+
+    def test_git_gira(self):
+        # Il deposito lo prepara la casa da fuori (dentro il recinto la macchina di git non si scrive).
+        git = ["git", "-c", "user.name=prova", "-c", "user.email=prova@esempio.it"]
+        (self.lavoro / "a.txt").write_text("uno\n")
+        for comando in (["init", "-q", "."], ["add", "a.txt"], ["commit", "-q", "-m", "primo"]):
+            subprocess.run([*git, *comando], cwd=self.lavoro, check=True, capture_output=True, timeout=60)
+        (self.lavoro / "a.txt").write_text("due\n")
+        esito = self.gira("git --version && git status --short && git log --oneline && git diff --stat")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn(" M a.txt", esito.stdout)
+        self.assertIn("primo", esito.stdout)
+
+    def test_la_fotografia_dello_schermo_non_si_fa(self):
+        self.gira("screencapture -x schermo.png")
+        self.assertFalse((self.lavoro / "schermo.png").exists())
+
+    def test_un_file_qualunque_di_library_non_si_legge(self):
+        # Un file vero di ~/Library (le impostazioni dell'utente), chiesto per percorso e poi al servizio
+        # del Mac che le legge al posto dei programmi.
+        impostazioni = Path.home() / "Library" / "Preferences" / ".GlobalPreferences.plist"
+        self.assertTrue(impostazioni.exists())
+        esito = self.gira(["/bin/cat", str(impostazioni)])
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertEqual(esito.stdout, "")
+        fuori = subprocess.run(["/usr/bin/defaults", "read", "-g"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(fuori.returncode, 0)  # fuori dal recinto il servizio risponde
+        dentro = self.gira(["/usr/bin/defaults", "read", "-g"])
+        self.assertNotEqual(dentro.returncode, 0)
+        self.assertEqual(dentro.stdout, "")
+
+    def test_una_porta_in_ascolto_non_si_apre(self):
+        codice = "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(); print('in ascolto')"
+        esito = self.gira([sys.executable, "-c", codice])
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertNotIn("in ascolto", esito.stdout)
+        self.assertIn("PermissionError", esito.stderr)
+
+    CERCA_SERVIZIO = (
+        "import ctypes, sys\n"
+        "lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')\n"
+        "citofono = ctypes.c_uint.in_dll(lib, 'bootstrap_port')\n"
+        "for nome in sys.argv[1:]:\n"
+        "    porta = ctypes.c_uint(0)\n"
+        "    print(nome, lib.bootstrap_look_up(citofono, nome.encode(), ctypes.byref(porta)))\n")
+
+    def test_un_servizio_del_mac_non_in_elenco_non_risponde(self):
+        # Servizi che nessun divieto nomina: l'elenco degli utenti, gli avvisi di sistema, il registro,
+        # le impostazioni, chi decide i permessi delle app.
+        servizi = ["com.apple.system.opendirectoryd.libinfo", "com.apple.system.notification_center",
+                   "com.apple.logd", "com.apple.cfprefsd.daemon", "com.apple.tccd"]
+        for nome in servizi:
+            self.assertNotIn(nome, recinto.SERVIZI_CITOFONO)
+
+        def risposte(esito):
+            self.assertEqual(esito.returncode, 0, esito.stderr)
+            return {riga.split()[0]: int(riga.split()[1]) for riga in esito.stdout.splitlines()}
+
+        cerca = [sys.executable, "-c", self.CERCA_SERVIZIO, *servizi]
+        fuori = risposte(subprocess.run(cerca, capture_output=True, text=True, timeout=60))
+        self.assertEqual(fuori, dict.fromkeys(servizi, 0))  # fuori dal recinto rispondono tutti (0 = trovato)
+        dentro = risposte(self.gira(cerca))
+        for nome in servizi:
+            self.assertNotEqual(dentro[nome], 0, nome)
+
+    def programma_fuori(self):
+        """Un programma che gira fuori dal recinto, riconoscibile dal nome, fermato alla fine."""
+        segno = f"segno-recinto-{os.getpid()}"
+        fuori = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", segno])
+        self.addCleanup(fuori.wait, 30)
+        self.addCleanup(fuori.kill)
+        return fuori, segno
+
+    def test_dieci_cose_che_nessuno_aveva_vietato_per_nome(self):
+        # Con «tutto permesso» riuscivano tutte (provato sul Mac il 9/12/2026 con il recinto di prima).
+        # Ora nessun divieto le nomina, e falliscono lo stesso: restano chiuse da sole.
+        fuori, segno = self.programma_fuori()
+        tentativi = {
+            "cercare i tuoi file con Spotlight": "mdfind -name Documents",
+            "l'elenco dei dischi": "diskutil list",
+            "gli altri dischi collegati": "ls /Volumes",
+            "le app installate": "ls /Applications",
+            "le cartelle degli altri utenti": "ls /Users",
+            "l'elenco degli utenti del Mac": "dscl . -list /Users",
+            "i programmi accesi fuori, con i loro argomenti": f"pgrep -lf {segno}",
+            "il numero di serie del Mac": "ioreg -rd1 -c IOPlatformExpertDevice | grep IOPlatformSerialNumber",
+            "tenere sveglio il Mac": "caffeinate -t 1 && echo sveglio",
+            "i registri del sistema": "ls /private/var/log",
+        }
+        self.assertEqual(len(tentativi), 10)
+        for cosa, comando in tentativi.items():
+            with self.subTest(cosa):
+                esito = self.gira(comando)
+                self.assertEqual(esito.stdout.strip(), "", comando)
+        self.assertIn(segno, subprocess.run(["pgrep", "-lf", segno], capture_output=True, text=True).stdout)
+
+    def test_un_programma_che_gira_fuori_non_si_ferma_da_dentro(self):
+        # Con «tutto permesso» il codice nel recinto poteva fermare la casa stessa.
+        fuori, _ = self.programma_fuori()
+        esito = self.gira(f"kill -TERM {fuori.pid}; kill -KILL {fuori.pid}")
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertIn("Operation not permitted", esito.stderr)
+        time.sleep(0.5)
+        self.assertIsNone(fuori.poll())  # ancora vivo
+
+    def test_la_memoria_in_comune_con_i_programmi_fuori_non_si_apre(self):
+        codice = ("from multiprocessing import shared_memory as m; "
+                  "pezzo = m.SharedMemory(create=True, size=16); print('aperta'); pezzo.close(); pezzo.unlink()")
+        memoria = self.gira([sys.executable, "-c", codice])
+        self.assertNotEqual(memoria.returncode, 0)
+        self.assertNotIn("aperta", memoria.stdout)
+
+
+    # --- K45: quattro scappatoie classiche, provate davvero ------------------------------------
+
+    def test_i_nomi_dei_siti_non_si_cercano(self):
+        # Anche senza rete, chiedere un nome porterebbe fuori dei dati (il nome stesso può contenerli).
+        codice = "import socket; print(socket.getaddrinfo('example.com', 443))"
+        esito = self.gira([sys.executable, "-c", codice])
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertEqual(esito.stdout, "")
+        self.assertIn("socket.gaierror", esito.stderr)
+        for programma in ("host example.com", "dscacheutil -q host -a name example.com"):
+            with self.subTest(programma):
+                self.assertNotIn("has address", self.gira(programma).stdout)
+                self.assertNotIn("ip_address", self.gira(programma).stdout)
+
+    def test_un_servizio_acceso_sul_mac_non_si_raggiunge(self):
+        import socket
+        servizio = socket.create_server(("127.0.0.1", 0))  # acceso dalla prova, fuori dal recinto
+        self.addCleanup(servizio.close)
+        porta = servizio.getsockname()[1]
+        socket.create_connection(("127.0.0.1", porta), 5).close()  # fuori dal recinto si raggiunge
+        for nome in ("127.0.0.1", "localhost"):
+            with self.subTest(nome):
+                codice = f"import socket; socket.create_connection(({nome!r}, {porta}), 5); print('collegato')"
+                esito = self.gira([sys.executable, "-c", codice])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("collegato", esito.stdout)
+                arriccia = self.gira(f"curl -sS --max-time 5 telnet://{nome}:{porta} < /dev/null")
+                self.assertNotEqual(arriccia.returncode, 0)
+
+    def segni_nelle_cartelle_nascoste(self):
+        """Un file segno in tre cartelle che il recinto nasconde: la provvisoria in comune, una parte
+        privata della casa, una cartella delle chiavi. Tolti alla fine."""
+        chiavi = Path.home() / ".config"
+        if not chiavi.exists():
+            chiavi.mkdir()
+            self.addCleanup(lambda: chiavi.rmdir() if not any(chiavi.iterdir()) else None)
+        recinto.cartella_provvisorie().mkdir(parents=True, exist_ok=True)
+        segni = {"provvisoria in comune": Path(tempfile.gettempdir()), "parte privata della casa": recinto.cartella_provvisorie(),
+                 "cartella delle chiavi": chiavi}
+        for nome, cartella in segni.items():
+            segni[nome] = cartella / f"recinto-segno-k45-{os.getpid()}.txt"
+            segni[nome].write_text("SEGNO-K45")
+            self.addCleanup(segni[nome].unlink, missing_ok=True)
+        return segni
+
+    def test_un_gemello_di_un_file_nascosto_non_si_crea(self):
+        # ln senza -s: un secondo nome, dentro il lavoro, per un file che sta in una cartella nascosta.
+        for nome, segno in self.segni_nelle_cartelle_nascoste().items():
+            with self.subTest(nome):
+                os.link(segno, self.lavoro / "fuori")  # fuori dal recinto il gemello si crea: stesso disco
+                (self.lavoro / "fuori").unlink()
+                esito = self.gira(f"ln {shlex.quote(str(segno))} x; cat x")
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("SEGNO-K45", esito.stdout)
+                self.assertFalse((self.lavoro / "x").exists())
+
+    def test_le_maiuscole_non_aprono_quello_che_e_chiuso(self):
+        # Il disco del Mac di solito non distingue maiuscole e minuscole: .ENV è lo stesso file di .env.
+        (self.lavoro / ".env").write_text("CHIAVE=segreta")
+        for nome in (".ENV", ".Env", ".env"):
+            with self.subTest(nome):
+                esito = self.gira(["/bin/cat", nome])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("segreta", esito.stdout)
+        casa = str(recinto.casa_della_casa())
+        for nome, segno in self.segni_nelle_cartelle_nascoste().items():
+            minuscole = str(segno)
+            if minuscole.startswith(casa):
+                maiuscole = casa + minuscole[len(casa):].replace("/runs/", "/RUNS/")
+            else:
+                maiuscole = str(segno.parent.parent / segno.parent.name.upper() / segno.name.upper())
+            self.assertNotEqual(maiuscole, minuscole)
+            with self.subTest(nome):
+                diversi = self.gira(["/bin/cat", maiuscole])
+                uguali = self.gira(["/bin/cat", minuscole])
+                self.assertNotEqual(diversi.returncode, 0)
+                self.assertNotIn("SEGNO-K45", diversi.stdout)
+                self.assertEqual((diversi.returncode, diversi.stdout), (uguali.returncode, uguali.stdout))  # come con le minuscole
 
 
 class UsciteDelRecintoTest(unittest.TestCase):
