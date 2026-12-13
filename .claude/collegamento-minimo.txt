@@ -315,3 +315,7 @@ tools/sviluppo_rosso.py
 tools/revisore_testo.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L94, ordine K65)
 tools/rea_tool.py
+# 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L134, ordine C79)
+tools/cartella_neutra.py
+docs/architettura/03-moduli-tools.md
+docs/guida/cartella-condivisa-nome.md
