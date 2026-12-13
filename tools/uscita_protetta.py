@@ -6,7 +6,6 @@ dalle prove mentre girano. Qui non si rincorrono le porte: si chiede a git l'ele
 cambiati e ogni file protetto torna com'era prima del salvataggio.
 """
 
-import subprocess
 from pathlib import Path
 
 from tools import workspace
@@ -14,7 +13,7 @@ from tools import workspace
 
 def _git_z(cartella: Path, *argomenti: str) -> list[str]:
     """Uscita di un comando git con -z, divisa sui caratteri nulli."""
-    esito = subprocess.run(["git", *argomenti], cwd=cartella, capture_output=True)
+    esito = workspace.lancia_git(cartella, *argomenti)
     if esito.returncode != 0:
         errore = esito.stderr.decode("utf-8", "replace").strip()
         raise workspace.WorkspaceError(f"git {' '.join(argomenti[:2])}: {errore}")
@@ -34,8 +33,7 @@ def protetti_toccati(percorsi: list[str], protected: list[str]) -> list[str]:
 
 
 def _noto_a_git(worktree: Path, percorso: str) -> bool:
-    return subprocess.run(["git", "cat-file", "-e", f"HEAD:{percorso}"], cwd=worktree,
-                          capture_output=True).returncode == 0
+    return workspace.lancia_git(worktree, "cat-file", "-e", f"HEAD:{percorso}").returncode == 0
 
 
 def rimetti(worktree: Path, percorsi: list[str]) -> list[str]:
