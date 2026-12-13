@@ -71,6 +71,16 @@ class TestoTest(unittest.TestCase):
                            "/home/u/x", scanner.PROPRIO_NOREPLY, "9.9.9.300"])
         self.assertEqual(scansiona({"n.md": testo.encode()}), [])
 
+    def test_indirizzi_pubblici_noti_solo_quei_quattro(self):
+        """I quattro indirizzi famosi passano; un vicino di ognuno no (l'elenco non si è allargato)."""
+        noti = [".".join(p) for p in (("8", "8", "8", "8"), ("8", "8", "4", "4"), ("1", "1", "1", "1"),
+                                      ("169", "254", "169", "254"))]
+        self.assertEqual(sorted(scanner.PUBBLICI_NOTI), sorted(noti))
+        for indirizzo in noti:
+            self.assertEqual(scansiona({"n.md": indirizzo.encode()}), [], indirizzo)
+        for vicino in (("8", "8", "8", "9"), ("8", "8", "4", "5"), ("1", "1", "1", "2"), ("169", "254", "169", "253")):
+            self.assertEqual(categorie(scansiona({"n.md": ".".join(vicino).encode()})), ["ip"], vicino)
+
     def test_ip_dell_ufficio_finto_solo_nel_suo_file(self):
         self.assertEqual(scansiona({"tests/test_ufficio_host.py": scanner.UFFICIO_FINTO.encode()}), [])
         self.assertEqual(categorie(scansiona({"altro.py": scanner.UFFICIO_FINTO.encode()})), ["ip"])

@@ -60,6 +60,11 @@ ALTRI = [
 IBAN_RE = r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"
 CARTA_RE = r"(?<![\w.-])(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2})(?:[ -]?\d{4}){2}[ -]?\d{3,4}(?![\w.-])"
 UFFICIO_FINTO = ".".join(("192", "168", "0", "20"))  # messo dalla sostituzione del giro; a pezzi, vedi sopra
+# Indirizzi pubblici famosi che compaiono in guide e prove (i server dei nomi di Google e di Cloudflare,
+# l'indirizzo dei metadati delle macchine in cloud): non sono dati privati. Lo scanner li confronta soltanto,
+# non li contatta mai. A pezzi come sopra.
+PUBBLICI_NOTI = frozenset(".".join(pezzi) for pezzi in (
+    ("8", "8", "8", "8"), ("8", "8", "4", "4"), ("1", "1", "1", "1"), ("169", "254", "169", "254")))
 CARTE_DI_PROVA = {"4111111111111111", "4242424242424242", "5555555555554444", "378282246310005"}
 NOMI_VIETATI = (r"(?i)(^|/)(\.env(\.(?!example|sample|template|esempio)[^/]*)?|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519"
                 r"|credentials(\.json)?|cookies\.txt|[^/]+\.(pem|p12|pfx|key|keychain|mobileprovision|ovpn))$")
@@ -126,7 +131,7 @@ def ip_innocuo(valore, percorso):
     if ip.is_loopback or ip.is_unspecified or ip.is_multicast or valore.startswith("255."):
         return True
     documentazione = ("192.0.2.", "198.51.100.", "203.0.113.")
-    return valore.startswith(documentazione) or valore in ("8.8.8.8", "8.8.4.4", "1.1.1.1", "169.254.169.254")
+    return valore.startswith(documentazione) or valore in PUBBLICI_NOTI
 
 
 def iban_valido(valore):
