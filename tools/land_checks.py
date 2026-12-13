@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import controllo_utf8, dati_privati, fix_con_prova
+from tools import controllo_utf8, dati_privati, fix_con_prova, riferimento_git
 from tools.ramo_base import riferimento
 
 WAIVER = "land-ok"
@@ -40,16 +40,16 @@ def git(*args: str) -> str:
         if not re.match(r"^[\w./:@^~=,+-]{1,300}$", arg):
             return ""
         command.append(arg)
-    return subprocess.run(command, capture_output=True, text=True, check=False).stdout
+    return subprocess.run(command, capture_output=True, text=True, errors="replace", check=False).stdout
 
 
 def added_lines(base: str) -> dict[str, dict[int, str]]:
     """{file: {numero riga: testo}} delle righe aggiunte o modificate rispetto a base."""
     result: dict[str, dict[int, str]] = {}
     current, number = None, 0
-    for line in git("diff", "-U0", "--diff-filter=AM", f"{base}...HEAD").splitlines():
+    for line in git(*riferimento_git.diff_testo("-U0", "--diff-filter=AM", f"{base}...HEAD")).splitlines():
         if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else None
+            current = riferimento_git.percorso_nuovo(line)
             if current:
                 result.setdefault(current, {})
         elif line.startswith("@@"):
@@ -182,8 +182,21 @@ def privacy_findings(added: dict[str, dict[int, str]]) -> list[tuple[str, int, s
     return found
 
 
+def fogli_attributi_cambiati(base: str) -> list[str]:
+    """G15: i foglietti «.gitattributes» (a ogni profondità) che il lavoro aggiunge, cambia o toglie.
+
+    Con -z git dà i nomi come sono, senza virgolette: anche un foglietto in una cartella con l'accento si vede."""
+    nomi = git("diff", "--name-only", "-z", "--no-renames", f"{base}...HEAD").split("\0")
+    return sorted(nome for nome in nomi if Path(nome).name.lower() == ".gitattributes")
+
+
 def controlla(base: str | None = None) -> int:
     base = base or riferimento()
+    fogli = fogli_attributi_cambiati(base)
+    if fogli:
+        print(f"Controlli di qualità NON superati: il lavoro cambia il foglietto .gitattributes ({', '.join(fogli)}).")
+        print("  Con una riga lì dentro un lavoro può nascondere righe o file ai controlli: lo decide una persona, non pubblico.")
+        return 1
     added = added_lines(base)
     files = sorted(added)
     if not files:
