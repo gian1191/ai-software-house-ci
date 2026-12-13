@@ -11,6 +11,7 @@ da riga di comando: `python3 notifica_cliccabile.py osascript -e '...'` (esce co
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -28,6 +29,8 @@ _TITOLO_PREDEFINITO = "Casa"
 _NOTIFICA = "display " "notification "  # spezzata: la regola dei mittenti cerca la frase intera
 _PREFISSO_TITOLO = "with title "
 _MAX_ANTEPRIMA = 200
+# I lavori programmati partono con un PATH corto: qui Homebrew mette terminal-notifier (su Linux non esistono)
+PERCORSI_FISSI = ("/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier")
 
 
 def _elementi(comando: list[str]) -> tuple[str, list[str]]:
@@ -112,10 +115,14 @@ def comando_notifier(notifier: str, titolo: str, testo: str, file: Path) -> list
     return [notifier, "-title", titolo, "-message", testo[:_MAX_ANTEPRIMA] or titolo, "-execute", apri]
 
 
+def _nei_posti_fissi(percorsi: tuple[str, ...]) -> str | None:
+    return next((p for p in percorsi if Path(p).is_file() and os.access(p, os.X_OK)), None)
+
+
 def sostituisci(comando: list[str], cartella: Path | None = None, adesso: datetime | None = None,
-                notifier: str | None = None) -> list[str] | None:
+                notifier: str | None = None, fissi: tuple[str, ...] | None = None) -> list[str] | None:
     """Il comando terminal-notifier al posto di un osascript di notifica; None se non si può (resta il vecchio)."""
-    notifier = notifier or shutil.which("terminal-notifier")
+    notifier = notifier or shutil.which("terminal-notifier") or _nei_posti_fissi(PERCORSI_FISSI if fissi is None else fissi)
     dati = voce(comando)
     if not notifier or not dati:
         return None
