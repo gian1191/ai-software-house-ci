@@ -323,3 +323,5 @@ docs/guida/cartella-condivisa-nome.md
 tools/riferimento_git.py
 tools/copertura_righe_nuove.py
 tools/hooks/registro_novita.py
+# 13/12/2026: sessione L243, ordine K80
+tools/workspace.py
