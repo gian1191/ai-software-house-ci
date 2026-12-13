@@ -1,12 +1,15 @@
 """B86: una cartella «.git» nascosta nel lavoro di un modello non fa girare nessun programma della casa.
 
 Git vero, in una cartella provvisoria. Lo script del rilievo R3-3.1 (terza rilettura, strada 3) è
-`test_lo_script_del_rilievo_non_crea_piu_il_file_spia`. Tre difese, ognuna con la sua prova:
-il percorso si rifiuta, il salvataggio si ferma, e git parte comunque senza ganci e senza chiavi.
+`test_lo_script_del_rilievo_non_crea_piu_il_file_spia`. Le difese, ognuna con la sua prova:
+il percorso si rifiuta, il salvataggio si ferma, un deposito comparso all'ultimo momento non entra
+nel salvataggio, e git parte comunque senza ganci, senza chiavi e senza entrare nei depositi nascosti.
 """
+# prova-di-regola
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -59,16 +62,29 @@ class Cantiere(unittest.TestCase):
     def cima(self) -> str:
         return _git(self.lavoro, "rev-parse", "HEAD").strip()
 
-    def deposito_nascosto(self, dove: str = "tests/dati") -> Path:
-        """Un secondo deposito git dentro il lavoro, con il gancio che lancia il programma-spia."""
+    def deposito_nascosto(self, dove: str = "tests/dati", filtro: bool = False) -> Path:
+        """Un secondo deposito git dentro il lavoro, con il gancio che lancia il programma-spia.
+
+        Il gancio è `core.fsmonitor`; con `filtro` è un filtro sui file, scritto solo dentro il deposito.
+        """
         sotto = self.lavoro / dove
         sotto.mkdir(parents=True)
         _git(sotto, "init", "-q")
         (sotto / "f.txt").write_text("1\n", encoding="utf-8")
         _git(sotto, "add", "f.txt")
         _git(sotto, "commit", "-q", "-m", "x")
-        _git(sotto, "config", "core.fsmonitor", str(self.attrezzo))
+        if not filtro:
+            _git(sotto, "config", "core.fsmonitor", str(self.attrezzo))
+            return sotto
+        _git(sotto, "config", "filter.spia.clean", str(self.attrezzo))
+        (sotto / ".git" / "info").mkdir(exist_ok=True)
+        (sotto / ".git" / "info" / "attributes").write_text("* filter=spia\n", encoding="utf-8")
+        (sotto / "f.txt").write_text("2\n", encoding="utf-8")  # cambiato: per confrontarlo git lancia il filtro
         return sotto
+
+    def depositi_nell_indice(self) -> list[str]:
+        """Le righe dell'indice che segnano una cartella come deposito a sé."""
+        return [riga for riga in _git(self.lavoro, "ls-files", "-s").splitlines() if riga.startswith("160000 ")]
 
 
 class TestRilievo(Cantiere):
@@ -161,6 +177,60 @@ class TestSalvataggioFermo(Cantiere):
                 gesto()
             self.assertIn("pacco/.git", str(fermo.exception))
 
+    def test_un_deposito_comparso_dopo_il_controllo_non_entra_nel_salvataggio(self):
+        """Giudizio sulla PR 901: fra «ho guardato» e «salvo» c'è un attimo, e lì la cartella può comparire."""
+        for filtro in (False, True):
+            with self.subTest(filtro=filtro):
+                self.deposito_nascosto(f"tests/dati{int(filtro)}", filtro=filtro)
+                (self.lavoro / "b.py").write_text("y = 2\n", encoding="utf-8")
+                with mock.patch.object(workspace, "git_annidati", return_value=[]):  # il controllo non l'ha visto
+                    with self.assertRaises(WorkspaceError) as fermo:
+                        self.salva()
+                self.assertIn(f"tests/dati{int(filtro)}", str(fermo.exception))
+                self.assertEqual(self.cima(), self.partenza)
+                self.assertEqual(self.depositi_nell_indice(), [])  # tolto anche dall'indice: il prossimo giro riparte pulito
+                self.assertFalse(self.spia.exists(), "il programma del deposito nascosto è stato eseguito")
+                shutil.rmtree(self.lavoro / f"tests/dati{int(filtro)}")
+
+    def test_ogni_git_della_casa_che_aggiunge_o_salva_lascia_fuori_il_deposito(self):
+        """Non solo `commit_all`: anche chi unisce la base aggiunge e salva con `workspace.git`."""
+        self.deposito_nascosto()
+        with mock.patch.object(workspace, "git_annidati", return_value=[]):
+            with self.assertRaises(WorkspaceError) as fermo:
+                workspace.git(self.lavoro, "add", "-A")  # chi aggiunge si ferma subito
+            self.assertIn("tests/dati", str(fermo.exception))
+            self.assertEqual(self.depositi_nell_indice(), [])
+            _git(self.lavoro, "add", "-A")  # entrato nell'indice da una strada che non è della casa
+            self.assertEqual(len(self.depositi_nell_indice()), 1)
+            with self.assertRaises(WorkspaceError) as fermo:
+                workspace.git(self.lavoro, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x")
+        self.assertIn("tests/dati", str(fermo.exception))
+        self.assertEqual(self.cima(), self.partenza)
+        self.assertEqual(self.depositi_nell_indice(), [])
+        self.assertFalse(self.spia.exists(), "il programma del deposito nascosto è stato eseguito")
+
+    def test_un_deposito_che_il_progetto_aveva_gia_non_ferma_niente(self):
+        """Un progetto può avere un suo deposito dichiarato (non scaricato): era già nell'ultimo salvataggio."""
+        finto = "1" * 40
+        _git(self.lavoro, "update-index", "--add", "--cacheinfo", f"160000,{finto},libreria")
+        _git(self.lavoro, "commit", "-q", "-m", "il progetto dichiara un deposito")
+        (self.lavoro / "libreria").mkdir()  # come la lascia git: una cartella vuota, da riempire a parte
+        self.assertEqual(workspace.depositi_nuovi(self.lavoro), [])
+        (self.lavoro / "b.py").write_text("y = 2\n", encoding="utf-8")
+        self.assertIsNotNone(self.salva())
+        self.assertEqual(len(self.depositi_nell_indice()), 1)
+
+    def test_un_deposito_che_arriva_dalla_base_unita_non_ferma_niente(self):
+        _git(self.lavoro, "checkout", "-q", "-b", "base-nuova")
+        _git(self.lavoro, "update-index", "--add", "--cacheinfo", f"160000,{'2' * 40},libreria")
+        _git(self.lavoro, "commit", "-q", "-m", "la base dichiara un deposito")
+        _git(self.lavoro, "checkout", "-q", "ai-house/s1")
+        identita = ("-c", "user.name=t", "-c", "user.email=t@t")
+        workspace.git(self.lavoro, *identita, "merge", "--no-ff", "--no-commit", "base-nuova")
+        self.assertEqual(workspace.depositi_nuovi(self.lavoro), [])
+        workspace.git(self.lavoro, *identita, "commit", "--quiet", "-m", "unisce la base")
+        self.assertEqual(len(self.depositi_nell_indice()), 1)
+
     def test_il_git_vero_in_cima_al_lavoro_non_conta(self):
         self.assertTrue((self.lavoro / ".git").exists())
         self.assertEqual(workspace.git_annidati(self.lavoro), [])
@@ -183,14 +253,36 @@ class TestGitSenzaGanci(Cantiere):
         subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
         self.assertTrue(self.spia.exists(), "premessa: senza difese git esegue il gancio")
 
+    @contextlib.contextmanager
+    def senza_controlli(self):
+        """I due controlli sul «.git» nascosto spenti: come se il deposito fosse entrato lo stesso nel salvataggio."""
+        with mock.patch.object(workspace, "git_annidati", return_value=[]), \
+                mock.patch.object(workspace, "depositi_nuovi", return_value=[]):
+            yield
+
     def test_anche_senza_il_controllo_il_gancio_del_deposito_nascosto_non_gira(self):
         self.deposito_nascosto()
-        with mock.patch.object(workspace, "git_annidati", return_value=[]):
+        with self.senza_controlli():
             self.assertIsNotNone(self.salva())
             self.assertEqual(workspace.file_non_salvati(self.lavoro), [])
         self.assertFalse(self.spia.exists(), "il gancio del deposito nascosto è stato eseguito")
         subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
         self.assertTrue(self.spia.exists(), "premessa: senza difese git esegue il gancio")
+
+    def test_anche_senza_il_controllo_il_filtro_del_deposito_nascosto_non_gira(self):
+        """Giudizio sulla PR 901: un filtro scritto nel deposito nascosto non è un gancio, ma è un programma lo stesso."""
+        self.deposito_nascosto(filtro=True)
+        self.assertFalse(self.spia.exists(), "premessa: preparare il deposito non lancia il filtro")
+        with self.senza_controlli():
+            self.assertIsNotNone(self.salva())
+            self.assertEqual(self.depositi_nell_indice()[0].split("\t")[1], "tests/dati")  # è entrato davvero
+            self.assertEqual(workspace.file_non_salvati(self.lavoro), [])
+            self.assertEqual(uscita_protetta.cambiati(self.lavoro), [])
+            workspace.git(self.lavoro, "diff", "HEAD")
+            workspace.review_diff(self.lavoro, self.partenza)
+        self.assertFalse(self.spia.exists(), "il filtro del deposito nascosto è stato eseguito")
+        subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
+        self.assertTrue(self.spia.exists(), "premessa: senza difese git entra nel deposito e lancia il filtro")
 
     def test_i_ganci_del_progetto_non_partono_quando_la_casa_salva(self):
         comune = Path(_git(self.lavoro, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())

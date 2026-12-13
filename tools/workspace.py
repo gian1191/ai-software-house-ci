@@ -73,7 +73,10 @@ class WorkspaceError(RuntimeError):
 # legge una cartella, può eseguire programmi scritti nella sua configurazione (fsmonitor, ganci, pager).
 # Perciò ogni git della casa parte senza ganci, senza la configurazione dell'utente e senza le chiavi della casa.
 OPZIONI_GIT_SICURE = ("-c", "core.fsmonitor=", "-c", f"core.hooksPath={os.devnull}", "-c", "core.pager=cat",
-                      "-c", f"core.attributesFile={os.devnull}")  # B87: nemmeno il foglio personale degli attributi
+                      "-c", f"core.attributesFile={os.devnull}",  # B87: nemmeno il foglio personale degli attributi
+                      # Un deposito nascosto finito lo stesso nell'indice: «status» e «diff» non ci entrano, così
+                      # non eseguono niente di quello che ha nella sua configurazione (filtri compresi).
+                      "-c", "diff.ignoreSubmodules=all")
 # Le sole variabili che servono a git: dove sono i programmi, la lingua, la cartella provvisoria, chi firma.
 VOCI_PER_GIT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TMPDIR", "TZ", "USER", "LOGNAME",
                 "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
@@ -137,6 +140,37 @@ def ferma_git_annidati(worktree: Path) -> None:
                              "quel «.git» va tolto prima di continuare")
 
 
+# Così l'indice di git segna una cartella che è un deposito a sé, e non un insieme di file.
+MODO_DEPOSITO = b"160000 "
+
+
+def _depositi(worktree: Path, *elenco: str) -> set[str]:
+    """Le cartelle segnate come deposito a sé in un elenco di git (indice o salvataggio), chiesto con -z."""
+    voci = lancia_git(worktree, *elenco).stdout.split(b"\0")
+    return {voce.partition(b"\t")[2].decode("utf-8", "surrogateescape") for voce in voci
+            if voce.startswith(MODO_DEPOSITO)}
+
+
+def depositi_nuovi(worktree: Path) -> list[str]:
+    """I depositi a sé che stanno per essere salvati e che il progetto non aveva (né qui né nella base che si unisce)."""
+    noti = (_depositi(worktree, "ls-tree", "-r", "-z", "HEAD")
+            | _depositi(worktree, "ls-tree", "-r", "-z", "MERGE_HEAD"))
+    return sorted(_depositi(worktree, "ls-files", "-s", "-z") - noti)
+
+
+def ferma_depositi_nuovi(worktree: Path) -> None:
+    """WorkspaceError se nell'indice è entrato un deposito nuovo: lo toglie dall'indice e non lascia salvare.
+
+    Fra il controllo sul «.git» nascosto e «git add» passa un attimo: un programma lasciato acceso può
+    far comparire la cartella proprio lì. Qui si guarda quello che git sta davvero per salvare.
+    """
+    nuovi = depositi_nuovi(worktree)
+    if nuovi:
+        lancia_git(worktree, "update-index", "--force-remove", "--", *nuovi)
+        raise WorkspaceError("fra i file da salvare è comparso un deposito git nascosto (" + ", ".join(nuovi[:5])
+                             + "): il lavoro non viene salvato. Quella cartella va tolta prima di continuare")
+
+
 # B87: un foglio .gitattributes («*.py -diff») o un byte zero fanno dire a git «Binary files … differ» al posto
 # delle righe. Per un'immagine va bene; per un file di codice vuol dire che i controlli non vedono niente.
 BINARIO_INIZIO, BINARIO_FINE = "Binary files ", " differ"
@@ -185,7 +219,11 @@ def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> 
     comando = _sottocomando(args)
     if comando in COMANDI_GIT_CHE_SALVANO:
         ferma_git_annidati(cwd)
+    if comando == "commit":
+        ferma_depositi_nuovi(cwd)
     res = lancia_git(cwd, *args, text=True, input=input)
+    if comando == "add":
+        ferma_depositi_nuovi(cwd)  # appena entrato nell'indice: fuori subito, prima che un altro git lo guardi
     if check and res.returncode != 0:
         raise WorkspaceError(f"git {' '.join(args[:3])}: {res.stderr.strip() or res.stdout.strip()}")
     return _diff_leggibile(cwd, args, res.stdout) if comando == "diff" else res.stdout

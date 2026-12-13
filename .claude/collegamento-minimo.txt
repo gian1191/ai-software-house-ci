@@ -285,3 +285,15 @@ tools/verde_per_unire.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L191, ordini B86 e B87)
 tools/workspace.py
 tools/uscita_protetta.py
+# 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L112, ordini K74 e K75)
+tools/dati_privati.py
+tools/pubblico_giro.py
+tools/pubblico_scanner.py
+tools/sentinella_sviluppo.py
+docs/guida/portiere-copia-pubblica.md
+# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L69, ordini K42, K41, K45)
+tools/recinto.py
+# 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L105, ordine C68)
+tools/controllo_canale_notifiche.py
+tools/mutazioni_critici.py
+tools/notifica_cliccabile.py
