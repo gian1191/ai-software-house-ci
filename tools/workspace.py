@@ -25,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -32,7 +33,7 @@ from typing import Any
 
 from tools import load_guard, modifica_per_ancora, modifica_per_funzione, riscrittura_sicura, sovrascrivibile
 from tools import file_nuovo_sessione, ricrea_cartella_lavoro
-from tools import ambiente_pulito, cache_controlli, recinto, scarico_pacchetti
+from tools import ambiente_pulito, cache_controlli, recinto, riferimento_git, scarico_pacchetti
 from tools.risposta_file_intero import leggi_file_interi
 
 # Percorsi che un modello non deve mai modificare: CI con i secret, configurazione di
@@ -1578,28 +1579,51 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
         found.append({"file": nascosto, "line": 0,
                       "kind": "file di codice che git non mostra: le righe nuove non si possono leggere"})
     words_lower = [w.lower() for w in words] if words else []
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
-        elif line.startswith("@@"):
-            match = re.search(r"\+(\d+)", line)
-            line_no = int(match.group(1)) if match else 0
-        elif line.startswith("+") and path:
-            for kind, pattern in SECRET_PATTERNS:
-                match = pattern.search(line)
-                if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
-                    found.append({"file": path, "line": line_no, "kind": kind})
+    for path, line_no, line in _righe_aggiunte(diff):
+        for kind, pattern in SECRET_PATTERNS:
+            match = pattern.search(line)
+            if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
+                found.append({"file": path, "line": line_no, "kind": kind})
+                break
+        if words_lower:
+            line_lower = line[1:].lower()
+            for w in words_lower:
+                if w in line_lower:
+                    found.append({"file": path, "line": line_no, "kind": "parola riservata"})
                     break
-            if words_lower:
-                line_lower = line[1:].lower()
-                for w in words_lower:
-                    if w in line_lower:
-                        found.append({"file": path, "line": line_no, "kind": "parola riservata"})
-                        break
+    return found
+
+
+# K84: «@@ -1,3 +1,4 @@»: quante righe del file vecchio e del nuovo ha il pezzo (senza numero vuol dire 1).
+PEZZO_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def _righe_aggiunte(diff: str) -> Iterator[tuple[str, int, str]]:
+    """(file, numero di riga, riga) per ogni riga aggiunta di un diff unificato, con il file giusto.
+
+    K84: «+++ » vale come inizio di un file solo fuori dai pezzi «@@», contando le righe che ogni pezzo dichiara.
+    Dentro un pezzo una riga aggiunta «++ x» (nel diff «+++ x») o tolta «-- x» («--- x») resta una riga del file.
+    """
+    path, line_no, vecchie, nuove = None, 0, 0, 0
+    for line in diff.splitlines():
+        if (vecchie > 0 or nuove > 0) and line[:1] in ("+", "-", " ", ""):
+            vecchie -= line[:1] != "+"
+            nuove -= line[:1] != "-"
+        elif (vecchie > 0 or nuove > 0) and line.startswith("\\"):
+            continue
+        else:
+            vecchie = nuove = 0
+            if line.startswith("+++ "):
+                path = riferimento_git.percorso_nuovo(line)  # K80: anche «+++ "b/perch\303\251.py"» e nomi con spazio
+                continue
+            if pezzo := PEZZO_RE.match(line):
+                vecchie, line_no, nuove = int(pezzo[1] or 1), int(pezzo[2]), int(pezzo[3] or 1)
+                continue
+        if line.startswith("+") and path:
+            yield path, line_no, line
             line_no += 1
         elif not line.startswith(("-", "\\")):
             line_no += 1
-    return found
 
 
 def changed_files(worktree: Path, since: str) -> list[dict]:
