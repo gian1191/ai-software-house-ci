@@ -37,6 +37,37 @@ class VerdeUfficialeTest(unittest.TestCase):
         self.assertEqual(v.giri_ci("sviluppo", risposta("{}")), [])
         self.assertEqual(v.giri_ci("sviluppo", risposta("x", 1)), [])
 
+    def test_k10_copia_accesa_solo_i_giri_del_commit_della_copia(self):
+        sha = "a" * 40
+        giri = [{"databaseId": 1, "headSha": "b" * 40, "status": "completed", "conclusion": "failure",
+                 "testa": cp.REPO_COPIA},
+                {"databaseId": 2, "headSha": sha, "status": "completed", "conclusion": "failure",
+                 "testa": "estraneo/ai-software-house-ci"},
+                {"databaseId": 3, "headSha": sha, "status": "completed", "conclusion": "failure",
+                 "testa": "GIAN1191/ai-software-house-ci"},
+                "non un giro"]
+        chiamate = []
+
+        def esegui(comando):
+            chiamate.append(comando)
+            if comando[:2] == ["git", "ls-remote"]:
+                return SimpleNamespace(returncode=0, stdout=f"{sha}\trefs/heads/sviluppo\n")
+            return SimpleNamespace(returncode=0, stdout=json.dumps(giri))
+        with interruttore("1"):
+            self.assertEqual([g["databaseId"] for g in v.giri_ci("sviluppo", esegui)], [3])
+        self.assertEqual(chiamate[0], ["git", "ls-remote", v.URL_COPIA, "refs/heads/sviluppo"])
+
+    def test_k10_copia_accesa_sha_illeggibile_nessun_giro(self):
+        def esegui(comando):
+            if comando[:2] == ["git", "ls-remote"]:
+                return SimpleNamespace(returncode=0, stdout="non uno sha\n")
+            raise AssertionError("senza sha non si leggono i giri")
+        with interruttore("1"):
+            self.assertEqual(v.giri_ci("sviluppo", esegui), [])
+            self.assertEqual(v.giri_ci("sviluppo", lambda c: SimpleNamespace(returncode=2, stdout="")), [])
+            with self.assertRaises(ValueError):
+                v.giri_ci("--upload-pack=x", esegui)
+
     def test_bozza_giudicata_dalla_copia(self):
         verde = json.dumps([{"statusCheckRollup": [{"conclusion": "SUCCESS"}]}])
         with interruttore("1"):

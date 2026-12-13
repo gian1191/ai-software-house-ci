@@ -270,7 +270,7 @@ tools/workspace.py
 templates/office/index.html
 templates/office/office.js
 tools/visual_office.py
-# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L222, ordini G21, G22: righe nuove misurate nella copia pubblica, prove saltate con il motivo)
+# 9/12/2026: Titolare il 9/12/2026 alle 16:31 ha scelto «Sì, aggiungi la riga» sulla scheda «Posso aggiungere nel foglio dei permessi la riga per la PR 884 (G21)?» (sessione L222, ordine G21: righe nuove misurate nella copia pubblica)
 tools/sonar_copertura.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
 tools/rami_locali.py
@@ -309,3 +309,19 @@ tools/mutazioni_critici.py
 tools/notifica_cliccabile.py
 # 13/12/2026: Titolare il 13/12 alle 12:40, nel thread «Correggere la PR 903 modifiche di Claude», ha risposto «Sì e aggiorna claude da terminale» alla domanda «Vuoi che aggiunga le cartelle `mods/` e `.claude-plugin/` all'elenco dei file che vanno in `main` e nel progetto pubblico?» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaVayaqvHWogZkJXQUzrfBwE; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: due righe nuove nell'elenco, `mods/` e `.claude-plugin/`)
 tools/produzione_manifesto.txt
+# 13/12/2026: sessione L34, ordini K10 e K24
+tools/verde_ufficiale.py
+tools/sviluppo_rosso.py
+tools/revisore_testo.py
+# 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L94, ordine K65)
+tools/rea_tool.py
+# 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L134, ordine C79)
+tools/cartella_neutra.py
+docs/architettura/03-moduli-tools.md
+docs/guida/cartella-condivisa-nome.md
+# 13/12/2026: sessione L217, ordine G15
+tools/riferimento_git.py
+tools/copertura_righe_nuove.py
+tools/hooks/registro_novita.py
+# 13/12/2026: sessione L243, ordine K80
+tools/workspace.py

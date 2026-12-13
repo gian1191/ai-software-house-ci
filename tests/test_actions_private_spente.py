@@ -7,6 +7,7 @@ from unittest import mock
 from tools import ci_verde, controlli_pubblici as cp, copia_accesa, pr_bozze_ferme, sonar_main, sviluppo_rosso, verde_ufficiale as v
 
 COPIA = cp.REPO_COPIA
+SHA = "ab" * 20  # lo sha del ramo sviluppo della copia, nelle prove (K10: contano solo i giri su questo commit)
 
 
 def acceso(valore="1"):
@@ -19,6 +20,17 @@ def gh_copia_soltanto(risposte):
 
     def esegui(comando, **opzioni):
         viste.append(list(comando))
+        if comando[:3] == ["git", "ls-remote", v.URL_COPIA]:
+            return SimpleNamespace(returncode=0, stdout=f"{SHA}\trefs/heads/sviluppo\n")
+        if comando[1] == "api" and f"repos/{COPIA}/actions/runs" in comando:  # K10: i giri della copia, con la testa
+            testo = risposte.get("run list", "[]")
+            try:
+                giri = json.loads(testo)
+            except ValueError:
+                return SimpleNamespace(returncode=0, stdout=testo)
+            if isinstance(giri, list):
+                testo = json.dumps([dict(g, testa=COPIA) if isinstance(g, dict) else g for g in giri])
+            return SimpleNamespace(returncode=0, stdout=testo)
         if "-R" in comando and COPIA in comando:
             chiave = " ".join(comando[1:3])
             return SimpleNamespace(returncode=0, stdout=risposte.get(chiave, "[]"))
@@ -37,7 +49,7 @@ class FonteUnicaTest(unittest.TestCase):
         self.assertEqual(progetto, cp.PROGETTO)
 
     def test_giri_letti_solo_dalla_copia(self):
-        esegui = gh_copia_soltanto({"run list": json.dumps([{"databaseId": 1, "headSha": "ab", "status": "completed", "conclusion": "success"}])})
+        esegui = gh_copia_soltanto({"run list": json.dumps([{"databaseId": 1, "headSha": SHA, "status": "completed", "conclusion": "success"}])})
         with acceso():
             self.assertEqual(v.giri_ci("sviluppo", esegui)[0]["databaseId"], 1)
 
@@ -110,7 +122,7 @@ class SonarSullaCopiaTest(unittest.TestCase):
 
 class SviluppoRossoDallaCopiaTest(unittest.TestCase):
     def test_giro_rosso_letto_solo_dalla_copia(self):
-        rosso = json.dumps([{"databaseId": 9, "headSha": "abcdef12", "status": "completed", "conclusion": "failure"}])
+        rosso = json.dumps([{"databaseId": 9, "headSha": SHA, "status": "completed", "conclusion": "failure"}])
         with acceso():
             self.assertEqual(sviluppo_rosso.giro_rosso(gh_copia_soltanto({"run list": rosso}))["databaseId"], 9)
 
@@ -118,7 +130,7 @@ class SviluppoRossoDallaCopiaTest(unittest.TestCase):
         casi = [{"status": "in_progress", "conclusion": None}, {"status": "completed", "conclusion": "success"},
                 {"status": "completed", "conclusion": "cancelled"}]
         for caso in casi:
-            giri = json.dumps([{"databaseId": 1, "headSha": "aa", **caso}])
+            giri = json.dumps([{"databaseId": 1, "headSha": SHA, **caso}])
             with acceso():
                 self.assertIsNone(sviluppo_rosso.giro_rosso(gh_copia_soltanto({"run list": giri})))
 

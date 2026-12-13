@@ -112,18 +112,49 @@ sync_skills() {
 # script shell (quelli si misurano, non controllano). Sta in work/ come un worktree: le misure che guardano la loro
 # cartella (copertura_js, copertura_shell, sonar_copertura) vedono il lavoro. IMPORT contiene solo «tools» (un
 # collegamento a FIDATA/tools): nel PYTHONPATH non entra nient'altro del lavoro. Si toglie a ogni uscita.
+# G15: niente `git archive` per la copia: ubbidisce al foglietto .gitattributes del lavoro (export-ignore salta un file,
+# export-subst lo cambia). Qui si legge l'albero in un indice provvisorio (mai quello del lavoro) e si scrivono i file
+# così come sono salvati. Argomenti: cartella git, albero, cartella di arrivo, percorsi (nessuno = tutto).
+copia_albero() {
+  local repo="$1" albero="$2" arrivo="$3" indice esito=0; shift 3
+  indice="$(mktemp -d "${TMPDIR:-/tmp}/fidata-indice.XXXXXX")" || return 1
+  GIT_INDEX_FILE="$indice/index" git -C "$repo" read-tree "$albero" \
+    && GIT_INDEX_FILE="$indice/index" git -C "$repo" ls-files -z -- "$@" \
+      | GIT_INDEX_FILE="$indice/index" git -C "$repo" checkout-index -z --stdin --prefix="$arrivo/" || esito=1
+  rm -rf "$indice"
+  return "$esito"
+}
+
+# G15: i file salvati (non i sottoprogetti) di un albero, uno per riga, nomi senza virgolette.
+file_salvati() { git -c core.quotepath=off -C "$1" ls-tree -r "$2" -- "${@:3}" | awk -F '\t' '{ split($1, a, " "); if (a[2] == "blob") print $2 }'; }
+
+# G15: nella copia ci sono esattamente i file attesi: quelli del lavoro fuori da tools/, i suoi script tools/**/*.sh
+# e tools/ della base senza script. Se ne manca uno (o ce n'è uno in più) non si pubblica, e si dice quale.
+controlla_copia() {
+  local attesi presenti mancano in_piu
+  attesi="$( { file_salvati "$wt" HEAD | grep -v '^tools/' || true
+               file_salvati "$wt" HEAD tools | grep '\.sh$' || true
+               file_salvati "$ROOT" "origin/$BASE" tools | grep -v '\.sh$' || true; } | LC_ALL=C sort -u)"
+  presenti="$(cd "$FIDATA" && find . \( -type f -o -type l \) | sed 's|^\./||' | LC_ALL=C sort -u)"
+  mancano="$(LC_ALL=C comm -23 <(printf '%s\n' "$attesi") <(printf '%s\n' "$presenti") | awk 'NR <= 5' | tr '\n' ' ')"
+  in_piu="$(LC_ALL=C comm -13 <(printf '%s\n' "$attesi") <(printf '%s\n' "$presenti") | awk 'NR <= 5' | tr '\n' ' ')"
+  [[ -z "$mancano" ]] || die "nella copia per i controlli mancano dei file (${mancano% }): non pubblico"
+  [[ -z "$in_piu" ]] || die "nella copia per i controlli ci sono file in più (${in_piu% }): non pubblico"
+}
+
 copia_fidata() {
   rm -rf "${FIDATA:-}" "${IMPORT:-}"
   FIDATA="$(mktemp -d "$ROOT/work/.fidata-$tema.XXXXXX")" && IMPORT="$(mktemp -d "${TMPDIR:-/tmp}/fidata-import.XXXXXX")" \
     || die "non riesco a preparare la copia fidata dei controlli: non pubblico"
-  git -C "$wt" archive HEAD | tar -x -C "$FIDATA" || die "non riesco a copiare il lavoro per i controlli: non pubblico"
+  copia_albero "$wt" HEAD "$FIDATA" || die "non riesco a copiare il lavoro per i controlli: non pubblico"
   rm -rf "$FIDATA/tools"
-  git -C "$ROOT" archive "origin/$BASE" tools | tar -x -C "$FIDATA" || die "non riesco a prendere tools/ da origin/$BASE: non pubblico"
+  copia_albero "$ROOT" "origin/$BASE" "$FIDATA" tools || die "non riesco a prendere tools/ da origin/$BASE: non pubblico"
   [[ -f "$FIDATA/tools/__init__.py" ]] || die "la copia fidata di tools/ da origin/$BASE è vuota: non pubblico"
   find "$FIDATA/tools" -name '*.sh' -type f -delete
   if [[ -n "$(git -C "$wt" ls-files -- ':(glob)tools/**/*.sh')" ]]; then
-    git -C "$wt" archive HEAD -- ':(glob)tools/**/*.sh' | tar -x -C "$FIDATA" || die "non riesco a copiare gli script del lavoro: non pubblico"
+    copia_albero "$wt" HEAD "$FIDATA" ':(glob)tools/**/*.sh' || die "non riesco a copiare gli script del lavoro: non pubblico"
   fi
+  controlla_copia
   ln -s "$FIDATA/tools" "$IMPORT/tools"
 }
 
