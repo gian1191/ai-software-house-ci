@@ -183,5 +183,131 @@ class TestAnalizzaApp(unittest.TestCase):
             self.assertEqual(result['riassunto'], 'A' * 6000)
 
 
+# K65: le variabili della casa messe apposta per la prova; nessuna deve arrivare al programma scaricato.
+VARIABILI_DELLA_CASA = {
+    'ANTHROPIC_API_KEY': 'finta',
+    'GH_TOKEN': 'finto',
+    'NODE_COMPILE_CACHE': '/tmp/memoria-avvelenata',
+    'NODE_OPTIONS': '--require /tmp/codice-di-altri.js',
+}
+
+
+class TestAnalizzaAppAmbienteChiuso(unittest.TestCase):
+    """K65: rea-agents parte senza le chiavi della casa e con una cartella provvisoria sua."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.app = base / 'app'
+        self.app.mkdir()
+        self.uscita = base / 'uscita'
+        self.tmp_casa = base / 'tmp-della-casa'
+        self.tmp_casa.mkdir()
+        self.home_vera = base / 'home-vera'
+        self.home_vera.mkdir()
+        self.lanci = []
+
+    def runner_che_annota(self, esiti):
+        esiti = list(esiti)
+
+        def runner(args, kwargs):
+            provvisoria = Path(kwargs['env']['TMPDIR'])
+            self.lanci.append({
+                'args': args, 'kwargs': kwargs,
+                'provvisoria_esiste': provvisoria.is_dir(),
+                'casa_finta': sorted(os.listdir(kwargs['env']['HOME'])),
+            })
+            (provvisoria / 'scritto-da-rea.txt').write_text('x')
+            esito = esiti.pop(0)
+            if isinstance(esito, BaseException):
+                raise esito
+            return subprocess.CompletedProcess(args, esito, 'riassunto', 'errore')
+        return runner
+
+    def analizza(self, *esiti, extra=None):
+        variabili = {**VARIABILI_DELLA_CASA, 'HOME': str(self.home_vera), 'TMPDIR': str(self.tmp_casa),
+                     'TMP': str(self.tmp_casa), 'TEMP': str(self.tmp_casa), **(extra or {})}
+        with patch.dict(os.environ, variabili), patch.object(tempfile, 'tempdir', None):
+            return analizza_app(str(self.app), str(self.uscita), runner=self.runner_che_annota(esiti))
+
+    def test_i_comandi_npx_partono_senza_chiavi_e_con_casa_finta(self):
+        risultato = self.analizza(0, 0)
+        self.assertTrue(risultato['ok'])
+        self.assertEqual(len(self.lanci), 2)
+        for lancio in self.lanci:
+            self.assertEqual(lancio['args'][0], 'npx')
+            env = lancio['kwargs']['env']
+            self.assertEqual(env['NODE_DISABLE_COMPILE_CACHE'], '1')
+            for nome in VARIABILI_DELLA_CASA:
+                self.assertNotIn(nome, env)
+            self.assertNotEqual(env['HOME'], str(self.home_vera))
+            self.assertEqual(Path(env['HOME']).parent, self.uscita)
+            self.assertNotEqual(env['TMPDIR'], str(self.tmp_casa))
+            self.assertEqual(env['TMP'], env['TMPDIR'])
+            self.assertEqual(env['TEMP'], env['TMPDIR'])
+            self.assertTrue(lancio['provvisoria_esiste'])
+            # La cartella corrente è la cartella provvisoria nuova, non la cartella di uscita.
+            self.assertEqual(lancio['kwargs']['cwd'], env['TMPDIR'])
+            self.assertNotEqual(Path(lancio['kwargs']['cwd']), self.uscita)
+        self.assertNotEqual(self.lanci[0]['kwargs']['env']['TMPDIR'], self.lanci[1]['kwargs']['env']['TMPDIR'])
+
+    def test_passano_solo_le_chiavi_dell_elenco(self):
+        with patch('tools.rea_tool.CHIAVI_PER_REA', ('REA_CHIAVE_DI_PROVA',)):
+            self.analizza(0, 0, extra={'REA_CHIAVE_DI_PROVA': 'serve', 'ALTRA_CHIAVE': 'no'})
+        env = self.lanci[0]['kwargs']['env']
+        self.assertEqual(env['REA_CHIAVE_DI_PROVA'], 'serve')
+        self.assertNotIn('ALTRA_CHIAVE', env)
+
+    def test_elenco_delle_chiavi_vuoto_per_rea_agents_6_8(self):
+        from tools import rea_tool
+        self.assertEqual(rea_tool.CHIAVI_PER_REA, ())
+
+    def test_cartelle_provvisorie_tolte_anche_con_errore_o_tempo_scaduto(self):
+        casi = {
+            'riuscito': (0, 0),
+            'primo fallito': (1,),
+            'primo scaduto': (subprocess.TimeoutExpired('npx', 5, stderr=b'lento'),),
+            'primo con eccezione': (RuntimeError('boom'),),
+            'secondo fallito': (0, 3),
+            'secondo scaduto': (0, subprocess.TimeoutExpired('npx', 5, stderr='lento')),
+        }
+        for nome, esiti in casi.items():
+            with self.subTest(nome):
+                self.lanci.clear()
+                risultato = self.analizza(*esiti)
+                self.assertEqual(risultato['ok'], nome == 'riuscito')
+                self.assertEqual(len(self.lanci), len(esiti))
+                for lancio in self.lanci:
+                    self.assertFalse(Path(lancio['kwargs']['env']['TMPDIR']).exists())
+                self.assertEqual(os.listdir(self.tmp_casa), [])
+
+    def test_casa_finta_vuota_a_ogni_analisi(self):
+        casa = self.uscita / 'casa-finta'
+        casa.mkdir(parents=True)
+        (casa / '.npmrc').write_text('registry=http://cattivo.invalid/')
+        self.analizza(0, 0)
+        self.assertEqual(self.lanci[0]['casa_finta'], [])
+
+    def test_casa_finta_al_posto_di_un_collegamento(self):
+        altrove = Path(self.tmp.name) / 'altrove'
+        altrove.mkdir()
+        (altrove / 'da-non-toccare.txt').write_text('resta')
+        self.uscita.mkdir()
+        (self.uscita / 'casa-finta').symlink_to(altrove)
+        self.analizza(0, 0)
+        casa = self.uscita / 'casa-finta'
+        self.assertFalse(casa.is_symlink())
+        self.assertTrue(casa.is_dir())
+        self.assertEqual(self.lanci[0]['casa_finta'], [])
+        self.assertTrue((altrove / 'da-non-toccare.txt').exists())
+
+    def test_casa_finta_al_posto_di_un_file(self):
+        self.uscita.mkdir()
+        (self.uscita / 'casa-finta').write_text('file')
+        self.analizza(0, 0)
+        self.assertTrue((self.uscita / 'casa-finta').is_dir())
+
+
 if __name__ == '__main__':
     unittest.main()

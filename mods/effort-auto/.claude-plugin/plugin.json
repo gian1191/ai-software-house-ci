@@ -1,5 +1,5 @@
 {
   "name": "effort-auto",
-  "version": "0.1.2",
-  "description": "Per i messaggi che scrivi alla tastiera nel Terminale, Haiku sceglie l'effort (low, medium, high, xhigh); un toast dice quale e perché. Non tocca i comandi automatici, l'app, i thread del progetto e le sessioni aperte con l'effort già scelto. /effort-auto passa alla conferma con Parti / Cambia."
+  "version": "0.2.0",
+  "description": "Haiku sceglie l'effort (low, medium, high, xhigh) per i messaggi che scrivi tu; un toast dice quale e perché. Nel Terminale lo sceglie liberamente; nell'app (scheda Code) e fuori dal Terminale può solo alzarlo sopra quello della sessione, mai abbassarlo. Non tocca i comandi automatici e le sessioni aperte con l'effort fissato. /effort-auto passa alla conferma con Parti / Cambia (solo nel Terminale)."
 }
