@@ -179,9 +179,15 @@ ESTENSIONI_CODICE = (".py", ".js", ".sh", ".html", ".css")
 
 
 def codice_nascosto(diff: str) -> list[str]:
-    """I file di codice che in un diff compaiono solo come «Binary files … differ», senza le loro righe."""
+    """I file di codice che in un diff compaiono solo come «Binary files … differ», senza le loro righe.
+
+    K84 bis: le righe finiscono solo con «\\n», come per git. Con splitlines() un carattere invisibile dentro una
+    riga del file («\\x0c», «\\r», «\\x85»…) poteva far nascere un finto «Binary files» con il nome di un altro
+    file, e _diff_leggibile metteva al posto del file cattivo il diff dell'altro: il file cattivo spariva.
+    """
     nascosti: list[str] = []
-    for riga in diff.splitlines():
+    for riga in diff.split("\n"):
+        riga = riga.removesuffix("\r")  # a capo di Windows
         if not (riga.startswith(BINARIO_INIZIO) and riga.endswith(BINARIO_FINE)):
             continue
         vecchio, _, nuovo = riga[len(BINARIO_INIZIO):-len(BINARIO_FINE)].rpartition(" and ")
@@ -216,13 +222,28 @@ def _diff_leggibile(cwd: Path, args: tuple[str, ...], diff: str) -> str:
     return "".join(pezzi)
 
 
+def _diff_con_a_capo_veri(cwd: Path, args: tuple[str, ...], input: str | None) -> subprocess.CompletedProcess:
+    """Il diff letto come lo scrive git: una riga finisce solo con «\\n» (o «\\r\\n», che diventa «\\n» come prima).
+
+    K84: letto con text=True, Python trasforma ogni «\\r» da solo in un a capo: una riga del file
+    diventerebbe due righe del diff, e chi conta le righe dei pezzi (find_secrets) perderebbe il conto.
+    """
+    res = lancia_git(cwd, *args, input=None if input is None else input.encode("utf-8"))
+    res.stdout = res.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    res.stderr = res.stderr.decode("utf-8", "replace")
+    return res
+
+
 def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> str:
     comando = _sottocomando(args)
     if comando in COMANDI_GIT_CHE_SALVANO:
         ferma_git_annidati(cwd)
     if comando == "commit":
         ferma_depositi_nuovi(cwd)
-    res = lancia_git(cwd, *args, text=True, input=input)
+    if comando == "diff":
+        res = _diff_con_a_capo_veri(cwd, args, input)
+    else:
+        res = lancia_git(cwd, *args, text=True, input=input)
     if comando == "add":
         ferma_depositi_nuovi(cwd)  # appena entrato nell'indice: fuori subito, prima che un altro git lo guardi
     if check and res.returncode != 0:
@@ -1580,6 +1601,9 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
                       "kind": "file di codice che git non mostra: le righe nuove non si possono leggere"})
     words_lower = [w.lower() for w in words] if words else []
     for path, line_no, line in _righe_aggiunte(diff):
+        if line is None:
+            found.append({"file": path or "(file sconosciuto)", "line": line_no, "kind": DIFF_NON_LEGGIBILE})
+            continue
         for kind, pattern in SECRET_PATTERNS:
             match = pattern.search(line)
             if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
@@ -1596,34 +1620,48 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
 
 # K84: «@@ -1,3 +1,4 @@»: quante righe del file vecchio e del nuovo ha il pezzo (senza numero vuol dire 1).
 PEZZO_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+DIFF_NON_LEGGIBILE = "diff non leggibile: una riga non torna con il conto del pezzo, le righe dopo potrebbero sfuggire"
 
 
-def _righe_aggiunte(diff: str) -> Iterator[tuple[str, int, str]]:
+def _righe_aggiunte(diff: str) -> Iterator[tuple[str | None, int, str | None]]:
     """(file, numero di riga, riga) per ogni riga aggiunta di un diff unificato, con il file giusto.
 
     K84: «+++ » vale come inizio di un file solo fuori dai pezzi «@@», contando le righe che ogni pezzo dichiara.
     Dentro un pezzo una riga aggiunta «++ x» (nel diff «+++ x») o tolta «-- x» («--- x») resta una riga del file.
+    Le righe finiscono solo con «\\n», come per git: «\\r», «\\x0c», «\\x85» e simili restano dentro la riga.
+    Una riga che non torna con il conto (o un pezzo che non si sa contare) non si salta in silenzio:
+    esce con riga None, e chi legge la segnala.
     """
     path, line_no, vecchie, nuove = None, 0, 0, 0
-    for line in diff.splitlines():
-        if (vecchie > 0 or nuove > 0) and line[:1] in ("+", "-", " ", ""):
-            vecchie -= line[:1] != "+"
-            nuove -= line[:1] != "-"
-        elif (vecchie > 0 or nuove > 0) and line.startswith("\\"):
-            continue
-        else:
+    righe = diff.split("\n")
+    for line in righe[:-1] if diff.endswith("\n") else righe:  # dopo l'ultimo a capo non c'è una riga
+        if vecchie > 0 or nuove > 0:
+            if line.startswith("\\"):
+                continue
+            if line[:1] in ("+", "-", " ", ""):
+                vecchie -= line[:1] != "+"
+                nuove -= line[:1] != "-"
+                if line.startswith("+"):
+                    yield path, line_no, line if path else None  # un file tolto non aggiunge righe
+                    line_no += 1
+                elif not line.startswith("-"):
+                    line_no += 1
+                continue
+            yield path, line_no, None
             vecchie = nuove = 0
-            if line.startswith("+++ "):
-                path = riferimento_git.percorso_nuovo(line)  # K80: anche «+++ "b/perch\303\251.py"» e nomi con spazio
-                continue
-            if pezzo := PEZZO_RE.match(line):
-                vecchie, line_no, nuove = int(pezzo[1] or 1), int(pezzo[2]), int(pezzo[3] or 1)
-                continue
-        if line.startswith("+") and path:
-            yield path, line_no, line
-            line_no += 1
-        elif not line.startswith(("-", "\\")):
-            line_no += 1
+        if line.startswith("+++ "):
+            path = riferimento_git.percorso_nuovo(line)  # K80: anche «+++ "b/perch\303\251.py"» e nomi con spazio
+        elif pezzo := PEZZO_RE.match(line):
+            vecchie, line_no, nuove = int(pezzo[1] or 1), int(pezzo[2]), int(pezzo[3] or 1)
+        elif line.startswith("@@"):
+            yield path, line_no, None
+        elif line.startswith(("+", "-", " ")) and not line.startswith("--- "):
+            yield path, line_no, None  # fuori dai pezzi git scrive solo intestazioni
+            if line.startswith("+") and path:
+                yield path, line_no, line
+                line_no += 1
+    if nuove > 0:  # il diff finisce prima delle righe nuove che il pezzo dichiara: tagliato
+        yield path, line_no, None
 
 
 def changed_files(worktree: Path, since: str) -> list[dict]:

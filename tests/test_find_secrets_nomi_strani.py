@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 from tools import riferimento_git
-from tools.workspace import find_secrets
+from tools import workspace
+from tools.workspace import DIFF_NON_LEGGIBILE, find_secrets
 
 # Valori finti composti a pezzi: nel sorgente non c'è nessuna chiave intera.
 CHIAVE_AWS = "AKIA" + "QZ7K" + "M2PL" + "W9RT" + "B4NH"
@@ -144,7 +145,109 @@ class TestFindSecretsNomiStrani(unittest.TestCase):
         # K84: dopo «+++ /dev/null» una riga «+» non ha un file: se /dev/null diventasse un nome, verrebbe letta.
         self.assertIsNone(riferimento_git.percorso_nuovo("+++ /dev/null"))
         diff = '--- "a/tools/perch\\303\\251.py"\n+++ /dev/null\n+aws = "' + CHIAVE_AWS + '"\n'
+        # K84 bis: la riga non viene letta, ma nemmeno saltata in silenzio: git non la scriverebbe mai così.
+        self.assertEqual(find_secrets(diff), [{"file": "(file sconosciuto)", "line": 0, "kind": DIFF_NON_LEGGIBILE}])
+
+
+
+# K84 bis: caratteri che per Python chiudono una riga e per git no. Il salto pagina «\x0c» è comune nei file Python.
+NASCOSTI = ["\r", "\x0c", "\x0b", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+
+
+def _diff_della_casa(prima: dict[str, str], dopo: dict[str, str], *opzioni: str) -> str:
+    """Il diff letto come lo legge la casa prima di cercare le chiavi (orchestrator: workspace.git «diff -U0»)."""
+    with tempfile.TemporaryDirectory() as cartella_testo:
+        cartella = Path(cartella_testo)
+        _git(cartella, "init", "-q")
+        for contenuto in (prima, dopo):
+            (cartella / "LEGGIMI.txt").write_text(f"progetto finto {len(contenuto)}\n", encoding="utf-8")
+            for nome, testo in contenuto.items():
+                (cartella / nome).parent.mkdir(parents=True, exist_ok=True)
+                (cartella / nome).write_bytes(testo.encode("utf-8"))
+            _git(cartella, "add", "-A")
+            _git(cartella, "commit", "-q", "-m", "passo")
+        return workspace.git(cartella, "diff", *opzioni, "HEAD~1", "HEAD")
+
+
+def _come_prima(diff: str) -> str:
+    """Lo stesso diff spezzato come facevano text=True e splitlines(): ogni carattere nascosto diventa un a capo."""
+    return "\n".join(diff.splitlines()) + "\n"
+
+
+class TestFindSecretsCaratteriNascosti(unittest.TestCase):
+    def test_un_carattere_nascosto_non_fa_perdere_il_conto(self):
+        for nascosto in NASCOSTI:
+            dopo = f'testo = "a{nascosto}b"\n++ nulla\naws = "{CHIAVE_AWS}"\n'
+            for opzioni in ((), ("-U0",)):
+                with self.subTest(nascosto=repr(nascosto), opzioni=opzioni):
+                    diff = _diff_della_casa({}, {"tools/uno.py": dopo}, *opzioni)
+                    self.assertIn(nascosto, diff)
+                    self.assertEqual(find_secrets(diff), [{"file": "tools/uno.py", "line": 3, "kind": "chiave AWS"}])
+
+    def test_intestazioni_finte_dietro_un_carattere_nascosto(self):
+        # Dietro il carattere nascosto, un file finto: senza nome («/dev/null») o con un nome qualunque.
+        for nascosto in NASCOSTI:
+            for finto in ("/dev/null", "b/finto.py"):
+                trappola = nascosto.join(["a = 1", "diff --git a/f b/f", "--- a/f", f"+++ {finto}", "@@ -0,0 +1,0 @@"])
+                prima = {"tools/uno.py": "a = 0\nb = 2\nc = 3\n"}
+                dopo = {"tools/uno.py": f'{trappola}\nb = 2\nc = 3\naws = "{CHIAVE_AWS}"\n'}
+                with self.subTest(nascosto=repr(nascosto), finto=finto):
+                    diff = _diff_della_casa(prima, dopo, "-U0")
+                    self.assertEqual(find_secrets(diff), [{"file": "tools/uno.py", "line": 4, "kind": "chiave AWS"}])
+                    letto_come_prima = find_secrets(_come_prima(diff))
+                    self.assertTrue(letto_come_prima, "spezzato male, il diff deve dare almeno l'allarme")
+
+    def test_diff_spezzato_male_da_l_allarme_e_non_passa(self):
+        for nascosto in NASCOSTI:
+            dopo = f'testo = "a{nascosto}b"\n++ nulla\naws = "{CHIAVE_AWS}"\n'
+            with self.subTest(nascosto=repr(nascosto)):
+                trovati = find_secrets(_come_prima(_diff_della_casa({}, {"tools/uno.py": dopo}, "-U0")))
+                self.assertIn({"file": "tools/uno.py", "line": 2, "kind": DIFF_NON_LEGGIBILE}, trovati)
+
+    def test_finto_file_nascosto_non_fa_sparire_il_file_cattivo(self):
+        # Dietro il carattere nascosto, un finto «Binary files … differ» che nomina un altro file cambiato nello stesso
+        # lavoro: _diff_leggibile non deve mettere al posto del file cattivo il diff dell'altro.
+        finto = "Binary files a/tools/altro.py and b/tools/altro.py differ"
+        for nascosto in NASCOSTI:
+            dopo = {"tools/altro.py": "a = 1\nb = 2\n",
+                    "tools/cattivo.py": f'x = 1{nascosto}{finto}\naws = "{CHIAVE_AWS}"\n'}
+            with self.subTest(nascosto=repr(nascosto)):
+                diff = _diff_della_casa({"tools/altro.py": "a = 1\n"}, dopo, "-U0")
+                self.assertIn("+++ b/tools/cattivo.py\n", diff)
+                self.assertEqual(workspace.codice_nascosto(diff), [])
+                self.assertEqual(find_secrets(diff), [{"file": "tools/cattivo.py", "line": 2, "kind": "chiave AWS"}])
+
+    def test_file_nascosto_vero_con_a_capo_di_windows(self):
+        diff = "diff --git a/t.py b/t.py\r\nBinary files a/t.py and b/t.py differ\r\n"
+        self.assertEqual(workspace.codice_nascosto(diff), ["t.py"])
+
+    def test_file_con_a_capo_di_windows_resta_come_prima(self):
+        dopo = f'uno = 1\r\naws = "{CHIAVE_AWS}"\r\n'
+        diff = _diff_della_casa({}, {"tools/uno.py": dopo}, "-U0")
+        self.assertNotIn("\r", diff)
+        self.assertEqual(find_secrets(diff), [{"file": "tools/uno.py", "line": 2, "kind": "chiave AWS"}])
+
+    def test_riga_tolta_con_il_numero_vecchio_sottinteso(self):
+        # «@@ -3 +2,0 @@»: il pezzo ha una riga vecchia anche se il numero non c'è.
+        diff = _diff_della_casa({"tools/uno.py": "a = 1\nb = 2\nc = 3\n"}, {"tools/uno.py": "a = 1\nb = 2\n"}, "-U0")
+        self.assertRegex(diff, r"\n@@ -3 \+2,0 @@[^\n]*\n-c = 3\n")
         self.assertEqual(find_secrets(diff), [])
+
+    def test_numero_vecchio_sottinteso_e_righe_nuove_dopo(self):
+        diff = _diff_della_casa({"tools/uno.py": "a = 1\n"}, {"tools/uno.py": f'b = 1\n++ nulla\naws = "{CHIAVE_AWS}"\n'},
+                                "-U0")
+        self.assertIn("@@ -1 +1,3 @@\n", diff)
+        self.assertEqual(find_secrets(diff), [{"file": "tools/uno.py", "line": 3, "kind": "chiave AWS"}])
+
+    def test_pezzo_tagliato_in_fondo_da_l_allarme(self):
+        diff = '--- /dev/null\n+++ b/uno.py\n@@ -0,0 +1,3 @@\n+a = 1\n'
+        self.assertEqual(find_secrets(diff), [{"file": "uno.py", "line": 2, "kind": DIFF_NON_LEGGIBILE}])
+
+    def test_pezzo_che_non_si_sa_contare_da_l_allarme(self):
+        for intestazione in ("@@@ -1,1 -1,1 +1,2 @@@", "@@ -a +b @@"):
+            with self.subTest(intestazione=intestazione):
+                diff = f"--- a/uno.py\n+++ b/uno.py\n{intestazione}\n"
+                self.assertEqual(find_secrets(diff), [{"file": "uno.py", "line": 0, "kind": DIFF_NON_LEGGIBILE}])
 
 
 if __name__ == "__main__":
