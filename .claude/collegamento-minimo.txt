@@ -323,5 +323,7 @@ docs/guida/cartella-condivisa-nome.md
 tools/riferimento_git.py
 tools/copertura_righe_nuove.py
 tools/hooks/registro_novita.py
+# 13/12/2026: sessione L243, ordine K80
+tools/workspace.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L244, ordine C91)
 tools/allinea_pr.py
