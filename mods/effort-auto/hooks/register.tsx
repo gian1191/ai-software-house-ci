@@ -8,8 +8,15 @@ const LEVELS: readonly Level[] = ['low', 'medium', 'high', 'xhigh']
 const CLASSIFIER_TIMEOUT_MS = 8000
 const MAX_PROMPT_CHARS = 3000
 const MAX_REASON_CHARS = 60
-const NOT_HERE =
-  'Qui però non scelgo: lo faccio solo nel Terminale. In questa sessione resta lo sforzo che ha già.'
+const RAISE_ONLY_HERE =
+  'Qui, fuori dal Terminale, posso solo alzare lo sforzo sopra quello della sessione: non lo abbasso mai e non chiedo conferma.'
+
+// Every level a session can run at, lowest first. Haiku never picks `max`.
+const ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+// Where an effort stands among them; -1 for none, a number, or a name this mod does not know.
+const rank = (effort: unknown): number => ORDER.findIndex(level => level === effort)
+// The highest level Haiku can pick: a session already there has nothing to be raised to.
+const TOP = rank('xhigh')
 
 const RULES = `Scegli quanto deve ragionare un assistente di programmazione per rispondere all'ultimo messaggio dell'utente.
 
@@ -164,16 +171,39 @@ const isTypedByPerson = (origin: { kind: string }): boolean => origin.kind === '
 
 // Whether the session runs under a terminal's own prompt box: the one place where `composer`
 // means typed at this keyboard, and where nobody but the person chose the session's effort.
+// There the mod picks the effort freely, lower than the session's too.
 // Under a program that opens the session (the desktop app, a project thread it runs, VS Code,
-// the Agent SDK, `claude -p`) the effort is that program's: it passes it at launch (`--effort`)
-// or leaves the session its own, and neither shows to a mod. There a message relayed from a
-// phone or a project thread is stamped `composer` too. So away from a terminal this mod judges
-// nothing. An engine that cannot say where it draws counts as no terminal.
+// the Agent SDK) the effort is that program's: the app's menu, a project's own. It shows to a
+// mod at one place only, each step's `effort` as it arrives. And there a message relayed from a
+// phone or a project thread is stamped `composer` too: the mod cannot tell who wrote it. So
+// away from a terminal the mod may only raise: a step goes out with the higher of the
+// session's level and the one picked, whoever wrote the message. An engine that cannot say
+// where it draws counts as no terminal.
 async function atTerminal($: EngineInterface): Promise<boolean> {
   try {
     return (await $.session.surfaces()).includes('terminal')
   } catch {
     return false
+  }
+}
+
+// The launch variable's effort, by name; undefined when it is unset or blank. Rejects where
+// the engine will not say.
+async function launchVariable($: EngineInterface): Promise<string | undefined> {
+  const variable = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.trim() ?? ''
+
+  return variable === '' ? undefined : variable
+}
+
+// Away from a terminal: whether whoever launched the session fixed its effort with the launch
+// variable. Such a session is left alone, not even raised. The session's own settings are not
+// asked here: under the app they carry its menu, which is the floor, not a lock. An engine
+// that will not say counts as fixed.
+async function isFixedAtLaunch($: EngineInterface): Promise<boolean> {
+  try {
+    return (await launchVariable($)) !== undefined
+  } catch {
+    return true
   }
 }
 
@@ -185,9 +215,9 @@ async function atTerminal($: EngineInterface): Promise<boolean> {
 // left alone too.
 async function effortChosenAtOpen($: EngineInterface): Promise<string | undefined> {
   try {
-    const variable = (await $.env.get('CLAUDE_CODE_EFFORT_LEVEL'))?.trim() ?? ''
+    const variable = await launchVariable($)
 
-    if (variable !== '') {
+    if (variable !== undefined) {
       return variable
     }
 
@@ -210,6 +240,14 @@ export const register: Register = on => {
   let foreign: string | undefined
   // The effort chosen at open the person was last told about: said once, not at every prompt.
   let told: string | undefined
+  // Away from a terminal the choice may only raise the session's effort, and `why` is said at
+  // the turn's first step, where the session's effort shows: `said` once it has been.
+  let raiseOnly = false
+  let why = ''
+  let said = false
+  // The effort the main loop's last step arrived with: the session's own, before this mod's
+  // rewrite. Undefined until a step has run.
+  let seen: { effort: unknown } | undefined
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -235,8 +273,8 @@ export const register: Register = on => {
       arg === 'auto' ? 'auto' : arg === 'conferma' ? 'confirm' : current === 'auto' ? 'confirm' : 'auto'
     await $.store.set('mode', mode)
 
-    // Said where the mode will not show: the mod judges at a terminal only.
-    const here = (await atTerminal($)) ? '' : ` ${NOT_HERE}`
+    // Said where the mode will not show: away from a terminal nothing is asked, and the mod only raises.
+    const here = (await atTerminal($)) ? '' : ` ${RAISE_ONLY_HERE}`
 
     return {
       text:
@@ -262,12 +300,55 @@ export const register: Register = on => {
       return next(e)
     }
 
-    // Away from a terminal the effort is whoever opened the session's: nothing is judged or said.
+    // Away from a terminal the session's effort is a floor: the choice can raise it, never lower it.
     if (!(await atTerminal($))) {
       chosen = undefined
       turnId = undefined
 
-      return next(e)
+      if (await isFixedAtLaunch($)) {
+        return next(e)
+      }
+
+      // The last step showed a session with nothing to raise: at the top already, or with an
+      // effort that is no level. Haiku is not asked; a level changed since shows at the next step.
+      if (seen !== undefined && (rank(seen.effort) < 0 || rank(seen.effort) >= TOP)) {
+        const note =
+          rank(seen.effort) < 0
+            ? 'Effort: non riesco a leggere quello della sessione, non lo cambio'
+            : `Effort: la sessione è già a ${String(seen.effort)}, non c'è niente da alzare`
+
+        if (told !== note) {
+          told = note
+          $.ui.toast(note)
+        }
+
+        return next(e)
+      }
+
+      told = undefined
+
+      const raise = await choose($, e.text)
+
+      if (raise === undefined) {
+        $.ui.toast("Effort: scelta non riuscita, resta quello della sessione")
+
+        return next(e)
+      }
+
+      // Nobody is asked Parti / Cambia here: the message may come from afar, with no one to answer.
+      chosen = raise.effort
+      why = raise.reason
+      raiseOnly = true
+      said = false
+      foreign = started
+
+      const passed = await next(e)
+
+      if (passed.drop !== undefined) {
+        chosen = undefined
+      }
+
+      return passed
     }
 
     // A session opened with its effort already chosen keeps it: no call to Haiku, no rewrite.
@@ -303,6 +384,7 @@ export const register: Register = on => {
     const final = (await getMode($)) === 'confirm' ? await confirm($, proposal) : proposal
 
     chosen = final.effort
+    raiseOnly = false
     turnId = undefined
     foreign = started
     $.ui.toast(`Effort ${final.effort}: ${final.reason}`)
@@ -326,7 +408,14 @@ export const register: Register = on => {
 
   // The main loop's steps ask for the chosen effort; a rewrite lasts one step, so every step carries it.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId !== undefined || chosen === undefined || e.turnId === foreign) {
+    if (e.agentId !== undefined) {
+      return yield* next(e)
+    }
+
+    // As it arrives it is the session's own: the engine hands every step the session's level anew.
+    seen = { effort: e.effort }
+
+    if (chosen === undefined || e.turnId === foreign) {
       return yield* next(e)
     }
 
@@ -336,7 +425,29 @@ export const register: Register = on => {
       return yield* next(e)
     }
 
-    return yield* next({ ...e, effort: chosen })
+    if (!raiseOnly) {
+      return yield* next({ ...e, effort: chosen })
+    }
+
+    // Away from a terminal: the higher of the two, and only where the session's is a level this
+    // mod can place. No level, a number, an unknown name: the step goes as it came.
+    const floor = rank(e.effort)
+    const isRaised = floor >= 0 && rank(chosen) > floor
+
+    if (!said) {
+      said = true
+      $.ui.toast(
+        floor < 0
+          ? 'Effort: non riesco a leggere quello della sessione, non lo cambio'
+          : isRaised
+            ? `Effort ${chosen}: ${why} (alzato da ${String(e.effort)}, solo per questo messaggio)`
+            : rank(chosen) === floor
+              ? `Effort ${chosen}: ${why} (è già quello della sessione)`
+              : `Effort: resta ${String(e.effort)}, quello della sessione (per questo messaggio bastava ${chosen})`,
+      )
+    }
+
+    return yield* next(isRaised ? { ...e, effort: chosen } : e)
   })
 
   on('turn.complete', async ($, e, next) => {
