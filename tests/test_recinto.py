@@ -86,7 +86,7 @@ class ProfiloTest(unittest.TestCase):
         for sopra in (u / ".nvm", u / ".nvm" / "versions" / "node"):
             self.assertIn(f'(literal "{sopra}")', profilo)
         # i divieti sulle parti private, sulle chiavi e sui .env restano dopo le riaperture
-        for dopo in (f'(subpath "{(self.casa / "runs").resolve()}")', f'(subpath "{u}/.ssh")', '(regex #"/\\.env'):
+        for dopo in (f'(subpath "{(self.casa / "runs").resolve()}")', f'(subpath "{u}/.ssh")', '(regex #"\\.env'):
             self.assertGreater(profilo.index(dopo), profilo.index(riaperture), dopo)
 
     def test_le_cartelle_del_path_che_non_si_riaprono(self):
@@ -218,7 +218,8 @@ class ProfiloTest(unittest.TestCase):
             self.assertIn(str((self.casa / nome).resolve()), self.profilo)
 
     def test_file_env_nascosti_ovunque(self):
-        self.assertIn('(deny file-read* (regex #"/\\.env(\\.[^/]*)?$"))', self.profilo)
+        # B95: ogni nome che finisce in .env, non solo quelli che si chiamano proprio .env
+        self.assertIn('(deny file-read* (regex #"\\.env(\\.[^/]*)?$"))', self.profilo)
 
     def test_si_scrive_solo_nel_lavoro_e_nella_provvisoria_del_comando(self):
         self.assertIn("(deny file-write*)", self.profilo)
@@ -312,11 +313,13 @@ class ProfiloIdenticoTest(unittest.TestCase):
     # dei pacchetti in sola lettura. K43 (sessione L89): impronte rifatte apposta per la provvisoria privata.
     # K42 (sessione L69): impronte rifatte apposta, il recinto ora chiude tutta la cartella personale.
     # K41 (sessione L69): impronte rifatte apposta, il recinto ora parte da «tutto vietato».
+    # B95 (sessione L198): impronte rifatte apposta, chiusi per nome anche la chiave di Telegram, i file
+    # sciolti con le password e ogni nome che finisce in .env.
     PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
                   "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "e422b9a0180f88bf771340c546c5bc9677f6c7477f1e6e157850a509c025af76",
-             SCORTA: "ec2bd1e04a851a87504aaf3d3cbd9bf2db354975e73e966a78a04a4d6c208122"}
+    PRIMA = {None: "da17abfe2bb407490cb156c20a32de7c1e5d845dd5d0dea8c3adbbfc6937827f",
+             SCORTA: "74e7fdbd652d9a2bca802ae803797e8340196b6707bf648897d235d5191ce9ed"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
