@@ -290,3 +290,7 @@ tools/sentinella_sviluppo.py
 docs/guida/portiere-copia-pubblica.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L69, ordini K42, K41, K45)
 tools/recinto.py
+# 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L105, ordine C68)
+tools/controllo_canale_notifiche.py
+tools/mutazioni_critici.py
+tools/notifica_cliccabile.py

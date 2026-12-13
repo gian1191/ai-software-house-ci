@@ -38,7 +38,7 @@ class NotificaCliccabileTest(unittest.TestCase):
             self.assertEqual(nc.pulisci(cartella, adesso.timestamp() + 8 * 86400), 3)
 
     def test_senza_notifier_resta_il_vecchio(self):
-        with mock.patch("shutil.which", return_value=None):
+        with mock.patch("shutil.which", return_value=None), mock.patch.object(nc, "PERCORSI_FISSI", ()):
             self.assertIsNone(nc.sostituisci(DIRETTO))
         self.assertEqual(nc.principale(["ls"]), nc.NON_DISPONIBILE)
 

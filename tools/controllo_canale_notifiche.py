@@ -15,6 +15,7 @@ from tools.percorsi_ordini import cartella_ordini
 CASA = Path.home()
 RADICE = Path(__file__).resolve().parent.parent
 _FRASE = "display " "notification"  # spezzata: la regola dei mittenti cerca la frase intera
+# «.manda(» vale come canale giusto solo perché notifica_cliccabile.sostituisci cerca anche nei percorsi fissi di Homebrew
 _CANALE = ("house-notify/shim", ".house-notify/shim", ".manda(", "notifica_cliccabile", "SHIM")
 _ESTENSIONI = {".sh", ".py", ".zsh", ".plist"}
 _SALTA = (".bak", ".bozza", "riserva", ".venv", ".git", "work", "riferimenti", "node_modules", "tests")
