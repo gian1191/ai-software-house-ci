@@ -20,10 +20,40 @@ FILE_RUMORE = re.compile(r"\.(lock|png|jpg|map|snap)$"
 BINARIO = re.compile(r"(?m)^(Binary files .* differ|GIT binary patch)$")
 
 
+# K24: un collegamento (modo 120000) non si legge dal diff, e un file nascosto reso eseguibile non si vede:
+# in tutti e due i casi il revisore non firma, anche se il nome è nell'elenco chiuso.
+COLLEGAMENTO = "collegamento non leggibile: "
+ESEGUIBILE = "file nascosto reso eseguibile: "
+DIVENTA_COLLEGAMENTO = re.compile(r"(?m)^(?:new file mode|new mode) 120000$|^index [0-9a-f]+\.\.[0-9a-f]+ 120000$")
+DIVENTA_ESEGUIBILE = re.compile(r"(?m)^(?:new file mode|new mode) 100755$")
+# git scrive tra virgolette i nomi con lettere accentate o segni speciali: "b/perch\303\251.js"
+TRA_VIRGOLETTE = re.compile(r' "b/((?:[^"\\]|\\.)*)"$')
+CODICI = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r"}
+
+
+def _decodifica(nome: str) -> str:
+    """Il nome vero da quello scritto da git: \\303\\251 diventa «é», \\t una tabulazione, \\" una virgoletta."""
+    def sostituisci(m: re.Match) -> bytes:
+        codice = m[1]
+        return bytes([int(codice, 8) & 0xFF]) if len(codice) == 3 else CODICI.get(codice, codice)
+    return re.sub(rb"\\([0-7]{3}|.)", sostituisci, nome.encode("utf-8")).decode("utf-8", "replace")
+
+
 def _percorso(intestazione: str) -> str:
-    """Il percorso del file da una riga 'diff --git a/x b/y' (il nome nuovo, dopo b/)."""
+    """Il percorso del file da una riga 'diff --git a/x b/y' (il nome nuovo, dopo b/), già decodificato."""
+    if trovato := TRA_VIRGOLETTE.search(intestazione):
+        return _decodifica(trovato[1])
     _, trovato, dopo = intestazione.rpartition(" b/")
     return dopo.strip() if trovato else intestazione
+
+
+def _avviso(pezzo: str, percorso: str) -> str | None:
+    """La frase di blocco per un collegamento o per un file nascosto reso eseguibile; None negli altri casi."""
+    if DIVENTA_COLLEGAMENTO.search(pezzo):
+        return COLLEGAMENTO + percorso
+    if FILE_RUMORE.search(percorso) and DIVENTA_ESEGUIBILE.search(pezzo):
+        return ESEGUIBILE + percorso
+    return None
 
 
 def filtra_diff(diff: str) -> tuple[str, list[str]]:
@@ -38,7 +68,7 @@ def filtra_diff(diff: str) -> tuple[str, list[str]]:
             tenuti.append(pezzo)
             continue
         percorso = _percorso(pezzo.split("\n", 1)[0])
-        if FILE_RUMORE.search(percorso):  # binario o no, solo le estensioni dell'elenco si tolgono
+        if FILE_RUMORE.search(percorso) and not _avviso(pezzo, percorso):  # binario o no, solo l'elenco chiuso
             tolti.append(percorso)
         else:
             tenuti.append(pezzo)
@@ -55,11 +85,20 @@ def _da_nascosto(pezzo: str) -> bool:
 
 
 def non_leggibili(diff: str) -> list[str]:
-    """I file mostrati di cui il revisore non vede il contenuto: binari per git, o arrivati
-    con un cambio di nome da un file nascosto. Con uno di questi il revisore non firma."""
+    """I file mostrati di cui il revisore non vede il contenuto: binari per git, arrivati con un cambio
+    di nome da un file nascosto (solo il nome), collegamenti o file nascosti resi eseguibili (con la frase
+    del perché, K24). Con uno di questi il revisore non firma."""
     rimasto, _ = filtra_diff(diff)
-    return [_percorso(pezzo.split("\n", 1)[0]) for pezzo in re.split(r"(?m)^(?=diff --git )", rimasto)
-            if pezzo.startswith("diff --git ") and (BINARIO.search(pezzo) or _da_nascosto(pezzo))]
+    elenco = []
+    for pezzo in re.split(r"(?m)^(?=diff --git )", rimasto):
+        if not pezzo.startswith("diff --git "):
+            continue
+        percorso = _percorso(pezzo.split("\n", 1)[0])
+        if avviso := _avviso(pezzo, percorso):
+            elenco.append(avviso)
+        elif BINARIO.search(pezzo) or _da_nascosto(pezzo):
+            elenco.append(percorso)
+    return elenco
 
 
 def taglia_diff(diff: str, massimo: int = MAX_DIFF) -> tuple[str, bool]:

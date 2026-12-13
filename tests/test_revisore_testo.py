@@ -95,6 +95,135 @@ class TestFiltraDiff(unittest.TestCase):
         self.assertEqual(filtra_diff(diff), ("", ["yarn.lock"]))
 
 
+def _git(cartella, *argomenti):
+    import subprocess
+    return subprocess.run(["git", "-C", cartella, *argomenti], capture_output=True, text=True, check=True,
+                          encoding="utf-8").stdout
+
+
+class TestK24ConGitVero(unittest.TestCase):
+    """K24: diff veri prodotti da git in un progetto finto."""
+
+    def setUp(self):
+        import tempfile
+        self._cartella = tempfile.TemporaryDirectory()
+        self.dir = self._cartella.name
+        _git(self.dir, "init", "-q")
+        _git(self.dir, "config", "user.email", "prova@example.com")
+        _git(self.dir, "config", "user.name", "prova")
+        _git(self.dir, "config", "core.symlinks", "true")
+        self._scrivi("base.py", "x = 1\n")
+        _git(self.dir, "add", "-A")
+        _git(self.dir, "commit", "-qm", "base")
+
+    def tearDown(self):
+        self._cartella.cleanup()
+
+    def _scrivi(self, nome, testo, modo="w"):
+        import os
+        with open(os.path.join(self.dir, nome), modo) as f:
+            f.write(testo)
+
+    def _diff(self):
+        _git(self.dir, "add", "-A")
+        return _git(self.dir, "diff", "--cached", "HEAD")
+
+    def _blocco(self, diff):
+        with self.assertRaises(ValueError) as errore:
+            messaggi("t", diff, "ok")
+        return str(errore.exception)
+
+    def test_collegamento_logo_js_verso_png_non_firmato(self):
+        import os
+        self._scrivi("logo.png", b"\x89PNG\x00\x01".decode("latin-1"), "w")
+        _git(self.dir, "add", "-A")
+        _git(self.dir, "commit", "-qm", "logo")
+        os.symlink("logo.png", os.path.join(self.dir, "logo.js"))
+        diff = self._diff()
+        self.assertIn("120000", diff)  # è davvero un collegamento per git
+        self.assertEqual(non_leggibili(diff), ["collegamento non leggibile: logo.js"])
+        self.assertIn("collegamento non leggibile: logo.js", self._blocco(diff))
+
+    def test_collegamento_con_nome_nascosto_non_e_rumore(self):
+        import os
+        os.symlink("../../segreti.txt", os.path.join(self.dir, "foto.png"))
+        diff = self._diff()
+        filtrato, tolti = filtra_diff(diff)
+        self.assertEqual(tolti, [])
+        self.assertIn("foto.png", filtrato)
+        self.assertIn("collegamento non leggibile: foto.png", self._blocco(diff))
+
+    def test_collegamento_cambiato_non_firmato(self):
+        import os
+        os.symlink("a.txt", os.path.join(self.dir, "punta.js"))
+        _git(self.dir, "add", "-A")
+        _git(self.dir, "commit", "-qm", "punta")
+        os.remove(os.path.join(self.dir, "punta.js"))
+        os.symlink("b.txt", os.path.join(self.dir, "punta.js"))
+        self.assertIn("collegamento non leggibile: punta.js", self._blocco(self._diff()))
+
+    def test_collegamento_tolto_si_firma(self):
+        import os
+        os.symlink("a.txt", os.path.join(self.dir, "punta.js"))
+        _git(self.dir, "add", "-A")
+        _git(self.dir, "commit", "-qm", "punta")
+        os.remove(os.path.join(self.dir, "punta.js"))
+        self.assertEqual(non_leggibili(self._diff()), [])
+
+    def test_immagine_resa_eseguibile_non_firmata(self):
+        import os
+        self._scrivi("foto.png", b"\x89PNG\x00\x02".decode("latin-1"))
+        _git(self.dir, "add", "-A")
+        _git(self.dir, "commit", "-qm", "foto")
+        os.chmod(os.path.join(self.dir, "foto.png"), 0o755)
+        diff = self._diff()
+        self.assertIn("new mode 100755", diff)
+        self.assertEqual(non_leggibili(diff), ["file nascosto reso eseguibile: foto.png"])
+        self.assertIn("file nascosto reso eseguibile: foto.png", self._blocco(diff))
+
+    def test_immagine_nuova_gia_eseguibile_non_firmata(self):
+        import os
+        self._scrivi("foto.png", b"\x89PNG\x00\x03".decode("latin-1"))
+        os.chmod(os.path.join(self.dir, "foto.png"), 0o755)
+        diff = self._diff()
+        self.assertIn("new file mode 100755", diff)
+        self.assertIn("file nascosto reso eseguibile: foto.png", self._blocco(diff))
+
+    def test_codice_reso_eseguibile_si_firma(self):
+        import os
+        self._scrivi("avvia.sh", "echo ciao\n")
+        os.chmod(os.path.join(self.dir, "avvia.sh"), 0o755)
+        self.assertEqual(non_leggibili(self._diff()), [])
+
+    def test_nome_con_accenti_leggibile_nel_blocco(self):
+        self._scrivi("perché.js", "a\x00b")  # il carattere nullo lo rende «binario» per git
+        diff = self._diff()
+        self.assertIn("\\303", diff)  # git scrive il nome con i codici
+        testo = self._blocco(diff)
+        self.assertIn("perché.js", testo)
+        self.assertNotIn("\\303", testo)
+        self.assertNotIn("diff --git", testo)
+        self.assertEqual(non_leggibili(diff), ["perché.js"])
+
+    def test_immagine_con_accenti_resta_nascosta(self):
+        self._scrivi("però.png", b"\x89PNG\x00\x04".decode("latin-1"))
+        filtrato, tolti = filtra_diff(self._diff())
+        self.assertEqual(tolti, ["però.png"])
+        self.assertNotIn("diff --git", filtrato)
+
+
+class TestNomiTraVirgolette(unittest.TestCase):
+    def test_codici_e_segni_speciali_decodificati(self):
+        from tools.revisore_testo import _percorso
+        self.assertEqual(_percorso('diff --git "a/perch\\303\\251.js" "b/perch\\303\\251.js"'), "perché.js")
+        self.assertEqual(_percorso('diff --git "a/x\\"y.js" "b/x\\"y.js"'), 'x"y.js')
+        self.assertEqual(_percorso('diff --git a/x.js "b/tab\\tnome.js"'), "tab\tnome.js")
+
+    def test_codici_rotti_non_rompono(self):
+        from tools.revisore_testo import _percorso
+        self.assertEqual(_percorso('diff --git "a/x\\303.js" "b/x\\303.js"'), "x�.js")
+
+
 class TestMessaggiConFiltro(unittest.TestCase):
     def test_elenca_i_file_tolti_e_non_ne_mostra_il_contenuto(self):
         diff = _pezzo("app.py") + _pezzo("yarn.lock", "@@ -1 +1 @@\n-SEGRETO_LOCK\n+x\n")

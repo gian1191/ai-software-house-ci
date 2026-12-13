@@ -2,14 +2,22 @@
 
 Due ripari: un gancio git «post-checkout» che la riporta subito sul ramo neutro e il giro di pulizia, che installa il
 gancio se manca e rimette a posto la cartella.
+
+Il giro di pulizia la tiene anche aggiornata: dopo una pubblicazione in main non si aspetta il prossimo ordine della
+fila per usare il codice nuovo. Se non può farlo senza disturbare, scrive perché e quando lo farà.
 """
 from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime
 from pathlib import Path
 
+from tools import fila_appesi
+from tools.percorsi import cartella_ordini
+
 SEGNO = "# gancio-cartella-neutra"
+NEUTRO = "cartella-condivisa"
 # Sta tutto qui (non chiama file del progetto): deve funzionare anche dopo il checkout di un commit vecchio.
 # Agisce solo nella cartella principale (non nei worktree) e solo in avanti: mai commit persi.
 GANCIO = f"""#!/bin/sh
@@ -62,16 +70,84 @@ def installa(cwd: Path, applica: bool = True, esegui=subprocess.run) -> list[str
     return ["Installato il gancio che tiene la cartella condivisa fuori dal ramo main."]
 
 
-def passo(cwd: Path, applica: bool = False, esegui=subprocess.run) -> list[str]:
+def _motivo(esito) -> str:
+    righe = (esito.stdout + esito.stderr).strip().splitlines()
+    errori = [r for r in righe if r.startswith(("fatal:", "error:"))]
+    return (errori or righe or ["nessun messaggio"])[0 if errori else -1]
+
+
+def _indietro(cwd: Path, esegui) -> int:
+    """Quante pubblicazioni di origin/main mancano alla cartella."""
+    return int(_git(cwd, esegui, "rev-list", "--count", "--first-parent", "HEAD..origin/main") or 0)
+
+
+def _ordine_in_corso(cwd: Path, viva) -> str:
+    """Nome dell'ordine della fila ancora al lavoro, o «». Un «avviato» rimasto appeso con la casa spenta non conta."""
+    try:
+        righe = (cartella_ordini(cwd / "runs") / "fila-stato.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    chiusura = fila_appesi.riga_di_chiusura(righe.splitlines(), datetime.now())
+    return chiusura.split(":", 1)[0] if chiusura and viva() else ""
+
+
+def _pubblicazione_in_corso(cwd: Path, esegui) -> bool:
+    """Vero se un land tiene il blocco: «sync-main» starebbe ad aspettarlo. Un blocco di un processo morto non conta."""
+    comune = _git(cwd, esegui, "rev-parse", "--git-common-dir")
+    try:
+        os.kill(int((cwd / comune / "session-sync.lock" / "pid").read_text(encoding="utf-8")), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _sincronizza(cwd: Path, esegui):
+    # RAMO_BASE=main: con l'interruttore su sviluppo «sync-main» da solo non farebbe niente
+    return esegui(["bash", "tools/session_sync.sh", "sync-main"], cwd=cwd, capture_output=True, text=True,
+                  env={**os.environ, "RAMO_BASE": "main"}, timeout=300)
+
+
+def _aggiorna(cwd: Path, applica: bool, esegui, viva) -> list[str]:
+    """Porta la cartella all'ultima pubblicazione, solo se è pulita e nessuno ci sta lavorando."""
+    if applica:  # la prova senza applicare non va in rete: guarda quello che ha già
+        preso = esegui(["git", "fetch", "--quiet", "origin", "main"], cwd=cwd, capture_output=True, text=True,
+                       timeout=120)
+        if preso.returncode:
+            return [f"Lascio la cartella condivisa com'è: non riesco a leggere le novità da GitHub ({_motivo(preso)})."
+                    " Riprovo al prossimo giro."]
+    quante = _indietro(cwd, esegui)
+    if not quante:
+        return []
+    indietro = f"Lascio la cartella condivisa indietro di {quante} pubblicazion{'e' if quante == 1 else 'i'}"
+    if _git(cwd, esegui, "status", "--porcelain", "--untracked-files=no"):
+        return [f"{indietro}: ha modifiche non salvate, si aggiorna quando non ci sono più."]
+    ordine = _ordine_in_corso(cwd, viva)
+    if ordine:
+        return [f"{indietro}: si aggiorna quando finisce {ordine}."]
+    if _pubblicazione_in_corso(cwd, esegui):
+        return [f"{indietro}: si aggiorna quando finisce la pubblicazione in corso."]
+    if not applica:
+        return [f"Aggiornerei la cartella condivisa: è indietro di {quante}."]
+    esito = _sincronizza(cwd, esegui)
+    if _indietro(cwd, esegui):
+        return [f"{indietro}: l'aggiornamento non è riuscito ({_motivo(esito)})."]
+    return ["Cartella condivisa aggiornata all'ultima pubblicazione in main."]
+
+
+def passo(cwd: Path, applica: bool = False, esegui=subprocess.run, viva=fila_appesi.casa_viva) -> list[str]:
     """Il riallineamento lo fa «session_sync.sh sync-main»: non tocca niente se la cartella ha modifiche non committate."""
     righe = installa(cwd, applica, esegui)
-    if _ramo(cwd, esegui) != "main":
+    ramo = _ramo(cwd, esegui)
+    if ramo == NEUTRO:
+        try:
+            return righe + _aggiorna(cwd, applica, esegui, viva)
+        except (OSError, subprocess.SubprocessError, ValueError) as errore:
+            return righe + [f"Aggiornamento della cartella condivisa non riuscito: {errore}"]
+    if ramo != "main":
         return righe
     if not applica:
         return righe + ["Rimetterei la cartella condivisa sul ramo cartella-condivisa: ora è su main."]
-    # RAMO_BASE=main: con l'interruttore su sviluppo «sync-main» da solo non farebbe niente
-    esito = esegui(["bash", "tools/session_sync.sh", "sync-main"], cwd=cwd, capture_output=True, text=True,
-                   env={**os.environ, "RAMO_BASE": "main"}, timeout=300)
+    esito = _sincronizza(cwd, esegui)
     if _ramo(cwd, esegui) != "main":
         return righe + ["Cartella condivisa rimessa sul ramo cartella-condivisa: qualcuno l'aveva riportata su main."]
     motivo = (esito.stdout + esito.stderr).strip().splitlines()
