@@ -910,7 +910,10 @@ class QaChecklistTest(unittest.TestCase):
             prompts.append(messages[0]["content"])
             return '{"approved": false, "feedback": "x", "issues": [{"gravita": "BASSO", "problema": "x"}]}'
 
-        state = {**orch.initial_state("t", "s"), "worktree": tempfile.gettempdir(), "base_sha": "HEAD",
+        # Una cartella vuota e sua: nella provvisoria di tutti ci sono i depositi git delle altre prove (B86).
+        lavoro = tempfile.TemporaryDirectory()
+        self.addCleanup(lavoro.cleanup)
+        state = {**orch.initial_state("t", "s"), "worktree": lavoro.name, "base_sha": "HEAD",
                  "test_report": {"skipped": "no"}, "sonar_report": {"skipped": "no"}}
         with mock.patch.object(orch, "call_free_model", fake):
             first = nodes.qa(state)  # nessun bug aperto: i problemi minori tornano al Developer
