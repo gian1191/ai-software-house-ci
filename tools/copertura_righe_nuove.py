@@ -22,8 +22,7 @@ def righe_nuove(diff: str) -> dict[str, set[int]]:
     file_corrente = None
     for riga in diff.splitlines():
         if riga.startswith("+++ "):
-            nome = riga[4:].strip()
-            file_corrente = nome[2:] if nome.startswith("b/") else None
+            file_corrente = riferimento_git.percorso_nuovo(riga)
             continue
         trovato = INTESTAZIONE.match(riga)
         if trovato and file_corrente:

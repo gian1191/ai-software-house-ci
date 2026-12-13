@@ -270,7 +270,7 @@ tools/workspace.py
 templates/office/index.html
 templates/office/office.js
 tools/visual_office.py
-# 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L222, ordini G21, G22: righe nuove misurate nella copia pubblica, prove saltate con il motivo)
+# 9/12/2026: Titolare il 9/12/2026 alle 16:31 ha scelto «Sì, aggiungi la riga» sulla scheda «Posso aggiungere nel foglio dei permessi la riga per la PR 884 (G21)?» (sessione L222, ordine G21: righe nuove misurate nella copia pubblica)
 tools/sonar_copertura.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
 tools/rami_locali.py

@@ -128,5 +128,63 @@ class FoglioCambiatoDalLavoro(ProgettoFinto):
         self.assertNotIn(".gitattributes", testo)
 
 
+class NomiConLettereStrane(ProgettoFinto):
+    """Git scrive tra virgolette (e con codici al posto delle lettere) i nomi con accenti, virgolette o tab, e mette
+    un tab in fondo ai nomi con lo spazio. Prima quei file sparivano dai controlli: ora si vedono con il nome vero."""
+
+    FOGLIETTO = "*.md text\n"
+    NOMI = ("tools/perché.py", "tools/con spazio.py", 'tools/vir"gola.py')
+
+    def test_foglietto_in_una_cartella_con_l_accento_ferma_il_controllo(self):
+        self.lavoro({"docs/città/.gitattributes": "*.py -diff\n"})
+        self.assertEqual(land_checks.fogli_attributi_cambiati("main"), ["docs/città/.gitattributes"])
+        codice, testo = self.controlla()
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("docs/città/.gitattributes", testo)
+
+    def test_foglietto_in_una_cartella_con_le_virgolette_ferma_il_controllo(self):
+        self.lavoro({'docs/a"b/.gitattributes': "*.py -diff\n"})
+        codice, testo = self.controlla()
+        self.assertEqual(codice, 1, testo)
+        self.assertIn('docs/a"b/.gitattributes', testo)
+
+    def test_added_lines_vede_i_file_con_il_nome_vero(self):
+        self.lavoro({nome: RIGA_CATTIVA for nome in self.NOMI})
+        attese = {nome: {1: RIGA_CATTIVA.rstrip("\n")} for nome in self.NOMI}
+        self.assertEqual(land_checks.added_lines("main"), attese)
+
+    def test_la_riga_cattiva_in_un_file_con_l_accento_ferma_il_controllo(self):
+        for nome in self.NOMI:
+            with self.subTest(nome=nome):
+                run(self.root, "checkout", "-q", "-B", "tema", "main")
+                self.lavoro({nome: RIGA_CATTIVA})
+                codice, testo = self.controlla()
+                self.assertEqual(codice, 1, testo)
+                self.assertIn(f"{nome}:1", testo)
+
+    def test_sonar_copertura_e_copertura_righe_nuove_contano_le_righe(self):
+        self.lavoro({nome: "def f():\n    return 2\n" for nome in self.NOMI})
+        attese = {nome: {1, 2} for nome in self.NOMI}
+        self.assertEqual(sonar_copertura.righe_da_coprire(self.root, "main"), attese)
+        self.assertEqual(copertura_righe_nuove.righe_nuove(copertura_righe_nuove.diff_rispetto("main")), attese)
+
+
+class PercorsoNuovo(unittest.TestCase):
+    """La riga «+++ …» del diff diventa il percorso del file, comunque git l'abbia scritta."""
+
+    def test_forme(self):
+        casi = {
+            "+++ b/tools/x.py": "tools/x.py",
+            "+++ /dev/null": None,
+            '+++ "b/docs/citt\\303\\240/.gitattributes"': "docs/città/.gitattributes",
+            "+++ b/tools/con spazio.py\t": "tools/con spazio.py",
+            '+++ "b/tools/a\\"b\\\\c\\td.py"': 'tools/a"b\\c\td.py',
+            '+++ "/dev/null"': None,
+        }
+        for riga, atteso in casi.items():
+            with self.subTest(riga=riga):
+                self.assertEqual(riferimento_git.percorso_nuovo(riga), atteso)
+
+
 if __name__ == "__main__":
     unittest.main()

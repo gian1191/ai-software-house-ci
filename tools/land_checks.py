@@ -49,7 +49,7 @@ def added_lines(base: str) -> dict[str, dict[int, str]]:
     current, number = None, 0
     for line in git(*riferimento_git.diff_testo("-U0", "--diff-filter=AM", f"{base}...HEAD")).splitlines():
         if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else None
+            current = riferimento_git.percorso_nuovo(line)
             if current:
                 result.setdefault(current, {})
         elif line.startswith("@@"):
@@ -183,8 +183,10 @@ def privacy_findings(added: dict[str, dict[int, str]]) -> list[tuple[str, int, s
 
 
 def fogli_attributi_cambiati(base: str) -> list[str]:
-    """G15: i foglietti «.gitattributes» (a ogni profondità) che il lavoro aggiunge, cambia o toglie."""
-    nomi = git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines()
+    """G15: i foglietti «.gitattributes» (a ogni profondità) che il lavoro aggiunge, cambia o toglie.
+
+    Con -z git dà i nomi come sono, senza virgolette: anche un foglietto in una cartella con l'accento si vede."""
+    nomi = git("diff", "--name-only", "-z", "--no-renames", f"{base}...HEAD").split("\0")
     return sorted(nome for nome in nomi if Path(nome).name.lower() == ".gitattributes")
 
 
