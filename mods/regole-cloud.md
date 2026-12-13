@@ -47,7 +47,7 @@ Per avere lo stesso comportamento anche dove la modifica non gira, non si vede o
 
 ## effort-auto
 
-**Cosa fa la modifica sul computer:** per i messaggi che Titolare scrive alla tastiera nel Terminale sceglie quanto deve ragionare Claude (low, medium, high, xhigh), cambia lo sforzo da sola e dice quale ha scelto e perché. Non fa niente per i comandi automatici, per i messaggi che arrivano da lontano, nell'app, nei thread del progetto e nelle sessioni aperte con lo sforzo già scelto: lì resta lo sforzo della sessione.
+**Cosa fa la modifica sul computer:** per i messaggi che scrive Titolare sceglie quanto deve ragionare Claude (low, medium, high, xhigh) e dice quale ha scelto e perché. Nel Terminale cambia lo sforzo liberamente. Nell'app (scheda Code) e nei thread del progetto che girano sul Mac può solo alzarlo, per quel messaggio soltanto: lo sforzo della sessione è il minimo e non scende mai. Non fa niente per i comandi automatici, per i messaggi del coordinatore e per le sessioni aperte con lo sforzo fissato.
 
 **La stessa cosa nel cloud, a parole:**
 
