@@ -5,7 +5,8 @@ from tools import unione_pr
 class TestUnionePr(unittest.TestCase):
     def test_ricetta_funziona_con_qualunque_nome_di_ramo(self):
         passi = unione_pr.passi_pr(211, "claude/project-thread-ixehky", "/r", "Revisione")
-        self.assertEqual(passi[0]["comando"], ["tools/session_sync.sh", "start", "pr-211"])
+        self.assertEqual(passi[0]["nome"], "verde della copia pubblica")  # S12: prima di tutto il «sì»
+        self.assertEqual(passi[1]["comando"], ["tools/session_sync.sh", "start", "pr-211"])
         self.assertIn(["git", "merge", "--squash", "origin/claude/project-thread-ixehky"], [p["comando"] for p in passi])
         self.assertEqual(passi[-1]["comando"], ["git", "push", "origin", "--delete", "refs/heads/claude/project-thread-ixehky"])
         nomi = [p["nome"] for p in passi]

@@ -95,7 +95,10 @@ class Prepara(unittest.TestCase):
 
     def test_lo_stesso_corpo_schiacciato_due_volte_e_identico(self):
         originale = corpo_di_10_kb()
-        self.assertEqual(risposta_compressa.prepara(originale, GZIP)[0], risposta_compressa.prepara(originale, GZIP)[0])
+        prima_volta = risposta_compressa.prepara(originale, GZIP)[0]
+        seconda_volta = risposta_compressa.prepara(originale, GZIP)[0]
+        self.assertEqual(prima_volta, seconda_volta)
+        self.assertNotEqual(prima_volta, originale)  # è davvero la versione schiacciata, non l'originale due volte
 
     def test_etag_viene_dal_contenuto(self):
         uno = risposta_compressa.prepara(b"ciao", {})[1]["ETag"]

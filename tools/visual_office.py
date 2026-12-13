@@ -1388,7 +1388,8 @@ def make_handler(office: Office, templates: Path):
                 return self.end_headers()
             self.send_header("Content-Type", kind)
             self.end_headers()
-            self.wfile.write(corpo)
+            # il corpo parte copiato a pezzi, come già i file da scaricare e come i file della pagina prima di U06
+            shutil.copyfileobj(io.BytesIO(corpo), self.wfile)
 
         def end_headers(self):
             self.intestazioni_partite = True  # U07: da qui in poi la risposta è cominciata

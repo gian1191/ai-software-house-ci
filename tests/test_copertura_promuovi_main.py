@@ -6,6 +6,19 @@ from unittest import mock
 from tools import promuovi
 
 
+# K07: --senza-prove, --senza-ci e --accetto-peggioramento valgono solo con il foglio di emergenza recente:
+# queste prove guardano cosa fanno le opzioni, quindi il foglio c'è (finto).
+_EMERGENZA = mock.patch.object(promuovi, "emergenza_recente", return_value=True)
+
+
+def setUpModule():
+    _EMERGENZA.start()
+
+
+def tearDownModule():
+    _EMERGENZA.stop()
+
+
 def esegui(argv):
     out = io.StringIO()
     with redirect_stdout(out):

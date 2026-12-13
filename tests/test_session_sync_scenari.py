@@ -28,11 +28,15 @@ class TestSessionSyncScenari(unittest.TestCase):
         (self.root / "tools").mkdir()
         shutil.copy(SCRIPT, self.root / "tools" / "session_sync.sh")
         (self.root / "tools" / "__init__.py").write_text("")  # K04: il land prende tools/ dalla base
+        shutil.copy(SCRIPT.parent / "verde_pubblico_prova.py", self.root / "tools")  # K07: il land chiede il verde
         (self.root / "tools" / "sync_skills_globali.py").write_text('print("skill sincronizzate")\n', encoding="utf-8")
         (self.root / "skills").mkdir()
         (self.root / "skills" / "a.txt").write_text("x\n", encoding="utf-8")
         (self.root / "file.txt").write_text("uno\n")
         (self.root / "runs").mkdir()
+        # K07: i comandi finti (CHECK_CMD=true ecc.) valgono solo con il foglio di emergenza recente
+        (self.root / "runs" / "cotti-ordini").mkdir()
+        (self.root / "runs" / "cotti-ordini" / "EMERGENZA.txt").write_text("prova\n")
         (self.root / ".gitignore").write_text("runs/\nwork/\n__pycache__/\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")

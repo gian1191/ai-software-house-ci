@@ -2,6 +2,9 @@
 
 Il titolo dice COSA contiene il lavoro, non un codice commit. Il repo copia è pubblico: niente cartelle utente,
 email, indirizzi o nomi reali (il nome del titolare diventa «Titolare»). Se la frase non è sicura, si usa quella generica.
+
+Lavori riservati (ordine G11): un titolo con il segno «Per (riservato): …» non esce mai dal progetto privato.
+Serve per le riparazioni di sicurezza non ancora pubblicate: nella copia si legge solo «un lavoro della casa».
 """
 import re
 
@@ -11,12 +14,20 @@ MASSIMO = 100
 _TITOLARE = re.compile(r"\bTitolare\b", re.IGNORECASE)
 _PERSONALE = re.compile(
     r"/Users/|/home/|~/|@\S+\.\S+|\b\d{1,3}(?:\.\d{1,3}){3}\b|\.ts\.net|\b[0-9a-f]{12,}\b|https?://", re.IGNORECASE)
+# Il segno di un lavoro riservato: «Per (riservato):». Maiuscole e spazi non contano; vale anche con parole davanti
+# («Unisce la PR 12: Per (riservato): …»). La parola «riservato» da sola, in mezzo a una frase, non è il segno.
+_RISERVATO = re.compile(r"(?<!\w)per\s*\(\s*riservato\s*\)\s*:", re.IGNORECASE)
+
+
+def riservato(oggetto: str) -> bool:
+    """Vero se il titolo porta il segno «Per (riservato): …»: quel lavoro nella copia pubblica non si racconta."""
+    return bool(_RISERVATO.search(oggetto or ""))
 
 
 def pulita(frase: str, massimo: int = MASSIMO) -> str:
-    """Una riga breve e sicura; vuota se contiene dati personali."""
+    """Una riga breve e sicura; vuota se contiene dati personali o se il lavoro è riservato."""
     riga = _TITOLARE.sub("Titolare", " ".join((frase or "").split()))
-    if not riga or _PERSONALE.search(riga):
+    if not riga or riservato(riga) or _PERSONALE.search(riga):
         return ""
     return _intera(riga, massimo)
 
@@ -52,7 +63,7 @@ def _senza_coda(riga: str) -> str:
 
 
 def per_lavoro(oggetto: str) -> str:
-    """«Verde per: …» con l'oggetto dell'ultimo commit del lavoro."""
+    """«Verde per: …» con l'oggetto dell'ultimo commit del lavoro; per un lavoro riservato solo la frase generica."""
     frase = pulita(oggetto)
     if frase[:5].lower() == "per: ":  # il titolo della PR privata dice già lo scopo: «Verde per: leggere i dati…»
         frase = frase[5:]
@@ -60,6 +71,6 @@ def per_lavoro(oggetto: str) -> str:
 
 
 def per_promozione(oggetto: str = "") -> str:
-    """Titolo della promozione; l'oggetto (se sicuro) dice cosa contiene, ma solo nel messaggio del commit."""
+    """Titolo della promozione; l'oggetto (se sicuro e non riservato) dice cosa contiene, ma solo nel messaggio del commit."""
     frase = pulita(oggetto)
     return f"{PROMOZIONE}: {frase}" if frase else PROMOZIONE

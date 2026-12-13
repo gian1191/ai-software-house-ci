@@ -12,6 +12,19 @@ from unittest import mock
 from tools import promuovi
 from tools import sonar_copertura as sc
 
+
+# K07: --senza-prove, --senza-ci e --accetto-peggioramento valgono solo con il foglio di emergenza recente:
+# queste prove guardano cosa fanno le opzioni, quindi il foglio c'è (finto).
+_EMERGENZA = mock.patch.object(promuovi, "emergenza_recente", return_value=True)
+
+
+def setUpModule():
+    _EMERGENZA.start()
+
+
+def tearDownModule():
+    _EMERGENZA.stop()
+
 PROVA = ("import unittest\nfrom tools import conto\n\n\nclass T(unittest.TestCase):\n"
          "    def test_positivo(self):\n        self.assertEqual(conto.segno(2), 1)\n")
 CODICE = "def segno(n):\n    if n > 0:\n        return 1\n    return -1\n"

@@ -16,7 +16,10 @@
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
 # K04: i controlli (DOC_CMD, REGOLE_CMD, CHECK_CMD, TEST_CMD) girano con tools/ di origin/$BASE (copia fidata, python -P):
 # cambiare un controllore nel proprio ramo non cambia il controllo del proprio land.
-# Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso), SKIP_TESTS=1 salta i test; SKIP_CHECKS=1 salta i controlli di qualità (tools/land_checks.py); TEST_CMD cambia il comando di test.
+# K07: prima del push land chiede da sé il verde pubblico (tools/verde_pubblico_prova.py), che nessuna variabile salta.
+# Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
+# CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
+# senza quel foglio vengono ignorati e girano i controlli veri.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +29,15 @@ LOCK="$GITDIR/session-sync.lock"
 PY="$ROOT/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
 [[ -n "${RAMO_BASE:-}" ]] || RAMO_BASE="$([[ -f "$ROOT/runs/ramo-base.txt" ]] && tr -d '[:space:]' < "$ROOT/runs/ramo-base.txt" || true)"  # interruttore unico: runs/ramo-base.txt
 BASE="${RAMO_BASE:-main}"  # ramo dove si pubblica: main oggi, sviluppo dopo il passaggio (RAMO_BASE=sviluppo)
+# K07: le «parole magiche» dell'ambiente valgono solo in emergenza (foglio di meno di 1 ora); altrimenti si ignorano.
+EMERGENZA="$ROOT/runs/cotti-ordini/EMERGENZA.txt"
+emergenza_recente() { [[ -f "$EMERGENZA" && -n "$(find "$EMERGENZA" -mmin -60 2>/dev/null)" ]]; }
+COMANDI_DATI=""
+for variabile in REGOLE_CMD DOC_CMD CHECK_CMD TEST_CMD; do [[ -z "${!variabile:-}" ]] || COMANDI_DATI+="$variabile "; done
+COMANDI_IGNORATI=""
+if [[ -n "$COMANDI_DATI" ]] && ! emergenza_recente; then
+  COMANDI_IGNORATI="$COMANDI_DATI"; unset REGOLE_CMD DOC_CMD CHECK_CMD TEST_CMD
+fi
 # K04: «$PYF» è python con i soli tools/ della copia fidata ($IMPORT, preparata da copia_fidata a ogni giro del land).
 PYF="env PYTHONPATH=\"\$IMPORT\" $PY -P"
 # Prove di regola (controlli rapidi su tutto il repository): girano sempre, anche se TEST_CMD lancia solo alcuni test.
@@ -144,6 +156,11 @@ case "$cmd" in
     [[ ! -f "$wt/tools/sovrapposizioni.py" ]] || (cd "$wt" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") || true  # solo avviso
     lock
     trap 'rm -rf "$LOCK" "${FIDATA:-}" "${IMPORT:-}"' EXIT  # K04: anche la copia fidata, a ogni uscita
+    if [[ -n "$COMANDI_IGNORATI" ]]; then
+      echo "Comandi dati nell'ambiente ignorati (${COMANDI_IGNORATI% }): valgono solo con $EMERGENZA di meno di 1 ora. Girano i controlli veri." >&2
+    elif [[ -n "$COMANDI_DATI" ]]; then
+      echo "ATTENZIONE: EMERGENZA ($EMERGENZA di meno di 1 ora): uso i comandi dati nell'ambiente (${COMANDI_DATI% }) al posto dei controlli veri." >&2
+    fi
     provata=""  # main su cui sono già passati controlli e suite in un giro precedente
     for _ in 1 2 3; do
       git -C "$wt" fetch --quiet origin "$BASE"
@@ -158,17 +175,20 @@ case "$cmd" in
         echo "Prove di regola ..."
         (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
       fi
-      if [[ "$salta" != 1 ]] && ! [[ "${SKIP_CHECKS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]]; then
+      if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente; }; then
         echo "Controlli di qualità sul diff ..."
         (cd "$wt" && eval "$CHECK_CMD") || die "controlli di qualità non superati: non pubblico (SKIP_CHECKS=1 solo in emergenza)"
       fi
-      if [[ "$salta" != 1 ]] && ! [[ "${SKIP_TESTS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]]; then
+      if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_TESTS:-0}" == 1 ]] && emergenza_recente; }; then
         echo "Test in $wt ..."
         (cd "$wt" && eval "$TEST_CMD") > "$GITDIR/session-sync-test.log" 2>&1 || { tail -30 "$GITDIR/session-sync-test.log"; die "test falliti: non pubblico (log completo: $GITDIR/session-sync-test.log)"; }
         grep -E '^(Test mirati|Prove scelte|Senza prove|Solo documenti|Nessuna prova)' "$GITDIR/session-sync-test.log" || true  # quali prove sono partite
       fi
-      [[ "${SKIP_CHECKS:-0}" == 1 && -f "$ROOT/runs/cotti-ordini/EMERGENZA.txt" ]] && echo "ATTENZIONE: EMERGENZA, saltato anche il blocco su copertura e sicurezza." >&2
+      [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente && echo "ATTENZIONE: EMERGENZA, saltato anche il blocco su copertura e sicurezza." >&2
       provata="$base_ora"
+      # K07: il verde pubblico lo chiede il comando stesso, per il commit che sta per pubblicare (copia fidata, -P).
+      (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.verde_pubblico_prova controlla "$tema" "$(git -C "$wt" rev-parse HEAD)") \
+        || die "manca il verde dei controlli pubblici per questo commit: non pubblico"
       if git -C "$wt" push --quiet origin HEAD:$BASE 2>/dev/null; then
         echo "Pubblicato su origin/$BASE: $(git -C "$wt" rev-parse --short HEAD)."
         esito_land "pubblicato $(git -C "$wt" rev-parse --short HEAD)"

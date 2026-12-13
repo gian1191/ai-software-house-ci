@@ -77,6 +77,7 @@ class LandConCopiaFidata(unittest.TestCase):
         _git(casa, "config", "commit.gpgsign", "false")
         (casa / "tools").mkdir()
         shutil.copy(SCRIPT, casa / "tools" / "session_sync.sh")
+        shutil.copy(QUI / "tools" / "verde_pubblico_prova.py", casa / "tools")  # K07: il land chiede il verde
         _scrivi(casa, {
             "tools/__init__.py": "", "tools/load_guard.py": LOAD_GUARD_BASE, "tools/land_checks.py": base_land_checks,
             "tools/test_mirati_land.py": TEST_MIRATI_BASE, "tools/prove_di_regola.py": REGOLE_BASE,
