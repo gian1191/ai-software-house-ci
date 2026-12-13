@@ -1,0 +1,8 @@
+{
+  "name": "ai-software-house-mods",
+  "owner": { "name": "Titolare" },
+  "plugins": [
+    { "name": "effort-auto", "source": "./mods/effort-auto" },
+    { "name": "prompt-brief", "source": "./mods/prompt-brief" }
+  ]
+}
