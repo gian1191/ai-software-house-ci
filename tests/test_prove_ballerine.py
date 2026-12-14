@@ -99,7 +99,8 @@ class Sospette(unittest.TestCase):
         self.scrivi("test_altra.py", f"import time\n{SONNO}(10)\n")
         with mock.patch.object(pb, "ECCEZIONI", (("tests/test_attesa.py", "guardata a mano: sicura"),)):
             self.assertEqual(self.motivi(), {("tests/test_altra.py", 2, pb.ATTESA)})
-        self.assertEqual(pb.ECCEZIONI, ())
+        self.assertEqual(pb.ECCEZIONI, (("tests/test_recinto.py",
+                                         "attesa necessaria: si controlla che una cosa non succeda"),))
 
     def test_orologio_vero_senza_orologio_finto(self):
         self.scrivi("test_data.py", f"from datetime import datetime\n\nadesso = {ADESSO}\n")

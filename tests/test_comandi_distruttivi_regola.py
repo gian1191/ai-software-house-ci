@@ -96,6 +96,28 @@ class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
         self.assertEqual(decidi("bash <<EOF\ngit reset --hard\nEOF")[0], "blocca")
         self.assertEqual(decidi("cat <<FINE\nnulla\nFINE\nkill 3")[0], "chiedi")
 
+    def test_testo_incorporato_senza_apici_con_comandi_dentro_si_guarda(self):
+        """Terzo giro 945, nota 2: con <<EOF senza apici la shell esegue $(…) e gli accenti gravi del testo."""
+        for comando in ("git commit -F - <<EOF\nmessaggio $(git reset --hard)\nEOF",
+                        "git commit -F - <<EOF\nmessaggio `git reset --hard`\nEOF",
+                        "gh pr create --body-file - <<EOF\nCosa cambia\n$(git reset --hard HEAD)\nEOF",
+                        "git commit -F - <<-EOF\n\t$(git reset --hard)\n\tEOF",
+                        "cat <<FINE\n$(git reset --hard)\nFINE"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        self.assertEqual(decidi("git commit -F - <<EOF\n$(git clean -fdx)\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("git commit -F - <<EOF\n`kill 3`\nEOF")[0], "chiedi")
+
+    def test_testo_incorporato_pulito_resta_testo(self):
+        """Con la parola di fine tra apici, o senza $( e accenti gravi, il testo è solo testo."""
+        for comando in ("git commit -F - <<'EOF'\nmessaggio $(git reset --hard)\nEOF",
+                        "git commit -F - <<\"EOF\"\nmessaggio `git reset --hard`\nEOF",
+                        "git commit -F - <<\\EOF\nmessaggio $(git reset --hard)\nEOF",
+                        "git commit -F - <<EOF\nNon usare git reset --hard\nkill del vecchio processo\nEOF",
+                        "gh pr create --body-file - <<EOF\nCosta ${PREZZO} e $HOME\ngit clean -fd no\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
 
 if __name__ == "__main__":
     unittest.main()

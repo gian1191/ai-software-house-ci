@@ -3,7 +3,8 @@
 Un comando può cominciare all'inizio, dopo un a capo, dopo `;`, `&`, `|`, `(`, `{`, l'accento grave e `$(`, e
 dopo le parole `then`, `do`, `else`, `elif`, `!`, `eval`, `exec`, `nohup`, `time` e `sudo` con le sue opzioni.
 Il testo tra virgolette dato a `bash -c`, `sh -c` o `eval` si guarda come un comando a sé. I testi incorporati
-(`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`) o quando la riga di fine non arriva.
+(`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`), quando la riga di fine non arriva o
+quando la parola di fine è senza apici e dentro c'è `$(` o l'accento grave: lì la shell esegue quei comandi.
 Le righe spezzate con la barra rovescia e a capo si riuniscono, e un a capo dentro un testo tra apici singoli non apre un comando nuovo.
 Un commento (`#` all'inizio di una parola) arriva fino all'a capo: un apostrofo lì dentro non apre un testo.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
@@ -19,7 +20,8 @@ SUDO_CON_VALORE = {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"}
 PULIZIA_FORZATA = re.compile(r"-[a-zA-Z]*f")
 DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za-z]*c[A-Za-z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")"""
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
-INCORPORATO = re.compile(r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?")
+INCORPORATO = re.compile(r"<<-?\s*(['\"\\]?)([A-Za-z_]\w*)['\"]?")
+ESEGUE_DENTRO = ("$(", "`")
 SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)\s+(?:-\S+\s+)*<<|"
                              r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash)<<")
 
@@ -28,15 +30,19 @@ def _senza_testi_incorporati(comando):
     """Toglie i testi `<<EOF … EOF`, tranne quelli dati a una shell che li esegue.
 
     Se la riga di fine non arriva (per esempio `<<FINE` era solo scritto dentro un testo), quelle righe restano:
-    nel dubbio si guardano.
+    nel dubbio si guardano. Restano anche quando la parola di fine è senza apici (`<<EOF`, non `<<'EOF'` né
+    `<<\\EOF`) e dentro c'è `$(` o l'accento grave: la shell esegue quei comandi anche dentro un messaggio.
     """
-    righe, fine, sospese = [], None, []
+    righe, fine, sospese, con_apici = [], None, [], False
     for riga in comando.split("\n"):
         if fine is None:
             righe.append(riga)
             trovato = INCORPORATO.search(riga)
-            fine = trovato.group(1) if trovato and not SHELL_CHE_LEGGE.search(riga) else None
+            fine = trovato.group(2) if trovato and not SHELL_CHE_LEGGE.search(riga) else None
+            con_apici = bool(trovato and trovato.group(1))
         elif riga.strip() == fine:
+            if not con_apici and any(s in r for r in sospese for s in ESEGUE_DENTRO):
+                righe.extend(sospese)  # testo senza apici con comandi dentro: la shell li esegue, si guardano
             fine, sospese = None, []
         else:
             sospese.append(riga)

@@ -401,3 +401,5 @@ tools/workspace.py
 tools/land_checks.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L271, ordine B05)
 tools/untrusted.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L83, ordine K54)
+tools/prove_ballerine.py
