@@ -156,6 +156,17 @@ class ParolaDiFineDelTestoIncorporato(unittest.TestCase):
         # Una barra in fondo all'ultima riga non fa da parola di fine tra apici.
         self.assertEqual(decidi("git reset --hard; cat <<EO\\")[0], "blocca")
 
+    def test_apice_della_parola_di_fine_che_non_si_chiude_sulla_riga(self):
+        """Con «<<'EOF» senza l'apice che chiude sulla riga non c'è una parola di fine: le righe dopo si guardano.
+
+        Per la shell l'apice va avanti alla riga dopo: lì «'; comando» chiude la parola e il comando parte davvero
+        (provato in bash, zsh, sh e dash con un git finto).
+        """
+        self.assertEqual(decidi("cat <<'EOF\n'; git reset --hard\nx\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<\"EOF\n\" && kill 3\nx\nEOF")[0], "chiedi")
+        # Anche a metà parola: nessuna parola di fine, quindi nel dubbio la riga dopo si guarda.
+        self.assertEqual(decidi("cat <<E'OF\ngit reset --hard\nEOF")[0], "blocca")
+
     def test_barra_alla_fine_della_riga_con_il_segno(self):
         """Quinto giro 945, nota 2: in «<<EOF \\» + a capo + «; comando» la seconda riga è ancora comando."""
         self.assertEqual(decidi("cat <<EOF \\\n; git reset --hard\nx\nEOF")[0], "blocca")
