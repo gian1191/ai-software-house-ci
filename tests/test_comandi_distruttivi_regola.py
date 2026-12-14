@@ -82,6 +82,13 @@ class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
         self.assertEqual(decidi("echo \"it's\"\nkill 3")[0], "chiedi")
         self.assertEqual(decidi("echo 'aperto\nkill 3")[0], "chiedi")
 
+    def test_apostrofo_in_un_commento_non_nasconde_il_comando(self):
+        """Secondo giro 945, nota 3: «# c'è» non apre un testo tra apici fino al prossimo apostrofo."""
+        self.assertEqual(decidi("# c'è da pulire\ngit reset --hard\n# l'ultimo passo")[0], "blocca")
+        self.assertEqual(decidi("echo a # c'è\ngit clean -fd\necho l'altro'")[0], "chiedi")
+        # Un # in mezzo a una parola non è un commento: l'apice resta un apice.
+        self.assertIsNone(decidi("echo a#'b\nkill 3'"))
+
     def test_testo_incorporato_senza_riga_di_fine_si_guarda(self):
         self.assertEqual(decidi("gh pr create --body 'usa <<FINE'\ngit reset --hard")[0], "blocca")
 

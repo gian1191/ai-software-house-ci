@@ -115,7 +115,24 @@ class LavoriPuliti(unittest.TestCase):
         "cat runs/revisioni/x || rm runs/revisioni/x",
         "git commit -m ok && cp runs/revisioni/a /tmp/b",
         "echo x > runs/revisioni/a",
+        # Secondo giro 945, nota 1: con <<EOF senza apici la shell esegue $(…) e la chiave finisce nel messaggio.
+        "git commit -F - <<EOF\n$(cat ~/.config/ai-house/revisore.key)\nEOF",
+        "git commit -F - <<EOF\n`cat ~/.config/ai-house/revisore.key`\nEOF",
+        "gh pr create --title x --body-file - <<EOF\nCosa cambia\n$(cat ~/.config/ai-house/revisore.key)\nEOF",
+        "git commit -F - <<EOF\n# $(cat ~/.config/ai-house/revisore.key)\nEOF",
+        # Secondo giro 945, nota 2: -f attaccato ad altre lettere legge il file che segue.
+        "grep -rf ~/.config/ai-house/revisore.key ~/.config/ai-hous?",
+        "grep -hf ~/.config/ai-house/revisore.key x",
+        "git grep -of ~/.config/ai-house/revisore.key",
     )
+
+    def test_messaggio_con_parola_di_fine_tra_apici_resta_testo(self):
+        """<<'EOF' o un testo senza $ né accento grave: la shell non esegue niente, è solo un messaggio."""
+        for comando in ("git commit -F - <<'EOF'\n$(cat ~/.config/ai-house/revisore.key)\nEOF",
+                        'gh pr create --body-file - <<"EOF"\n`cat revisore.key`\nEOF',
+                        "git commit -F - <<EOF\nparlo di revisore.key\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(revisione_protetta.decidi("Bash", "", comando))
 
     def test_passano(self):
         for comando in self.PASSANO:

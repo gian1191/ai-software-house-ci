@@ -5,6 +5,7 @@ dopo le parole `then`, `do`, `else`, `elif`, `!`, `eval`, `exec`, `nohup`, `time
 Il testo tra virgolette dato a `bash -c`, `sh -c` o `eval` si guarda come un comando a sé. I testi incorporati
 (`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`) o quando la riga di fine non arriva.
 Le righe spezzate con la barra rovescia e a capo si riuniscono, e un a capo dentro un testo tra apici singoli non apre un comando nuovo.
+Un commento (`#` all'inizio di una parola) arriva fino all'a capo: un apostrofo lì dentro non apre un testo.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
 import re
@@ -55,6 +56,12 @@ def righe_unite(testo, apici=True):
         if c == "\\" and dentro != "'" and i + 1 < len(testo):
             fuori.append(" " if testo[i + 1] == "\n" else testo[i:i + 2])
             i += 2
+            continue
+        if c == "#" and dentro is None and (i == 0 or testo[i - 1] in " \t\n;&|()"):
+            fine = testo.find("\n", i)
+            fine = len(testo) if fine < 0 else fine
+            fuori.append(testo[i:fine])  # un commento arriva fino all'a capo: lì gli apostrofi non aprono un testo
+            i = fine
             continue
         if c in "'\"" and dentro in (None, c):
             dentro = None if dentro == c else c

@@ -33,7 +33,7 @@ GIT_CON_MESSAGGIO = {"commit", "tag", "notes", "merge"}
 TESTO_MESSAGGIO = {"-m", "--message", "--body", "--title", "--subject", "--notes"}
 TESTO_MESSAGGIO_ATTACCATO = re.compile(r"--(?:message|body|title|subject|notes)=")
 MESSAGGIO_INCORPORATO = re.compile(r"(?:^|&&|;)\s*(?:git\s+(?:commit|tag)|gh\s+(?:pr|issue|release))\b[^|;&<>]*"
-                                   r"<<-?\s*['\"]?([A-Za-z_]\w*)['\"]?[^|;&<>]*$")
+                                   r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1[^|;&<>]*$")
 GIT_LETTURA = re.compile(r"git +(?:log|show|diff|blame|status|ls-files)"
                          r"(?: +(?!--output)[A-Za-z0-9._~^/:=@%+-]{1,200}){0,20} *")
 FILTRO = re.compile(r" *(?:head|tail|wc|sort|uniq|less|jq|grep)"
@@ -78,15 +78,19 @@ def _lettura_dei_fogli(comando):
 def _senza_messaggi_incorporati(comando):
     """Toglie il testo `<<EOF … EOF` dato a `git commit`, `git tag` o `gh pr|issue|release`: è un messaggio.
 
+    Si toglie solo se la shell non esegue niente lì dentro: parola di fine tra apici (`<<'EOF'`), oppure
+    testo senza `$` né accento grave. Con `<<EOF` la shell esegue `$(…)` e il risultato finisce nel messaggio.
     Se la riga di fine non arriva, il testo resta (nel dubbio si guarda).
     """
-    righe, fine, sospese = [], None, []
+    righe, fine, tra_apici, sospese = [], None, False, []
     for riga in comando.split("\n"):
         if fine is None:
             righe.append(riga)
             trovato = MESSAGGIO_INCORPORATO.search(riga)
-            fine = trovato.group(1) if trovato else None
+            fine, tra_apici = (trovato.group(2), bool(trovato.group(1))) if trovato else (None, False)
         elif riga.strip() == fine:
+            if not tra_apici and any("$" in r or "`" in r for r in sospese):
+                righe.extend(sospese)  # la shell lo esegue: si guarda come un comando
             righe.append(riga)
             fine, sospese = None, []
         else:
@@ -97,6 +101,7 @@ def _senza_messaggi_incorporati(comando):
 def _parole(comando):
     lettore = shlex.shlex(righe_unite(_senza_messaggi_incorporati(comando), apici=False), posix=True, punctuation_chars=TAGLI)
     lettore.whitespace = " \t\r"
+    lettore.commenters = ""  # nel dubbio anche un commento si guarda (dentro un testo <<EOF non è un commento)
     lettore.whitespace_split = True
     return list(lettore)
 
@@ -142,6 +147,9 @@ def _dopo_grep(parole, i, resto):
         elif parola == "--":
             i += 1
             break
+        elif parola.startswith("-") and not parola.startswith("--") and "f" in parola[1:]:
+            resto.extend(parole[i:i + 2])  # -rf, -hf…: dopo c'è il file da leggere, resta da guardare
+            i += 2
         elif parola.startswith("-"):
             resto.append(parola)
             i += 1
