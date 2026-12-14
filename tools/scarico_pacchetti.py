@@ -77,9 +77,20 @@ def _nome_normale(testo: str) -> str:
 
 
 def _rimando_a_se_stesso(voce: str, stesso: str) -> bool:
-    """Vero solo per «nome» o «nome[extra]», con eventuali condizioni dopo «;», su una riga sola."""
-    trovata = re.fullmatch(r"\s*([A-Za-z0-9._-]+)\s*(?:\[[A-Za-z0-9._,\s-]*\])?\s*(?:;.*)?", voce)
-    return bool(trovata) and _nome_normale(trovata.group(1)) == stesso
+    """Vero solo per «nome» o «nome[extra]», con eventuali condizioni dopo «;», su una riga sola.
+    Si legge a pezzi, senza ripetizioni di spazi accostate: un testo fatto apposta non fa perdere
+    tempo (K94, Sonar python:S8786)."""
+    prima, _, condizioni = voce.partition(";")
+    if "\n" in condizioni:
+        return False
+    nome, extra = prima.strip(), ""
+    if nome.endswith("]"):
+        nome, aperta, extra = nome[:-1].partition("[")
+        if not aperta:
+            return False
+        nome = nome.rstrip()
+    return (re.fullmatch(r"[A-Za-z0-9._-]+", nome) is not None and re.fullmatch(r"[A-Za-z0-9._,\s-]*", extra)
+            is not None and _nome_normale(nome) == stesso)
 
 
 def dipendenze_pyproject(dati: bytes, nome: str = "pyproject.toml") -> tuple[list[str], list[str]]:
@@ -183,11 +194,17 @@ def _versione_dichiarata(worktree: Path) -> str | None:
         progetto = tomllib.loads(leggi_una_volta(worktree, "pyproject.toml").decode("utf-8")).get("project")
     except (ScaricoNonRiuscito, UnicodeDecodeError, ValueError):
         return None
-    richiesta = progetto.get("requires-python") if isinstance(progetto, dict) else None
+    return _versione_minima(progetto.get("requires-python") if isinstance(progetto, dict) else None)
+
+
+def _versione_minima(richiesta) -> str | None:
+    """La versione più vecchia che requires-python accetta («>=3.11» → «3.11»), o None. Gli spazi ai
+    bordi si tolgono prima, e il segno si legge una volta sola: un testo fatto apposta non fa perdere
+    tempo (K94, Sonar python:S8786)."""
     if not isinstance(richiesta, str) or not re.fullmatch(r"[0-9.*<>=!~, ]+", richiesta):
         return None
     for regola in richiesta.split(","):
-        if trovata := re.fullmatch(r"\s*(>=|~=|===?|)\s*(\d+)\.(\d+)[0-9.*]*\s*", regola):
+        if trovata := re.fullmatch(r"(>=|~=|===?)?\s*(\d+)\.(\d+)(?:[.*][0-9.*]*)?", regola.strip()):
             return f"{trovata.group(2)}.{trovata.group(3)}"
     return None
 

@@ -1281,7 +1281,10 @@ class UsciteDelRecintoTest(unittest.TestCase):
 
 # Un programmino che aggiunge una lettera al file «battito.txt» ogni decimo di secondo e scrive il suo
 # numero in «pid.txt». Con «scappa» prima esce dal gruppo del comando con setsid (doppio fork: resta orfano).
-BATTITO = ("import os, sys, time\n"
+# Con «testardo» non ascolta il colpo gentile (SIGTERM): si spegne solo con quello forte (SIGKILL).
+BATTITO = ("import os, signal, sys, time\n"
+           "if sys.argv[1:] == ['testardo']:\n"
+           "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
            "if sys.argv[1:] == ['scappa']:\n"
            "    if os.fork(): sys.exit(0)\n"
            "    os.setsid()\n"
@@ -1355,6 +1358,17 @@ class ProgrammiRimastiMixin:
             self.gira(f"{self.comando_python()} >/dev/null 2>&1 & sleep 30", timeout=2)
         pid = self.pid_acceso(self.lavoro)
         self.controlla_spento(self.lavoro, pid)
+
+    def test_un_programma_che_non_ascolta_il_colpo_gentile_si_spegne_per_forza(self):
+        # «Prima SIGTERM, poi SIGKILL»: senza il colpo forte questo programma resterebbe acceso e il passo
+        # fallirebbe dopo SECONDI_PER_SPEGNERE. Deve sparire prima, senza errore.
+        partenza = time.monotonic()
+        esito = self.gira(f"{self.comando_python('testardo')} >/dev/null 2>&1 & sleep 0.5; echo fatto")
+        durata = time.monotonic() - partenza
+        self.assertEqual((esito.returncode, esito.stdout), (0, "fatto\n"), esito.stderr)
+        pid = self.pid_acceso(self.lavoro)
+        self.controlla_spento(self.lavoro, pid)
+        self.assertLess(durata, recinto.SECONDI_PER_SPEGNERE)
 
     def test_un_comando_normale_si_comporta_come_prima(self):
         esito = self.gira("echo ciao; echo attenzione >&2; exit 3")
