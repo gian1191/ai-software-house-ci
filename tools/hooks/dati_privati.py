@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook PreToolUse (Edit, Write): niente cartelle di utente vere o altri dati privati nei file."""
+"""Hook PreToolUse (Edit, Write, NotebookEdit): niente cartelle di utente vere o altri dati privati nei file."""
 import os
 import sys
 
@@ -19,8 +19,9 @@ def decidi(percorso, testo):
 
 
 def da_evento(evento):
-    testo = comune.campo(evento, "new_string") or comune.campo(evento, "content")
-    return decidi(comune.campo(evento, "file_path"), testo)
+    # B57: NotebookEdit porta il testo in `new_source` e il percorso in `notebook_path`
+    testo = comune.campo(evento, "new_string") or comune.campo(evento, "content") or comune.campo(evento, "new_source")
+    return decidi(comune.campo(evento, "file_path") or comune.campo(evento, "notebook_path"), testo)
 
 
 if __name__ == "__main__":

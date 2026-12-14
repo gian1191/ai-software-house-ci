@@ -199,5 +199,12 @@ class TestContestoAttuale(unittest.TestCase):
         self.assertEqual(hook.contesto_attuale(["rotta", ""]), 0)
 
 
+class TestConfineAttese(unittest.TestCase):
+    def test_contesto_uguale_alla_soglia_lascia_attendere(self):
+        self.assertIsNone(hook.decidi_attesa(hook.SOGLIA_CONTESTO, False))
+        self.assertEqual(hook.decidi_attesa(hook.SOGLIA_CONTESTO + 1, False)[0], "blocca")
+        self.assertIsNone(hook.decidi_attesa(hook.SOGLIA_CONTESTO + 1, True))
+
+
 if __name__ == "__main__":
     unittest.main()

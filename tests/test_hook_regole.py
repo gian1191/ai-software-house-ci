@@ -235,6 +235,17 @@ class TestDocumentazione(unittest.TestCase):
         self.assertIsNone(d("git commit -m x", [".claude/settings.json", "tools/hooks/settings.esempio.json"]))
         self.assertEqual(d("cd w && tools/session_sync.sh land x", ["a.py"])[0], "blocca")
 
+    def test_comando_con_bash_davanti_o_git_con_c(self):
+        """B57 (R2-5.8): `bash …session_sync.sh land` e `git -c a=b commit` sono gli stessi comandi."""
+        d = documentazione.decidi
+        for comando in ("bash tools/session_sync.sh land x", "sh tools/session_sync.sh land x",
+                        "cd w && bash ./tools/session_sync.sh land x"):
+            self.assertEqual(d(comando, ["orchestrator.py"])[0], "blocca", comando)
+        for comando in ("git -c a=b commit -m x", "git -c a=b -c c=d commit", "git -C w -c a=b commit"):
+            self.assertEqual(d(comando, ["orchestrator.py"])[0], "avvisa", comando)
+        self.assertIsNone(d("bash tools/session_sync.sh status", ["orchestrator.py"]))
+        self.assertIsNone(d("git -c a=b log", ["orchestrator.py"]))
+
 
 class TestDaRiga(unittest.TestCase):
     """Prova vera: lo script riceve l'evento su stdin come da Claude Code."""
