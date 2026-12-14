@@ -3,6 +3,7 @@
 Git è vero (cartelle temporanee, un remoto «bare» al posto di GitHub), gh è finto.
 """
 import os
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -113,6 +114,33 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         pulito = self.git("commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", "finto").strip()
         self.git("replace", vecchio, pulito)
         self.fermato(self.importa(), ".env")
+
+    def test_salvataggio_nascosto_da_un_graft_conta_quello_vero(self):
+        self.salva(".env")
+        self.togli(".env")
+        primo = self.git("rev-parse", "HEAD~2").strip()
+        ultimo = self.git("rev-parse", "HEAD").strip()
+        grafts = self.progetto / ".git" / "info" / "grafts"
+        grafts.parent.mkdir(exist_ok=True)
+        grafts.write_text(f"{ultimo} {primo}\n", encoding="utf-8")  # il salvataggio con .env sparisce dalla storia
+        self.fermato(self.importa(), ".env")
+
+    def test_chiave_nel_primo_salvataggio_anche_con_showroot_spento(self):
+        shutil.rmtree(self.progetto / ".git")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "log.showRoot", "false")
+        self.salva(".env")
+        self.togli(".env")
+        self.fermato(self.importa(), ".env")
+
+    def test_si_ferma_a_metà_e_non_lascia_file_temporanei(self):
+        (self.progetto / ".git" / "refs" / "heads" / "rotto").write_text("deadbeef" * 5 + "\n", encoding="utf-8")
+        temporanea = self.a.dir / "temporanea"
+        temporanea.mkdir()
+        esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "TMPDIR": str(temporanea)})
+        self.assertNotEqual(esito.returncode, 0, esito.stdout)
+        self.assertNotIn("repo create", self.a.registro())
+        self.assertEqual(list(temporanea.iterdir()), [])
 
     def test_storia_pulita_spinge_come_oggi(self):
         self.salva(".env.example", "chiavi.md", "credentials.txt")

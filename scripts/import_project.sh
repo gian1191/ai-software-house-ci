@@ -97,7 +97,9 @@ fi
 # Si guarda tutta la storia vera (anche altri rami, unioni e cambi di nome), prima di spingere.
 if [[ $NO_GITHUB -eq 0 ]]; then
   ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-  git --no-replace-objects log --all --root --diff-merges=separate --no-renames --no-show-signature \
+  trap 'rm -f "$ELENCO"' EXIT  # l'elenco sparisce anche se lo script si ferma a metà
+  # GIT_GRAFT_FILE=/dev/null: un file .git/info/grafts non può nascondere un salvataggio al controllo.
+  GIT_GRAFT_FILE=/dev/null git --no-replace-objects log --all --root --diff-merges=separate --no-renames --no-show-signature \
     --diff-filter=A --name-only --format= -z > "$ELENCO"
   sort -z -u -o "$ELENCO" "$ELENCO"
   CHIAVI=()
