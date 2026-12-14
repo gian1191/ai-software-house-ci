@@ -788,6 +788,16 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         self.assertNotEqual(esito.returncode, 0)  # leggere sì, scrivere no
         self.assertFalse((scorta / "scritto").exists())
 
+    def test_il_revisore_legge_la_copia_fidata_nel_recinto(self):
+        # G27: il Revisore mette la copia fidata dei controlli dove la mette lui (una provvisoria) e la dà a
+        # `esegui` come scorta. Se `esegui` non la passa al recinto, dentro non si legge e ogni lavoro è bocciato.
+        copia = Path(tempfile.mkdtemp(prefix="revisore-fidata-")).resolve()
+        self.addCleanup(shutil.rmtree, copia, ignore_errors=True)
+        (copia / "segno.txt").write_text("dalla copia fidata")
+        codice, uscita = revisore_controlli.esegui(["/bin/cat", str(copia / "segno.txt")], str(self.lavoro),
+                                                   scorta=copia)
+        self.assertEqual((codice, uscita), (0, "dalla copia fidata"))
+
     # --- K43: la cartella provvisoria in comune resta chiusa ---------------------------------
 
     def segno_nella_tmpdir_vera(self, testo="SEGNO-K43"):

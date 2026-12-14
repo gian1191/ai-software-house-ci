@@ -9,9 +9,13 @@ com'è la sua CI. Uscite: 0 verde, 1 rosso o errore, 2 bloccato dallo scanner, 3
 Con --ramo casa/<nome> l'albero va su un ramo suo con una PR sua (un lavoro della casa): stampa anche «pr: N».
 Senza parole-private.txt (almeno due parole) si ferma prima di tutto: niente copia, niente invio, uscita 1.
 Non cambia la visibilità di nessun repo, non forza mai un push, non stampa token.
+Il blocco è uno solo (.blocco). C95: chi lo trova preso riceve «un altro giro è già in corso»; la promozione
+(--promozione) lascia il file promozione-in-attesa.txt e, finché è fresco, gli altri cedono il turno a lei. Chi prende e
+lascia il blocco è scritto in blocco.log. Dopo un errore il blocco si lascia prima di mandare l'avviso.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -40,6 +44,12 @@ PERCORSO_MAC = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"  # solo-mac: ok
 FILE_PAROLE = "parole-private.txt"
 MINIMO_PAROLE = 2  # il programma di prima ne aveva due scritte nel codice: con meno il cancello sarebbe più largo
 RIPROVO = "riprovo al prossimo giro"  # la sentinella la legge come «attesa»: non è un rosso del lavoro
+OCCUPATO = "un altro giro è già in corso"  # la promozione la riconosce e riprova (tools/promozione_pubblica.py)
+PROMOZIONE = "--promozione"  # chi chiede è la promozione in main: ha la precedenza sugli altri (C95)
+IN_ATTESA = "promozione-in-attesa.txt"
+SCADENZA_ATTESA = 10 * 60  # secondi: una promozione che ha smesso di aspettare non ferma gli altri per sempre
+REGISTRO_BLOCCO = "blocco.log"
+RIGHE_REGISTRO = 500
 
 PROVA = False  # --prova: nessun commit e nessun invio (lo decide main)
 RAMO = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -82,6 +92,37 @@ def avvisa(chiave, messaggio, esegui=None):
     except OSError:
         pass
     scrivi("notificato.txt", chiave)
+
+
+def promozione_in_attesa(adesso=None):
+    """Vero se una promozione aspetta il blocco da meno di SCADENZA_ATTESA secondi (una data nel futuro non vale)."""
+    try:
+        quando = float(leggi(IN_ATTESA).split()[0])
+    except (IndexError, ValueError):
+        return False
+    passati = (time.time() if adesso is None else adesso) - quando
+    return 0 <= passati < SCADENZA_ATTESA
+
+
+def segna_attesa():
+    scrivi(IN_ATTESA, f"{int(time.time())} {time.strftime('%d/%m/%Y %H:%M:%S')}")
+
+
+def togli_attesa():
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(p(IN_ATTESA))
+
+
+def chiamante(scelta, ramo, promozione):
+    if promozione:
+        return "promozione"
+    return "giro di main" if scelta is None else f"candidata {ramo}"
+
+
+def registro(azione, chi):
+    """Una riga per ogni blocco preso o lasciato: ora, azione, programma, pid. Tiene le ultime RIGHE_REGISTRO."""
+    riga = f"{time.strftime('%d/%m/%Y %H:%M:%S')}\t{azione}\t{chi}\tpid {os.getpid()}"
+    scrivi(REGISTRO_BLOCCO, "\n".join([*leggi(REGISTRO_BLOCCO).splitlines(), riga][-RIGHE_REGISTRO:]))
 
 
 def esegui(comando, cwd=None, env=None):
@@ -397,21 +438,34 @@ def main(argv=None):
     if scelta is not None:
         if PROVA:
             return rispondi(1, "--candidata non si usa con --prova")
+    promozione = PROMOZIONE in argv
+    chi = chiamante(scelta, ramo, promozione)
+    if not promozione and promozione_in_attesa():
+        print(OCCUPATO)  # cede il turno alla promozione: chi chiede riprova da solo
+        return 0 if scelta is None else 3
     with open(p(".blocco"), "w") as blocco:
         try:
             fcntl.flock(blocco, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            print("un altro giro è già in corso")
+            if promozione:
+                segna_attesa()
+            print(OCCUPATO)
             return 0 if scelta is None else 3
+        if promozione:
+            togli_attesa()
+        registro("preso", chi)
         try:
             return giro() if scelta is None else candidata(scelta, ramo, titolo)
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as errore:
             stato([f"ERRORE: {errore}", RIPROVO])
             print(f"giro non riuscito (dettaglio tecnico): {errore}".replace("\n", " "))
-            avvisa("errore " + str(errore)[:80], spiega(errore))
             if scelta is not None:
                 print(f"errore: {errore}".replace("\n", " "))
-            return 1
+            fallito = errore
+        finally:
+            registro("lasciato", chi)
+    avvisa("errore " + str(fallito)[:80], spiega(fallito))  # a blocco libero: la notifica può metterci tanto
+    return 1
 
 
 if __name__ == "__main__":
