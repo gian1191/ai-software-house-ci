@@ -357,3 +357,5 @@ tools/prove_di_regola.py
 tools/workspace.py
 tools/mypy_casa.ini
 CLAUDE.md
+# 14/12/2026: sessione L250, ordine K86
+scripts/import_project.sh
