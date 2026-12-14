@@ -2,9 +2,12 @@
 import io
 import json
 import os
+import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
+import warnings
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -136,11 +139,11 @@ class LeggiTest(Base):
         self.assertIn("runs/7", testo)
 
     def test_aggiorna_la_base(self):
-        self.base.write_text(json.dumps({"voti": {"tools/zeta.py": 80}}), encoding="utf-8")
+        self.base.write_text(json.dumps({"nota": "già", "voti": {"tools/zeta.py": 80}}), encoding="utf-8")
         gh = GhFinto([giro(7)], {7: FINITO})
         self.leggi(gh)
         self.assertEqual(self.base.read_text(encoding="utf-8"),
-                         '{\n "voti": {\n  "tools/ramo_base.py": 90,\n  "tools/zeta.py": 80\n }\n}\n')
+                         '{\n "nota": "già",\n "voti": {\n  "tools/ramo_base.py": 90,\n  "tools/zeta.py": 80\n }\n}\n')
         self.assertFalse(any(c[0] == "git" for c in gh.chiamate))  # senza controlla_cartella git non si chiede
 
     def test_senza_base_aggiorna_non_tocca_niente(self):
@@ -194,6 +197,29 @@ class LeggiTest(Base):
         def rovinato(argv, **kw):
             return subprocess.CompletedProcess(argv, 0, "non json", "")
         self.assertEqual(self.leggi(rovinato).stato, "errore")
+
+    def test_la_lista_dei_giri_non_e_una_lista(self):
+        def oggetto(argv, **kw):
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"giri": [giro(7)]}), "")
+        self.assertEqual(self.leggi(oggetto).stato, "errore")
+        self.assertEqual(self.detti, ["La lista dei giri della copia pubblica non si legge."])
+
+    def test_rapporto_senza_voto_e_senza_meta(self):
+        vuoto = registro(mp.INIZIO, f"File: {FILE}", f"Nessuna misura di {FILE}: lo stato non c'è.", mp.FINE)
+        esito = self.leggi(GhFinto([giro(7)], {7: vuoto}))
+        self.assertEqual(esito, mp.Esito("senza rapporto", indirizzo=giro(7)["url"]))
+        self.assertIn("Nessuna misura", self.detti[-1])
+        self.assertFalse(self.base.exists())
+
+    def test_oltre_dieci_giri_della_notte_non_si_legge(self):
+        giri = [giro(100 - i, titolo=NOTTE) for i in range(mp.GIRI_DELLA_NOTTE + 1)]
+        gh = GhFinto(giri, {giri[-1]["databaseId"]: FINITO})  # il rapporto c'è solo nell'undicesimo
+        esito = self.leggi(gh)
+        self.assertEqual(esito.stato, "nessuno")
+        self.assertIn("nessun giro", self.detti[-1])
+        letti = [c[3] for c in gh.chiamate if c[1:3] == ["run", "view"]]
+        self.assertEqual(letti, [str(100 - i) for i in range(mp.GIRI_DELLA_NOTTE)])
+        self.assertFalse(self.base.exists())
 
     def test_un_nome_strano_non_chiede_niente(self):
         gh = GhFinto()
@@ -307,6 +333,13 @@ class RapportoTest(Base):
         self.assertEqual((self.cartella / mp.REGISTRO).read_text(encoding="utf-8"),
                          '{\n "tools/ramo_base.py": "2026-12-13",\n "tools/zeta.py": "2026-12-01"\n}\n')
 
+    def test_misura_finita_senza_il_suo_foglio(self):
+        self.scrivi_stato()
+        (self.cartella / "tools__ramo_base.py.md").unlink()
+        righe = mp.rapporto(FILE, cartella=self.cartella, oggi="2026-12-13").splitlines()
+        self.assertEqual(righe[:4], [mp.INIZIO, f"File: {FILE}", f"# Errori finti in {FILE}", ""])
+        self.assertEqual(righe[4], "Voto: visti 3 su 4 (75%). Sfuggiti: 1. Errori finti nel file: 5.")
+
     def test_senza_giorno_usa_oggi(self):
         self.scrivi_stato()
         mp.rapporto(FILE, cartella=self.cartella)
@@ -393,6 +426,14 @@ class MainTest(Base):
         uscita = subprocess.run([os.sys.executable, "-m", "tools.mutazioni_pubbliche"], capture_output=True, text=True,
                                 cwd=Path(__file__).resolve().parent.parent, check=False)
         self.assertEqual(uscita.returncode, 2)
+
+    def test_da_riga_di_comando_passa_gli_argomenti_e_il_codice(self):
+        uscita = io.StringIO()
+        with mock.patch.object(sys, "argv", ["mutazioni_pubbliche", "scegli", FILE]), redirect_stdout(uscita), \
+                warnings.catch_warnings(), self.assertRaises(SystemExit) as fine:
+            warnings.simplefilter("ignore", RuntimeWarning)  # runpy avvisa che il modulo è già caricato
+            runpy.run_module("tools.mutazioni_pubbliche", run_name="__main__")
+        self.assertEqual((fine.exception.code, uscita.getvalue()), (0, FILE + "\n"))
 
 
 if __name__ == "__main__":

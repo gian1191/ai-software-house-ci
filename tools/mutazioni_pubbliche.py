@@ -134,7 +134,7 @@ def _scrivi_base(modulo: str, voto: int, base: Path) -> None:
     except (OSError, ValueError):
         dati = {}
     dati.setdefault("voti", {})[modulo] = voto
-    mt.scrivi_sicuro(base, json.dumps(dati, indent=1, sort_keys=True) + "\n")
+    mt.scrivi_sicuro(base, json.dumps(dati, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
 
 
 def _giri(modulo: str, esegui: Callable) -> list[dict] | str:
