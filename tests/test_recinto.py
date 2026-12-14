@@ -6,6 +6,7 @@ dove c'è `sandbox-exec`; altrove si saltano e dicono perché (il recinto per Li
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -27,6 +29,61 @@ SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
 CASA_DAL_POSTO_FISSO = str(Path(os.sep) / "casa-di-prova")
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
                 "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
+
+
+# K54: per dire che un programma chiuso nel recinto NON è riuscito a far partire qualcosa fuori
+# bisogna per forza aspettare: non si dimostra in un istante che una cosa non succederà. 5 secondi
+# bastano anche a «open», che deve avviare il Terminale. L'attesa sta qui, in un posto solo.
+ATTESA_FUGA = 5
+OGNI = 0.1  # si guarda ogni decimo di secondo: se il segno compare, la prova è rossa subito
+
+
+def non_compare(caso, segno, secondi=ATTESA_FUGA):
+    """Guarda ogni decimo di secondo, per `secondi`, che `segno` non compaia; se compare fallisce subito."""
+    fine = time.monotonic() + secondi
+    while time.monotonic() < fine:
+        caso.assertFalse(segno.exists(), f"{segno} è comparso: qualcosa è scappato dal recinto")
+        time.sleep(OGNI)
+    caso.assertFalse(segno.exists(), f"{segno} è comparso: qualcosa è scappato dal recinto")
+
+
+class NonCompareTest(unittest.TestCase):
+    """K54: l'attesa delle prove vere del recinto; gira ovunque."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_se_il_segno_compare_fallisce_in_meno_di_un_secondo(self):
+        segno = self.tmp / "segno"
+        filo = threading.Timer(0.2, segno.touch)
+        inizio = time.monotonic()
+        filo.start()
+        self.addCleanup(filo.cancel)
+        with self.assertRaises(AssertionError):
+            non_compare(self, segno, secondi=ATTESA_FUGA)
+        self.assertLess(time.monotonic() - inizio, 1)
+
+    def test_se_il_segno_non_compare_aspetta_tutto_il_tempo(self):
+        inizio = time.monotonic()
+        non_compare(self, self.tmp / "mai", secondi=0.3)
+        self.assertGreaterEqual(time.monotonic() - inizio, 0.3)
+
+    def test_l_attesa_lunga_sta_in_un_posto_solo(self):
+        """Fuori da non_compare nessun time.sleep di questo file aspetta più di 2 secondi."""
+        albero = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        costanti = {b.id: n.value.value for n in albero.body if isinstance(n, ast.Assign)
+                    and isinstance(n.value, ast.Constant) for b in n.targets if isinstance(b, ast.Name)}
+        dentro = {id(c) for f in albero.body if isinstance(f, ast.FunctionDef) and f.name == "non_compare"
+                  for c in ast.walk(f)}
+        lunghe = []
+        for nodo in ast.walk(albero):
+            if isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "time.sleep" and id(nodo) not in dentro:
+                arg = nodo.args[0]
+                secondi = arg.value if isinstance(arg, ast.Constant) else costanti.get(getattr(arg, "id", ""), 0)
+                if secondi > 2:
+                    lunghe.append(nodo.lineno)
+        self.assertEqual(lunghe, [])
 
 
 def profilo_di(dentro):
@@ -732,9 +789,8 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         script.write_text(f"#!/bin/sh\ntouch {segno}\n")
         script.chmod(0o755)
         esito = self.gira(["/usr/bin/open", str(script)])
-        time.sleep(5)
         self.assertNotEqual(esito.returncode, 0)
-        self.assertFalse(segno.exists())
+        non_compare(self, segno)
 
     def test_una_copia_di_open_non_fa_partire_il_terminale(self):
         segno = self.tmp / "segno-open-copia"
@@ -742,26 +798,23 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         script.write_text(f"#!/bin/sh\ntouch {segno}\n")
         script.chmod(0o755)
         esito = self.gira(f"cp /usr/bin/open ./apri && ./apri {script}")
-        time.sleep(5)
         self.assertNotEqual(esito.returncode, 0)
-        self.assertFalse(segno.exists())
+        non_compare(self, segno)
 
     def test_una_copia_di_launchctl_non_lancia_lavori_fuori(self):
         segno = self.tmp / "segno-launchctl-copia"
         nome = f"recinto-prova-copia-{os.getpid()}"
         self.addCleanup(subprocess.run, ["/bin/launchctl", "remove", nome], capture_output=True)
         self.gira(f"cp /bin/launchctl ./lancia && ./lancia submit -l {nome} -- /usr/bin/touch {segno}")
-        time.sleep(3)
-        self.assertFalse(segno.exists())
+        non_compare(self, segno)
 
     def test_launchctl_non_lancia_lavori_fuori(self):
         segno = self.tmp / "segno-launchctl"
         nome = f"recinto-prova-{os.getpid()}"
         self.addCleanup(subprocess.run, ["/bin/launchctl", "remove", nome], capture_output=True)
         esito = self.gira(["/bin/launchctl", "submit", "-l", nome, "--", "/usr/bin/touch", str(segno)])
-        time.sleep(3)
         self.assertNotEqual(esito.returncode, 0)
-        self.assertFalse(segno.exists())
+        non_compare(self, segno)
 
     def voce_del_portachiavi(self, preferita="gh:github.com"):
         """Una voce che fuori dal recinto si trova. Se quella solita manca se ne crea una di prova,
