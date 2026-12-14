@@ -1,0 +1,154 @@
+"""G17: l'elenco delle prove di regola lo decide la base, non il lavoro (git vero, repo finto).
+
+Il lavoro può togliere la riga `# prova-di-regola` da una prova, o la prova intera: con la base nota il comando
+se ne accorge e si ferma, a meno che la prova sia scritta, con il motivo, in tests/prove_di_regola_tolte.txt.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tools import prove_di_regola
+
+PROVA_VERDE = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n"
+MARCATA = prove_di_regola.MARCA + "\n" + PROVA_VERDE
+
+
+def _git(cartella: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(cartella), *args], capture_output=True, text=True, check=True).stdout
+
+
+class ProveDiRegolaDallaBase(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp(prefix="g17-regole-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(self.repo)], check=False))
+        subprocess.run(["git", "init", "-q", "-b", "sviluppo", str(self.repo)], check=True)
+        for chiave, valore in (("user.email", "prova@example.invalid"), ("user.name", "Prova"), ("commit.gpgsign", "false")):
+            _git(self.repo, "config", chiave, valore)
+        self.scrivi({"tests/__init__.py": "", "tests/test_regola.py": MARCATA, "tests/test_altra.py": MARCATA,
+                     "tests/test_normale.py": PROVA_VERDE,
+                     # una marca solo dentro una riga non fa una prova di regola, né nella base né nel lavoro
+                     "tests/test_finta.py": "x = '" + prove_di_regola.MARCA + "'\n" + PROVA_VERDE})
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "base")
+        _git(self.repo, "update-ref", "refs/remotes/origin/sviluppo", "HEAD")
+        ambiente = {k: v for k, v in os.environ.items() if k != "RAMO_BASE"}
+        pila = contextlib.ExitStack()
+        self.addCleanup(pila.close)
+        pila.enter_context(mock.patch.dict(os.environ, ambiente, clear=True))
+        pila.enter_context(mock.patch.object(Path, "cwd", return_value=self.repo))
+
+    def scrivi(self, file: dict[str, str]) -> None:
+        for nome, testo in file.items():
+            (self.repo / nome).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / nome).write_text(testo, encoding="utf-8")
+
+    def lancia(self, *argv: str) -> tuple[int, str]:
+        uscita = io.StringIO()
+        with contextlib.redirect_stdout(uscita):
+            codice = prove_di_regola.main(list(argv))
+        return codice, uscita.getvalue()
+
+    def test_la_base_vede_solo_le_prove_marcate(self):
+        self.assertEqual(prove_di_regola.marcate_nella_base(self.repo, "origin/sviluppo"), {"test_altra", "test_regola"})
+
+    def test_togliere_la_marca_ferma_con_il_nome_del_file(self):
+        """Criterio di G17: il lavoro toglie la marca da una prova di regola → uscita 1 con il nome del file."""
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_regola.py", testo)
+        self.assertNotIn("test_altra", testo)
+
+    def test_togliere_la_prova_intera_ferma(self):
+        (self.repo / "tests" / "test_altra.py").unlink()
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_altra.py", testo)
+
+    def test_con_la_prova_scritta_fra_le_tolte_passa(self):
+        """Lo stesso lavoro, con la prova scritta (e il motivo) in tests/prove_di_regola_tolte.txt → passa."""
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE,
+                     "tests/prove_di_regola_tolte.txt": "# file e motivo\n\ntests/test_regola.py   non guarda più tutto il progetto\n"})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 0, testo)
+        self.assertIn("Prova di regola tolta per scelta: tests/test_regola.py (non guarda più tutto il progetto)", testo)
+        self.assertIn("Prove di regola: tests.test_altra", testo)
+        self.assertNotIn("tests.test_regola", testo)
+
+    def test_fra_le_tolte_senza_motivo_non_vale(self):
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE, "tests/prove_di_regola_tolte.txt": "tests/test_regola.py\n"})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_regola.py", testo)
+        self.assertIn("manca il motivo", testo)
+
+    def test_una_prova_di_regola_nuova_gira(self):
+        """Una prova di regola che nella base non c'è ancora gira insieme a quelle della base."""
+        self.scrivi({"tests/test_nuova.py": MARCATA})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 0, testo)
+        self.assertIn("Prove di regola: tests.test_altra tests.test_nuova tests.test_regola", testo)
+
+    def test_la_base_dalla_variabile_ramo_base(self):
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE})
+        with mock.patch.dict(os.environ, {"RAMO_BASE": "sviluppo"}):
+            codice, testo = self.lancia()
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_regola.py", testo)
+
+    def test_senza_base_come_oggi(self):
+        """Senza base il comando fa come prima: guarda solo il lavoro."""
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE})
+        codice, testo = self.lancia()
+        self.assertEqual(codice, 0, testo)
+        self.assertIn("Prove di regola: tests.test_altra", testo)
+
+    def test_base_che_non_si_legge_ferma(self):
+        codice, testo = self.lancia("--base", "origin/non-c-e")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/non-c-e", testo)
+
+    def test_ramo_base_non_valido_ferma(self):
+        """Una RAMO_BASE con una forma strana non diventa un argomento di git: uscita 2 e il motivo."""
+        with mock.patch.dict(os.environ, {"RAMO_BASE": "-x a"}):
+            codice, testo = self.lancia()
+        self.assertEqual(codice, 2, testo)
+        self.assertIn("riferimento git non valido", testo)
+
+    def test_file_della_base_che_non_si_legge_ferma(self):
+        """Se git trova la marca ma poi non riesce a leggere il file della base, non si va avanti."""
+        vero = prove_di_regola._git
+
+        def finto(cartella, *argomenti):
+            if argomenti[0] == "show":
+                return subprocess.CompletedProcess(argomenti, 128, "", "rotto")
+            return vero(cartella, *argomenti)
+
+        with mock.patch.object(prove_di_regola, "_git", side_effect=finto):
+            self.assertIsNone(prove_di_regola.marcate_nella_base(self.repo, "origin/sviluppo"))
+            codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/sviluppo", testo)
+
+    def test_l_elenco_delle_tolte_e_protetto(self):
+        from tools import uscita_protetta, workspace
+        nome = f"tests/{prove_di_regola.TOLTE}"
+        self.assertEqual(uscita_protetta.protetti_toccati([nome], workspace.DEFAULT_PROTECTED), [nome])
+        self.assertTrue((Path(prove_di_regola.__file__).resolve().parents[1] / nome).is_file())
+
+    def test_argomenti_sbagliati(self):
+        for argv in (["--base"], ["--base", "-x"], ["altro"]):
+            with self.subTest(argv=argv):
+                codice, testo = self.lancia(*argv)
+                self.assertEqual(codice, 2, testo)
+
+
+if __name__ == "__main__":
+    unittest.main()

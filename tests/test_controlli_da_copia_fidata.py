@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,6 +65,19 @@ exit $esito
 """
 # Moduli finti del RAMO: il lavoro li cambia per dire sempre «ok».
 OK_SEMPRE = 'print("ok"); raise SystemExit(0)\n'
+# G16: gli attrezzi piccoli del land (avvisi, sovrapposizioni, Sonar dopo il land, attesa del lucchetto) lasciano un
+# file segno «<chi>-<attrezzo>» nella cartella SEGNO_DIR: «base» se gira la versione approvata, «lavoro» se gira la sua.
+ATTREZZI_PICCOLI = ("notifica_esito", "sovrapposizioni", "sonar_dopo_land", "avviso_attesa")
+SEGNO = """import os
+from pathlib import Path
+cartella = os.environ.get("SEGNO_DIR")
+if cartella:
+    Path(cartella, "{chi}-{attrezzo}").write_text("x", encoding="utf-8")
+"""
+
+
+def segni(chi: str) -> dict[str, str]:
+    return {f"tools/{a}.py": SEGNO.format(chi=chi, attrezzo=a) for a in ATTREZZI_PICCOLI}
 
 
 def _git(cartella: Path, *args: str) -> str:
@@ -99,7 +113,7 @@ class LandConCopiaFidata(unittest.TestCase):
             "tools/test_mirati_land.py": TEST_MIRATI_BASE, "tools/prove_di_regola.py": REGOLE_BASE,
             "tools/doc_obbligatoria.py": PASSA, "tools/doc_costanti.py": PASSA, "tools/non_rompere.py": PASSA,
             "tools/copertura_js.py": RADICE_COL_LAVORO, "tools/copertura_shell.py": base_copertura_shell,
-            "tools/sonar_copertura.py": RADICE_COL_LAVORO,
+            "tools/sonar_copertura.py": RADICE_COL_LAVORO, **segni("base"),
             "tests/__init__.py": "", "tests/test_base.py": "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n",
             ".gitignore": ".venv/\nruns/\nwork/\n",
         })
@@ -123,14 +137,16 @@ class LandConCopiaFidata(unittest.TestCase):
         _git(self.wt, "commit", "-q", "-m", "lavoro")
         return _git(self.wt, "rev-parse", "HEAD")
 
-    def land(self, **in_piu: str) -> subprocess.CompletedProcess:
+    def land(self, cartella: Path | None = None, **in_piu: str) -> subprocess.CompletedProcess:
         ambiente = {k: v for k, v in os.environ.items()
                     if k not in {"CHECK_CMD", "TEST_CMD", "DOC_CMD", "REGOLE_CMD", "SKIP_CHECKS", "SKIP_TESTS",
-                                 "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE"}}
+                                 "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE",
+                                 "SEGNO_DIR", "SONAR_SU_SVILUPPO", "SONAR_CORREZIONE"}}
         ambiente["RAMO_BASE"] = "sviluppo"
         ambiente.update(in_piu)
-        return subprocess.run(["bash", str(self.casa / "tools" / "session_sync.sh"), "land", TEMA], cwd=self.casa,
-                              env=ambiente, capture_output=True, text=True, timeout=120, check=False)
+        return subprocess.run(["bash", str(self.casa / "tools" / "session_sync.sh"), "land", TEMA],
+                              cwd=cartella or self.casa, env=ambiente, capture_output=True, text=True, timeout=120,
+                              check=False)
 
     def pubblicato(self) -> str:
         return _git(self.origin, "rev-parse", "sviluppo")
@@ -213,6 +229,66 @@ class LandConCopiaFidata(unittest.TestCase):
         self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
         self.assertIn("nella copia per i controlli mancano dei file (docs/nota.md): non pubblico", esito.stderr)
         self.assertEqual(self.pubblicato(), self.base_sha)
+
+    # G16: anche gli attrezzi piccoli del land girano dalla copia approvata, mai dalla cartella del lavoro.
+
+    def segni_lasciati(self) -> list[str]:
+        return sorted(p.name for p in self.segni.iterdir())
+
+    def land_con_segni(self, **in_piu: str) -> subprocess.CompletedProcess:
+        """Come land_automatico: lo script della casa, lanciato stando nella cartella del lavoro."""
+        self.segni = self.tmp / "segni"
+        self.segni.mkdir()
+        return self.land(cartella=self.wt, SEGNO_DIR=str(self.segni), **in_piu)
+
+    def test_land_riuscito_non_fa_girare_gli_attrezzi_del_lavoro(self):
+        """Criterio di G16: il lavoro cambia avvisi, sovrapposizioni e Sonar dopo il land; girano quelli approvati."""
+        self.prepara()
+        testa = self.lavoro({**segni("lavoro"), "docs/nota.md": "nota\n"})
+        esito = self.land_con_segni(SONAR_SU_SVILUPPO="1")
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertEqual(self.pubblicato(), testa)
+        self.assertEqual(self.segni_lasciati(), ["base-notifica_esito", "base-sonar_dopo_land", "base-sovrapposizioni"])
+
+    def test_land_fermato_non_fa_girare_gli_attrezzi_del_lavoro(self):
+        """Il land si ferma ai controlli: l'avviso «non pubblicato» parte dalla copia approvata."""
+        self.prepara(base_land_checks=LAND_CHECKS_BLOCCA)
+        self.lavoro({**segni("lavoro"), "docs/nota.md": "nota\n"})
+        esito = self.land_con_segni()
+        self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("controlli di qualità non superati", esito.stderr)
+        self.assertEqual(self.pubblicato(), self.base_sha)
+        self.assertEqual(self.segni_lasciati(), ["base-notifica_esito", "base-sovrapposizioni"])
+
+    def test_land_fermato_prima_della_copia_avvisa_con_gli_attrezzi_della_casa(self):
+        """Fermato prima che la copia fidata esista (blocco Sonar): l'avviso usa tools/ della casa, non del lavoro."""
+        self.prepara()
+        self.lavoro({**segni("lavoro"), "docs/nota.md": "nota\n"})
+        (self.casa / "runs").mkdir()
+        (self.casa / "runs" / "sonar-blocco.txt").write_text("motivo\n", encoding="utf-8")
+        esito = self.land_con_segni()
+        self.assertEqual(esito.returncode, 1, esito.stdout + esito.stderr)
+        self.assertIn("Sonar è peggiorato", esito.stderr)
+        self.assertEqual(self.segni_lasciati(), ["base-notifica_esito"])
+
+    def test_attesa_del_lucchetto_avvisa_con_gli_attrezzi_della_casa(self):
+        """Un altro land tiene il lucchetto: l'avviso d'attesa parte da tools/ della casa, non del lavoro."""
+        self.prepara()
+        testa = self.lavoro({**segni("lavoro"), "docs/nota.md": "nota\n"})
+        altro = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(altro.kill)
+        lucchetto = Path(_git(self.casa, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "session-sync.lock"
+        lucchetto.mkdir()
+        (lucchetto / "pid").write_text(f"{altro.pid}\n", encoding="utf-8")
+        (lucchetto / "chi").write_text("altro-tema\n", encoding="utf-8")
+        tempo = threading.Timer(1.0, lambda: (altro.kill(), altro.wait()))
+        tempo.start()
+        self.addCleanup(tempo.cancel)
+        esito = self.land_con_segni()
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn("Aspetto che finisca il land di altro-tema", esito.stdout)
+        self.assertEqual(self.pubblicato(), testa)
+        self.assertEqual(self.segni_lasciati(), ["base-avviso_attesa", "base-notifica_esito", "base-sovrapposizioni"])
 
 
 class GateDellaCasa(unittest.TestCase):

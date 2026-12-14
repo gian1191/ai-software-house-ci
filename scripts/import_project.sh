@@ -56,9 +56,13 @@ else
   git init -q -b main
 fi
 
-# .gitignore: aggiunge solo le righe mancanti
+# I nomi dei file che di solito contengono chiavi: un punto solo, per il .gitignore e per il controllo della storia.
+NOMI_CHIAVE=(".env" ".env.*" "*.env" "*.pem" "*.key" "credentials*.json")
+NOMI_CHIAVE+=("id_rsa" "id_ed25519" "*.p12" "*.pfx" ".npmrc" ".netrc" "secrets.json")
+
+# .gitignore: aggiunge solo le righe mancanti (così lo script non salva una chiave che stava solo sul disco)
 touch .gitignore
-for line in ".env" ".env.*" "!.env.example" "node_modules/" "venv/" ".venv/" "__pycache__/" \
+for line in "${NOMI_CHIAVE[@]}" "!.env.example" "node_modules/" "venv/" ".venv/" "__pycache__/" \
             "*.sqlite" "*.sqlite3" "*.db" "*.db-journal" "pgdata/" ".DS_Store"; do
   grep -qxF -- "$line" .gitignore || echo "$line" >> .gitignore
 done
@@ -93,37 +97,101 @@ else
       commit -q -m "Import in Ai-Software-House"
 fi
 
-# Chiavi nei salvataggi: toglierle adesso non basta, la spinta porta su GitHub anche quelli vecchi.
-# Si guarda tutta la storia vera (anche altri rami, unioni e cambi di nome), prima di spingere.
-if [[ $NO_GITHUB -eq 0 ]]; then
-  ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-  trap 'rm -f "$ELENCO"' EXIT  # l'elenco sparisce anche se lo script si ferma a metà
-  # GIT_GRAFT_FILE=/dev/null: un file .git/info/grafts non può nascondere un salvataggio al controllo.
-  GIT_GRAFT_FILE=/dev/null git --no-replace-objects log --all --root --diff-merges=separate --no-renames --no-show-signature \
-    --diff-filter=A --name-only --format= -z > "$ELENCO"
-  sort -z -u -o "$ELENCO" "$ELENCO"
-  CHIAVI=()
+# Chiavi nei salvataggi: toglierle adesso non basta, una spinta porta su GitHub anche quelli vecchi.
+# Si guarda tutta la storia vera (anche altri rami, etichette, unioni e cambi di nome), anche con --no-github:
+# chi poi spinge a mano deve saperlo.
+e_chiave() {  # vero se il nome del file (senza cartella) è uno di NOMI_CHIAVE, maiuscole o minuscole
+  local nome="${1##*/}" schema esito=1
   shopt -s nocasematch
+  for schema in "${NOMI_CHIAVE[@]}"; do
+    if [[ "$nome" == $schema && "$nome" != ".env.example" ]]; then esito=0; fi
+  done
+  shopt -u nocasematch
+  return $esito
+}
+git_vero() {  # GIT_GRAFT_FILE=/dev/null e niente «replace»: nessun trucco del computer nasconde un salvataggio
+  GIT_GRAFT_FILE=/dev/null git --no-replace-objects "$@"
+}
+leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (nomi separati da NUL)
+  local file
+  TROVATE=()
+  sort -z -u -o "$ELENCO" "$ELENCO"
   exec 3< "$ELENCO"
   while IFS= read -r -d '' file <&3; do
-    case "${file##*/}" in
-      .env.example) ;;
-      .env|.env.*|*.env|*.pem|*.key|credentials*.json) CHIAVI+=("$file") ;;
-    esac
+    if e_chiave "$file"; then TROVATE+=("$file"); fi
   done
   exec 3<&-
-  shopt -u nocasematch
-  rm -f "$ELENCO"
-  if [[ ${#CHIAVI[@]} -gt 0 ]]; then
-    if [[ $CHIAVI_CAMBIATE -eq 1 ]]; then
-      echo "   ATTENZIONE: hai scritto --ho-cambiato-le-chiavi: questi file vanno su GitHub insieme alla storia:"
-      printf '     %s\n' "${CHIAVI[@]}"
-    else
-      echo "Errore: la chiave è nella storia: cambiala e ripulisci la storia." >&2
-      printf '   file trovato: %s\n' "${CHIAVI[@]}" >&2
-      echo "Non ho spinto niente su GitHub. Se hai già cambiato le chiavi, rilancia con --ho-cambiato-le-chiavi." >&2
-      exit 1
+}
+chiavi_nei_salvataggi() {  # i file delle chiavi entrati in uno dei salvataggi indicati (--all, un ramo...)
+  git_vero log "$@" --root --diff-merges=separate --no-renames --no-show-signature \
+    --diff-filter=A --name-only --format= -z -- > "$ELENCO"
+  leggi_chiavi
+}
+luogo() {  # dove sta un riferimento, in parole
+  case "$1" in
+    refs/heads/*) echo "ramo ${1#refs/heads/}" ;;
+    refs/tags/*) echo "etichetta ${1#refs/tags/}" ;;
+    HEAD) echo "salvataggio attuale, fuori dai rami" ;;
+    *) echo "riferimento $1" ;;
+  esac
+}
+elenca() {  # una riga per file, con dove sta; con «spinta» dice anche se parte con questa spinta
+  local i j luoghi parte riga
+  for i in ${CHIAVI[@]+"${!CHIAVI[@]}"}; do
+    luoghi="" parte=0
+    for j in ${DOVE_FILE[@]+"${!DOVE_FILE[@]}"}; do
+      if [[ "${DOVE_FILE[$j]}" == "${CHIAVI[$i]}" ]]; then
+        luoghi="${luoghi:+$luoghi, }${DOVE_LUOGO[$j]}"
+        if [[ "${DOVE_LUOGO[$j]}" == "$ATTUALE" ]]; then parte=1; fi
+      fi
+    done
+    riga="file trovato"
+    if [[ "${1:-}" == spinta ]]; then
+      riga="resta fuori da questa spinta"; [[ $parte -eq 0 ]] || riga="parte con questa spinta"
     fi
+    printf '   %s: %s (%s)\n' "$riga" "${CHIAVI[$i]}" "$luoghi"
+  done
+  for i in ${ILLEGGIBILI[@]+"${ILLEGGIBILI[@]}"}; do
+    printf '   %s: punta dritta a un file senza nome, non so leggerlo: guardalo a mano\n' "$(luogo "$i")"
+  done
+}
+
+ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
+trap 'rm -f "$ELENCO"' EXIT  # l'elenco sparisce anche se lo script si ferma a metà
+chiavi_nei_salvataggi --all  # si ferma qui se un ramo è rotto
+CHIAVI=(${TROVATE[@]+"${TROVATE[@]}"}) DOVE_FILE=() DOVE_LUOGO=() ILLEGGIBILI=() RIFERIMENTI=()
+ATTUALE="$(luogo "$(git symbolic-ref -q HEAD || echo HEAD)")"  # il ramo che parte con la spinta dello script
+git_vero for-each-ref --format='%(refname)' > "$ELENCO"
+while IFS= read -r rif; do RIFERIMENTI+=("$rif"); done < "$ELENCO"
+git symbolic-ref -q HEAD >/dev/null || RIFERIMENTI+=(HEAD)
+# Ogni riferimento, uno per uno: per sapere dove sta ogni file e per aprire le etichette che puntano
+# dritte a un albero (una cartella) o a un file, che «log --all» salta.
+for rif in ${RIFERIMENTI[@]+"${RIFERIMENTI[@]}"}; do
+  case "$(git_vero cat-file -t "$rif^{}")" in
+    commit) chiavi_nei_salvataggi "$rif" ;;
+    tree) git_vero ls-tree -r -z --name-only "$rif^{}" > "$ELENCO"; leggi_chiavi ;;
+    *) ILLEGGIBILI+=("$rif"); TROVATE=() ;;
+  esac
+  for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
+    DOVE_FILE+=("$file"); DOVE_LUOGO+=("$(luogo "$rif")")
+    nuovo=1
+    for gia in ${CHIAVI[@]+"${CHIAVI[@]}"}; do [[ "$gia" != "$file" ]] || nuovo=0; done
+    [[ $nuovo -eq 0 ]] || CHIAVI+=("$file")
+  done
+done
+rm -f "$ELENCO"
+if [[ ${#CHIAVI[@]} -gt 0 || ${#ILLEGGIBILI[@]} -gt 0 ]]; then
+  if [[ $NO_GITHUB -eq 1 ]]; then
+    echo "   ATTENZIONE: nella storia c'è una chiave: prima di spingere a mano, cambiala e ripulisci la storia."
+    elenca
+  elif [[ $CHIAVI_CAMBIATE -eq 1 ]]; then
+    echo "   ATTENZIONE: hai scritto --ho-cambiato-le-chiavi. Questi file sono nella storia; con questa spinta parte solo il ${ATTUALE}:"
+    elenca spinta
+  else
+    echo "Errore: la chiave è nella storia: cambiala e ripulisci la storia." >&2
+    elenca >&2
+    echo "Non ho spinto niente su GitHub. Se hai già cambiato le chiavi, rilancia con --ho-cambiato-le-chiavi." >&2
+    exit 1
   fi
 fi
 
