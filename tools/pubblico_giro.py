@@ -13,7 +13,8 @@ Il blocco è uno solo (.blocco). C95: chi lo trova preso riceve «un altro giro 
 (--promozione) lascia il file promozione-in-attesa.txt e, finché è fresco, gli altri cedono il turno a lei. Chi prende e
 lascia il blocco è scritto in blocco.log. Dopo un errore il blocco si lascia prima di mandare l'avviso.
 G40: accanto a «riprovo al prossimo giro» c'è l'impronta dell'errore e da quanti giri di fila è lo stesso
-(errori-di-fila.txt): così la sentinella capisce quando un errore non passa da solo. Un giro riuscito azzera il conto.
+(errori-di-fila.txt): così la sentinella capisce quando un errore non passa da solo. Ogni chiamante (giro di main,
+candidata di un ramo, promozione) ha il suo conto: un giro riuscito azzera solo il conto di chi l'ha fatto.
 Quando lo scanner blocca, l'avviso dice quanti casi, dove sta l'elenco e i primi tre (file e riga, mai il valore).
 """
 from __future__ import annotations
@@ -53,12 +54,14 @@ PROMOZIONE = "--promozione"  # chi chiede è la promozione in main: ha la preced
 IN_ATTESA = "promozione-in-attesa.txt"
 SCADENZA_ATTESA = 10 * 60  # secondi: una promozione che ha smesso di aspettare non ferma gli altri per sempre
 REGISTRO_BLOCCO = "blocco.log"
-FILE_ERRORI = "errori-di-fila.txt"  # G40: «impronta<TAB>giri» dell'ultimo errore; un giro riuscito lo toglie
+FILE_ERRORI = "errori-di-fila.txt"  # G40: una riga «chiamante<TAB>impronta<TAB>giri» per ogni chiamante fermo
+CONTI_TENUTI = 50  # G40: i chiamanti fermi ricordati al massimo (i rami casa/… che non tornano non lo fanno crescere)
 CASI_AVVISO = 3  # G40: quanti casi dello scanner finiscono nell'avviso
 RIGHE_REGISTRO = 500
 
 PROVA = False  # --prova: nessun commit e nessun invio (lo decide main)
 ERRORE_DEL_GIRO = None  # G40: impronta dell'errore di questo giro (None: il giro non si è fermato su un errore)
+CHI = "giro di main"  # G40: chi usa il portiere in questo giro (lo decide main); ognuno ha il suo conto degli errori
 RAMO = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -101,19 +104,41 @@ def riprovo(errore):
     """
     global ERRORE_DEL_GIRO
     impronta = impronta_errore(errore)
-    vecchia, _, conto = leggi(FILE_ERRORI).partition("\t")
-    giri = int(conto) + 1 if vecchia == impronta and conto.isdigit() else 1
+    conti = conti_errori()
+    vecchia, giri = conti.pop(CHI, ("", 0))
+    giri = giri + 1 if vecchia == impronta else 1
     if not PROVA:
-        scrivi(FILE_ERRORI, f"{impronta}\t{giri}")
+        conti[CHI] = (impronta, giri)
+        scrivi_conti(conti)
     ERRORE_DEL_GIRO = impronta
     return f"{RIPROVO}: stesso errore da {giri} giri di fila (impronta {impronta})"
 
 
-def azzera_errori():
-    """Un giro arrivato in fondo senza fermarsi su un errore: il conto degli errori di fila riparte da zero."""
-    if not PROVA:
+def conti_errori():
+    """{chiamante: (impronta, giri)} da FILE_ERRORI; le righe che non hanno la forma giusta si lasciano cadere."""
+    conti = {}
+    for riga in leggi(FILE_ERRORI).splitlines():
+        parti = riga.split("\t")
+        if len(parti) == 3 and parti[2].isdigit():
+            conti[parti[0]] = (parti[1], int(parti[2]))
+    return conti
+
+
+def scrivi_conti(conti):
+    righe = [f"{chi}\t{impronta}\t{giri}" for chi, (impronta, giri) in conti.items()][-CONTI_TENUTI:]
+    if righe:
+        scrivi(FILE_ERRORI, "\n".join(righe))
+    else:
         with contextlib.suppress(FileNotFoundError):
             os.remove(p(FILE_ERRORI))
+
+
+def azzera_errori():
+    """Un giro arrivato in fondo senza fermarsi su un errore: riparte da zero solo il conto di chi l'ha fatto."""
+    if not PROVA:
+        conti = conti_errori()
+        conti.pop(CHI, None)
+        scrivi_conti(conti)
 
 
 def primi_casi(trovati, quanti=CASI_AVVISO):
@@ -470,7 +495,7 @@ def dopo(argv, opzione):
 
 
 def main(argv=None):
-    global PROVA, ERRORE_DEL_GIRO
+    global PROVA, ERRORE_DEL_GIRO, CHI
     argv = sys.argv[1:] if argv is None else argv
     PROVA = "--prova" in argv
     ERRORE_DEL_GIRO = None
@@ -486,7 +511,7 @@ def main(argv=None):
         if PROVA:
             return rispondi(1, "--candidata non si usa con --prova")
     promozione = PROMOZIONE in argv
-    chi = chiamante(scelta, ramo, promozione)
+    chi = CHI = chiamante(scelta, ramo, promozione)  # G40: riprovo arriva solo dopo il controllo con RAMO
     if not promozione and promozione_in_attesa():
         print(OCCUPATO)  # cede il turno alla promozione: chi chiede riprova da solo
         return 0 if scelta is None else 3

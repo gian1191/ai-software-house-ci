@@ -565,17 +565,32 @@ class ErroreDiFilaTest(Banco):
             self.assertEqual((codice, self.conto()[0]), (1, volta))
             self.assertIn(f"stesso errore da {volta} giri di fila", uscita)
         impronta = self.conto()[1]
-        self.assertEqual(self.leggi(giro.FILE_ERRORI).strip(), f"{impronta}\t7")
+        self.assertEqual(self.leggi(giro.FILE_ERRORI).strip(), f"candidata sviluppo\t{impronta}\t7")
         self.errore("altrove")  # errore diverso: il conto riparte
         self.assertEqual(self.conto()[0], 1)
         self.assertNotEqual(self.conto()[1], impronta)
         self.errore()
         self.assertEqual(self.conto(), (1, impronta))
+        albero = self.scrivi_e_invia({"c.py": "x = 4\n"}, ramo="lavoro")
         with mock.patch.dict(os.environ):
-            self.assertEqual(self.zitto(giro.main, [])[0], 0)  # giro riuscito: conto azzerato
+            self.assertEqual(self.zitto(giro.main, ["--candidata", albero])[0], 3)  # giro riuscito: conto azzerato
         self.assertFalse((self.casa / giro.FILE_ERRORI).exists())
         self.errore()
         self.assertEqual(self.conto(), (1, impronta))
+
+    def test_un_giro_di_main_riuscito_non_azzera_il_conto_della_candidata(self):
+        # nota 1 del controllore sulla 953: il giro di main del Mac (ogni 20 minuti) azzerava il conto della sentinella
+        for volta in range(1, 9):
+            codice, uscita = self.errore()
+            self.assertEqual((codice, self.conto()[0]), (1, volta))
+            with mock.patch.dict(os.environ):
+                self.assertEqual(self.zitto(giro.main, [])[0], 0)
+        self.assertIn("stesso errore da 8 giri di fila", uscita)
+        with mock.patch.dict(os.environ), mock.patch.object(giro, "PRIVATO", str(self.tmp / "manca")):
+            self.zitto(giro.main, ["--candidata", "a" * 40, "--ramo", "casa/altro"])  # un altro chiamante: conto suo
+        self.assertEqual(self.conto()[0], 1)
+        self.assertEqual(self.errore()[0], 1)
+        self.assertEqual(self.conto()[0], 9)
 
     def test_fermo_senza_parole_conta_come_errore_e_giro_occupato_non_azzera(self):
         (self.casa / "parole-private.txt").unlink()
@@ -586,8 +601,20 @@ class ErroreDiFilaTest(Banco):
                 self.assertIn(f"stesso errore da {volta} giri di fila", uscita)
             with open(self.casa / ".blocco", "w") as blocco:
                 fcntl.flock(blocco, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.assertEqual(self.zitto(giro.main, [])[0], 0)
+                self.assertEqual(self.zitto(giro.main, ["--candidata", "a" * 40])[0], 3)
         self.assertTrue(self.leggi(giro.FILE_ERRORI).strip().endswith("\t2"))
+
+    def test_righe_vecchie_tolte_e_chiamanti_ricordati_al_massimo_cinquanta(self):
+        vecchie = ["abc\t4", "righe\tsenza\tnumero"] + [f"candidata casa/r{n}\timp{n}\t2" for n in range(50)]
+        (self.casa / giro.FILE_ERRORI).write_text("\n".join(vecchie) + "\n", encoding="utf-8")
+        self.errore()
+        righe = self.leggi(giro.FILE_ERRORI).splitlines()
+        self.assertEqual(len(righe), giro.CONTI_TENUTI)
+        self.assertEqual(righe[0], "candidata casa/r1\timp1\t2")  # la più vecchia è uscita
+        self.assertTrue(righe[-1].startswith("candidata sviluppo\t"))
+        with mock.patch.dict(os.environ):
+            self.assertEqual(self.zitto(giro.main, [])[0], 0)  # il giro di main non tocca i conti degli altri
+        self.assertEqual(len(self.leggi(giro.FILE_ERRORI).splitlines()), giro.CONTI_TENUTI)
 
     def test_in_prova_il_conto_non_si_tocca(self):
         (self.casa / giro.FILE_ERRORI).write_text("abc\t4\n", encoding="utf-8")
