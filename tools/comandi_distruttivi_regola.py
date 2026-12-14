@@ -30,9 +30,20 @@ MOTIVO_PULIZIA = "«git clean» cancella i file non salvati: serve il sì di Tit
 MOTIVO_FERMA = "I programmi non tuoi (casa, ufficio, fila) li ferma Titolare: serve il suo sì."
 MOTIVO_RETE = ("Nel comando c'è «git reset --hard» o «git clean -f» dentro un testo che le shell possono leggere in modo "
                "diverso: nel dubbio serve il sì di Titolare.")
-SEPARATORI = re.compile(r"\$\(|[;&|(){}\n`]")
-PRIMA = {"then", "do", "else", "elif", "!", "eval", "exec", "nohup", "time"}
-SUDO_CON_VALORE = {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"}
+SEPARATORI = re.compile(r"\$\(|[;|(){}\n`]|(?<![<>])&")  # in «2>&1» la «&» non separa
+PRIMA = {"then", "do", "else", "elif", "!", "eval", "nohup", "if", "while", "until"}
+# Comandi che lanciano il comando scritto dopo, con le loro opzioni che prendono un valore (G48).
+LANCIATORI = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"},
+    "command": set(), "time": set(), "exec": {"-a"}, "nice": {"-n"},
+    "env": {"-u", "-C", "-P", "--unset", "--chdir"},
+    "xargs": {"-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "-a", "-d"},
+}
+ASSEGNAZIONE = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
+REDIREZIONE = re.compile(r"\d*[<>]")
+SOLO_REDIREZIONE = re.compile(r"\d*[<>]+[&|]?")
+PAROLA = re.compile(r"""(?:[^\s'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+""", re.S)
+PEZZO_DI_PAROLA = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.S)
 PULIZIA_FORZATA = re.compile(r"-[a-zA-Z]*f")
 DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za-z]*c[A-Za-z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")"""
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
@@ -264,33 +275,79 @@ def _testi(comando, profondita=0):
             yield from _testi(interno, profondita + 1)
 
 
+def _senza_apice(trovato):
+    return next(g for g in trovato.groups() if g is not None)
+
+
+def _parole_vere(pezzo):
+    """Le parole come le legge la shell: un testo fra apici resta una parola sola, apici e barre si tolgono."""
+    return [PEZZO_DI_PAROLA.sub(_senza_apice, trovato.group()) for trovato in PAROLA.finditer(pezzo)]
+
+
+def _viste(pezzo):
+    """Le parole del pezzo in due modi: spezzate agli spazi (come sempre) e come le legge la shell (G48).
+
+    Il secondo modo serve solo se ci sono apici o barre e, tolti quelli, compare «git» o «kill»: così un testo
+    lunghissimo senza comandi non rallenta il guardiano.
+    """
+    yield pezzo.split()
+    if re.search(r"git|kill", re.sub(r"['\"\\]", "", pezzo)) and re.search(r"['\"\\]", pezzo):
+        yield _parole_vere(pezzo)
+
+
 def _senza_prefissi(parole):
-    """Le parole del comando vero, senza `then`, `do`, `sudo -u x` e simili davanti."""
+    """Le parole del comando vero, senza quello che sta davanti e lo lancia soltanto.
+
+    Si tolgono `then`, `do`, `if`, `while`, `until` e simili, le variabili (`x=1`), le redirezioni (`>/dev/null`,
+    `2>&1`, `> file`) e i comandi che lanciano il comando dopo (`sudo`, `command`, `env`, `nice`, `time -p`,
+    `xargs`, `exec`) con le loro opzioni. `command -v` e `-V` dicono solo dov'è il comando: non lo lanciano.
+    """
     i = 0
     while i < len(parole):
-        if parole[i] in PRIMA:
+        parola = parole[i]
+        if parola in PRIMA or ASSEGNAZIONE.match(parola):
             i += 1
-        elif parole[i] == "sudo":
+        elif REDIREZIONE.match(parola):
+            i += 2 if SOLO_REDIREZIONE.fullmatch(parola) else 1  # «> file»: anche la parola dopo è della redirezione
+        elif parola in LANCIATORI:
+            con_valore = LANCIATORI[parola]
             i += 1
-            while i < len(parole) and parole[i].startswith("-"):
-                i += 2 if parole[i] in SUDO_CON_VALORE else 1
+            while i < len(parole) and parole[i].startswith("-"):  # anche «--», la fine delle opzioni
+                if parola == "command" and re.search("[vV]", parole[i]):
+                    return []
+                i += 2 if parole[i] in con_valore else 1
         else:
             break
     return parole[i:]
 
 
+def _accorciata(parola, lunga):
+    """Vero se `parola` è `lunga` scritta per intero o accorciata come la accetta git (`--ha` per `--hard`)."""
+    return lunga in parola or len(parola) >= 3 and lunga.startswith(parola)
+
+
 def _risposta(parole):
     if not parole:
         return None
-    if re.match(r"(?:kill|pkill|killall)\b", parole[0]):
+    nome = re.sub(r"['\"\\]", "", parole[0])  # «\git», «"git"» e «g''it» sono sempre git
+    if re.match(r"(?:kill|pkill|killall)\b", nome):
         return ("chiedi", MOTIVO_FERMA)
-    if parole[0] != "git":
+    if nome != "git":
         return None
-    if "reset" in parole and any("--hard" in p for p in parole[parole.index("reset") + 1:]):
+    if "reset" in parole and any(_accorciata(p, "--hard") for p in parole[parole.index("reset") + 1:]):
         return ("blocca", MOTIVO_RESET)
-    if "clean" in parole and any(PULIZIA_FORZATA.match(p) for p in parole[parole.index("clean") + 1:]):
+    if "clean" in parole and any(PULIZIA_FORZATA.match(p) or _accorciata(p, "--force")
+                                 for p in parole[parole.index("clean") + 1:]):
         return ("chiedi", MOTIVO_PULIZIA)
     return None
+
+
+def _risposte(pezzo):
+    """Le risposte per un pezzo di comando, guardato nei due modi di `_viste`."""
+    for parole in _viste(pezzo):
+        risposta = _risposta(_senza_prefissi(parole))
+        if risposta:
+            yield risposta
 
 
 def _righe_riunite_tutte(testo):
@@ -314,8 +371,7 @@ def _rete(comando, profondita=0):
     """
     for testo in (comando, _righe_riunite_tutte(comando)):
         for pezzo in SEPARATORI.split(testo):
-            risposta = _risposta(_senza_prefissi(pezzo.split()))
-            if risposta and risposta[1] != MOTIVO_FERMA:
+            if any(risposta[1] != MOTIVO_FERMA for risposta in _risposte(pezzo)):
                 return True
         if profondita < 5 and any(_rete(next(g for g in trovato.groups() if g is not None), profondita + 1)
                                   for trovato in DENTRO_SHELL.finditer(testo)):
@@ -327,9 +383,7 @@ def decidi(comando):
     risposte = set()
     for testo, per_tutti in _testi(comando or ""):
         for pezzo in SEPARATORI.split(testo):
-            risposta = _risposta(_senza_prefissi(pezzo.split()))
-            if risposta and (per_tutti or risposta[1] != MOTIVO_FERMA):
-                risposte.add(risposta)
+            risposte.update(r for r in _risposte(pezzo) if per_tutti or r[1] != MOTIVO_FERMA)
     for azione, motivo in (("blocca", MOTIVO_RESET), ("chiedi", MOTIVO_PULIZIA), ("chiedi", MOTIVO_FERMA)):
         if (azione, motivo) in risposte:
             return (azione, motivo)

@@ -58,7 +58,7 @@
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/dati_privati.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/dati_privati.py\"; [ -f \"$f\" ] || exit 2; exec python3 \"$f\""
           }
         ]
       },
@@ -80,7 +80,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/main_protetto.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/main_protetto.py\"; [ -f \"$f\" ] || exit 2; exec python3 \"$f\""
           },
           {
             "type": "command",
@@ -100,7 +100,7 @@
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/revisione_land.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/revisione_land.py\"; [ -f \"$f\" ] || exit 2; exec python3 \"$f\""
           },
           {
             "type": "command",
@@ -124,7 +124,7 @@
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/sonar_falsi_positivi.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/sonar_falsi_positivi.py\"; [ -f \"$f\" ] || exit 2; exec python3 \"$f\""
           },
           {
             "type": "command",
@@ -140,7 +140,7 @@
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/land_verde_pubblico.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/land_verde_pubblico.py\"; [ -f \"$f\" ] || exit 2; exec python3 \"$f\""
           }
         ]
       },

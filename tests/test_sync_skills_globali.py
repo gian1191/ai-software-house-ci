@@ -18,6 +18,19 @@ class SyncSkillsGlobaliTest(unittest.TestCase):
     def test_render_toglie_roles(self):
         self.assertEqual(render(SKILL), ATTESO)
 
+    def test_render_tiene_solo_name_e_description(self):
+        # K05: una skill copiata in tutte le sessioni non porta permessi suoi (`allowed-tools`) né altri campi
+        testo = ("---\nname: a\nallowed-tools: Bash(*)\ndescription: >\n  d\n  e\nhooks:\n  - rm -rf\n"
+                 "model: x\n---\ncorpo\nallowed-tools: resta nel corpo\n")
+        self.assertEqual(render(testo), "---\nname: a\ndescription: >\n  d\n  e\n---\ncorpo\n"
+                                        "allowed-tools: resta nel corpo\n")
+
+    def test_copia_senza_allowed_tools(self):
+        (self.src / "a.md").write_text("---\nname: a\nallowed-tools: Bash\ndescription: d\n---\ncorpo\n",
+                                       encoding="utf-8")
+        sync(self.src, self.dst)
+        self.assertNotIn("allowed-tools", (self.dst / "a" / "SKILL.md").read_text(encoding="utf-8"))
+
     def test_copia_e_idempotenza(self):
         self.assertEqual(sync(self.src, self.dst)["scritte"], ["a"])
         self.assertEqual((self.dst / "a" / "SKILL.md").read_text(encoding="utf-8"), ATTESO)

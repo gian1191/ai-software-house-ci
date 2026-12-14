@@ -1,28 +1,34 @@
 """Copia le skill della casa (skills/*.md) tra le skill globali di Claude Code (~/.claude/skills/<nome>/SKILL.md).
 
-Idempotente e leggero: toglie la riga `roles:` dal frontmatter, riscrive solo se il contenuto cambia
+Idempotente e leggero: dal frontmatter tiene solo `name` e `description` (K05: niente `allowed-tools`, `hooks`,
+`roles` o altri campi che darebbero poteri a una skill in tutte le sessioni), riscrive solo se il contenuto cambia
 e non tocca mai le skill globali non nate dalla casa. Le cartelle gestite portano il file `.casa-skill`;
 una cartella senza marcatore viene adottata solo se il suo SKILL.md è già identico a quello atteso.
 """
 from __future__ import annotations
 
 import argparse
-import re
 from pathlib import Path
 
 MARKER = ".casa-skill"
+CAMPI_TENUTI = ("name", "description")
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def render(testo: str) -> str:
-    """Il testo della skill senza la riga `roles:` del frontmatter."""
+    """Il testo della skill con il frontmatter ridotto ai campi `name` e `description` (con le loro righe rientrate)."""
     if not testo.startswith("---\n"):
         return testo
     fine = testo.find("\n---", 4)
     if fine == -1:
         return testo
-    testa = re.sub(r"^roles:.*\n?", "", testo[4:fine + 1], flags=re.M)
-    return "---\n" + testa + testo[fine + 1:]
+    tenute, tieni = [], False
+    for riga in testo[4:fine + 1].splitlines(keepends=True):
+        if riga[:1] not in (" ", "\t"):  # una riga rientrata continua il campo di prima
+            tieni = riga.split(":", 1)[0].strip() in CAMPI_TENUTI
+        if tieni:
+            tenute.append(riga)
+    return "---\n" + "".join(tenute) + testo[fine + 1:]
 
 
 def sync(sorgente: Path, destinazione: Path) -> dict[str, list[str]]:

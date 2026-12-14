@@ -305,7 +305,8 @@ class SettimoGiroReteDiSicurezza(unittest.TestCase):
     def test_le_scappatoie_chiedono_il_si(self):
         for comando in self.SCAPPATOIE:
             with self.subTest(comando=comando):
-                self.assertEqual(decidi(comando), rete())
+                # G48: leggendo le parole come la shell, la lettura precisa può fermarne qualcuno da sola (blocca).
+                self.assertIn(decidi(comando), (rete(), ("blocca", regola.MOTIVO_RESET)))
 
     def test_anche_git_clean_e_le_shell_dentro(self):
         self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\ngit clean -fdx\nC"), rete())
@@ -362,6 +363,125 @@ class SettimoGiroTondaDentroUnValore(unittest.TestCase):
         self.assertEqual(decidi("echo ${x:-$(( (1<<EOF) ))}\ngit reset --hard\nEOF")[0], "blocca")
         self.assertEqual(decidi("echo ${a[(1<<EOF)]}\ngit reset --hard\nEOF")[0], "blocca")
         self.assertEqual(decidi("echo $(( a[(1<<EOF)] ))\ngit reset --hard\nEOF")[0], "blocca")
+
+
+class ParolineDavantiAlComando(unittest.TestCase):
+    """Ordine G48: il comando pericoloso è visto anche con una parolina davanti o scritto in forma accorciata.
+
+    Ogni caso parte davvero: la prova sotto lo fa girare in bash e zsh (dove ci sono) con un git finto.
+    """
+
+    BLOCCA, CHIEDE = "blocca", "chiedi"
+    # (comando, risposta, shell dove parte davvero)
+    CASI = (
+        ("if git reset --hard; then :; fi", BLOCCA, ("bash", "zsh")),
+        ("while git clean -fd; do break; done", CHIEDE, ("bash", "zsh")),
+        ("until git reset --hard; do break; done", BLOCCA, ("bash", "zsh")),
+        ("command git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env -u HOME git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env -S 'git reset --hard'", BLOCCA, ("bash", "zsh")),
+        ("env -- git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("exec -a nome git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("nice git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("nice -n 5 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("time -p git reset --hard", BLOCCA, ("bash",)),
+        ("echo HEAD | xargs git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("echo HEAD | xargs -n 1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("echo HEAD | xargs -I% git reset --hard %", BLOCCA, ("bash", "zsh")),
+        ("x=1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("A=1 B='due parole' git reset --hard", BLOCCA, ("bash", "zsh")),
+        ('A="a b" git clean -f', CHIEDE, ("bash", "zsh")),
+        (">/dev/null git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("> /dev/null git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("2>&1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("2>/dev/null git clean -fd", CHIEDE, ("bash", "zsh")),
+        ("\\git reset --hard", BLOCCA, ("bash", "zsh")),
+        ('"git" reset --hard', BLOCCA, ("bash", "zsh")),
+        ("g''it reset --hard", BLOCCA, ("bash", "zsh")),
+        ("'git' clean -f", CHIEDE, ("bash", "zsh")),
+        ("git 'reset' --hard", BLOCCA, ("bash", "zsh")),
+        ("git reset --ha", BLOCCA, ("bash", "zsh")),
+        ("git reset --h HEAD", BLOCCA, ("bash", "zsh")),
+        ("git clean --force", CHIEDE, ("bash", "zsh")),
+        ("git clean --f -d", CHIEDE, ("bash", "zsh")),
+        ("if x=1 command git reset --hard; then :; fi", BLOCCA, ("bash", "zsh")),
+        ("true &>/dev/null git reset --hard", BLOCCA, ("dash",)),  # per dash «&» manda «true» in fondo
+    )
+
+    def test_ogni_parolina_e_fermata(self):
+        for comando, azione, _ in self.CASI:
+            with self.subTest(comando=comando):
+                risposta = decidi(comando)
+                self.assertIsNotNone(risposta)
+                self.assertEqual(risposta[0], azione)
+                self.assertNotEqual(risposta[1], regola.MOTIVO_RETE)  # la lettura precisa lo vede, non la rete
+
+    def test_command_con_il_percorso_di_sempre(self):
+        """`command -p` usa il percorso di sempre: lo stesso git (qui non si fa girare: userebbe il git vero)."""
+        self.assertEqual(decidi("command -p git clean -f")[0], "chiedi")
+
+    def test_i_casi_partono_davvero_nelle_shell(self):
+        """Ogni caso, in bash e zsh (dove ci sono), con un git finto che scrive solo in un registro."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as base:
+            finti, vuota = os.path.join(base, "bin"), os.path.join(base, "vuota")
+            os.mkdir(finti)
+            os.mkdir(vuota)
+            registro = os.path.join(base, "registro")
+            git_finto = os.path.join(finti, "git")
+            with open(git_finto, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\necho "$*" >> "%s"\n' % registro)
+            os.chmod(git_finto, 0o755)
+            ambiente = dict(os.environ, PATH=finti + os.pathsep + os.environ.get("PATH", ""),
+                            GIT_CEILING_DIRECTORIES=base)
+            provati = 0
+            for comando, _, shell in self.CASI:
+                for nome in shell:
+                    percorso = shutil.which(nome)
+                    if not percorso:
+                        continue
+                    with self.subTest(comando=comando, shell=nome):
+                        if os.path.exists(registro):
+                            os.remove(registro)
+                        subprocess.run([percorso, "-c", comando], cwd=vuota, env=ambiente,
+                                       capture_output=True, timeout=20, check=False)
+                        with open(registro, encoding="utf-8") as f:
+                            scritto = f.read()
+                        self.assertRegex(scritto, r"reset .*--h|clean .*(-f|--f)")
+                        provati += 1
+            if not provati:
+                self.skipTest("nessuna shell fra bash, zsh e dash")
+
+    def test_comandi_puliti_con_le_paroline_passano(self):
+        for comando in ("command -v git", "command -V git", "if git diff --quiet; then echo ok; fi",
+                        "while read riga; do echo \"$riga\"; done < elenco.txt", "x=1 git status",
+                        "env A=1 git log --oneline -3", "nice -n 5 git gc", "time -p git status",
+                        "echo a.py | xargs git add", "git status 2>&1 | tail -3", ">/dev/null git fetch",
+                        "2>/dev/null git log", "git reset --soft HEAD~1", "git reset --mixed HEAD~1",
+                        "git clean -n", "git clean --dry-run -d", "\\git status", '"git" log',
+                        "git log --h", "if [ -f x ]; then git add x; fi", "A='due parole' git commit -m \"ok\"",
+                        "git commit -m \"prova l'ordine\"", "until false; do break; done",
+                        "command -v kill", "command -V pkill", "git reset -- file.py", "git clean -n -- cartella"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+
+    def test_la_rete_capisce_le_paroline(self):
+        """Dentro un testo che le shell leggono in modo diverso, la rete vede il comando anche con le paroline."""
+        for comando in ('A="a b" git reset --hard', "git 'reset' --hard", "if x=1 command git clean --force; then :; fi"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\n" + comando + "\nC"), rete())
+
+    def test_le_parole_come_la_shell_solo_quando_servono(self):
+        """Il secondo modo di leggere le parole si usa solo con apici o barre e «git» o «kill» dentro."""
+        self.assertEqual(len(list(regola._viste("echo git reset"))), 1)
+        self.assertEqual(len(list(regola._viste("echo 'a b'"))), 1)
+        self.assertEqual(list(regola._viste("'g'it \\reset \"--hard\"")),
+                         [["'g'it", "\\reset", '"--hard"'], ["git", "reset", "--hard"]])
 
 
 class FileSenzaAvvisi(unittest.TestCase):
