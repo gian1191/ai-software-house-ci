@@ -10,6 +10,13 @@ from pathlib import Path
 from tools import revisore_controlli
 
 
+def base_con_controlli(cartella: Path) -> None:
+    """G27: la base ha tools/land_checks.py, da cui il Revisore fa la copia fidata dei controlli."""
+    (cartella / "tools").mkdir(exist_ok=True)
+    (cartella / "tools" / "__init__.py").write_text("")
+    (cartella / "tools" / "land_checks.py").write_text("print('controlli della casa')\n")
+
+
 def run(cwd: Path, *args: str) -> None:
     subprocess.run(
         ["git", *args],
@@ -32,6 +39,7 @@ class RevisoreControlliTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         run(self.root, "init", "-q", "-b", "main")
         (self.root / "README.md").write_text("# Test\n")
+        base_con_controlli(self.root)
         run(self.root, "add", "-A")
         run(self.root, "commit", "-qm", "base")
         # Crea remote origin/main
@@ -59,9 +67,9 @@ class RevisoreControlliTest(unittest.TestCase):
         # Fake esegui_comando che simula land_checks ok e test ok
         comandi_chiamati = []
 
-        def fake_esegui(cmd, cartella, timeout=600):
+        def fake_esegui(cmd, cartella, timeout=600, scorta=None):
             comandi_chiamati.append(cmd)
-            if cmd[:3] == [__import__("sys").executable, "-m", "tools.land_checks"]:
+            if "tools.land_checks" in cmd:
                 return 0, "Controlli di qualità superati su 2 file (stile, tipi, regole Sonar note)."
             if cmd[:3] == [__import__("sys").executable, "-m", "unittest"]:
                 return 0, "OK"
@@ -76,8 +84,8 @@ class RevisoreControlliTest(unittest.TestCase):
         self.assertTrue(revisore_controlli.tutto_ok(testo))
 
     def test_raccogli_con_land_checks_fallito(self):
-        def fake_esegui(cmd, cartella, timeout=600):
-            if cmd[:3] == [__import__("sys").executable, "-m", "tools.land_checks"]:
+        def fake_esegui(cmd, cartella, timeout=600, scorta=None):
+            if "tools.land_checks" in cmd:
                 return 1, "Controlli di qualità NON superati: correggi queste righe nuove\n  a.py:5  stile: unused import"
             if cmd[:3] == [__import__("sys").executable, "-m", "unittest"]:
                 return 0, "OK"
@@ -91,8 +99,8 @@ class RevisoreControlliTest(unittest.TestCase):
         self.assertFalse(revisore_controlli.tutto_ok(testo))
 
     def test_raccogli_con_prova_fallita(self):
-        def fake_esegui(cmd, cartella, timeout=600):
-            if cmd[:3] == [__import__("sys").executable, "-m", "tools.land_checks"]:
+        def fake_esegui(cmd, cartella, timeout=600, scorta=None):
+            if "tools.land_checks" in cmd:
                 return 0, "Controlli di qualità superati su 2 file (stile, tipi, regole Sonar note)."
             if cmd[:3] == [__import__("sys").executable, "-m", "unittest"]:
                 return 1, "FAILED (failures=1)"
@@ -106,8 +114,8 @@ class RevisoreControlliTest(unittest.TestCase):
         self.assertFalse(revisore_controlli.tutto_ok(testo))
 
     def test_raccogli_richiesta_vuota(self):
-        def fake_esegui(cmd, cartella, timeout=600):
-            if cmd[:3] == [__import__("sys").executable, "-m", "tools.land_checks"]:
+        def fake_esegui(cmd, cartella, timeout=600, scorta=None):
+            if "tools.land_checks" in cmd:
                 return 0, "Controlli di qualità superati su 2 file (stile, tipi, regole Sonar note)."
             if cmd[:3] == [__import__("sys").executable, "-m", "unittest"]:
                 return 0, "OK"
@@ -125,6 +133,7 @@ class RevisoreControlliTest(unittest.TestCase):
         root2 = Path(tmp2.name)
         run(root2, "init", "-q", "-b", "main")
         (root2 / "README.md").write_text("# Test\n")
+        base_con_controlli(root2)
         run(root2, "add", "-A")
         run(root2, "commit", "-qm", "base")
         run(root2, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -134,8 +143,8 @@ class RevisoreControlliTest(unittest.TestCase):
         run(root2, "add", "-A")
         run(root2, "commit", "-qm", "tema")
 
-        def fake_esegui(cmd, cartella, timeout=600):
-            if cmd[:3] == [__import__("sys").executable, "-m", "tools.land_checks"]:
+        def fake_esegui(cmd, cartella, timeout=600, scorta=None):
+            if "tools.land_checks" in cmd:
                 return 0, "Controlli di qualità superati su 1 file (stile, tipi, regole Sonar note)."
             return 0, ""
 
@@ -152,12 +161,17 @@ class RevisoreLeggeSonarTest(unittest.TestCase):
     """Il Revisore deve davvero leggere il voto di Sonar (ordine C82)."""
 
     def raccogli(self, tema, esito_sonar):
-        def finto(cmd, cartella, timeout=600):
+        def finto(cmd, cartella, timeout=600, scorta=None):
             if "tools.sonar_gate_condizioni" in cmd:
                 return esito_sonar
             return 0, ""
 
         with tempfile.TemporaryDirectory() as radice:
+            run(Path(radice), "init", "-q", "-b", "main")
+            base_con_controlli(Path(radice))
+            run(Path(radice), "add", "-A")
+            run(Path(radice), "commit", "-qm", "base")
+            run(Path(radice), "update-ref", "refs/remotes/origin/main", "HEAD")
             return revisore_controlli.raccogli(radice, tema, "x", esegui_comando=finto)
 
     def test_gate_superato_compare_nel_testo(self):
