@@ -333,3 +333,5 @@ tools/workspace.py
 tools/mutazioni_pubbliche.py
 # 14/12/2026: Titolare alle 10:09 ha scelto «Sì, anche ogni notte» sulla scheda del thread del file «Permettere a B79 un giro di GitHub che parte a mano e anche ogni notte alle 2:17?» (richiesta 920, sessione L185, ordine B79)
 .github/workflows/mutazioni.yml
+# 14/12/2026: sessione L200, ordine B97
+scripts/import_project.sh
