@@ -3,7 +3,11 @@
 Questo modulo identifica e rimuove le cartelle delle sessioni finite il cui ramo
 non esiste più, mantenendo sempre le ultime 10 sessioni e i file di cronaca
 (stato-*.md, cartella_ordini/, log).
+
+Toglie anche le scorte dei pacchetti (`<lavoro>.scorta-pacchetti`, ordine K64): quelle dentro una
+sessione che se ne va, e quelle rimaste in una sessione che resta ma il cui lavoro è già stato tolto.
 """
+import os
 import subprocess
 import shutil
 import time
@@ -11,6 +15,9 @@ from pathlib import Path
 from typing import List, Tuple, Set
 
 import tools.pulizia_automatica as pa
+from tools import scarico_pacchetti
+
+SCORTA = ".scorta-pacchetti"
 
 
 def cartelle_da_togliere(
@@ -154,8 +161,47 @@ def piano_runs(cwd: Path) -> List[str]:
     return cartelle_da_togliere(cartelle, rami_esistenti, worktree_registrati)
 
 
+def _scorte_della_sessione(cartella: Path) -> List[Path]:
+    """Le scorte dei pacchetti nella cartella di una sessione (mai dentro una cartella collegata)."""
+    if cartella.is_symlink() or not cartella.is_dir():
+        return []
+    return sorted(voce for voce in cartella.iterdir() if voce.name.endswith(SCORTA) and voce.name != SCORTA)
+
+
+def _lavoro_della_scorta(scorta: Path) -> Path:
+    return scorta.with_name(scorta.name[: -len(SCORTA)])
+
+
+def scorte_orfane(runs_dir: Path) -> List[Path]:
+    """Le scorte dei pacchetti rimaste senza il loro lavoro: la casa ha già tolto la cartella di
+    lavoro (sessione pulita o archiviata), ma la scorta accanto è rimasta lì a occupare spazio (K64)."""
+    if not runs_dir.is_dir():
+        return []
+    return [scorta for sessione in sorted(runs_dir.iterdir()) for scorta in _scorte_della_sessione(sessione)
+            if not os.path.lexists(_lavoro_della_scorta(scorta))]
+
+
+def _butta_scorte(scorte: List[Path], perche: str, runs_dir: Path, scrivi, righe: List[str]) -> None:
+    """Toglie le scorte con scarico_pacchetti.butta_scorta: un collegamento si toglie e basta, senza
+    seguirlo."""
+    for scorta in scorte:
+        nome = scorta.relative_to(runs_dir)
+        msg = f"Tolgo la scorta dei pacchetti runs/{nome} ({perche})."
+        scrivi(msg)
+        righe.append(msg)
+        try:
+            scarico_pacchetti.butta_scorta(_lavoro_della_scorta(scorta))
+        except OSError as e:
+            err_msg = f"Errore togliendo la scorta dei pacchetti runs/{nome}: {e}"
+            scrivi(err_msg)
+            righe.append(err_msg)
+
+
 def esegui_runs(nomi: List[str], cwd: Path, scrivi=print) -> List[str]:
     """Esegue l'eliminazione delle cartelle specificate.
+
+    Prima di ogni cartella toglie le sue scorte dei pacchetti, così non restano nemmeno se la cartella
+    non si riesce a togliere; alla fine toglie le scorte rimaste senza il loro lavoro (K64).
 
     Args:
         nomi: Lista dei nomi delle cartelle da eliminare.
@@ -180,6 +226,7 @@ def esegui_runs(nomi: List[str], cwd: Path, scrivi=print) -> List[str]:
         msg = f"Tolgo la cartella runs/{nome}."
         scrivi(msg)
         righe.append(msg)
+        _butta_scorte(_scorte_della_sessione(percorso), "la sessione se ne va", runs_dir, scrivi, righe)
 
         try:
             shutil.rmtree(percorso)
@@ -187,6 +234,8 @@ def esegui_runs(nomi: List[str], cwd: Path, scrivi=print) -> List[str]:
             err_msg = f"Errore eliminando runs/{nome}: {e}"
             scrivi(err_msg)
             righe.append(err_msg)
+
+    _butta_scorte(scorte_orfane(runs_dir), "il suo lavoro non c'è più", runs_dir, scrivi, righe)
 
     # Registra nel log
     if righe:

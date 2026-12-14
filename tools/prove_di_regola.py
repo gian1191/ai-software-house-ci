@@ -1,31 +1,122 @@
 """Prove di regola: i controlli rapidi su tutto il repository, da lanciare sempre prima di pubblicare e promuovere.
 
-Una prova lo è se ha la riga `# prova-di-regola`. Uso: python -m tools.prove_di_regola   (dal worktree)
+Una prova lo è se ha la riga `# prova-di-regola`. Uso: python -m tools.prove_di_regola [--base origin/<ramo>]   (dal worktree)
+
+G17: quando conosce la base (`--base`, che `session_sync.sh land` passa, oppure la variabile RAMO_BASE) l'elenco lo
+decide anche la base: una prova marcata nella base che nel lavoro non è più marcata, o non c'è più, ferma tutto con
+«questo lavoro toglie una prova di regola: <file>». Per toglierla davvero va scritta, con il motivo, in
+tests/prove_di_regola_tolte.txt (file protetto). Senza base il comando guarda solo il lavoro, come prima.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+from tools import riferimento_git
+
 MARCA = "# prova-di-regola"
+TOLTE = "prove_di_regola_tolte.txt"  # nella cartella delle prove: «tests/test_x.py  motivo», una riga per prova
+USO = "Uso: python -m tools.prove_di_regola [--base origin/<ramo>]"
+
+
+def marcata(testo: str) -> bool:
+    return MARCA in testo.splitlines()
 
 
 def moduli(worktree: Path, cartella: str = "tests") -> list[str]:
     """Nomi dei moduli di prova marcati, in ordine."""
     return [p.stem for p in sorted((worktree / cartella).glob("test_*.py"))
-            if MARCA in p.read_text(encoding="utf-8", errors="replace").splitlines()]
+            if marcata(p.read_text(encoding="utf-8", errors="replace"))]
 
 
-def main() -> int:
+def _git(worktree: Path, *argomenti: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(worktree), *argomenti], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", check=False)
+
+
+def marcate_nella_base(worktree: Path, base: str, cartella: str = "tests") -> set[str] | None:
+    """I moduli marcati nella base (stessa regola di `moduli`); None se la base non si legge."""
+    trovati = _git(worktree, "grep", "-l", "-z", "-F", "-e", MARCA, base, "--", f":(glob){cartella}/test_*.py")
+    if trovati.returncode not in (0, 1):
+        return None
+    marcati: set[str] = set()
+    for nome in filter(None, trovati.stdout.split("\0")):
+        percorso = nome.removeprefix(f"{base}:")
+        testo = _git(worktree, "show", f"{base}:{percorso}")
+        if testo.returncode != 0:
+            return None
+        if marcata(testo.stdout):
+            marcati.add(Path(percorso).stem)
+    return marcati
+
+
+def tolte(worktree: Path, cartella: str = "tests") -> tuple[dict[str, str], set[str]]:
+    """Dall'elenco scritto: {modulo: motivo} delle prove tolte per scelta, e i moduli scritti senza motivo."""
+    file = worktree / cartella / TOLTE
+    con_motivo: dict[str, str] = {}
+    senza_motivo: set[str] = set()
+    if not file.is_file():
+        return con_motivo, senza_motivo
+    for riga in file.read_text(encoding="utf-8", errors="replace").splitlines():
+        parti = riga.strip().split(maxsplit=1)
+        if not parti or parti[0].startswith("#"):
+            continue
+        modulo = Path(parti[0]).stem
+        if len(parti) == 2:
+            con_motivo[modulo] = parti[1].strip()
+        else:
+            senza_motivo.add(modulo)
+    return con_motivo, senza_motivo
+
+
+def leggi_base(argv: list[str]) -> tuple[str | None, str | None]:
+    """(base, errore): da `--base <rif>`, altrimenti da RAMO_BASE (origin/<ramo>), altrimenti nessuna base."""
+    if argv:
+        if len(argv) != 2 or argv[0] != "--base":
+            return None, USO
+        try:
+            return riferimento_git.sicuro(argv[1]), None
+        except ValueError as errore:
+            return None, str(errore)
+    ramo = os.environ.get("RAMO_BASE", "").strip()
+    if not ramo:
+        return None, None
+    try:
+        return riferimento_git.sicuro(f"origin/{ramo}"), None
+    except ValueError as errore:
+        return None, str(errore)
+
+
+def main(argv: list[str] | None = None) -> int:
+    base, errore = leggi_base(argv or [])
+    if errore:
+        print(errore)
+        return 2
     cartella = Path.cwd()
-    trovati = [f"tests.{m}" for m in moduli(cartella)]
-    if not trovati:
+    trovati = set(moduli(cartella))
+    if base:
+        nella_base = marcate_nella_base(cartella, base)
+        if nella_base is None:
+            print(f"Prove di regola: non riesco a leggere le prove di regola di {base}: non vado avanti.")
+            return 1
+        con_motivo, senza_motivo = tolte(cartella)
+        mancano = sorted(nella_base - trovati - con_motivo.keys())
+        for modulo in mancano:
+            nota = f" (in tests/{TOLTE} manca il motivo)" if modulo in senza_motivo else ""
+            print(f"Prove di regola: questo lavoro toglie una prova di regola: tests/{modulo}.py{nota}")
+        if mancano:
+            return 1
+        for modulo in sorted((nella_base - trovati) & con_motivo.keys()):
+            print(f"Prova di regola tolta per scelta: tests/{modulo}.py ({con_motivo[modulo]})")
+    elenco = [f"tests.{m}" for m in sorted(trovati)]
+    if not elenco:
         print("Nessuna prova di regola.")
         return 0
-    print("Prove di regola:", " ".join(trovati))
-    return subprocess.run([sys.executable, "-m", "unittest", *trovati], cwd=cartella, check=False).returncode
+    print("Prove di regola:", " ".join(elenco))
+    return subprocess.run([sys.executable, "-m", "unittest", *elenco], cwd=cartella, check=False).returncode
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

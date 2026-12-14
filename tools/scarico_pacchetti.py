@@ -6,11 +6,13 @@ Python). Ora la casa scarica i pacchetti con i suoi programmi, mai con quelli de
 «scorta» fuori dal lavoro; poi il recinto li installa da lì, a porta chiusa.
 
 - pip: solo pacchetti già pronti (wheel), dal registro ufficiale, senza leggere configurazioni.
+- pyproject.toml: le dipendenze dichiarate ([project], anche le opzionali, e [build-system]) diventano
+  un foglio come requirements.txt nella scorta, e da lì si scaricano con pip (K63).
 - npm: in una copia del solo package.json (e del suo lockfile), senza script, solo dal registro;
   gli archivi finiscono nella memoria di npm dentro la scorta.
 
 `scarica(worktree, file_cambiati, python)` restituisce la scorta, oppure alza `ScaricoNonRiuscito`
-con il motivo in parole semplici.
+con il motivo in parole semplici; se rifiuta o fallisce la scorta non resta sul disco (K64).
 """
 from __future__ import annotations
 
@@ -48,6 +50,55 @@ MASSIMO_BYTE = 1_000_000
 def copia_del_foglio(scorta: Path, nome: str) -> Path:
     """Dove sta, nella scorta, la copia controllata di un file dei pacchetti del lavoro."""
     return Path(scorta) / "fogli" / nome
+
+
+def foglio_dei_pacchetti(scorta: Path, nome: str) -> Path:
+    """Il foglio che pip riceve per un file dei pacchetti: la copia di requirements*.txt, oppure, per
+    pyproject.toml, l'elenco delle sue dipendenze scritto riga per riga (K63)."""
+    if Path(nome).name == "pyproject.toml":
+        return copia_del_foglio(scorta, f"{nome}.dipendenze.txt")
+    return copia_del_foglio(scorta, nome)
+
+
+def _elenco_di_testi(valore, nome: str, dove: str) -> list[str]:
+    if not isinstance(valore, list) or not all(isinstance(voce, str) for voce in valore):
+        raise ScaricoNonRiuscito(f"{nome}: «{dove}» deve essere un elenco di nomi di pacchetti tra virgolette")
+    return list(valore)
+
+
+def _tabella(valore, nome: str, dove: str) -> dict:
+    if not isinstance(valore, dict):
+        raise ScaricoNonRiuscito(f"{nome}: «{dove}» deve essere una sezione [{dove}]")
+    return valore
+
+
+def _nome_normale(testo: str) -> str:
+    return re.sub(r"[-_.]+", "-", testo).lower()
+
+
+def dipendenze_pyproject(dati: bytes, nome: str = "pyproject.toml") -> tuple[list[str], list[str]]:
+    """Le dipendenze dichiarate in pyproject.toml: ([project] dependencies e optional-dependencies,
+    [build-system] requires). I rimandi al progetto stesso («nome[extra]») si saltano: sono solo un
+    modo di dire «anche le altre opzionali», che ci sono già. Alza ScaricoNonRiuscito se il file non
+    si legge o le voci non sono elenchi di testi (K63)."""
+    import tomllib  # qui e non in cima: i programmi della casa che non leggono pyproject non ne hanno bisogno
+
+    try:
+        contenuto = tomllib.loads(dati.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise ScaricoNonRiuscito(f"{nome}: non è un file TOML valido") from None
+    progetto = _tabella(contenuto.get("project", {}), nome, "project")
+    stesso = _nome_normale(str(progetto.get("name", "")))
+    dipendenze = _elenco_di_testi(progetto.get("dependencies", []), nome, "project.dependencies")
+    opzionali = _tabella(progetto.get("optional-dependencies", {}), nome, "project.optional-dependencies")
+    for gruppo, voci in opzionali.items():
+        dipendenze += _elenco_di_testi(voci, nome, f"project.optional-dependencies.{gruppo}")
+    costruzione = _tabella(contenuto.get("build-system", {}), nome, "build-system")
+    per_costruire = _elenco_di_testi(costruzione.get("requires", []), nome, "build-system.requires")
+    if stesso:
+        dipendenze = [voce for voce in dipendenze
+                      if _nome_normale(re.split(r"[^A-Za-z0-9._-]", voce.strip(), maxsplit=1)[0]) != stesso]
+    return list(dict.fromkeys(dipendenze)), list(dict.fromkeys(per_costruire))
 
 
 def leggi_una_volta(worktree: Path, nome: str) -> bytes:
@@ -102,8 +153,41 @@ def _scorta_nuova(worktree: Path) -> Path:
 
 
 def versione_python(worktree: Path, python: str | None) -> str | None:
-    """La versione del Python del progetto («3.11»), letta dal file di testo del suo ambiente
-    (pyvenv.cfg) senza farlo partire. None se il Python non è nel lavoro o il file non dice."""
+    """La versione del Python del progetto («3.11»), senza mai farlo partire: dal file di testo del
+    suo ambiente (pyvenv.cfg); se manca, da quello che il progetto dichiara (K63). None se non dice."""
+    return _versione_dell_ambiente(worktree, python) or _versione_dichiarata(worktree)
+
+
+def _versione_dichiarata(worktree: Path) -> str | None:
+    """Prima .python-version (il Python che il progetto usa davvero), poi requires-python di
+    pyproject.toml (il più vecchio che accetta). Solo cifre e punti; file letti senza collegamenti."""
+    try:
+        righe = leggi_una_volta(worktree, ".python-version").decode("ascii").splitlines()
+    except (ScaricoNonRiuscito, UnicodeDecodeError):
+        righe = []
+    for riga in righe:
+        riga = riga.strip()
+        if riga and not riga.startswith("#"):
+            if trovata := re.fullmatch(r"(\d+)\.(\d+)(?:\.\d+)*", riga):
+                return f"{trovata.group(1)}.{trovata.group(2)}"
+            break
+    try:
+        import tomllib
+
+        progetto = tomllib.loads(leggi_una_volta(worktree, "pyproject.toml").decode("utf-8")).get("project")
+    except (ScaricoNonRiuscito, UnicodeDecodeError, ValueError):
+        return None
+    richiesta = progetto.get("requires-python") if isinstance(progetto, dict) else None
+    if not isinstance(richiesta, str) or not re.fullmatch(r"[0-9.*<>=!~, ]+", richiesta):
+        return None
+    for regola in richiesta.split(","):
+        if trovata := re.fullmatch(r"\s*(>=|~=|===?|)\s*(\d+)\.(\d+)[0-9.*]*\s*", regola):
+            return f"{trovata.group(2)}.{trovata.group(3)}"
+    return None
+
+
+def _versione_dell_ambiente(worktree: Path, python: str | None) -> str | None:
+    """Dal pyvenv.cfg dell'ambiente del Python del progetto, se sta nel lavoro."""
     if not python:
         return None
     eseguibile = Path(python) if Path(python).is_absolute() else worktree / python
@@ -204,21 +288,45 @@ def comando_npm(npm: str, scorta: Path) -> list[str]:
             "--no-audit", "--no-fund"]
 
 
-def scarica(worktree: Path, file_cambiati: list[str], python: str | None) -> Path:
+def butta_scorta(worktree: Path) -> None:
+    """Toglie la scorta del lavoro senza seguire collegamenti: se al suo posto c'è un collegamento (o un
+    file) toglie solo quello. Una scorta che finirebbe dentro il lavoro non si tocca (K64)."""
+    scorta = cartella_scorta(Path(worktree))
+    if scorta.is_symlink():  # togliere un collegamento non tocca mai quello a cui punta
+        scorta.unlink()
+    elif _dentro(scorta, Path(worktree).resolve()):
+        return
+    elif scorta.is_file():
+        scorta.unlink()
+    elif scorta.exists():
+        shutil.rmtree(scorta)
+
+
+def scarica(worktree: Path, file_cambiati: list[str], python: str | None,
+            avvisi: list[str] | None = None) -> Path:
     """Scarica nella scorta del lavoro i pacchetti chiesti dai file cambiati (requirements*.txt,
-    package.json) e restituisce la scorta. Ogni file si legge una volta sola, senza collegamenti;
-    si controllano quei byte (dipendenze_non_ammesse) e pip e npm ricevono una copia di quei byte
-    nella scorta: un file cambiato nel lavoro intanto non conta (K40)."""
+    pyproject.toml, package.json) e restituisce la scorta. Ogni file si legge una volta sola, senza
+    collegamenti; si controllano quei byte (dipendenze_non_ammesse) e pip e npm ricevono una copia di
+    quei byte nella scorta: un file cambiato nel lavoro intanto non conta (K40). In `avvisi` aggiunge
+    le cose da dire a chi guarda (per esempio per quale Python scarica). Se rifiuta o fallisce, la
+    scorta si butta: non resta una scorta che non corrisponde più a niente (K64)."""
+    try:
+        return _scarica(Path(worktree), file_cambiati, python, avvisi if avvisi is not None else [])
+    except ScaricoNonRiuscito:
+        butta_scorta(Path(worktree))
+        raise
+
+
+def _scarica(worktree: Path, file_cambiati: list[str], python: str | None, avvisi: list[str]) -> Path:
     from tools import workspace  # qui e non in cima: workspace usa questo modulo
 
-    worktree = Path(worktree)
     letti = {}
     for nome in file_cambiati:
         dati = leggi_una_volta(worktree, nome)
         if motivo := workspace.dipendenze_non_ammesse_nei_dati(worktree, nome, dati):
             raise ScaricoNonRiuscito(motivo)
         letti[nome] = dati
-    pip = [n for n in letti if n.endswith(".txt")]
+    pip = [n for n in letti if n.endswith(".txt") or Path(n).name == "pyproject.toml"]
     npm = [n for n in letti if Path(n).name == "package.json"]
     _programma_della_casa(sys.executable, worktree, "il Python")
     percorsi = _percorsi_della_casa(worktree)
@@ -229,10 +337,19 @@ def scarica(worktree: Path, file_cambiati: list[str], python: str | None) -> Pat
     vuota.mkdir()
     temporanea = scorta / "tmp"  # il recinto la scorta la legge soltanto
     temporanea.mkdir(mode=0o700)
+    fogli = []  # i fogli che pip riceve: copie controllate, mai i file del lavoro
     for nome in pip:
-        copia = copia_del_foglio(scorta, nome)
+        copia = foglio_dei_pacchetti(scorta, nome)
         copia.parent.mkdir(parents=True, exist_ok=True)
-        copia.write_bytes(letti[nome])
+        if Path(nome).name != "pyproject.toml":
+            copia.write_bytes(letti[nome])
+            fogli.append((copia, nome))
+            continue
+        dipendenze, per_costruire = dipendenze_pyproject(letti[nome], nome)
+        copia.write_text("".join(f"{voce.strip()}\n" for voce in dipendenze))
+        costruzione = copia_del_foglio(scorta, f"{nome}.costruzione.txt")
+        costruzione.write_text("".join(f"{voce.strip()}\n" for voce in per_costruire))
+        fogli += [(foglio, nome) for foglio, voci in ((copia, dipendenze), (costruzione, per_costruire)) if voci]
     try:
         with tempfile.TemporaryDirectory(prefix="casa-finta-", dir=scorta) as casa_finta:  # non in TMPDIR
             env = {**ambiente_pulito.ambiente(Path(casa_finta)), "PATH": percorsi,
@@ -241,8 +358,11 @@ def scarica(worktree: Path, file_cambiati: list[str], python: str | None) -> Pat
                    "TMPDIR": str(temporanea), "TMP": str(temporanea), "TEMP": str(temporanea),
                    "NODE_DISABLE_COMPILE_CACHE": "1"}
             versione = versione_python(worktree, python)
-            for nome in pip:
-                _gira(comando_pip(copia_del_foglio(scorta, nome), scorta, versione), vuota, env, nome)
+            if fogli and not versione:
+                avvisi.append(f"scarico per Python {sys.version_info.major}.{sys.version_info.minor}: "
+                              "il progetto non dice la sua")
+            for foglio, nome in fogli:
+                _gira(comando_pip(foglio, scorta, versione), vuota, env, nome)
             for indice, nome in enumerate(npm):
                 copia = scorta / "npm-copie" / str(indice)
                 _copia_npm(worktree, nome, letti[nome], copia)

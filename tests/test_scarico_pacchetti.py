@@ -316,7 +316,9 @@ class InstallazioneSenzaReteTest(unittest.TestCase):
         self.assertIn("--only-binary=:all:", comando)
         self.assertIn(f"-r {self.scorta / 'fogli' / 'requirements.txt'}", comando)  # la copia controllata
         self.assertNotIn("--index-url", comando)
-        self.scarica.assert_called_once_with(self.tmp, ["requirements.txt"], ".venv/bin/python")
+        self.scarica.assert_called_once()
+        # il quarto argomento è l'elenco degli avvisi dello scarico (K63)
+        self.assertEqual(self.scarica.call_args.args[:3], (self.tmp, ["requirements.txt"], ".venv/bin/python"))
 
     def test_npm_installa_solo_dalla_scorta(self):
         comando = self.comando("web/package.json", "{}")
@@ -525,6 +527,377 @@ class UsciteDiEmergenzaTest(Base):
         motivo = self.rifiutato(scarico_pacchetti._copia_npm, self.lavoro, "package.json", b"{}",
                                 self.tmp / "copia")
         self.assertEqual(motivo, "package-lock.json: non è un JSON valido")
+
+
+PYPROJECT = """[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "progetto-prova"
+version = "0.1.0"
+description = "Un progetto con l'accento: è normale"
+requires-python = ">=3.11"
+dependencies = ["requests==2.31.0", "six"]
+
+[project.optional-dependencies]
+prove = ["pytest>=8"]
+tutto = ["progetto-prova[prove]"]
+"""
+
+
+class ScaricoPyprojectTest(Base):
+    """K63: i pezzi elencati in pyproject.toml si scaricano nella scorta come quelli di requirements.txt."""
+
+    def setUp(self):
+        super().setUp()
+        self.scrivi("pyproject.toml", PYPROJECT)
+
+    def scarica(self, python=None, avvisi=None):
+        return scarico_pacchetti.scarica(self.lavoro, ["pyproject.toml"], python, avvisi)
+
+    def fogli_letti(self):
+        """Per ogni pip download partito, le righe del foglio che ha ricevuto con -r."""
+        return [Path(argv[argv.index("-r") + 1]) for argv, _ in self.chiamate]
+
+    def test_le_dipendenze_si_scaricano_dalla_copia_nella_scorta(self):
+        letti = []
+
+        def leggi(argv, **opzioni):
+            self.chiamate.append((list(argv), opzioni))
+            letti.append(Path(argv[argv.index("-r") + 1]).read_text().split())
+            return self.esito
+
+        self.finto_run = leggi
+        scorta = self.scarica()
+        for argv, _ in self.chiamate:
+            self.assertEqual(argv[0], sys.executable)
+            self.assertIn("download", argv)
+            self.assertIn("--only-binary=:all:", argv)
+        fogli = self.fogli_letti()
+        self.assertTrue(all(dentro(foglio, scorta) and not dentro(foglio, self.lavoro) for foglio in fogli))
+        self.assertEqual(fogli[0], scarico_pacchetti.foglio_dei_pacchetti(scorta, "pyproject.toml"))
+        # le due dipendenze, quella delle prove, e niente rimando al progetto stesso
+        self.assertEqual(letti[0], ["requests==2.31.0", "six", "pytest>=8"])
+        # anche i pezzi per costruire il progetto, sempre e solo già pronti
+        self.assertEqual(letti[1], ["setuptools>=61", "wheel"])
+        self.assertEqual(len(self.chiamate), 2)
+
+    def test_due_dipendenze_due_nomi(self):
+        self.scrivi("pyproject.toml", '[project]\nname = "x"\ndependencies = ["requests==2.31.0", "six"]\n')
+        scorta = self.scarica()
+        self.assertEqual(len(self.chiamate), 1)
+        foglio = scarico_pacchetti.foglio_dei_pacchetti(scorta, "pyproject.toml")
+        self.assertEqual(foglio.read_text().split(), ["requests==2.31.0", "six"])
+
+    def test_una_dipendenza_con_un_indirizzo_rifiutata_prima_di_scaricare(self):
+        for voce in ("pacco @ https://altrove.example/pacco.whl", "pacco @ git+https://altrove.example/p.git",
+                     "./cartella", "/percorso/assoluto", "--index-url https://altrove.example", "-e .",
+                     "pacco\n--no-binary pacco", "pacco\n==1.0", "pacco\t==1.0", "pacco ; #x", "pacco\\"):
+            with self.subTest(voce=voce):
+                self.scrivi("pyproject.toml", "[project]\nname = 'x'\ndependencies = [" + json.dumps(voce) + "]\n")
+                with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito) as errore:
+                    self.scarica()
+                self.assertIn("non ammessa", str(errore.exception))
+                self.assertEqual(self.chiamate, [])
+
+    def test_anche_le_opzionali_e_quelle_per_costruire_si_controllano(self):
+        for testo in ('[project]\nname = "x"\n[project.optional-dependencies]\nprove = ["p @ file:///tmp/p"]\n',
+                      '[build-system]\nrequires = ["setuptools @ https://altrove.example/s.whl"]\n'):
+            with self.subTest(testo=testo):
+                self.scrivi("pyproject.toml", testo)
+                with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito):
+                    self.scarica()
+                self.assertEqual(self.chiamate, [])
+
+    def test_file_che_non_e_toml_o_con_voci_strane(self):
+        for testo in ("[project\n", '[project]\ndependencies = "requests"\n', "[project]\ndependencies = [1]\n",
+                      'project = "x"\n', '[project]\noptional-dependencies = ["x"]\n',
+                      '[build-system]\nrequires = "setuptools"\n', 'build-system = 1\n'):
+            with self.subTest(testo=testo):
+                self.scrivi("pyproject.toml", testo)
+                with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito):
+                    self.scarica()
+                self.assertEqual(self.chiamate, [])
+
+    def test_senza_dipendenze_nessuno_scarico(self):
+        self.scrivi("pyproject.toml", '[project]\nname = "x"\n')
+        scorta = self.scarica()
+        self.assertEqual(self.chiamate, [])
+        self.assertEqual(scarico_pacchetti.foglio_dei_pacchetti(scorta, "pyproject.toml").read_text(), "")
+
+    def test_pyproject_collegato_rifiutato_senza_leggerlo(self):
+        segreto = self.tmp / "segreto.toml"
+        segreto.write_text('[project]\ndependencies = ["ghpSEGRETOFINTO987"]\n')
+        (self.lavoro / "pyproject.toml").unlink()
+        (self.lavoro / "pyproject.toml").symlink_to(segreto)
+        with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito) as errore:
+            self.scarica()
+        self.assertIn("collegamento", str(errore.exception))
+        self.assertNotIn("SEGRETO", str(errore.exception))
+        self.assertEqual(self.chiamate, [])
+        with mock.patch.object(workspace, "git", return_value="pyproject.toml\n"):
+            comando = workspace.install_command(self.lavoro, "abc", {"command": "python3 -m unittest"})
+        self.assertNotIsInstance(comando, workspace.Installazione)
+        self.assertNotIn("SEGRETO", comando)
+        self.assertEqual(self.chiamate, [])
+
+
+class VersionePythonTest(Base):
+    """K63, punto 4: senza pyvenv.cfg la versione si legge da quello che il progetto dichiara."""
+
+    def versione_usata(self, python="python3"):
+        self.scrivi("requirements.txt", "six==1.16.0\n")
+        avvisi = []
+        scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], python, avvisi)
+        argv = self.chiamate[-1][0]
+        usata = argv[argv.index("--python-version") + 1] if "--python-version" in argv else None
+        return usata, avvisi
+
+    def test_requires_python_del_pyproject(self):
+        self.scrivi("pyproject.toml", PYPROJECT)
+        self.assertEqual(self.versione_usata(), ("3.11", []))
+
+    def test_le_forme_di_requires_python(self):
+        for scritto, attesa in ((">=3.10", "3.10"), ("~=3.12.1", "3.12"), ("==3.13.*", "3.13"), ("3.9", "3.9"),
+                                ("<4,>=3.11", "3.11"), (">= 3.12, !=3.12.1", "3.12"), ("<3.13", None),
+                                (">=3.x", None), ("", None), (">=3.11; os.system('x')", None)):
+            with self.subTest(scritto=scritto):
+                self.scrivi("pyproject.toml", f"[project]\nrequires-python = {json.dumps(scritto)}\n")
+                self.assertEqual(scarico_pacchetti.versione_python(self.lavoro, None), attesa)
+
+    def test_file_python_version(self):
+        self.scrivi(".python-version", "3.12.4\n")
+        self.assertEqual(self.versione_usata(None), ("3.12", []))
+        # vale prima di requires-python: dice proprio il Python che il progetto usa
+        self.scrivi("pyproject.toml", PYPROJECT)
+        self.assertEqual(scarico_pacchetti.versione_python(self.lavoro, None), "3.12")
+
+    def test_python_version_che_non_e_solo_cifre_e_punti_non_conta(self):
+        for testo in ("pypy3.10\n", "3\n", "3.12 ; rm -rf /\n", "system\n", "# commento\n\n"):
+            with self.subTest(testo=testo):
+                self.scrivi(".python-version", testo)
+                self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, None))
+
+    def test_il_pyvenv_cfg_vale_prima_di_tutto(self):
+        self.scrivi(".venv/bin/python", "")
+        self.scrivi(".venv/pyvenv.cfg", "version = 3.10.2\n")
+        self.scrivi(".python-version", "3.12\n")
+        self.scrivi("pyproject.toml", PYPROJECT)
+        self.assertEqual(scarico_pacchetti.versione_python(self.lavoro, ".venv/bin/python"), "3.10")
+
+    def test_file_collegati_non_si_aprono(self):
+        segreto = self.tmp / "segreto"
+        segreto.write_text("3.12\n")
+        (self.lavoro / ".python-version").symlink_to(segreto)
+        (self.lavoro / "pyproject.toml").symlink_to(self.tmp / "segreto")
+        self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, None))
+
+    def test_pyproject_rotto_non_dice_niente(self):
+        self.scrivi("pyproject.toml", "[project\n")
+        self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, None))
+        self.scrivi("pyproject.toml", "project = 3\n")
+        self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, None))
+        self.scrivi("pyproject.toml", "[project]\nrequires-python = 3\n")
+        self.assertIsNone(scarico_pacchetti.versione_python(self.lavoro, None))
+
+    def test_senza_niente_il_messaggio_lo_dice(self):
+        usata, avvisi = self.versione_usata()
+        self.assertIsNone(usata)
+        casa = f"{sys.version_info.major}.{sys.version_info.minor}"
+        self.assertEqual(avvisi, [f"scarico per Python {casa}: il progetto non dice la sua"])
+
+    def test_senza_pacchetti_pip_nessun_avviso(self):
+        self.scrivi("package.json", "{}")
+        with mock.patch.object(scarico_pacchetti, "_programma_della_casa", side_effect=lambda p, w, n: p or "npm"):
+            avvisi = []
+            scarico_pacchetti.scarica(self.lavoro, ["package.json"], None, avvisi)
+        self.assertEqual(avvisi, [])
+
+
+class InstallazioneDaPyprojectTest(unittest.TestCase):
+    """K63, punti 2 e 3: pyproject.toml cambiato entra nello scarico; uv e poetry hanno un rifiuto chiaro."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.scorta = self.tmp / "scorta"
+        self.lavoro = self.tmp / "lavoro"
+        self.lavoro.mkdir()
+        (self.lavoro / "pyproject.toml").write_text(PYPROJECT)
+        self.avvisi_da_dare = []
+
+        def finto_scarica(worktree, nomi, python, avvisi=None):
+            if avvisi is not None:
+                avvisi.extend(self.avvisi_da_dare)
+            return self.scorta
+
+        toppa = mock.patch.object(scarico_pacchetti, "scarica", side_effect=finto_scarica)
+        self.scarica = toppa.start()
+        self.addCleanup(toppa.stop)
+
+    def comando(self, tests_cfg, cambiati="pyproject.toml\n"):
+        with mock.patch.object(workspace, "git", return_value=cambiati):
+            return workspace.install_command(self.lavoro, "abc", tests_cfg)
+
+    def test_con_il_python_del_progetto_installa_dalla_scorta(self):
+        comando = self.comando({"command": ".venv/bin/python -m unittest"})
+        self.assertIsInstance(comando, workspace.Installazione)
+        self.scarica.assert_called_once()
+        self.assertEqual(self.scarica.call_args.args[:3], (self.lavoro, ["pyproject.toml"], ".venv/bin/python"))
+        self.assertIn("--no-index", comando)
+        self.assertIn(f"--find-links {self.scorta / 'pip'}", comando)
+        self.assertIn(f"-r {scarico_pacchetti.foglio_dei_pacchetti(self.scorta, 'pyproject.toml')}", comando)
+
+    def test_con_un_comando_a_mano(self):
+        comando = self.comando({"command": "pytest", "install": "pip install -e ."})
+        self.assertIsInstance(comando, workspace.Installazione)
+        self.assertEqual(self.scarica.call_args.args[1], ["pyproject.toml"])
+        self.assertTrue(comando.endswith("pip install -e ."))
+        self.assertIn("PIP_NO_INDEX=1", comando)
+
+    def test_senza_python_e_senza_comando_niente(self):
+        self.assertIsNone(self.comando({"command": "npm test"}))
+        self.scarica.assert_not_called()
+
+    def test_l_avviso_sulla_versione_si_legge_nel_comando(self):
+        self.avvisi_da_dare = ["scarico per Python 3.14: il progetto non dice la sua"]
+        for cfg in ({"command": "python3 -m unittest"}, {"command": "pytest", "install": "pip install -e ."}):
+            with self.subTest(cfg=cfg):
+                comando = self.comando(cfg)
+                self.assertIsInstance(comando, workspace.Installazione)
+                self.assertTrue(comando.startswith("printf"))
+                esito = subprocess.run(["/bin/sh", "-c", comando.split(";")[0]], capture_output=True, text=True)
+                self.assertEqual(esito.stderr, "scarico per Python 3.14: il progetto non dice la sua\n")
+
+    def test_poetry_e_uv_hanno_un_rifiuto_chiaro_e_nessun_programma_parte(self):
+        for a_mano in ("poetry install", "uv sync", "cd app && uv pip install -r requirements.txt",
+                       "FOO=1 /usr/local/bin/poetry install --with dev", "python3 -m poetry install",
+                       "make prepara; uvx tox", "true || poetry install"):
+            with self.subTest(a_mano=a_mano), mock.patch.object(subprocess, "run") as gira:
+                comando = self.comando({"command": "pytest", "install": a_mano})
+                self.assertNotIsInstance(comando, workspace.Installazione)
+                self.scarica.assert_not_called()
+                gira.assert_not_called()
+            esito = subprocess.run(["/bin/sh", "-c", comando], capture_output=True, text=True)
+            self.assertEqual(esito.returncode, 1)
+            self.assertTrue(esito.stderr.startswith("non so preparare i pacchetti per questo progetto: "), esito.stderr)
+
+    def test_comandi_che_somigliano_ma_non_sono_uv_o_poetry(self):
+        for a_mano in ("pip install uvicorn", "pip install -r requirements.txt", "echo 'poetry'",
+                       "python3 -m pip install -e .", "pip install poetry-core"):
+            with self.subTest(a_mano=a_mano):
+                self.assertIsInstance(self.comando({"command": "pytest", "install": a_mano}), workspace.Installazione)
+
+    def test_comando_a_mano_scritto_male_non_rompe_niente(self):
+        comando = self.comando({"command": "pytest", "install": "pip install 'x"})
+        self.assertIsInstance(comando, workspace.Installazione)
+
+
+class ScortaButtataTest(Base):
+    """K64: la scorta non resta sul disco quando non corrisponde più a niente."""
+
+    def setUp(self):
+        super().setUp()
+        self.scrivi("requirements.txt", "six==1.16.0\n")
+        self.scorta = scarico_pacchetti.cartella_scorta(self.lavoro)
+
+    def scorta_vecchia(self):
+        (self.scorta / "pip").mkdir(parents=True)
+        (self.scorta / "pip" / "vecchio.whl").write_text("di un giro prima")
+
+    def test_dopo_uno_scarico_rifiutato_la_scorta_non_esiste(self):
+        self.scorta_vecchia()
+        self.scrivi("requirements.txt", "--no-binary x\nx\n")
+        with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito):
+            scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], None)
+        self.assertFalse(os.path.lexists(self.scorta))
+
+    def test_dopo_uno_scarico_fallito_la_scorta_non_esiste(self):
+        self.esito = subprocess.CompletedProcess([], 1, "", "ERROR: No matching distribution found for six")
+        with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito):
+            scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], None)
+        self.assertFalse(os.path.lexists(self.scorta))
+
+    def test_install_command_che_rifiuta_butta_la_scorta(self):
+        for testo, cfg in (("--no-binary x\nx\n", {"command": "python3 -m unittest"}),
+                           ("six==1.16.0\n", {"command": "pytest", "install": "poetry install"})):
+            with self.subTest(cfg=cfg):
+                self.scorta_vecchia()
+                self.scrivi("requirements.txt", testo)
+                with mock.patch.object(workspace, "git", return_value="requirements.txt\n"):
+                    comando = workspace.install_command(self.lavoro, "abc", cfg)
+                self.assertNotIsInstance(comando, workspace.Installazione)
+                self.assertFalse(os.path.lexists(self.scorta))
+
+    def test_la_scorta_resta_dopo_uno_scarico_riuscito(self):
+        scorta = scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], None)
+        self.assertTrue(scorta.is_dir())  # le prove possono ripartire senza riscaricare
+
+    def test_butta_scorta_su_un_collegamento_toglie_solo_il_collegamento(self):
+        bersaglio = self.tmp / "bersaglio"
+        (bersaglio / "dentro").mkdir(parents=True)
+        (bersaglio / "dentro" / "file").write_text("da non toccare")
+        self.scorta.symlink_to(bersaglio)
+        scarico_pacchetti.butta_scorta(self.lavoro)
+        self.assertFalse(os.path.lexists(self.scorta))
+        self.assertEqual((bersaglio / "dentro" / "file").read_text(), "da non toccare")
+
+    def test_collegamento_verso_il_lavoro_si_toglie_e_il_lavoro_resta(self):
+        (self.lavoro / "codice").mkdir()
+        (self.lavoro / "codice" / "a.py").write_text("x = 1\n")
+        self.scorta.symlink_to(self.lavoro / "codice")
+        scarico_pacchetti.butta_scorta(self.lavoro)
+        self.assertFalse(os.path.lexists(self.scorta))
+        self.assertEqual((self.lavoro / "codice" / "a.py").read_text(), "x = 1\n")
+
+    def test_butta_scorta_su_una_cartella_non_segue_i_collegamenti_dentro(self):
+        fuori = self.tmp / "fuori"
+        fuori.mkdir()
+        (fuori / "file").write_text("da non toccare")
+        self.scorta_vecchia()
+        (self.scorta / "pip" / "collegamento").symlink_to(fuori)
+        scarico_pacchetti.butta_scorta(self.lavoro)
+        self.assertFalse(os.path.lexists(self.scorta))
+        self.assertEqual((fuori / "file").read_text(), "da non toccare")
+
+    def test_butta_scorta_su_un_file_e_su_niente(self):
+        self.scorta.write_text("resto")
+        scarico_pacchetti.butta_scorta(self.lavoro)
+        self.assertFalse(os.path.lexists(self.scorta))
+        scarico_pacchetti.butta_scorta(self.lavoro)  # già tolta: nessun errore
+
+    def test_butta_scorta_non_tocca_niente_dentro_il_lavoro(self):
+        dentro_il_lavoro = self.lavoro / "scorta"
+        dentro_il_lavoro.mkdir()
+        with mock.patch.object(scarico_pacchetti, "cartella_scorta", return_value=dentro_il_lavoro):
+            scarico_pacchetti.butta_scorta(self.lavoro)
+        self.assertTrue(dentro_il_lavoro.is_dir())
+
+
+@unittest.skipUnless(SUL_MAC, "il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05")
+class InstallazionePyprojectVeraSulMacTest(unittest.TestCase):
+    """K63 provato davvero: un progetto con i pezzi in pyproject.toml si installa dalla scorta e le prove partono."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.lavoro = self.tmp / "lavoro"
+        self.lavoro.mkdir()
+        self.addCleanup(shutil.rmtree, scarico_pacchetti.cartella_scorta(self.lavoro), ignore_errors=True)
+        subprocess.run([sys.executable, "-m", "venv", str(self.lavoro / ".venv")], check=True, timeout=300)
+        (self.lavoro / "pyproject.toml").write_text('[project]\nname = "prova"\nversion = "0.1"\n'
+                                                     'dependencies = ["six==1.16.0"]\n')
+        (self.lavoro / "test_prova.py").write_text("import six\n\ndef test_six():\n    assert six.PY3\n")
+
+    def test_installa_dalla_scorta_e_le_prove_partono(self):
+        with mock.patch.object(workspace, "git", return_value="pyproject.toml\n"):
+            comando = workspace.install_command(self.lavoro, "abc", {"command": ".venv/bin/python -m unittest"})
+        self.assertIsInstance(comando, workspace.Installazione, comando)
+        esito = workspace.run_tests(self.lavoro, comando, 300)
+        self.assertTrue(esito["passed"], esito["output"])
+        prova = workspace.run_tests(self.lavoro, ".venv/bin/python -c 'import six'", 120)
+        self.assertTrue(prova["passed"], prova["output"])
 
 
 if __name__ == "__main__":

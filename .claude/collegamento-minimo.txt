@@ -346,5 +346,20 @@ tools/titoli_pubblici.py
 # 14/12/2026: sessione L246, ordine K83
 tools/recinto.py
 skills/hook-di-sicurezza.md
+# 14/12/2026: sessione L253, ordine K88
+tools/riferimento_git.py
 # 14/12/2026: sessione L249, ordine K85
 tools/mutazioni_pubbliche.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L218, ordini G16 e G17)
+tools/session_sync.sh
+tools/land_checks.py
+tools/prove_di_regola.py
+tools/workspace.py
+tools/mypy_casa.ini
+CLAUDE.md
+# 14/12/2026: sessione L250, ordine K86
+scripts/import_project.sh
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L92, ordini K63 e K64)
+tools/pulizia_runs.py
+tools/scarico_pacchetti.py
+tools/workspace.py
