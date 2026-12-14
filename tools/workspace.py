@@ -1618,16 +1618,62 @@ def commit_all(worktree: Path, message: str, protected: list[str] | None = None)
 
 
 # Chiavi riconoscibili dal prefisso, e assegnazioni di valori lunghi a nomi da segreto.
+# B96: tutte le forme di chiave che il progetto usa. Il primo gruppo, se c'è, è il segreto; senza gruppo è tutto.
+# Le più precise prima: una riga si segnala una volta sola, con il primo tipo che combacia.
 SECRET_PATTERNS = [
+    ("chiave privata", re.compile(r"-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY-----")),
+    ("chiave Anthropic", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
     ("chiave OpenAI o simile", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
-    ("token GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}")),
+    ("token GitHub", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}")),
+    ("token Sonar", re.compile(r"\bsq[pua]_[A-Za-z0-9]{30,}")),
+    ("token Telegram", re.compile(r"(?<![\w:])\d{6,12}:[A-Za-z0-9_-]{35}(?![\w-])")),
     ("chiave AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("chiave Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("indirizzo con dentro un segreto", re.compile(
+        r"\b[A-Za-z][A-Za-z0-9+.-]{1,20}://[^\s:/@\"'`]{1,100}:([^\s/@\"'`]{3,200})@")),
+    ("intestazione Bearer", re.compile(r"\bBearer\s{1,5}([A-Za-z0-9_.=+/-]{16,400})")),
     ("valore assegnato a un nome da segreto", re.compile(
         r"(?i)[\w.-]{0,60}(?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20}[\"']([^\"'\s]{16,200})[\"']")),
+    # Righe di .env e di shell senza virgolette: nome in maiuscolo, valore con almeno una cifra fino a fine riga.
+    ("valore senza virgolette dato a un nome da segreto", re.compile(
+        r"(?<![\w.])(?:export\s{1,5})?[A-Z][A-Z0-9_]{0,60}(?:API_?KEY|SECRET|PASSWORD|PASSWD|TOKEN)[A-Z0-9_]{0,60}"
+        r"\s{0,5}=\s{0,5}((?=[A-Za-z0-9_./+:=-]{0,200}\d)[A-Za-z0-9_./+:=-]{16,200})\s{0,20}(?:#.{0,500})?$")),
 ]
 # Valori finti tipici di esempi e documentazione.
-PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|your|example|esempio|changeme|placeholder")
+# {nome} è un segnaposto di una f-string o di un modello (es. f"postgresql://{user}:{password}@…"), non una chiave.
+PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|\{[^{}]{1,60}\}|your|example|esempio|changeme|placeholder")
+
+
+def _tipo_segreto(riga: str) -> str | None:
+    """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano)."""
+    for kind, pattern in SECRET_PATTERNS:
+        match = pattern.search(riga)
+        if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
+            return kind
+    return None
+
+
+def find_secrets_testo(testo: str, nome: str = "registro") -> list[dict]:
+    """B96: chiavi in un testo che non è un diff (il registro delle prove che va nel testo della richiesta).
+
+    Ogni riga si guarda per intero; il risultato ha il nome del testo, la riga e il tipo, mai il valore."""
+    return [{"file": nome, "line": numero, "kind": kind}
+            for numero, riga in enumerate((testo or "").split("\n"), 1) if (kind := _tipo_segreto(riga))]
+
+
+def copri_segreti(testo: str) -> str:
+    """B96: il testo con ogni chiave coperta: restano i primi 4 caratteri e «…». Il resto non cambia."""
+    def copri(match: re.Match) -> str:
+        gruppo = match.lastindex or 0
+        segreto = match.group(gruppo)
+        if PLACEHOLDER_RE.search(segreto):
+            return match.group(0)
+        inizio, fine = match.start(gruppo) - match.start(), match.end(gruppo) - match.start()
+        return match.group(0)[:inizio] + segreto[:4] + "…" + match.group(0)[fine:]
+    righe = (testo or "").split("\n")
+    for _, pattern in SECRET_PATTERNS:
+        righe = [pattern.sub(copri, riga) for riga in righe]
+    return "\n".join(righe)
 
 
 def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
@@ -1649,11 +1695,8 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
         if line is None:
             found.append({"file": path or "(file sconosciuto)", "line": line_no, "kind": DIFF_NON_LEGGIBILE})
             continue
-        for kind, pattern in SECRET_PATTERNS:
-            match = pattern.search(line)
-            if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
-                found.append({"file": path, "line": line_no, "kind": kind})
-                break
+        if kind := _tipo_segreto(line[1:]):
+            found.append({"file": path, "line": line_no, "kind": kind})
         if words_lower:
             line_lower = line[1:].lower()
             for w in words_lower:

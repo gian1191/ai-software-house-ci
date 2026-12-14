@@ -35,13 +35,32 @@ NESTED_QUANTIFIER = re.compile(r"\([^()+*]*[+*][^()]*\)[+*]|\.\*\.\*|\.\+\.\+")
 SHELL_SINGLE_BRACKET = re.compile(r"(?:^|[;&|(]\s*|\b(?:if|elif|while|until)\s+|!\s+)\[ ")
 
 
+class GitNonLeggibile(RuntimeError):
+    """G47: git non è riuscito a dire cosa è cambiato. Non vuol dire «niente di cambiato»: i controlli non hanno guardato."""
+
+    def __init__(self, comando: str, motivo: str) -> None:
+        super().__init__(f"{comando}, {motivo}")
+        self.comando, self.motivo = comando, motivo
+
+
 def git(*args: str) -> str:
+    """L'uscita di git. Se git non riesce (argomento rifiutato, git che non parte, uscita diversa da 0) alza GitNonLeggibile:
+    un testo vuoto vuole dire solo «git ha risposto vuoto»."""
     command = ["git"]
     for arg in args:
-        if not re.match(r"^[\w./:@^~=,+-]{1,300}$", arg):
-            return ""
+        # «%» serve al formato di `git log` (--format=%B%x00): prima era rifiutato e il controllo dei commit non vedeva niente.
+        if not re.match(r"^[\w./:@^~=,+%-]{1,300}$", arg):
+            raise GitNonLeggibile(" ".join(command)[:120], f"argomento rifiutato {arg[:60]!r}")
         command.append(arg)
-    return subprocess.run(command, capture_output=True, text=True, errors="replace", check=False).stdout
+    testo = " ".join(command)[:120]
+    try:
+        res = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
+    except OSError as problema:
+        raise GitNonLeggibile(testo, f"git non parte: {problema}") from problema
+    if res.returncode != 0:
+        dettaglio = next((riga.strip() for riga in res.stderr.splitlines() if riga.strip()), "")[:160]
+        raise GitNonLeggibile(testo, f"uscita {res.returncode}" + (f": {dettaglio}" if dettaglio else ""))
+    return res.stdout
 
 
 def added_lines(base: str) -> dict[str, dict[int, str]]:
@@ -196,7 +215,16 @@ def fogli_attributi_cambiati(base: str) -> list[str]:
 
 
 def controlla(base: str | None = None) -> int:
-    base = base or riferimento()
+    """0 solo se i controlli hanno letto i cambi e non c'è niente da correggere (G47: mai 0 se git non ha risposto)."""
+    try:
+        return _controlla(base or riferimento())
+    except GitNonLeggibile as problema:
+        print(f"Controlli di qualità NON superati: non riesco a leggere i cambi ({problema.comando}, {problema.motivo}).")
+        print("  Senza sapere cosa è cambiato i controlli non hanno guardato niente: il lavoro non passa.")
+        return 1
+
+
+def _controlla(base: str) -> int:
     fogli = fogli_attributi_cambiati(base)
     if fogli:
         print(f"Controlli di qualità NON superati: il lavoro cambia il foglietto .gitattributes ({', '.join(fogli)}).")

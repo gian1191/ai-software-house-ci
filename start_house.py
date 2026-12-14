@@ -44,8 +44,16 @@ from tools import project_config  # noqa: E402
 COMPOSE_HINT = f"docker compose -f {HOUSE_DIR / 'databases' / 'docker-compose.yml'} up -d"
 
 
+DATABASE_URL_ROTTO = ("l'indirizzo del database (DATABASE_URL) non è scritto bene: i caratteri speciali della password "
+                      "vanno scritti con il codice %, per esempio %20 per lo spazio e %25 per il segno %")
+
+
 def check_postgres() -> str:
-    with psycopg.connect(database_url(), connect_timeout=5) as conn:
+    try:
+        collegamento = psycopg.connect(database_url(), connect_timeout=5)
+    except psycopg.ProgrammingError:  # B96: il messaggio di psycopg contiene la password: se ne dice uno fisso
+        raise RuntimeError(DATABASE_URL_ROTTO) from None
+    with collegamento as conn:
         row = conn.execute("SHOW server_version").fetchone()
         assert row is not None
         version = row[0]
