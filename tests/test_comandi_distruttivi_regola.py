@@ -118,6 +118,42 @@ class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertIsNone(decidi(comando))
 
+    def test_dollaro_spezzato_con_la_barra_dentro_il_testo(self):
+        """Quarto giro 945, nota 1: bash e zsh riuniscono «$\\» + a capo + «(…)» in «$(…)» e lo eseguono."""
+        self.assertEqual(decidi("git commit -F - <<EOF\nmsg $\\\n(git reset --hard)\nEOF")[0], "blocca")
+        self.assertEqual(decidi("git commit -F - <<EOF\nmsg $\\\n(git clean -fdx)\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("cat <<EOF\n`git re\\\nset --hard`\nEOF")[0], "blocca")
+        # Fuori dal testo la shell riunisce le righe senza spazio: «re\\» + a capo + «set» è «reset».
+        self.assertEqual(decidi("git re\\\nset --hard")[0], "blocca")
+        # Con la parola di fine tra apici la barra resta una barra: è solo testo.
+        self.assertIsNone(decidi("git commit -F - <<'EOF'\nmsg $\\\n(git reset --hard)\nEOF"))
+
+
+class ParolaDiFineDelTestoIncorporato(unittest.TestCase):
+    """Quarto giro 945, nota 2: il guardiano legge la parola di fine come la legge la shell (provato con bash e zsh)."""
+
+    def test_parola_con_trattino_o_punto(self):
+        self.assertEqual(decidi("cat <<E-OF\nx\nE-OF\ngit reset --hard\nE")[0], "blocca")
+        self.assertEqual(decidi("cat <<A.B\nx\nA.B\nkill 3\nA")[0], "chiedi")
+        self.assertIsNone(decidi("cat <<E-OF\ngit reset --hard\nE-OF"))
+
+    def test_apici_o_barra_a_meta_parola(self):
+        self.assertEqual(decidi("cat <<E'OF'\nx\nEOF\ngit reset --hard\nE")[0], "blocca")
+        self.assertEqual(decidi("cat <<E\\OF\nx\nEOF\ngit reset --hard\nE")[0], "blocca")
+        # A metà parola un apice rende il testo «tra apici»: $(…) lì dentro è solo testo.
+        self.assertIsNone(decidi("git commit -F - <<E'OF'\nmsg $(git reset --hard)\nEOF"))
+
+    def test_segno_dentro_virgolette_o_commento_non_apre_un_testo(self):
+        self.assertEqual(decidi("echo \"<<'EOF'\"\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("echo '<<EOF'\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("true # <<'EOF'\ngit clean -fd\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("cat <<<EOF\ngit reset --hard\nEOF")[0], "blocca")
+
+    def test_messaggio_dentro_dollaro_e_virgolette_resta_testo(self):
+        """Il modo solito di scrivere un messaggio: «"$(cat <<'EOF' … EOF\n)"» è un testo vero."""
+        self.assertIsNone(decidi("git commit -m \"$(cat <<'EOF'\nNon usare git reset --hard\nEOF\n)\""))
+        self.assertEqual(decidi("git commit -m \"$(cat <<'EOF'\ntesto\nEOF\n)\"\ngit reset --hard")[0], "blocca")
+
 
 if __name__ == "__main__":
     unittest.main()
