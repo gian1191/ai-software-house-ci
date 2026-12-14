@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # Importa un progetto esistente nella Ai-Software-House.
-# Uso: scripts/import_project.sh [--no-github] <percorso-progetto> [nome-repo]
+# Uso: scripts/import_project.sh [--no-github] [--ho-cambiato-le-chiavi] <percorso-progetto> [nome-repo]
 set -euo pipefail
 
 HOUSE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"  # la radice del repo: lo script sta in scripts/
 
 NO_GITHUB=0
-if [[ "${1:-}" == "--no-github" ]]; then NO_GITHUB=1; shift; fi
+CHIAVI_CAMBIATE=0
+ARGOMENTI=()
+for arg in "$@"; do
+  case "$arg" in
+    --no-github) NO_GITHUB=1 ;;
+    --ho-cambiato-le-chiavi) CHIAVI_CAMBIATE=1 ;;
+    *) ARGOMENTI+=("$arg") ;;
+  esac
+done
+set -- ${ARGOMENTI[@]+"${ARGOMENTI[@]}"}
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "Uso: $0 [--no-github] <percorso-progetto> [nome-repo]" >&2
+  echo "Uso: $0 [--no-github] [--ho-cambiato-le-chiavi] <percorso-progetto> [nome-repo]" >&2
   exit 1
 fi
 
@@ -82,6 +91,38 @@ else
   git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo Ai-Software-House)}" \
       -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo noreply@localhost)}" \
       commit -q -m "Import in Ai-Software-House"
+fi
+
+# Chiavi nei salvataggi: toglierle adesso non basta, la spinta porta su GitHub anche quelli vecchi.
+# Si guarda tutta la storia vera (anche altri rami, unioni e cambi di nome), prima di spingere.
+if [[ $NO_GITHUB -eq 0 ]]; then
+  ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
+  git --no-replace-objects log --all --root --diff-merges=separate --no-renames --no-show-signature \
+    --diff-filter=A --name-only --format= -z > "$ELENCO"
+  sort -z -u -o "$ELENCO" "$ELENCO"
+  CHIAVI=()
+  shopt -s nocasematch
+  exec 3< "$ELENCO"
+  while IFS= read -r -d '' file <&3; do
+    case "${file##*/}" in
+      .env.example) ;;
+      .env|.env.*|*.env|*.pem|*.key|credentials*.json) CHIAVI+=("$file") ;;
+    esac
+  done
+  exec 3<&-
+  shopt -u nocasematch
+  rm -f "$ELENCO"
+  if [[ ${#CHIAVI[@]} -gt 0 ]]; then
+    if [[ $CHIAVI_CAMBIATE -eq 1 ]]; then
+      echo "   ATTENZIONE: hai scritto --ho-cambiato-le-chiavi: questi file vanno su GitHub insieme alla storia:"
+      printf '     %s\n' "${CHIAVI[@]}"
+    else
+      echo "Errore: la chiave è nella storia: cambiala e ripulisci la storia." >&2
+      printf '   file trovato: %s\n' "${CHIAVI[@]}" >&2
+      echo "Non ho spinto niente su GitHub. Se hai già cambiato le chiavi, rilancia con --ho-cambiato-le-chiavi." >&2
+      exit 1
+    fi
+  fi
 fi
 
 # 5. Repository GitHub privato
