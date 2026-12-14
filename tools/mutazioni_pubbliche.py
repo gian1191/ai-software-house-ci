@@ -12,6 +12,8 @@ Uso:  python -m tools.mutazioni_pubbliche lancia <file> [--ramo R]  # fa partire
       python -m tools.mutazioni_pubbliche scegli [<file>]           # (nel giro) il file da misurare
       python -m tools.mutazioni_pubbliche rapporto <file>           # (nel giro) il rapporto da stampare
 
+`lancia` e `scegli` accettano solo un file salvato in git e nell'elenco della copia pubblica
+(tools/produzione_manifesto.txt, ordine K85): il nome finisce nel titolo del giro, che chiunque può leggere.
 `lancia` e `leggi` vogliono `gh` con il permesso `workflow`. `leggi` scrive il voto in tools/mutazioni_base.json
 solo in una cartella di lavoro: nella cartella condivisa (ramo cartella-condivisa) lo stampa e basta.
 """
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from tools import mutazioni_tutte as mt
+from tools import promuovi
 
 RADICE = mt.RADICE
 REPO_COPIA = "gian1191/ai-software-house-ci"  # lo stesso di tools/controlli_pubblici.py (lo controlla una prova)
@@ -61,6 +64,27 @@ def nome_valido(modulo: str, radice: Path = RADICE) -> bool:
     return bool(_NOME.fullmatch(modulo or "")) and ".." not in modulo.split("/") and (radice / modulo).is_file()
 
 
+def perche_non_pubblico(modulo: str, radice: Path = RADICE, esegui: Callable = subprocess.run) -> str:
+    """Vuoto se il file fa parte della copia pubblica: nell'elenco tools/produzione_manifesto.txt e salvato in git.
+    Altrimenti il perché, da dire (K85: il nome di un file privato non va nel titolo di un giro pubblico)."""
+    try:
+        manifesto = (radice / promuovi.MANIFESTO).read_text(encoding="utf-8")
+    except OSError:
+        return f"non trovo l'elenco {promuovi.MANIFESTO}"
+    if not promuovi.filtra([modulo], manifesto):
+        return f"non è nell'elenco {promuovi.MANIFESTO}"
+    try:
+        salvato = esegui(["git", "--literal-pathspecs", "-C", str(radice), "ls-files", "--error-unmatch", "--", modulo],
+                         capture_output=True, text=True, timeout=30, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        salvato = False
+    return "" if salvato else "non è salvato in git nel progetto"
+
+
+def _fuori(modulo: str, perche: str) -> str:
+    return f"«{modulo}»: questo file non fa parte della copia pubblica ({perche}). Non lancio niente."
+
+
 def _gh(argv: list[str], esegui: Callable) -> subprocess.CompletedProcess:
     try:
         return esegui(["gh", *argv], capture_output=True, text=True, timeout=120, check=False)
@@ -74,10 +98,15 @@ def _errore(risposta: subprocess.CompletedProcess) -> str:
 
 def lancia(modulo: str, esegui: Callable = subprocess.run, radice: Path = RADICE, ramo: str = RAMO,
            say: Callable[[str], None] = print) -> int:
-    """Fa partire il giro sulla copia pubblica per il file: 0 partito, 1 gh ha detto no, 2 nome non valido."""
+    """Fa partire il giro sulla copia pubblica per il file: 0 partito, 1 gh ha detto no, 2 nome non valido,
+    3 il file non fa parte della copia pubblica (in questi ultimi due casi `gh` non si chiama)."""
     if not nome_valido(modulo, radice):
         say(f"Serve un file .py o .js del progetto, per esempio tools/ramo_base.py (non «{modulo}»).")
         return 2
+    perche = perche_non_pubblico(modulo, radice, esegui)
+    if perche:
+        say(_fuori(modulo, perche))
+        return 3
     risposta = _gh(["workflow", "run", GIRO, "-R", REPO_COPIA, "--ref", ramo, "-f", f"file={modulo}"], esegui)
     if risposta.returncode != 0:
         say(f"Il giro non è partito: {_errore(risposta)}")
@@ -212,14 +241,18 @@ def _stato(cartella: Path, modulo: str) -> dict | None:
     return stato if isinstance(stato, dict) and isinstance(stato.get("fatti"), list) else None
 
 
-def scegli(chiesto: str, radice: Path = RADICE, cartella: Path = mt.CARTELLA, elenco: Path = mt.IMPORTANTI) -> str:
-    """Il file da misurare: quello chiesto, se è un nome valido; di notte prima una misura a metà, poi un file mai
-    misurato, poi quello con il voto più vecchio (tools/mutazioni_importanti.txt, in ordine)."""
+def scegli(chiesto: str, radice: Path = RADICE, cartella: Path = mt.CARTELLA, elenco: Path = mt.IMPORTANTI,
+           esegui: Callable = subprocess.run) -> str:
+    """Il file da misurare: quello chiesto, se è un nome valido e fa parte della copia pubblica; di notte prima una
+    misura a metà, poi un file mai misurato, poi quello con il voto più vecchio (tools/mutazioni_importanti.txt)."""
     if chiesto:
         if not nome_valido(chiesto, radice):
             raise ValueError(f"Serve un file .py o .js del progetto, non «{chiesto}».")
+        perche = perche_non_pubblico(chiesto, radice, esegui)
+        if perche:
+            raise ValueError(_fuori(chiesto, perche))
         return chiesto
-    voci = [m for m, _ in mt.elenco(elenco) if nome_valido(m, radice)]
+    voci = [m for m, _ in mt.elenco(elenco) if nome_valido(m, radice) and not perche_non_pubblico(m, radice, esegui)]
     if not voci:
         raise ValueError("Nessun file da misurare in tools/mutazioni_importanti.txt.")
     registro = _registro(cartella)

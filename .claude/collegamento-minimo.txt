@@ -346,3 +346,5 @@ tools/titoli_pubblici.py
 # 14/12/2026: sessione L246, ordine K83
 tools/recinto.py
 skills/hook-di-sicurezza.md
+# 14/12/2026: sessione L249, ordine K85
+tools/mutazioni_pubbliche.py
