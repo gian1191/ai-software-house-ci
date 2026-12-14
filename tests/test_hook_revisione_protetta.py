@@ -1,5 +1,8 @@
 import importlib.util
+import json
 import os
+import subprocess
+import sys
 import unittest
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,6 +58,17 @@ class TestHookRevisioneProtetta(unittest.TestCase):
     def test_da_evento_bash(self):
         ev = {"tool_name": "Bash", "tool_input": {"command": "ls runs"}}
         self.assertIsNone(revisione_protetta.da_evento(ev))
+
+    def test_comando_che_non_e_un_testo(self):  # nel dubbio il guardiano ferma
+        # Una lista, non un numero: senza il controllo passerebbe in silenzio.
+        with self.assertRaisesRegex(TypeError, "il comando non è un testo"):
+            revisione_protetta.decidi("Bash", "", ["ls"])
+        uscita = subprocess.run(
+            [sys.executable, os.path.join(_ROOT, "tools", "hooks", "revisione_protetta.py")],
+            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": ["ls"]}}),
+            capture_output=True, encoding="utf-8", timeout=30, check=False,
+        )
+        self.assertEqual(uscita.returncode, 2)
 
 
 class LavoriPuliti(unittest.TestCase):

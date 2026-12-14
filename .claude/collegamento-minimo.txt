@@ -387,6 +387,10 @@ tools/pubblico_giro.py
 # 14/12/2026: sessione L199, ordine B96
 start_house.py
 tools/workspace.py
+# 14/12/2026: sessione L265, ordine G47; il sì viene dal thread del 7/12 («crea le sessioni per effettuare questi ordini tu senza passare dalla casa»)
+tools/land_checks.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L271, ordine B05)
+tools/untrusted.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L118, ordini B03, K77, B31, B04)
 .claude/settings.json
 tools/hooks/comune.py
