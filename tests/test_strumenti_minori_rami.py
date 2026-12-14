@@ -58,7 +58,8 @@ class LimiteTempo(unittest.TestCase):
     def test_uccide_anche_con_sigterm_ignorato(self):
         with mock.patch.object(limite_tempo.subprocess, "Popen") as popen, \
                 mock.patch.object(limite_tempo.os, "getpgid", return_value=7), \
-                mock.patch.object(limite_tempo.os, "killpg") as killpg, mock.patch("sys.stderr"):
+                mock.patch.object(limite_tempo.os, "killpg") as killpg, mock.patch("sys.stderr"), \
+                mock.patch.object(limite_tempo, "_processi", return_value={}):  # K55: nessuno resta acceso
             processo = popen.return_value
             processo.wait.side_effect = [subprocess.TimeoutExpired("x", 1), subprocess.TimeoutExpired("x", 10), 0]
             self.assertEqual(limite_tempo.esegui_con_limite(["x"], 1), limite_tempo.CODICE_SCADUTO)

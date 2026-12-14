@@ -17,6 +17,10 @@ conto o un `${…}` si contano, come fa la shell: `$(( (1<<EOF) ))` resta un con
 Per `git reset --hard` e `git clean -f` si guarda anche il testo con gli a capo fra apici singoli lasciati come sono:
 un apostrofo che per la shell non apre niente (`l'ordine` in un messaggio) non nasconde le righe dopo.
 Un commento (`#` all'inizio di una parola) arriva fino all'a capo: un apostrofo lì dentro non apre un testo.
+Dentro un `${…}` una `(` o `((` senza `$` davanti è una lettera: `${x:-(}` non lascia il guardiano «dentro un conto».
+Rete di sicurezza: le shell (bash, zsh, sh, dash) non leggono sempre i testi allo stesso modo, quindi la lettura precisa
+può sbagliare. Se non trova niente, si guarda anche il comando intero così com'è (righe con la barra riunite e no),
+senza togliere i testi: se lì c'è `git reset --hard` o `git clean -f` all'inizio di un comando, si chiede il sì.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
 import re
@@ -24,6 +28,8 @@ import re
 MOTIVO_RESET = "Mai «git reset --hard»: cancella lavoro senza poterlo riavere. Usa un ramo nuovo o chiedi a Titolare."
 MOTIVO_PULIZIA = "«git clean» cancella i file non salvati: serve il sì di Titolare."
 MOTIVO_FERMA = "I programmi non tuoi (casa, ufficio, fila) li ferma Titolare: serve il suo sì."
+MOTIVO_RETE = ("Nel comando c'è «git reset --hard» o «git clean -f» dentro un testo che le shell possono leggere in modo "
+               "diverso: nel dubbio serve il sì di Titolare.")
 SEPARATORI = re.compile(r"\$\(|[;&|(){}\n`]")
 PRIMA = {"then", "do", "else", "elif", "!", "eval", "exec", "nohup", "time"}
 SUDO_CON_VALORE = {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"}
@@ -32,7 +38,7 @@ DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
 FINE_PAROLA = " \t;&|<>()"
 ESEGUE_DENTRO = ("$(", "`")
-CONTI_E_VALORI = ("${", "((", "$[", "[", "{", "(c")  # "(c": una tonda dentro un conto
+CONTI_E_VALORI = ("${", "((", "$[", "[", "{", "(c", "[v", "{v")  # "(c": tonda in un conto; "[v": in un ${…}
 SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)\s+(?:-\S+\s+)*<<|"
                              r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash)<<")
 
@@ -62,6 +68,16 @@ def _parola_di_fine(riga, i):
             parola.append(c)
             i += 1
     return ("".join(parola) or None), con_apici, i
+
+
+def _vicino(pila):
+    """Dove si è: `${` anche dentro le `[` e `{` contate in un `${…}`, altrimenti la cima della pila.
+
+    Una `[` o `{` porta con sé dove è nata (`[v` dentro un `${…}`, `[` dentro un conto): basta guardare la cima,
+    così anche mille parentesi una dentro l'altra non rallentano.
+    """
+    cima = pila[-1] if pila else None
+    return "${" if cima in ("[v", "{v") else cima
 
 
 def _inizio_incorporato(riga, pila):
@@ -112,7 +128,7 @@ def _inizio_incorporato(riga, pila):
         elif riga.startswith("${", i):
             pila.append("${")
             i += 2
-        elif riga.startswith("$((", i) or riga.startswith("((", i):
+        elif riga.startswith("$((", i) or (riga.startswith("((", i) and _vicino(pila) != "${"):
             pila.append("((")  # un conto: lì `<<` sposta i bit, non apre un testo
             i += 3 if c == "$" else 2
         elif riga.startswith("$[", i):
@@ -121,18 +137,19 @@ def _inizio_incorporato(riga, pila):
         elif riga.startswith("))", i) and dove == "((":
             pila.pop()
             i += 2
-        elif c in "[{" and dove in CONTI_E_VALORI + ("[", "{"):
-            pila.append(c)  # parentesi dentro un conto o un `${…}`: si contano, come fa la shell
+        elif c in "[{" and dove in CONTI_E_VALORI:
+            pila.append(c + ("v" if _vicino(pila) == "${" else ""))  # dentro un conto o un `${…}`: si contano
             i += 1
-        elif c == "]" and dove in ("$[", "[") or c == "}" and dove in ("${", "{"):
+        elif c == "]" and dove in ("$[", "[", "[v") or c == "}" and dove in ("${", "{", "{v"):
             pila.pop()
             i += 1
         elif riga.startswith("$(", i):
             pila.append("$(")
             i += 2
         elif c == "(" and dove in CONTI_E_VALORI:
-            pila.append("(c")  # una tonda dentro un conto o un `${…}` resta conto: lì `<<` sposta i bit
-            i += 1
+            if _vicino(pila) != "${":
+                pila.append("(c")  # una tonda dentro un conto resta conto: lì `<<` sposta i bit
+            i += 1  # dentro un `${…}` la tonda è solo una lettera
         elif c == ")" and dove == "(c":
             pila.pop()
             i += 1
@@ -276,6 +293,36 @@ def _risposta(parole):
     return None
 
 
+def _righe_riunite_tutte(testo):
+    """Il testo con ogni barra + a capo tolta, senza guardare apici, commenti o testi: la lettura più larga."""
+    fuori, i = [], 0
+    while i < len(testo):
+        if testo[i] == "\\" and i + 1 < len(testo):
+            fuori.append("" if testo[i + 1] == "\n" else testo[i:i + 2])
+            i += 2
+        else:
+            fuori.append(testo[i])
+            i += 1
+    return "".join(fuori)
+
+
+def _rete(comando, profondita=0):
+    """Rete di sicurezza: «git reset --hard» o «git clean -f» all'inizio di un comando, senza togliere nessun testo.
+
+    Si guarda il comando così com'è e con le righe spezzate dalla barra riunite, e dentro i testi dati a
+    `bash -c`, `sh -c` o `eval`. `kill` no: in un messaggio è una parola comune.
+    """
+    for testo in (comando, _righe_riunite_tutte(comando)):
+        for pezzo in SEPARATORI.split(testo):
+            risposta = _risposta(_senza_prefissi(pezzo.split()))
+            if risposta and risposta[1] != MOTIVO_FERMA:
+                return True
+        if profondita < 5 and any(_rete(next(g for g in trovato.groups() if g is not None), profondita + 1)
+                                  for trovato in DENTRO_SHELL.finditer(testo)):
+            return True
+    return False
+
+
 def decidi(comando):
     risposte = set()
     for testo, per_tutti in _testi(comando or ""):
@@ -286,4 +333,4 @@ def decidi(comando):
     for azione, motivo in (("blocca", MOTIVO_RESET), ("chiedi", MOTIVO_PULIZIA), ("chiedi", MOTIVO_FERMA)):
         if (azione, motivo) in risposte:
             return (azione, motivo)
-    return None
+    return ("chiedi", MOTIVO_RETE) if _rete(comando or "") else None
