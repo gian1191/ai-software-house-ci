@@ -65,7 +65,14 @@ class ComeProcesso(unittest.TestCase):
                 ("Bash", {"command": "echo '{}' > runs/revisioni/x.json"}, 2),
                 ("Read", {"file_path": "tools/altro.py"}, 0),
                 ("Bash", {"command": "cat tools/altro.py"}, 0),
-                ("Read", {"file_path": "runs/revisioni/tema.json"}, 0))
+                ("Read", {"file_path": "runs/revisioni/tema.json"}, 0),
+                # Giudizio 945, nota 2: lavori puliti che nominano le parole protette.
+                ("Bash", {"command": "grep -rn 'revisore.key' tools/"}, 0),
+                ("Bash", {"command": "git log --oneline -- runs/revisioni"}, 0),
+                ("Bash", {"command": "gh pr create --title x --body 'nomina revisore.key'"}, 0),
+                ("Bash", {"command": "git commit -m 'nomina revisore.key'"}, 0),
+                ("Bash", {"command": "cat runs/revisioni/tema.json | head"}, 0),
+                ("Bash", {"command": "grep x ~/.config/ai-house/revisore.key"}, 2))
         for strumento, tool_input, atteso in casi:
             with self.subTest(strumento=strumento, tool_input=tool_input):
                 uscita = self._lancia("revisione_protetta.py", strumento, tool_input)

@@ -3,7 +3,8 @@
 Un comando può cominciare all'inizio, dopo un a capo, dopo `;`, `&`, `|`, `(`, `{`, l'accento grave e `$(`, e
 dopo le parole `then`, `do`, `else`, `elif`, `!`, `eval`, `exec`, `nohup`, `time` e `sudo` con le sue opzioni.
 Il testo tra virgolette dato a `bash -c`, `sh -c` o `eval` si guarda come un comando a sé. I testi incorporati
-(`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`).
+(`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`) o quando la riga di fine non arriva.
+Le righe spezzate con la barra rovescia e a capo si riuniscono, e un a capo dentro un testo tra apici singoli non apre un comando nuovo.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
 import re
@@ -23,22 +24,51 @@ SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)
 
 
 def _senza_testi_incorporati(comando):
-    """Toglie i testi `<<EOF … EOF`, tranne quelli dati a una shell che li esegue."""
-    righe, fine = [], None
+    """Toglie i testi `<<EOF … EOF`, tranne quelli dati a una shell che li esegue.
+
+    Se la riga di fine non arriva (per esempio `<<FINE` era solo scritto dentro un testo), quelle righe restano:
+    nel dubbio si guardano.
+    """
+    righe, fine, sospese = [], None, []
     for riga in comando.split("\n"):
         if fine is None:
             righe.append(riga)
             trovato = INCORPORATO.search(riga)
             fine = trovato.group(1) if trovato and not SHELL_CHE_LEGGE.search(riga) else None
         elif riga.strip() == fine:
-            fine = None
-    return "\n".join(righe)
+            fine, sospese = None, []
+        else:
+            sospese.append(riga)
+    return "\n".join(righe + sospese)
+
+
+def righe_unite(testo, apici=True):
+    """Il testo con le righe spezzate da `\\` e a capo riunite (uno spazio al posto dei due).
+
+    Con `apici=True` anche un a capo dentro un testo tra apici singoli diventa uno spazio: lì è solo testo.
+    Se un apice singolo resta aperto, gli a capo fra apici restano com'erano (nel dubbio si guardano).
+    Si legge un carattere alla volta, senza formule che tornano indietro.
+    """
+    fuori, dentro, i = [], None, 0
+    while i < len(testo):
+        c = testo[i]
+        if c == "\\" and dentro != "'" and i + 1 < len(testo):
+            fuori.append(" " if testo[i + 1] == "\n" else testo[i:i + 2])
+            i += 2
+            continue
+        if c in "'\"" and dentro in (None, c):
+            dentro = None if dentro == c else c
+        fuori.append(" " if c == "\n" and dentro == "'" and apici else c)
+        i += 1
+    if dentro == "'" and apici:
+        return righe_unite(testo, apici=False)
+    return "".join(fuori)
 
 
 def _testi(comando, profondita=0):
     """Il comando senza testi incorporati e, uno per uno, i testi dati a `bash -c`, `sh -c` o `eval`."""
     pulito = _senza_testi_incorporati(comando)
-    yield pulito
+    yield righe_unite(pulito)
     if profondita < 5:
         for trovato in DENTRO_SHELL.finditer(pulito):
             interno = next(g for g in trovato.groups() if g is not None)

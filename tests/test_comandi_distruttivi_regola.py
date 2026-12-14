@@ -62,6 +62,29 @@ class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertIsNone(decidi(comando))
 
+    def test_comando_spezzato_con_la_barra_rovescia(self):
+        """Giudizio 945, nota 1: un comando scritto su più righe con «\\» risponde come su una riga sola."""
+        for comando, da_solo in (("git reset \\\n--hard HEAD~1", "git reset --hard HEAD~1"),
+                                 ("git clean \\\n-fd", "git clean -fd"),
+                                 ("git \\\n  reset \\\n  --hard", "git reset --hard"),
+                                 ("echo ok\npkill \\\n-f casa", "pkill -f casa"),
+                                 ("echo \\\\\ngit reset --hard", "git reset --hard")):
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(decidi(da_solo))
+                self.assertEqual(decidi(comando), decidi(da_solo))
+
+    def test_riga_con_kill_dentro_un_testo_tra_apici_singoli(self):
+        """Giudizio 945, nota 4: dentro '…' una riga che comincia con «kill» è solo testo."""
+        self.assertIsNone(decidi("gh pr create --title x --body 'Cosa cambia:\nkill del vecchio processo, ora no'"))
+        self.assertIsNone(decidi("git commit -m 'riga uno\npkill non serve più'"))
+        # Fuori dagli apici, o con un apice lasciato aperto, si guarda ancora.
+        self.assertEqual(decidi("echo 'testo'\nkill 3")[0], "chiedi")
+        self.assertEqual(decidi("echo \"it's\"\nkill 3")[0], "chiedi")
+        self.assertEqual(decidi("echo 'aperto\nkill 3")[0], "chiedi")
+
+    def test_testo_incorporato_senza_riga_di_fine_si_guarda(self):
+        self.assertEqual(decidi("gh pr create --body 'usa <<FINE'\ngit reset --hard")[0], "blocca")
+
     def test_testo_incorporato_dato_a_una_shell_si_guarda(self):
         self.assertEqual(decidi("bash <<EOF\ngit reset --hard\nEOF")[0], "blocca")
         self.assertEqual(decidi("cat <<FINE\nnulla\nFINE\nkill 3")[0], "chiedi")

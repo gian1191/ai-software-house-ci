@@ -13,6 +13,7 @@ assert _SPEC.loader is not None
 _SPEC.loader.exec_module(revisione_protetta)
 
 BLOCCO = ("blocca", "Le revisioni e la chiave del Revisore non si toccano: le scrive solo python -m tools.revisore <tema>.")
+BLOCCO_BASH = ("blocca", revisione_protetta.MOTIVO_BASH)
 
 
 class TestHookRevisioneProtettaLetture(unittest.TestCase):
@@ -24,7 +25,7 @@ class TestHookRevisioneProtettaLetture(unittest.TestCase):
             if atteso_none:
                 self.assertIsNone(risultato, f"Dovrebbe essere permesso: {descrizione}")
             else:
-                self.assertEqual(risultato, BLOCCO, f"Dovrebbe essere bloccato: {descrizione}")
+                self.assertEqual(risultato, BLOCCO_BASH, f"Dovrebbe essere bloccato: {descrizione}")
 
     def test_letture_semplici_permesse(self):
         """Casi che devono passare (decidi restituisce None)."""
