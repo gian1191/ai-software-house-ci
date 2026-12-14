@@ -25,9 +25,13 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,8 +104,8 @@ OPERAZIONI_DI_BASE = (
     "(allow signal (target same-sandbox))",
     # leggere com'è fatto il computer (processori, memoria, versione del sistema): senza, ogni programma si ferma subito
     "(allow sysctl-read)",
-    # i semafori di Python: multiprocessing, prove in parallelo
-    "(allow ipc-posix-sem)",
+    # i semafori di Python (multiprocessing, prove in parallelo): solo con i nomi che usa lui, «/mp-…» (G41)
+    '(allow ipc-posix-sem (ipc-posix-name-prefix "/mp-"))',
     # la radice del disco: ogni programma la guarda mentre parte
     '(allow file-read* (literal "/"))',
 )
@@ -134,6 +138,19 @@ PASSAGGI_DI_SISTEMA = tuple(os.sep + pezzo for pezzo in (
     "dev", "dev/stdin", "dev/stdout", "dev/stderr"))
 # Accanto ai programmi di Homebrew stanno i dati dei suoi servizi (banche dati locali, registri): mai.
 DATI_DEI_SERVIZI = ("/usr/local/var", "/opt/homebrew/var")  # solo-mac: ok (divieti nel profilo del Mac)
+# Le impostazioni di Homebrew (G41): quando la sua cartella è riaperta (i suoi programmi stanno nel PATH)
+# di questa cartella si leggono solo i certificati pubblici e le impostazioni di openssl (openssl@3,
+# openssl@4…): provato nel recinto, Python e node con le loro librerie di openssl leggono solo quelli.
+# Più `gitconfig`, il file che il git di Homebrew legge per forza quando c'è (senza, si ferma).
+# Il resto (completamenti, caratteri, impostazioni e certificati privati di altri servizi) resta chiuso.
+IMPOSTAZIONI_HOMEBREW = Path("/opt/homebrew/etc")  # solo-mac: ok (divieti nel profilo del Mac)
+IMPOSTAZIONI_HOMEBREW_APERTE = ("ca-certificates", "gitconfig")
+IMPOSTAZIONI_HOMEBREW_APERTE_PER_PREFISSO = ("openssl",)
+# Quando un «bin» sta in fondo nella cartella personale si riapre la cartella che lo contiene, con le
+# sue librerie (G41): lì dentro si richiudono subito i nomi delle chiavi, come nel resto del recinto.
+NOMI_CHIUSI_ACCANTO_AI_PROGRAMMI = (r"\.env[^/]*", r"\.npmrc", r"\.netrc", r"credentials[^/]*",
+                                    r"[^/]*\.pem", r"[^/]*\.key")
+CARTELLE_CHIUSE_ACCANTO_AI_PROGRAMMI = (r"\.ssh", r"\.aws", r"\.config/gh")
 # I soli file di /dev che servono: buttare l'uscita (/dev/null), numeri a caso, e i canali già aperti
 # del comando (/dev/fd: la sua entrata e la sua uscita). Non il terminale (/dev/tty) né i dischi.
 DISPOSITIVI_LETTI_E_SCRITTI = ("/dev/null",)
@@ -150,6 +167,12 @@ class RecintoMancante(RuntimeError):
 
 class LavoroNonAmmesso(RecintoMancante):
     """La cartella del lavoro aprirebbe il recinto (la casa, la cartella personale, la radice...)."""
+
+
+class ProgrammaRimastoAcceso(RecintoMancante):
+    """Finito il comando, un programma lasciato acceso dal lavoro non si spegne (G37): il passo fallisce.
+
+    È un RecintoMancante perché chi usa il recinto lo tratta già così: il passo non è riuscito."""
 
 
 def casa_della_casa() -> Path:
@@ -187,17 +210,220 @@ def chiuso(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.pl
     Il comando la riceve come TMPDIR, TMP e TEMP; la casa finta (HOME) sta lì dentro. Se il
     recinto manca alza RecintoMancante e non resta niente sul disco. `percorso` è il PATH che
     avrà il comando, se è diverso da quello di chi chiama (vedi `comando`)."""
+    inizio = time.time()
     base = cartella_provvisorie()
     base.mkdir(parents=True, exist_ok=True)
     provvisoria = _vero(tempfile.mkdtemp(prefix="recinto-", dir=base))
+    # Il numero del gruppo dei programmi del comando: accanto alla provvisoria, dove il recinto non scrive.
+    segno_gruppo = provvisoria.with_name(provvisoria.name + ".gruppo")
+    consegnato = False
     try:
         casa_finta = provvisoria / "casa"
         casa_finta.mkdir()
         argv = comando(cmd, worktree, piattaforma=piattaforma, provvisoria=provvisoria, scorta=scorta,
                        percorso=percorso)
-        yield Chiuso(argv, provvisoria, casa_finta)
+        consegnato = True
+        yield Chiuso([*_lanciatore(segno_gruppo), *argv], provvisoria, casa_finta)
     finally:
-        shutil.rmtree(provvisoria, ignore_errors=True)
+        try:
+            if consegnato:  # G37: finito il comando, niente di quello che ha acceso resta acceso
+                spegni_rimasti((_vero(worktree), provvisoria), _gruppi(segno_gruppo), inizio)
+        finally:
+            segno_gruppo.unlink(missing_ok=True)
+            shutil.rmtree(provvisoria, ignore_errors=True)
+
+
+# --- G37: finito il comando, il recinto spegne tutto quello che il comando ha acceso ---------------
+# Il comando parte in un gruppo di programmi tutto suo: il lanciatore (fuori dal recinto) apre una
+# sessione nuova, scrive il numero del gruppo nel segno e diventa il recinto. All'uscita si spengono
+# il gruppo intero e chi ne è scappato con `setsid`: i programmi rimasti orfani, nati dopo l'inizio
+# del comando, che nominano la cartella del lavoro o la provvisoria (dove sta la casa finta) tra gli
+# argomenti o ci lavorano dentro. Mai chi chiama, i suoi antenati, i suoi figli ancora vivi, né i
+# programmi di un altro utente. Prima con garbo (SIGTERM), dopo un secondo per forza (SIGKILL).
+SECONDI_PER_SPEGNERE = 5.0
+SECONDI_DI_GARBO = 1.0
+# I secondi di `ps` sono interi: un programma nato insieme al comando può sembrare nato un attimo prima.
+MARGINE_DI_PARTENZA = 1.0
+_LANCIATORE = (
+    "import os, sys\n"
+    "try:\n    os.setsid()\n"
+    "except OSError:\n    pass\n"  # già capo di un gruppo suo (start_new_session di chi chiama): va bene così
+    "with open(sys.argv[1], 'a') as segno:\n    segno.write(str(os.getpgrp()) + '\\n')\n"
+    "os.execvp(sys.argv[2], sys.argv[2:])\n")  # come subprocess: un nome senza cartella si cerca nel PATH
+
+
+def _lanciatore(segno: Path) -> list[str]:
+    """Il pezzo che apre il gruppo del comando e lo annota nel segno, prima di entrare nel recinto."""
+    return [sys.executable, "-I", "-S", "-c", _LANCIATORE, str(segno)]
+
+
+def _gruppi(segno: Path) -> set[int]:
+    """I gruppi annotati dal lanciatore (uno per ogni volta che il comando è partito)."""
+    try:
+        righe = segno.read_text().split()
+    except OSError:
+        return set()
+    return {int(riga) for riga in righe if riga.isdigit() and int(riga) > 1}
+
+
+@dataclass(frozen=True)
+class Processo:
+    """Un programma acceso, come lo vede `ps`."""
+    pid: int
+    genitore: int
+    gruppo: int
+    utente: int
+    partito: float
+    stato: str
+    comando: str
+
+
+def _secondi(durata: str) -> int:
+    """Da quanto gira un programma, nel modo di `ps` ([[giorni-]ore:]minuti:secondi), in secondi."""
+    giorni, _, resto = durata.rpartition("-")
+    secondi = 0
+    for numero in resto.split(":"):
+        secondi = secondi * 60 + int(numero)
+    return secondi + int(giorni or 0) * 86400
+
+
+def _leggi_ps(testo: str, adesso: float) -> list[Processo]:
+    processi = []
+    for riga in testo.splitlines():
+        parti = riga.split(None, 6)
+        if len(parti) < 6 or not all(p.isdigit() for p in parti[:4]):
+            continue
+        pid, genitore, gruppo, utente = (int(p) for p in parti[:4])
+        processi.append(Processo(pid, genitore, gruppo, utente, adesso - _secondi(parti[4]), parti[5],
+                                 parti[6] if len(parti) > 6 else ""))
+    return processi
+
+
+def _processi(esegui=subprocess.run) -> list[Processo]:
+    """Tutti i programmi accesi sul computer, con `ps` (uguale su Mac e su Linux)."""
+    adesso = time.time()
+    ps = shutil.which("ps") or "/bin/ps"
+    try:
+        esito = esegui([ps, "-A", "-o", "pid=,ppid=,pgid=,uid=,etime=,stat=,command="], capture_output=True,
+                       text=True, timeout=30, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.SubprocessError) as errore:
+        raise ProgrammaRimastoAcceso(f"non riesco a vedere i programmi accesi (ps): {errore}") from errore
+    if esito.returncode != 0:
+        raise ProgrammaRimastoAcceso(f"non riesco a vedere i programmi accesi (ps): {esito.stderr.strip()}")
+    return _leggi_ps(esito.stdout, adesso)
+
+
+def _cartelle_da_proc(pids, proc: Path) -> dict[int, Path]:
+    cartelle = {}
+    for pid in pids:
+        try:
+            cartelle[pid] = Path(os.readlink(proc / str(pid) / "cwd"))
+        except OSError:
+            continue
+    return cartelle
+
+
+def _cartelle_da_lsof(pids, esegui=subprocess.run) -> dict[int, Path]:
+    lsof = shutil.which("lsof", path=os.pathsep.join((os.environ.get("PATH", ""), "/usr/sbin", "/usr/bin")))
+    if lsof is None:
+        return {}
+    try:
+        esito = esegui([lsof, "-w", "-n", "-P", "-a", "-d", "cwd", "-p", ",".join(map(str, pids)), "-Fpn"],
+                       capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    cartelle, pid = {}, None
+    for riga in esito.stdout.splitlines():
+        if riga.startswith("p") and riga[1:].isdigit():
+            pid = int(riga[1:])
+        elif riga.startswith("n") and pid is not None:
+            cartelle[pid] = Path(riga[1:])
+    return cartelle
+
+
+def _cartelle_di_lavoro(pids, proc: Path = Path("/proc")) -> dict[int, Path]:
+    """La cartella dove lavora ogni programma: da /proc su Linux, da `lsof` sul Mac."""
+    if (proc / "self" / "cwd").exists():
+        return _cartelle_da_proc(pids, proc)
+    return _cartelle_da_lsof(pids)
+
+
+def _nomina(comando: str, segni) -> bool:
+    """Il comando nomina una delle cartelle (lei o qualcosa dentro, non una cartella dal nome più lungo)."""
+    return any(re.search(re.escape(str(segno)) + r"(?![^/\s'\"])", comando) for segno in segni)
+
+
+def _dentro(cartella: Path, segni) -> bool:
+    return any(cartella == segno or segno in cartella.parents for segno in segni)
+
+
+def _da_spegnere(processi: list[Processo], io: int, gruppi: set[int], segni, inizio: float,
+                 cartelle=_cartelle_di_lavoro) -> list[Processo]:
+    """I programmi lasciati accesi dal comando: quelli del suo gruppo e quelli scappati con `setsid`."""
+    tutti = {p.pid: p for p in processi}
+    antenati, pid = set(), io
+    while pid in tutti and pid not in antenati:
+        antenati.add(pid)
+        pid = tutti[pid].genitore
+    antenati.add(io)
+    recenti = {p.pid: p for p in processi
+               if p.utente == os.getuid() and p.pid not in antenati and not p.stato.startswith("Z")
+               and p.partito >= inizio - MARGINE_DI_PARTENZA}
+
+    def radice(pid):
+        """Il primo antenato nato prima del comando: 1 per un orfano, chi chiama per un suo figlio."""
+        visti = set()
+        while pid in recenti and pid not in visti:
+            visti.add(pid)
+            pid = recenti[pid].genitore
+        return pid
+
+    mio_gruppo = os.getpgrp()
+    presi = {pid for pid, p in recenti.items() if p.gruppo in gruppi and p.gruppo != mio_gruppo}
+    orfani = [pid for pid in recenti if pid not in presi and radice(pid) in (0, 1)]
+    presi |= {pid for pid in orfani if _nomina(recenti[pid].comando, segni)}
+    da_guardare = [pid for pid in orfani if pid not in presi]
+    if da_guardare:
+        dove = cartelle(da_guardare)
+        presi |= {pid for pid in da_guardare if pid in dove and _dentro(dove[pid], segni)}
+    nuovi = presi
+    while nuovi:  # e i loro figli, anche se non nominano niente
+        nuovi = {pid for pid, p in recenti.items() if pid not in presi and p.genitore in presi}
+        presi |= nuovi
+    return [recenti[pid] for pid in sorted(presi)]
+
+
+def _manda(segnale: int, rimasti: list[Processo], gruppi: set[int]) -> None:
+    for gruppo in {p.gruppo for p in rimasti} & gruppi:
+        try:
+            os.killpg(gruppo, segnale)
+        except OSError:
+            pass
+    for processo in rimasti:
+        try:
+            os.kill(processo.pid, segnale)
+        except OSError:
+            pass
+
+
+def spegni_rimasti(segni, gruppi: set[int], inizio: float, *, attesa: float = SECONDI_PER_SPEGNERE,
+                   elenca=_processi, cartelle=_cartelle_di_lavoro) -> None:
+    """Spegne i programmi lasciati accesi da un comando (G37) e aspetta che non ce ne sia più nessuno.
+
+    `segni` sono le cartelle del comando (il lavoro e la provvisoria), `gruppi` i gruppi annotati dal
+    lanciatore, `inizio` l'ora in cui il comando è partito. Se dopo `attesa` secondi qualcosa è ancora
+    vivo alza ProgrammaRimastoAcceso, con il numero e il comando di ognuno."""
+    partenza = time.monotonic()
+    while True:
+        rimasti = _da_spegnere(elenca(), os.getpid(), gruppi, segni, inizio, cartelle)
+        if not rimasti:
+            return
+        trascorsi = time.monotonic() - partenza
+        if trascorsi >= attesa:
+            elenco = "; ".join(f"{p.pid} {p.comando}" for p in rimasti)
+            raise ProgrammaRimastoAcceso(f"il lavoro ha lasciato acceso un programma che non si spegne: {elenco}")
+        _manda(signal.SIGTERM if trascorsi < SECONDI_DI_GARBO else signal.SIGKILL, rimasti, gruppi)
+        time.sleep(0.1)
 
 
 def comando(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.platform, *,
@@ -293,6 +519,11 @@ def _servizi(nomi) -> str:
 
 
 def _cartelle_strumenti(percorso: str, case: list[Path]) -> list[Path]:
+    """Le cartelle degli strumenti che stanno nel PATH (vedi _strumenti_del_path)."""
+    return [cartella for cartella, _ in _strumenti_del_path(percorso, case)]
+
+
+def _strumenti_del_path(percorso: str, case: list[Path]) -> list[tuple[Path, bool]]:
     """Le cartelle degli strumenti che stanno nel PATH: le sole che si riaprono, in sola lettura (K42, K41).
 
     L'elenco non è scritto a mano: si calcola dal PATH del comando. Per ogni voce si riapre la
@@ -304,11 +535,13 @@ def _cartelle_strumenti(percorso: str, case: list[Path]) -> list[Path]:
     quando la casa è una copia di lavoro, il suo `.venv` sta nella casa vera, fuori dalla copia.
     Mai le voci relative o vuote, mai una cartella che contiene la cartella personale (la radice,
     /Users), mai la cartella personale intera, mai MAI_RIAPERTE. Le voci che stanno già nelle
-    cartelle di sistema (/usr/bin, /bin) non si ripetono."""
+    cartelle di sistema (/usr/bin, /bin) non si ripetono.
+    Accanto a ogni cartella c'è un sì quando è stata riaperta intera per un «bin» profondo nella
+    cartella personale: lì dentro il profilo richiude i nomi delle chiavi (G41)."""
     candidate = [(_vero(voce), True) for voce in percorso.split(os.pathsep) if voce.startswith(os.sep)]
     candidate += [(_vero(python), False) for python in (sys.prefix, sys.base_prefix)]
     sistema = [Path(c) for c in CARTELLE_DI_SISTEMA]
-    trovate = []
+    trovate: dict[Path, bool] = {}
     for cartella, del_path in candidate:
         if any(cartella == c or cartella in c.parents for c in case):
             continue
@@ -318,15 +551,40 @@ def _cartelle_strumenti(percorso: str, case: list[Path]) -> list[Path]:
         parti = cartella.relative_to(casa_utente or cartella.anchor).parts
         if casa_utente is not None and parti[0] in MAI_RIAPERTE:
             continue
-        if del_path and cartella.name in CARTELLE_DEI_PROGRAMMI and len(parti) > 2:
+        profondo = del_path and cartella.name in CARTELLE_DEI_PROGRAMMI and len(parti) > 2
+        if profondo:
             cartella = cartella.parent
-        trovate.append(cartella)
-    return list(dict.fromkeys(trovate))
+        trovate[cartella] = trovate.get(cartella, False) or (profondo and casa_utente is not None)
+    return list(trovate.items())
+
+
+def _regex_di(percorso: Path) -> str:
+    """Un percorso scritto come regola a regex del profilo: i segni speciali valgono come lettere."""
+    return re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", str(percorso))
+
+
+def _chiavi_accanto_ai_programmi(cartelle: list[Path]) -> list[str]:
+    """G41: nelle cartelle riaperte per un «bin» profondo si richiudono i nomi delle chiavi."""
+    nomi = "|".join(NOMI_CHIUSI_ACCANTO_AI_PROGRAMMI)
+    sottocartelle = "|".join(CARTELLE_CHIUSE_ACCANTO_AI_PROGRAMMI)
+    return [f"(deny file-read* (regex {_stringa(f'^{_regex_di(c)}/(.*/)?({nomi})$')}) "
+            f"(regex {_stringa(f'^{_regex_di(c)}/(.*/)?({sottocartelle})(/|$)')}))" for c in cartelle]
+
+
+def _impostazioni_homebrew(strumenti: list[Path], impostazioni: Path) -> list[str]:
+    """G41: se la cartella di Homebrew è riaperta, delle sue impostazioni si legge solo quello che serve."""
+    if not any(impostazioni == s or s in impostazioni.parents for s in strumenti):
+        return []
+    prefissi = "|".join(re.escape(p) for p in IMPOSTAZIONI_HOMEBREW_APERTE_PER_PREFISSO)
+    return [f"(deny file-read* {_sottocartelle((impostazioni,))})",
+            f"(allow file-read-metadata {_letterali((impostazioni,))})",
+            f"(allow file-read* {_sottocartelle(impostazioni / nome for nome in IMPOSTAZIONI_HOMEBREW_APERTE)} "
+            f"(regex {_stringa(f'^{_regex_di(impostazioni)}/({prefissi})[^/]*(/|$)')}))"]
 
 
 def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | None = None,
                  casa: Path | None = None, scorta: Path | str | None = None,
-                 percorso: str | None = None) -> str:
+                 percorso: str | None = None, impostazioni_homebrew: Path = IMPOSTAZIONI_HOMEBREW) -> str:
     """Le regole del recinto del Mac. Si parte da «tutto vietato» e si aprono solo le porte che
     servono (K41). Nel profilo vince l'ultima regola che combacia: per questo la cartella
     personale si chiude prima di riaprire quello che serve, e i divieti sulle parti private,
@@ -337,7 +595,8 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
     casa = _vero(casa) if casa is not None else casa_della_casa()
     temp = _vero(provvisoria)
     cache = _vero(cache_controlli.cartella_cache("mypy").parent)
-    strumenti = _cartelle_strumenti(os.environ.get("PATH", "") if percorso is None else percorso, case)
+    del_path = _strumenti_del_path(os.environ.get("PATH", "") if percorso is None else percorso, case)
+    strumenti = [cartella for cartella, _ in del_path]
     righe = [
         "(version 1)",
         # Tutto vietato: quello che non viene aperto qui sotto, per nome, resta chiuso (K41).
@@ -360,6 +619,7 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         # Si riapre, in sola lettura, solo quello che serve per lavorare: il codice della casa (è già
         # su GitHub; fa girare i controlli e il suo Python) e gli strumenti del PATH.
         f"(allow file-read* {_sottocartelle((casa, *strumenti))})",
+        *_impostazioni_homebrew(strumenti, _vero(impostazioni_homebrew)),
         f"(deny file-read* {_sottocartelle(DATI_DEI_SERVIZI)})",
         # Le parti private della casa.
         f"(deny file-read* {_sottocartelle(casa / nome for nome in CASA_PRIVATA)})",
@@ -384,5 +644,6 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         # Le chiavi dell'utente e i file che finiscono in .env: mai, nemmeno dentro le cartelle permesse.
         f"(deny file-read* {_sottocartelle(fogli_con_chiavi(*case))})",
         f"(deny file-read* {NOMI_CON_CHIAVI})",
+        *_chiavi_accanto_ai_programmi([cartella for cartella, profonda in del_path if profonda]),
     ]
     return "\n".join(righe) + "\n"

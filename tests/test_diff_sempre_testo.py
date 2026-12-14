@@ -22,7 +22,7 @@ SOLO_NOMI = {"--name-only", "--name-status", "--quiet", "--stat", "--numstat", "
 ECCEZIONI = {
     "tools/riferimento_git.py": "è la funzione unica diff_testo, che mette sempre --text",
     "tools/pulizia_sessioni_archivia.py": "salva una patch intera con --binary: dentro c'è tutto, anche i file binari",
-    "tools/hooks/revisione_land.py": "l'impronta deve essere uguale a quella firmata dal revisore (tools/revisore.py); "
+    "tools/revisione_land_firmata.py": "l'impronta deve essere uguale a quella firmata dal revisore (tools/revisore.py); "
                                      "il revisore non firma se git gli mostra un file come binario (tools/revisore_testo.py)",
     "tools/revisore.py": "il revisore non firma se git gli mostra un file come binario (tools/revisore_testo.py)",
     "tools/workspace.py": "passa da workspace.git, che rimette le righe vere dei file nascosti (_diff_leggibile, B87)",
