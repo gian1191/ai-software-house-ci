@@ -393,12 +393,12 @@ tools/land_checks.py
 tools/untrusted.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L83, ordine K54)
 tools/prove_ballerine.py
-# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L84, ordini K56 e K55)
-tools/controlli_qui.py
-tools/limite_tempo.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L165, ordine B57)
 tools/hooks/copertura_totale.py
 tools/hooks/documentazione.py
 tools/hooks/dati_privati.py
 tools/hooks/usa_la_casa.py
 tools/hooks/copertura_notte.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L84, ordini K56 e K55)
+tools/controlli_qui.py
+tools/limite_tempo.py
