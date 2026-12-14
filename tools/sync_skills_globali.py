@@ -15,15 +15,28 @@ CAMPI_TENUTI = ("name", "description")
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def render(testo: str) -> str:
-    """Il testo della skill con il frontmatter ridotto ai campi `name` e `description` (con le loro righe rientrate)."""
+def render(testo: str) -> str | None:
+    """Il testo della skill con il frontmatter ridotto ai campi `name` e `description` (con le loro righe rientrate).
+
+    Prima toglie il segno BOM e gli a capo di Windows. Se non è chiaro dove comincia o finisce l'intestazione
+    (prima riga non esattamente `---`, fine mancante, una riga interna che comincia con `---`, un `\\r` rimasto),
+    risponde None: quella skill non si copia, perché un altro lettore potrebbe vedere un'intestazione diversa.
+    """
+    testo = testo.removeprefix("\ufeff").replace("\r\n", "\n")
+    if not testo.lstrip().startswith("---"):
+        return testo  # niente intestazione: nessun campo da togliere
     if not testo.startswith("---\n"):
-        return testo
-    fine = testo.find("\n---", 4)
+        return None
+    fine = testo.find("\n---\n", 3)
+    if fine == -1 and testo.endswith("\n---"):
+        fine = len(testo) - 4
     if fine == -1:
-        return testo
+        return None
+    righe = testo[4:fine + 1].splitlines(keepends=True)
+    if "\r" in testo[:fine] or any(riga.startswith("---") for riga in righe):
+        return None
     tenute, tieni = [], False
-    for riga in testo[4:fine + 1].splitlines(keepends=True):
+    for riga in righe:
         if riga[:1] not in (" ", "\t"):  # una riga rientrata continua il campo di prima
             tieni = riga.split(":", 1)[0].strip() in CAMPI_TENUTI
         if tieni:
@@ -32,11 +45,14 @@ def render(testo: str) -> str:
 
 
 def sync(sorgente: Path, destinazione: Path) -> dict[str, list[str]]:
-    esito: dict[str, list[str]] = {"scritte": [], "invariate": [], "saltate": [], "rimosse": []}
+    esito: dict[str, list[str]] = {"scritte": [], "invariate": [], "saltate": [], "scartate": [], "rimosse": []}
     nomi = set()
     for src in sorted(sorgente.glob("*.md")):
-        nomi.add(src.stem)
         voluto = render(src.read_text(encoding="utf-8"))
+        if voluto is None:  # intestazione non chiara: non si copia, e una copia vecchia della casa va via
+            esito["scartate"].append(src.stem)
+            continue
+        nomi.add(src.stem)
         cartella = destinazione / src.stem
         file = cartella / "SKILL.md"
         marcata = (cartella / MARKER).exists()
@@ -70,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     print("Skill globali: " + ", ".join(f"{len(v)} {k}" for k, v in e.items()))
     for nome in e["saltate"]:
         print(f"  saltata {nome}: esiste una skill globale non della casa")
+    for nome in e["scartate"]:
+        print(f"  scartata {nome}: intestazione non chiara, non copiata")
     return 0
 
 

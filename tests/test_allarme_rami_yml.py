@@ -19,6 +19,7 @@ FILE = RADICE / ".github" / "workflows" / "allarme_rami.yml"
 
 GH_FINTO = """#!/bin/sh
 if [ "$1" = api ]; then
+  if [ -n "${FINTO_API_ROTTA:-}" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
   [ "$2" = "repos/io/progetto/commits/abc123/pulls" ] || exit 9
   printf '%s' "$FINTO_BASI"
   exit 0
@@ -41,7 +42,8 @@ class AllarmeRamiFile(unittest.TestCase):
 
     def test_permessi_minimi(self):
         dati = leggi()
-        self.assertEqual(dati["permissions"], {"contents": "read", "issues": "write"})
+        # la domanda «a quale richiesta appartiene questo commit» vuole il permesso di leggere le richieste
+        self.assertEqual(dati["permissions"], {"contents": "read", "issues": "write", "pull-requests": "read"})
         for lavoro in dati["jobs"].values():
             self.assertNotIn("permissions", lavoro)
 
@@ -75,10 +77,12 @@ class AllarmeRamiSuona(unittest.TestCase):
         (lavoro,) = leggi()["jobs"].values()
         self.script = lavoro["steps"][0]["run"]
 
-    def suona(self, ramo, messaggio, basi="", cancellato="false"):
+    def suona(self, ramo, messaggio, basi="", cancellato="false", forzato="false", api_rotta=""):
         ambiente = {"PATH": f"{self.cartella}:/usr/bin:/bin", "REPO": "io/progetto", "RAMO": ramo,
                     "COMMIT": "abc123", "AUTORE": "qualcuno", "CANCELLATO": cancellato, "MESSAGGIO": messaggio,
-                    "FINTO_BASI": basi, "FINTO_AVVISI": str(self.avvisi)}
+                    "FORZATO": forzato, "FINTO_BASI": basi, "FINTO_AVVISI": str(self.avvisi),
+                    "FINTO_API_ROTTA": api_rotta}
+        self.avvisi.unlink(missing_ok=True)  # ogni chiamata guarda solo il suo avviso
         uscita = subprocess.run(["bash", "-c", self.script], env=ambiente, capture_output=True, text=True,
                                 timeout=60, check=False)
         self.assertEqual(uscita.returncode, 0, uscita.stderr)
@@ -107,7 +111,22 @@ class AllarmeRamiSuona(unittest.TestCase):
         self.assertEqual(self.suona("sviluppo", "Unisce main in sviluppo (promozioni): nessun file cambia"), "")
 
     def test_cancellazione_suona(self):
-        self.assertIn("Scrittura diretta su sviluppo", self.suona("sviluppo", "", cancellato="true"))
+        avviso = self.suona("sviluppo", "", cancellato="true")
+        self.assertIn("Scrittura diretta su sviluppo", avviso)
+        self.assertIn("è stato cancellato", avviso)
+
+    def test_push_forzato_suona_sempre(self):
+        # riportare main indietro a un vecchio commit di una richiesta unita non deve passare in silenzio
+        avviso = self.suona("main", "Unisce la PR 2", basi="main", forzato="true")
+        self.assertIn("Scrittura diretta su main", avviso)
+        self.assertIn("Push forzato di qualcuno", avviso)
+        self.assertIn("Push forzato", self.suona("sviluppo", "Unisce main in sviluppo (promozioni)", forzato="true"))
+
+    def test_domanda_a_github_fallita_suona(self):
+        # nel dubbio suona: se GitHub non risponde (permesso mancante, rete), l'avviso parte lo stesso
+        avviso = self.suona("main", "Unisce la PR 2", basi="main", api_rotta="1")
+        self.assertIn("Scrittura diretta su main", avviso)
+        self.assertIn("non ho potuto chiedere a GitHub", avviso)
 
     def test_titolo_con_comandi_non_viene_eseguito(self):
         segno = self.cartella / "eseguito"
