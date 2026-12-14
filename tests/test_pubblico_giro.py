@@ -8,6 +8,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -544,6 +545,116 @@ class TitoloConLeParolePrivateTest(Banco):
         self.assertEqual(creata[creata.index("--title") + 1], "Verde per: un lavoro della casa")
         messaggio = git(self.tmp / "copia.git", "log", "-1", "--format=%B", "casa/prova-2")
         self.assertNotIn("parolafinta", messaggio.lower())
+
+
+class ErroreDiFilaTest(Banco):
+    """G40: il portiere scrive l'impronta dell'errore e da quanti giri di fila è lo stesso; un giro riuscito azzera."""
+
+    def errore(self, dove="manca"):
+        with mock.patch.object(giro, "PRIVATO", str(self.tmp / dove)), mock.patch.dict(os.environ):
+            return self.zitto(giro.main, ["--candidata", "a" * 40])
+
+    def conto(self):
+        riga = [r for r in self.leggi("stato.txt").splitlines() if giro.RIPROVO in r][0]
+        trovato = re.search(r"stesso errore da (\d+) giri di fila \(impronta ([0-9a-f]+)\)", riga)
+        return int(trovato[1]), trovato[2]
+
+    def test_sei_giri_uguali_poi_errore_diverso_poi_giro_riuscito(self):
+        for volta in range(1, 8):
+            codice, uscita = self.errore()
+            self.assertEqual((codice, self.conto()[0]), (1, volta))
+            self.assertIn(f"stesso errore da {volta} giri di fila", uscita)
+        impronta = self.conto()[1]
+        self.assertEqual(self.leggi(giro.FILE_ERRORI).strip(), f"{impronta}\t7")
+        self.errore("altrove")  # errore diverso: il conto riparte
+        self.assertEqual(self.conto()[0], 1)
+        self.assertNotEqual(self.conto()[1], impronta)
+        self.errore()
+        self.assertEqual(self.conto(), (1, impronta))
+        with mock.patch.dict(os.environ):
+            self.assertEqual(self.zitto(giro.main, [])[0], 0)  # giro riuscito: conto azzerato
+        self.assertFalse((self.casa / giro.FILE_ERRORI).exists())
+        self.errore()
+        self.assertEqual(self.conto(), (1, impronta))
+
+    def test_fermo_senza_parole_conta_come_errore_e_giro_occupato_non_azzera(self):
+        (self.casa / "parole-private.txt").unlink()
+        with mock.patch.dict(os.environ):
+            for volta in (1, 2):
+                codice, uscita = self.zitto(giro.main, ["--candidata", "a" * 40])
+                self.assertEqual(codice, 1)
+                self.assertIn(f"stesso errore da {volta} giri di fila", uscita)
+            with open(self.casa / ".blocco", "w") as blocco:
+                fcntl.flock(blocco, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(self.zitto(giro.main, [])[0], 0)
+        self.assertTrue(self.leggi(giro.FILE_ERRORI).strip().endswith("\t2"))
+
+    def test_in_prova_il_conto_non_si_tocca(self):
+        (self.casa / giro.FILE_ERRORI).write_text("abc\t4\n", encoding="utf-8")
+        with mock.patch.dict(os.environ):
+            self.assertEqual(self.zitto(giro.main, ["--prova"])[0], 0)
+            with mock.patch.object(giro, "PRIVATO", str(self.tmp / "manca")):
+                self.assertEqual(self.zitto(giro.main, ["--prova"])[0], 1)
+        self.assertEqual(self.leggi(giro.FILE_ERRORI), "abc\t4\n")
+        self.assertIn("stesso errore da 1 giri di fila", self.leggi("stato.txt"))
+
+    def test_impronta_uguale_se_cambiano_solo_numeri_commit_e_cartelle_temporanee(self):
+        uno = giro.impronta_errore("git clone non riuscito: /tmp/pubblico-candidata-ab12_x/copia 12 " + "e" * 40)
+        due = giro.impronta_errore("git clone non riuscito: /tmp/pubblico-candidata-zz99/copia 345 " + "0f" * 20)
+        self.assertEqual(uno, due)
+        self.assertNotEqual(uno, giro.impronta_errore("git push non riuscito: /tmp/pubblico-candidata-ab12/copia"))
+
+    def test_la_sentinella_legge_la_riga_del_portiere(self):
+        from tools import sentinella_sviluppo
+        codice, uscita = self.errore()
+        trovato = sentinella_sviluppo.FERMO_DA.search(uscita)
+        self.assertEqual((int(trovato[1]), trovato[2]), self.conto())
+
+
+class AvvisoDelloScannerTest(Banco):
+    """G40: quando lo scanner blocca, l'avviso dice quanti casi, dove sta l'elenco e i primi tre (mai il valore)."""
+
+    CINQUE = {f"k{n}.py": f"K = '{CHIAVE}'\n" for n in range(5)}
+
+    def notifiche(self, funzione, *argomenti):
+        mandate = []
+        with mock.patch.object(giro.notifica_mac, "manda", side_effect=lambda c, e, **k: mandate.append(c[-2])):
+            codice, uscita = self.zitto(funzione, *argomenti)
+        return codice, uscita, mandate
+
+    def primi_tre(self, testo):
+        return [n for n in range(5) if f"k{n}.py:1" in testo]
+
+    def test_giro_di_main_avvisa_con_i_primi_tre_casi(self):
+        self.scrivi_e_invia(self.CINQUE)
+        codice, _, mandate = self.notifiche(giro.giro)
+        self.assertEqual((codice, len(mandate)), (2, 1))
+        self.assertIn("5 casi", mandate[0])
+        self.assertIn("scansione.txt", mandate[0])
+        self.assertEqual(len(self.primi_tre(mandate[0])), 3)
+        self.assertNotIn(CHIAVE, mandate[0])
+        self.assertNotIn(CHIAVE[:12], mandate[0])
+
+    def test_candidata_bloccata_dice_i_primi_tre_casi_nell_ultima_riga(self):
+        albero = self.scrivi_e_invia(self.CINQUE, ramo="lavoro")
+        codice, uscita, _ = self.notifiche(giro.candidata, albero)
+        ultima = uscita.strip().splitlines()[-1]
+        self.assertEqual(codice, 2)
+        self.assertIn("5 casi", ultima)
+        self.assertIn("scansione-candidata.txt", ultima)
+        self.assertEqual(len(self.primi_tre(ultima)), 3)
+        self.assertNotIn(CHIAVE, uscita)
+
+    def test_caso_nel_nome_di_un_file_non_mostra_il_nome(self):
+        casi = [("parola-vietata", "Segretofinto.md", 0, "S***", "i1"), ("token-github", "a.py", 4, "g***", "i2"),
+                ("dato-tuo", "b.md", 2, "d***", "i3"), ("dato-tuo", "c.md", 9, "d***", "i4")]
+        testo = giro.primi_casi(casi)
+        self.assertNotIn("Segretofinto", testo)
+        self.assertIn("nel nome o nel tipo di un file (parola-vietata)", testo)
+        self.assertIn("a.py:4 (token-github)", testo)
+        self.assertIn("b.md:2", testo)
+        self.assertNotIn("c.md", testo)
+        self.assertNotIn("***", testo)
 
 
 if __name__ == "__main__":

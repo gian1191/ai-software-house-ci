@@ -43,6 +43,20 @@ Appena il file c'è, tutto riparte da solo.
 
 Lo stesso vale quando GitHub non risponde: per la sentinella è un'attesa, non un rosso.
 
+## Se il portiere resta fermo sullo stesso errore, te lo dice
+
+Un problema di rete passa da solo, e la sentinella aspetta. Ma un errore che non passa da solo non deve
+restare un'attesa per sempre. Per questo il portiere, quando si ferma, scrive in `stato.txt` anche da quanti
+giri di fila l'errore è sempre lo stesso.
+
+- Fino al quinto giro uguale la sentinella aspetta, come prima.
+- Al sesto giro uguale ti arriva «Sviluppo non promuovibile: il portiere è fermo da 6 giri», con l'errore.
+  Ti arriva una volta sola per quell'errore.
+- Un errore diverso, o un giro che va in fondo, fa ripartire il conto da zero.
+
+Quando lo scanner trova dati privati, l'avviso ti dice quanti casi sono, dove sta l'elenco e i primi tre
+(file e riga). Il dato trovato non c'è mai nell'avviso.
+
 ## Come si usa
 
 - Prova senza invio: `python -m tools.pubblico_giro --prova`

@@ -28,7 +28,10 @@ class AvvioDegliHookTest(unittest.TestCase):
                 finto = mock.MagicMock()
                 spazio = {"__name__": "__main__", "comune": finto, "da_evento": modulo.da_evento}
                 exec(compile("\n" * (prima - 1) + "".join(righe[prima - 1:]), modulo.__file__, "exec"), spazio)
-                finto.esegui.assert_called_once_with(modulo.da_evento)
+                finto.esegui.assert_called_once()
+                argomenti, opzioni = finto.esegui.call_args
+                self.assertEqual(argomenti, (modulo.da_evento,))
+                self.assertIn(opzioni, ({}, {"nel_dubbio": "blocca"}))  # B31: i guardiani che proteggono
 
 
 class RamiDegliHookTest(unittest.TestCase):
