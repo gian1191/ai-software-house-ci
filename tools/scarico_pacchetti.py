@@ -76,11 +76,18 @@ def _nome_normale(testo: str) -> str:
     return re.sub(r"[-_.]+", "-", testo).lower()
 
 
+def _rimando_a_se_stesso(voce: str, stesso: str) -> bool:
+    """Vero solo per «nome» o «nome[extra]», con eventuali condizioni dopo «;», su una riga sola."""
+    trovata = re.fullmatch(r"\s*([A-Za-z0-9._-]+)\s*(?:\[[A-Za-z0-9._,\s-]*\])?\s*(?:;.*)?", voce)
+    return bool(trovata) and _nome_normale(trovata.group(1)) == stesso
+
+
 def dipendenze_pyproject(dati: bytes, nome: str = "pyproject.toml") -> tuple[list[str], list[str]]:
     """Le dipendenze dichiarate in pyproject.toml: ([project] dependencies e optional-dependencies,
     [build-system] requires). I rimandi al progetto stesso («nome[extra]») si saltano: sono solo un
-    modo di dire «anche le altre opzionali», che ci sono già. Alza ScaricoNonRiuscito se il file non
-    si legge o le voci non sono elenchi di testi (K63)."""
+    modo di dire «anche le altre opzionali», che ci sono già. Un rimando a se stesso con un indirizzo
+    o un percorso («nome @ …») resta, così il controllo lo rifiuta come ogni altro. Alza
+    ScaricoNonRiuscito se il file non si legge o le voci non sono elenchi di testi (K63)."""
     import tomllib  # qui e non in cima: i programmi della casa che non leggono pyproject non ne hanno bisogno
 
     try:
@@ -96,8 +103,7 @@ def dipendenze_pyproject(dati: bytes, nome: str = "pyproject.toml") -> tuple[lis
     costruzione = _tabella(contenuto.get("build-system", {}), nome, "build-system")
     per_costruire = _elenco_di_testi(costruzione.get("requires", []), nome, "build-system.requires")
     if stesso:
-        dipendenze = [voce for voce in dipendenze
-                      if _nome_normale(re.split(r"[^A-Za-z0-9._-]", voce.strip(), maxsplit=1)[0]) != stesso]
+        dipendenze = [voce for voce in dipendenze if not _rimando_a_se_stesso(voce, stesso)]
     return list(dict.fromkeys(dipendenze)), list(dict.fromkeys(per_costruire))
 
 
@@ -312,9 +318,18 @@ def scarica(worktree: Path, file_cambiati: list[str], python: str | None,
     scorta si butta: non resta una scorta che non corrisponde più a niente (K64)."""
     try:
         return _scarica(Path(worktree), file_cambiati, python, avvisi if avvisi is not None else [])
-    except ScaricoNonRiuscito:
-        butta_scorta(Path(worktree))
-        raise
+    except ScaricoNonRiuscito as errore:
+        raise ScaricoNonRiuscito(motivo_e_scorta_buttata(Path(worktree), str(errore))) from errore
+
+
+def motivo_e_scorta_buttata(worktree: Path, motivo: str) -> str:
+    """Butta la scorta e restituisce il motivo del rifiuto. Se la scorta non si toglie (un permesso),
+    il rifiuto resta chiaro e lo dice, invece di diventare un errore tecnico (K64)."""
+    try:
+        butta_scorta(worktree)
+    except OSError as problema:
+        return f"{motivo}; e non sono riuscito a togliere la scorta vecchia: {problema}"
+    return motivo
 
 
 def _scarica(worktree: Path, file_cambiati: list[str], python: str | None, avvisi: list[str]) -> Path:

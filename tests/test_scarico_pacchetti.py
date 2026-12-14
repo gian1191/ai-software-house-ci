@@ -610,6 +610,25 @@ class ScaricoPyprojectTest(Base):
                     self.scarica()
                 self.assertEqual(self.chiamate, [])
 
+    def test_rimando_a_se_stesso_con_un_indirizzo_rifiutato(self):
+        # Ricontrollo PR 935, punto B: solo «nome[extra]» si salta; con «@» o un percorso si controlla.
+        for voce in ("progetto-prova @ https://altrove.example/p.whl", "Progetto_Prova[x] @ file:///tmp/p",
+                     "progetto-prova[x]\n--index-url https://altrove.example"):
+            with self.subTest(voce=voce):
+                self.scrivi("pyproject.toml", "[project]\nname = 'progetto-prova'\ndependencies = ["
+                            + json.dumps(voce) + "]\n")
+                with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito) as errore:
+                    self.scarica()
+                self.assertIn("non ammessa", str(errore.exception))
+                self.assertEqual(self.chiamate, [])
+
+    def test_rimando_a_se_stesso_con_extra_e_condizioni_si_salta(self):
+        self.scrivi("pyproject.toml", "[project]\nname = 'progetto-prova'\ndependencies = ['six', "
+                    "'progetto_prova', 'Progetto.Prova [a, b] ; python_version < \"3.11\"']\n")
+        scorta = self.scarica()
+        foglio = scarico_pacchetti.foglio_dei_pacchetti(scorta, "pyproject.toml")
+        self.assertEqual(foglio.read_text(), "six\n")
+
     def test_file_che_non_e_toml_o_con_voci_strane(self):
         for testo in ("[project\n", '[project]\ndependencies = "requests"\n', "[project]\ndependencies = [1]\n",
                       'project = "x"\n', '[project]\noptional-dependencies = ["x"]\n',
@@ -773,7 +792,7 @@ class InstallazioneDaPyprojectTest(unittest.TestCase):
     def test_poetry_e_uv_hanno_un_rifiuto_chiaro_e_nessun_programma_parte(self):
         for a_mano in ("poetry install", "uv sync", "cd app && uv pip install -r requirements.txt",
                        "FOO=1 /usr/local/bin/poetry install --with dev", "python3 -m poetry install",
-                       "make prepara; uvx tox", "true || poetry install"):
+                       "make prepara; uvx tox", "true || poetry install", "\"poetry\" install", "'uv' sync"):
             with self.subTest(a_mano=a_mano), mock.patch.object(subprocess, "run") as gira:
                 comando = self.comando({"command": "pytest", "install": a_mano})
                 self.assertNotIsInstance(comando, workspace.Installazione)
@@ -829,6 +848,22 @@ class ScortaButtataTest(Base):
                     comando = workspace.install_command(self.lavoro, "abc", cfg)
                 self.assertNotIsInstance(comando, workspace.Installazione)
                 self.assertFalse(os.path.lexists(self.scorta))
+
+    def test_scorta_che_non_si_toglie_non_rompe_il_rifiuto(self):
+        # Ricontrollo PR 935, punto C: un errore nel buttare la scorta non prende il posto del rifiuto.
+        self.scrivi("requirements.txt", "--no-binary x\nx\n")
+        with mock.patch.object(scarico_pacchetti, "butta_scorta", side_effect=OSError("permesso negato")):
+            with self.assertRaises(scarico_pacchetti.ScaricoNonRiuscito) as errore:
+                scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], None)
+            self.assertIn("riga non ammessa", str(errore.exception))
+            self.assertIn("non sono riuscito a togliere la scorta vecchia: permesso negato", str(errore.exception))
+            for cfg in ({"command": "python3 -m unittest"}, {"command": "pytest", "install": "poetry install"}):
+                with self.subTest(cfg=cfg), mock.patch.object(workspace, "git", return_value="requirements.txt\n"):
+                    comando = workspace.install_command(self.lavoro, "abc", cfg)
+                    self.assertNotIsInstance(comando, workspace.Installazione)
+                    self.assertTrue(comando.startswith("printf") and comando.endswith("exit 1"), comando)
+                    self.assertIn("non sono riuscito a togliere la scorta vecchia: permesso negato", comando)
+        self.assertEqual(self.chiamate, [])  # nessun programma è partito
 
     def test_la_scorta_resta_dopo_uno_scarico_riuscito(self):
         scorta = scarico_pacchetti.scarica(self.lavoro, ["requirements.txt"], None)

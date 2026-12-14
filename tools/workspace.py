@@ -1464,8 +1464,6 @@ def _installatore_sconosciuto(comando: str) -> str | None:
     come «python -m poetry» o con il percorso intero. Guarda il primo nome di ogni pezzo del comando."""
     for pezzo in re.split(r"&&|\|\||[;&|()\n]", comando):
         parole = [p for p in pezzo.split() if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", p)]
-        if parole and parole[0] == "cd":
-            continue
         if len(parole) > 2 and PurePosixPath(parole[0]).name.startswith("python") and parole[1] == "-m":
             parole = parole[2:]
         if parole and (nome := PurePosixPath(parole[0].strip("'\"")).name) in INSTALLATORI_SCONOSCIUTI:
@@ -1475,8 +1473,7 @@ def _installatore_sconosciuto(comando: str) -> str | None:
 
 def _rifiuto_e_scorta_buttata(worktree: Path, motivo: str) -> str:
     """Il rifiuto, e la scorta di un giro precedente non resta: non corrisponde più a niente (K64)."""
-    scarico_pacchetti.butta_scorta(worktree)
-    return _rifiuto(motivo)
+    return _rifiuto(scarico_pacchetti.motivo_e_scorta_buttata(worktree, motivo))
 
 
 def _verso_la_scorta(scorta: Path) -> str:

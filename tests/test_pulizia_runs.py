@@ -183,6 +183,24 @@ class ScorteDeiPacchettiTest(unittest.TestCase):
         self.assertEqual(pr.scorte_orfane(self.runs), [])
         self.assertTrue((fuori / "worktree.scorta-pacchetti").is_dir())
 
+    def test_lavoro_che_e_un_collegamento_rotto_tiene_la_sua_scorta(self):
+        # Ricontrollo PR 935, punto A3: un collegamento rotto con il nome del lavoro conta come «c'è».
+        cartella = self.sessione("s4", con_lavoro=False)
+        (cartella / "worktree").symlink_to(self.root / "non-esiste")
+        self.assertEqual(pr.scorte_orfane(self.runs), [])
+        self.assertEqual(pr.esegui_runs([], self.root, lambda _m: None), [])
+        self.assertEqual(self.scorte_rimaste(), ["runs/s4/worktree.scorta-pacchetti"])
+
+    def test_voce_chiamata_solo_scorta_pacchetti_non_ferma_la_pulizia(self):
+        # Ricontrollo PR 935, punto A4: «.scorta-pacchetti» senza nome del lavoro non è una scorta.
+        (self.runs / "s5" / ".scorta-pacchetti").mkdir(parents=True)
+        orfana = self.sessione("s6", con_lavoro=False)
+        righe = pr.esegui_runs([], self.root, lambda _m: None)
+        self.assertEqual(len(righe), 1)
+        self.assertIn("s6", righe[0])
+        self.assertTrue((self.runs / "s5" / ".scorta-pacchetti").is_dir())
+        self.assertFalse(os.path.lexists(orfana / "worktree.scorta-pacchetti"))
+
     def test_senza_runs_niente_da_fare(self):
         self.assertEqual(pr.scorte_orfane(self.runs), [])
         self.assertEqual(pr.esegui_runs([], self.root, lambda _m: None), [])

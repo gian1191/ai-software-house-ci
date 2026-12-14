@@ -39,6 +39,8 @@ class FintoGit:
             return esito(1)
         if "status --porcelain" in comando:
             return esito(out=self.sporco)
+        if "reflog show" in comando:
+            return esito(out="ai/x@{1}")  # ramo nato nel 1970: vecchio, la regola dei rami giovani (C93) non lo tiene
         if "worktree remove" in comando:
             return esito(self.rimozione)
         if args[1:3] in (["branch", "-d"], ["branch", "-D"]):

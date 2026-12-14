@@ -359,6 +359,12 @@ tools/mypy_casa.ini
 CLAUDE.md
 # 14/12/2026: sessione L250, ordine K86
 scripts/import_project.sh
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L121, ordini B12 e B13)
+tools/pr_bozze_ferme.py
+tools/land_senza_rifare.py
+tools/session_sync.sh
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L259, ordine C93)
+tools/pulizia_rami_locali.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L92, ordini K63 e K64)
 tools/pulizia_runs.py
 tools/scarico_pacchetti.py
