@@ -12,11 +12,15 @@
 # Un solo land alla volta (blocco in .git, con il nome di chi lo tiene); chi arriva dopo aspetta, avvisa (Mac+Telegram) e riparte da solo.
 # «start», «status» e «land» avvisano se un file lo toccano anche altri temi o PR aperte (tools/sovrapposizioni.py); non blocca.
 # Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
+# B13: se però i file nuovi di main parlano dei file della PR (una prova nuova che li importa o li nomina, un modulo che li importa),
+# il giro dopo rilancia solo le prove mirate dei file della PR e dei file nuovi di main (da $PROVE_DA), mai la suite intera.
 # Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
 # K04: i controlli (DOC_CMD, REGOLE_CMD, CHECK_CMD, TEST_CMD) girano con tools/ di origin/$BASE (copia fidata, python -P):
 # cambiare un controllore nel proprio ramo non cambia il controllo del proprio land.
 # K07: prima del push land chiede da sé il verde pubblico (tools/verde_pubblico_prova.py), che nessuna variabile salta.
+# G16: anche gli attrezzi piccoli del land (sovrapposizioni, avvisi, Sonar dopo il land, attesa del lucchetto) girano con
+# i tools/ già approvati, mai con quelli del lavoro; e il land si lancia solo con lo script della casa, non con quello di un worktree.
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
@@ -40,15 +44,22 @@ if [[ -n "$COMANDI_DATI" ]] && ! emergenza_recente; then
 fi
 # K04: «$PYF» è python con i soli tools/ della copia fidata ($IMPORT, preparata da copia_fidata a ogni giro del land).
 PYF="env PYTHONPATH=\"\$IMPORT\" $PY -P"
+# G16: python con i soli attrezzi approvati anche quando la copia fidata non c'è ancora: allora tools/ della casa
+# ($ROOT, che segue main). Serve agli avvisi, che possono partire prima della copia (die, attesa del lucchetto).
+py_approvato() {
+  local dove="$ROOT"
+  [[ -n "${IMPORT:-}" && -f "$IMPORT/tools/__init__.py" ]] && dove="$IMPORT"
+  env PYTHONPATH="$dove" "${PY:-python3}" -P "$@"
+}
 # Prove di regola (controlli rapidi su tutto il repository): girano sempre, anche se TEST_CMD lancia solo alcuni test.
-REGOLE_CMD="${REGOLE_CMD:-$PYF -m tools.load_guard run suite -- env -u RAMO_BASE $PYF -m tools.prove_di_regola}"
+REGOLE_CMD="${REGOLE_CMD:-$PYF -m tools.load_guard run suite -- env -u RAMO_BASE $PYF -m tools.prove_di_regola --base origin/$BASE}"
 # Una sola suite alla volta sul Mac: le altre aspettano in coda (tools/load_guard.py).
 DOC_CMD="${DOC_CMD:-$PYF -m tools.doc_obbligatoria origin/$BASE && $PYF -m tools.doc_costanti}"
 CHECK_CMD="${CHECK_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.land_checks origin/$BASE && $PYF -m tools.non_rompere origin/$BASE && $PYF -m tools.copertura_js origin/$BASE && $PYF -m tools.copertura_shell --controlla origin/$BASE && $PYF -m tools.sonar_copertura land origin/$BASE}"
-TEST_CMD="${TEST_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
+TEST_CMD="${TEST_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.test_mirati_land \"\$PROVE_DA\"}"  # solo i test dei file toccati da $PROVE_DA
 
 esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?}: $*" >> "$ROOT/runs/land-esiti.log" || true; }
-avvisa_land() { [[ "${cmd:-}" == land ]] && (cd "${wt:-$ROOT}" && "${PY:-python3}" -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*") >/dev/null 2>&1 || true; }
+avvisa_land() { [[ "${cmd:-}" == land ]] && py_approvato -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*" >/dev/null 2>&1 || true; }
 die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; avvisa_land "Land ${tema:-?} NON pubblicato: $*"; exit 1; }
 tema_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "tema non valido (usa lettere, numeri, - _ .): '${1:-}'"; }
 
@@ -62,7 +73,7 @@ lock() {
     if [[ "$avvisato" -eq 0 ]]; then
       avvisato=1
       echo "Aspetto che finisca il land di $chi (uno alla volta); poi riparto da origin/$BASE aggiornato, in automatico."
-      "$PY" -m tools.avviso_attesa "land-${tema:-?}-$chi" "Il land «${tema:-?}»" "il land di «${chi}», uno alla volta su $BASE" \
+      py_approvato -m tools.avviso_attesa "land-${tema:-?}-$chi" "Il land «${tema:-?}»" "il land di «${chi}», uno alla volta su $BASE" \
         "Riparte da solo con $BASE aggiornato; se c'è un conflitto vero te lo dico." >/dev/null 2>&1 || true
     fi
     sleep 2
@@ -150,6 +161,9 @@ copia_fidata() {
   rm -rf "$FIDATA/tools"
   copia_albero "$ROOT" "origin/$BASE" "$FIDATA" tools || die "non riesco a prendere tools/ da origin/$BASE: non pubblico"
   [[ -f "$FIDATA/tools/__init__.py" ]] || die "la copia fidata di tools/ da origin/$BASE è vuota: non pubblico"
+  # G17 (nota 7, solo da sapere): la misura degli script usa i tools/*.py della base insieme agli script .sh del lavoro.
+  # Un lavoro che cambia insieme uno script e il Python che lo script chiama può essere fermato per sbaglio: nel dubbio
+  # blocca, quindi non è pericoloso.
   find "$FIDATA/tools" -name '*.sh' -type f -delete
   if [[ -n "$(git -C "$wt" ls-files -- ':(glob)tools/**/*.sh')" ]]; then
     copia_albero "$wt" HEAD "$FIDATA" ':(glob)tools/**/*.sh' || die "non riesco a copiare gli script del lavoro: non pubblico"
@@ -179,12 +193,16 @@ case "$cmd" in
     ;;
   land)
     tema_ok "$tema"
+    # G16: lo script di un worktree potrebbe non fare la copia fidata: si pubblica solo con quello della casa.
+    if [[ "$(cd "$HERE" && pwd -P)" != "$(cd "$ROOT" && pwd -P)" ]]; then
+      echo "la pubblicazione si lancia dalla cartella della casa: $ROOT/tools/session_sync.sh land $tema" >&2
+      exit 2
+    fi
     wt="$ROOT/work/$tema"; [[ -e "$wt/.git" ]] || die "manca il worktree $wt (usa: start $tema)"
     [[ -z "$(git -C "$wt" status --porcelain)" ]] || die "ci sono modifiche non committate in $wt: committale prima"
     if [[ -f "$ROOT/runs/sonar-blocco.txt" && "${SONAR_CORREZIONE:-0}" != 1 ]]; then
       die "Sonar è peggiorato dopo l'ultima pubblicazione ($(cat "$ROOT/runs/sonar-blocco.txt")): prima si correggono i problemi (SONAR_CORREZIONE=1 per le correzioni)"
     fi
-    [[ ! -f "$wt/tools/sovrapposizioni.py" ]] || (cd "$wt" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") || true  # solo avviso
     lock
     trap 'rm -rf "$LOCK" "${FIDATA:-}" "${IMPORT:-}"' EXIT  # K04: anche la copia fidata, a ogni uscita
     if [[ -n "$COMANDI_IGNORATI" ]]; then
@@ -197,21 +215,33 @@ case "$cmd" in
       git -C "$wt" fetch --quiet origin "$BASE"
       git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { conf="$(git -C "$wt" diff --name-only --diff-filter=U | head -5 | tr '\n' ' ')"; git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto vero nel rebase su origin/$BASE (file: ${conf:-?}): risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
       copia_fidata
-      salta=0
-      if [[ -n "$provata" ]] && (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
+      if [[ -z "${sovrapposizioni_dette:-}" ]]; then  # G16: solo avviso, una volta, con l'attrezzo della copia fidata
+        sovrapposizioni_dette=1
+        [[ ! -f "$IMPORT/tools/sovrapposizioni.py" ]] \
+          || (cd "$wt" && eval "$PYF -m tools.sovrapposizioni --tema \"\$tema\" --base \"\$BASE\" --radice \"\$ROOT\"") || true
+      fi
+      salta=0 PROVE_DA="origin/$BASE"  # salta: 0 tutto da capo, 1 niente da rifare, 2 solo le prove mirate (B13)
+      if [[ -n "$provata" ]]; then
+        esito_salta=0
+        (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD) || esito_salta=$?
+        case "$esito_salta" in
+          0) salta=1 ;;
+          2) salta=2; PROVE_DA="$provata" ;;  # le prove dei file della PR più quelle dei file nuovi di main
+        esac
+      fi
       base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
       echo "Documentazione obbligatoria e numeri dei documenti ..."
       (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata (DOC_OBBLIGATORIA=avviso solo per un periodo di prova): non pubblico"
-      if [[ "$salta" != 1 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
+      if [[ "$salta" == 0 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
         echo "Prove di regola ..."
         (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
       fi
-      if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente; }; then
+      if [[ "$salta" == 0 ]] && ! { [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente; }; then
         echo "Controlli di qualità sul diff ..."
         (cd "$wt" && eval "$CHECK_CMD") || die "controlli di qualità non superati: non pubblico (SKIP_CHECKS=1 solo in emergenza)"
       fi
       if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_TESTS:-0}" == 1 ]] && emergenza_recente; }; then
-        echo "Test in $wt ..."
+        if [[ "$salta" == 2 ]]; then echo "Test mirati in $wt (file della PR e file nuovi di $BASE) ..."; else echo "Test in $wt ..."; fi
         (cd "$wt" && eval "$TEST_CMD") > "$GITDIR/session-sync-test.log" 2>&1 || { tail -30 "$GITDIR/session-sync-test.log"; die "test falliti: non pubblico (log completo: $GITDIR/session-sync-test.log)"; }
         grep -E '^(Test mirati|Prove scelte|Senza prove|Solo documenti|Nessuna prova)' "$GITDIR/session-sync-test.log" || true  # quali prove sono partite
       fi
@@ -226,7 +256,8 @@ case "$cmd" in
         avvisa_land "Land ${tema:-?} pubblicato su ${BASE:-main}: $(git -C "$wt" rev-parse --short HEAD)"
         sync_main
         sync_skills
-        if [[ "$BASE" != main && "${SONAR_SU_SVILUPPO:-0}" != 1 ]]; then echo "Sonar: su $BASE non c'è analisi (solo main e PR); resta il controllo sulle righe nuove di land_checks."; elif "$PY" -m tools.sonar_dopo_land "$(git -C "$wt" rev-parse HEAD)"; then rm -f "$ROOT/runs/sonar-blocco.txt"; else echo "Sonar peggiorato dopo questa pubblicazione: servono nuovi ordini di correzione prima di unire altro" > "$ROOT/runs/sonar-blocco.txt"; fi
+        pubblicato="$(git -C "$wt" rev-parse HEAD)"  # G16: Sonar dopo il land con l'attrezzo della copia fidata
+        if [[ "$BASE" != main && "${SONAR_SU_SVILUPPO:-0}" != 1 ]]; then echo "Sonar: su $BASE non c'è analisi (solo main e PR); resta il controllo sulle righe nuove di land_checks."; elif (cd "$wt" && eval "$PYF -m tools.sonar_dopo_land \"\$pubblicato\""); then rm -f "$ROOT/runs/sonar-blocco.txt"; else echo "Sonar peggiorato dopo questa pubblicazione: servono nuovi ordini di correzione prima di unire altro" > "$ROOT/runs/sonar-blocco.txt"; fi
         exit 0
       fi
       echo "origin/$BASE si è mosso nel frattempo: riprovo."

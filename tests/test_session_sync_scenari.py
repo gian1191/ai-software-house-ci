@@ -122,6 +122,32 @@ class TestSessionSyncScenari(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Aspetto che finisca il land di altro-tema", r.stdout)
 
+    def test_land_con_lo_script_del_worktree_non_parte(self):
+        """G16: lo script che sta nel lavoro non pubblica: esce con 2, dice il comando giusto, non tocca il lucchetto."""
+        wt = self._tema()
+        altro = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(altro.kill)
+        lock = self.root / ".git" / "session-sync.lock"
+        lock.mkdir()
+        (lock / "pid").write_text(f"{altro.pid}\n")
+        (lock / "chi").write_text("altro-tema\n")
+        r = subprocess.run(["bash", str(wt / "tools" / "session_sync.sh"), "land", "t1"], cwd=wt, capture_output=True,
+                           text=True, env=self.env, timeout=30, check=False)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("la pubblicazione si lancia dalla cartella della casa:", r.stderr)
+        self.assertIn("tools/session_sync.sh land t1", r.stderr)
+        self.assertNotIn("Aspetto", r.stdout)
+        self.assertEqual((lock / "pid").read_text(), f"{altro.pid}\n")  # il lucchetto dell'altro resta com'era
+        self.assertEqual(git(self.remoto, "rev-parse", "main"), git(self.root, "rev-parse", "origin/main"))
+
+    def test_land_con_lo_script_della_casa_dalla_cartella_del_lavoro_funziona(self):
+        """G16: lo script della casa pubblica anche se lo si lancia stando nel worktree (come land_automatico)."""
+        wt = self._tema()
+        r = subprocess.run(["bash", str(self.root / "tools" / "session_sync.sh"), "land", "t1"], cwd=wt,
+                           capture_output=True, text=True, env=self.env, check=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(git(self.remoto, "rev-parse", "main"), git(wt, "rev-parse", "HEAD"))
+
     def test_start_scrive_il_registro_del_tema_e_controlla_le_sovrapposizioni(self):
         """Con registro_temi e sovrapposizioni nel repo, «start» li lancia con tema e file dichiarati (riga del registro)."""
         (self.root / "tools" / "registro_temi.py").write_text(

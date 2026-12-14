@@ -5,6 +5,7 @@ import io
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,7 +42,7 @@ class ProveDiRegolaTest(unittest.TestCase):
 
     def test_senza_prove_marcate(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "cwd", return_value=Path(tmp)), \
-                contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(sys, "argv", ["prove_di_regola"]), contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(SystemExit) as uscita:
                 runpy.run_path(prove_di_regola.__file__, run_name="__main__")
         self.assertEqual(uscita.exception.code, 0)
@@ -53,7 +54,8 @@ class ProveDiRegolaTest(unittest.TestCase):
         self.assertEqual(mancanti, [], "aggiungi la riga «# prova-di-regola»")
 
     def test_il_land_le_lancia(self):
-        self.assertIn("tools.prove_di_regola", (RADICE / "tools" / "session_sync.sh").read_text(encoding="utf-8"))
+        # G17: il land passa la base, così l'elenco delle prove di regola lo decide anche la base
+        self.assertIn("tools.prove_di_regola --base origin/$BASE", (RADICE / "tools" / "session_sync.sh").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

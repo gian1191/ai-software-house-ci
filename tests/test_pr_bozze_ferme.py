@@ -31,8 +31,45 @@ class BozzaFermaTest(unittest.TestCase):
     def test_bozza_vecchia_con_sonar_rosso(self):
         self.assertIn("24 ore", pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=ROSSO), ADESSO))
 
-    def test_senza_esito_conta_come_rosso(self):
-        self.assertTrue(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=[]), ADESSO))
+    def test_senza_controlli_non_si_chiude(self):  # B12: nessun controllo vuol dire «non lo so», non «rosso»
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=[]), ADESSO), "")
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=None), ADESSO), "")
+
+    def test_controllo_in_corso_non_si_chiude(self):  # B12: in coda o in corso l'esito è vuoto
+        in_corso = [{"name": "SonarCloud Code Analysis", "status": "IN_PROGRESS", "conclusion": ""}]
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=in_corso), ADESSO), "")
+
+    def test_controllo_in_attesa_non_si_chiude(self):  # B12: un controllo di stato in attesa dà PENDING
+        in_attesa = [{"context": "SonarCloud", "state": "PENDING"}]
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=in_attesa), ADESSO), "")
+
+    def test_esiti_che_non_sono_fallimenti_non_chiudono(self):
+        for esito in ("QUEUED", "IN_PROGRESS", "EXPECTED", "PENDING", "", "STALE"):
+            with self.subTest(esito=esito):
+                self.assertFalse(pr_bozze_ferme.sonar_rosso(pr(1, statusCheckRollup=[{"conclusion": esito}])))
+
+    def test_ogni_fallimento_vero_e_rosso(self):
+        for esito in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"):
+            with self.subTest(esito=esito):
+                self.assertTrue(pr_bozze_ferme.sonar_rosso(pr(1, statusCheckRollup=[{"conclusion": esito}])))
+        self.assertTrue(pr_bozze_ferme.sonar_rosso(pr(1, statusCheckRollup=[{"state": "ERROR"}])))
+
+    def test_un_fallimento_vero_conta_anche_con_altri_in_corso(self):
+        misti = [{"conclusion": ""}, {"state": "PENDING"}, {"conclusion": "FAILURE"}, {"conclusion": "SUCCESS"}]
+        self.assertIn("24 ore", pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=misti), ADESSO))
+
+    def test_fonte_che_non_sa_non_e_rosso(self):
+        with mock.patch.object(pr_bozze_ferme.verde_ufficiale, "esiti_pr", return_value=None):
+            self.assertFalse(pr_bozze_ferme.sonar_rosso(pr(1, statusCheckRollup=ROSSO)))
+
+    def test_ventiquattro_ore_esatte_si_chiude(self):  # confine: «da più di 24 ore» comincia a 24 ore esatte
+        esatte = pr(1, isDraft=True, statusCheckRollup=ROSSO, updatedAt="2026-11-23T12:00:00Z")
+        self.assertIn("24 ore", pr_bozze_ferme.bozza_ferma(esatte, ADESSO))
+        quasi = pr(1, isDraft=True, statusCheckRollup=ROSSO, updatedAt="2026-11-23T12:00:01Z")
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(quasi, ADESSO), "")
+
+    def test_data_illeggibile_non_si_chiude(self):
+        self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, isDraft=True, statusCheckRollup=ROSSO, updatedAt="ieri"), ADESSO), "")
 
     def test_non_si_chiude(self):
         self.assertEqual(pr_bozze_ferme.bozza_ferma(pr(1, statusCheckRollup=ROSSO), ADESSO), "")  # non in bozza
@@ -43,6 +80,15 @@ class BozzaFermaTest(unittest.TestCase):
         def esegui(c, **o):
             return SimpleNamespace(returncode=0, stdout="18\t0\ttests/t.py\n29\t60\ttools/u.py\n5\t3\ttools/v.py\n")
         self.assertEqual(pr_bozze_ferme.toglie_codice("ai-house/x", "/c", esegui), ["tools/u.py"])
+
+    def test_toglie_quanto_aggiunge_non_si_segnala(self):  # confine: tolte uguali alle aggiunte
+        def esegui(c, **o):
+            return SimpleNamespace(returncode=0, stdout="40\t40\ttools/u.py\n40\t41\ttools/v.py\n0\t19\ttools/w.py\n"
+                                                        "-\t-\timmagine.png\n")
+        self.assertEqual(pr_bozze_ferme.toglie_codice("ai-house/x", "/c", esegui), ["tools/v.py"])
+
+    def test_git_che_fallisce_non_segnala_niente(self):
+        self.assertEqual(pr_bozze_ferme.toglie_codice("ai-house/x", "/c", lambda c, **o: SimpleNamespace(returncode=128, stdout="")), [])
 
 
 class SostituitaTest(unittest.TestCase):

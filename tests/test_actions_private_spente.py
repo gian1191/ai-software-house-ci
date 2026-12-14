@@ -91,11 +91,16 @@ class PrDallaCopiaTest(unittest.TestCase):
             self.assertEqual(v.esiti_pr(self.PR, esegui), ["SUCCESS"])
             self.assertFalse(pr_bozze_ferme.sonar_rosso(self.PR, esegui))
 
-    def test_copia_rossa_o_senza_controlli_conta_rosso(self):
-        for dati in ([{"conclusion": "FAILURE"}], [], [{"conclusion": None, "state": None}]):
+    def test_copia_rossa_conta_rosso(self):
+        esegui = gh_copia_soltanto({"pr list": json.dumps([{"statusCheckRollup": [{"conclusion": "FAILURE"}]}])})
+        with acceso():
+            self.assertTrue(pr_bozze_ferme.sonar_rosso(self.PR, esegui))
+
+    def test_copia_senza_controlli_finiti_non_conta_rosso(self):  # B12: «non ha finito» è «non lo so», non rosso
+        for dati in ([], [{"conclusion": None, "state": None}], [{"status": "QUEUED", "conclusion": ""}]):
             esegui = gh_copia_soltanto({"pr list": json.dumps([{"statusCheckRollup": dati}])})
             with acceso():
-                self.assertTrue(pr_bozze_ferme.sonar_rosso(self.PR, esegui))
+                self.assertFalse(pr_bozze_ferme.sonar_rosso(self.PR, esegui))
 
     def test_copia_muta_non_decide_niente(self):
         for testo in ("", "rotto", "[]", "[{}]"):
