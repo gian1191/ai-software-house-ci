@@ -327,3 +327,5 @@ tools/hooks/registro_novita.py
 tools/workspace.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L244, ordine C91)
 tools/allinea_pr.py
+# 13/12/2026: sessione L248, ordine K84
+tools/workspace.py
