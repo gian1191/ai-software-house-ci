@@ -33,6 +33,10 @@ class RamiLocaliTest(unittest.TestCase):
         patcher = mock.patch.object(pulizia_rami_locali, "_sessione_viva", return_value=False)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # qui ogni ramo conta già vecchio (C93): l'età dei rami appena nati la prova test_pulizia_rami_locali_giovani
+        eta = mock.patch.object(pulizia_rami_locali, "ORE_GIOVANE", 0)
+        eta.start()
+        self.addCleanup(eta.stop)
 
     def tearDown(self):
         self.t.cleanup()

@@ -25,6 +25,7 @@ from tools import controllo_utf8, dati_privati, fix_con_prova, riferimento_git
 from tools.ramo_base import riferimento
 
 WAIVER = "land-ok"
+MYPY_CASA = Path(__file__).resolve().parent / "mypy_casa.ini"  # G17: accanto al controllore, nella copia fidata
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "example.", "www.w3.org", "schemas.", "xmlns")
 REQUEST_SOURCES = re.compile(r"self\.path|parse_qs|query\[|query\.get|unquote\(|request\.|\.args\.get|\.form\[")
 PATH_SINKS = re.compile(r"\bopen\(|\bPath\(|os\.path\.join\(|\.read_text\(|\.read_bytes\(|send_file\(|send_from_directory\(")
@@ -142,11 +143,15 @@ def tool_findings(files: list[str], added: dict[str, dict[int, str]]) -> list[tu
     if not py:
         return []
     found: list[tuple[str, int, str]] = []
-    commands = (
+    commands = [
         ([sys.executable, "-P", "-m", "ruff", "check", "--isolated", "--select", "E9,F63,F7,F82", "--output-format", "concise", *py], "stile"),
-        ([sys.executable, "-P", "-m", "mypy", "--ignore-missing-imports", "--follow-imports=silent", "--no-error-summary",
-          "--cache-dir=/dev/null", *py], "tipi"),
-    )
+    ]
+    # G17: le impostazioni di mypy sono quelle della casa: pyproject.toml, setup.cfg e mypy.ini del lavoro non contano.
+    if MYPY_CASA.is_file():
+        commands.append(([sys.executable, "-P", "-m", "mypy", f"--config-file={MYPY_CASA}", "--no-error-summary",
+                          "--cache-dir=/dev/null", *py], "tipi"))
+    else:
+        found.append((py[0], 0, f"tipi: manca il file delle impostazioni della casa ({MYPY_CASA})"))
     for argv, label in commands:
         res = subprocess.run(argv, capture_output=True, text=True, check=False)
         if "No module named" in res.stderr:
