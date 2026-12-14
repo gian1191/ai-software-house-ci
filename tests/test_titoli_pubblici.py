@@ -58,3 +58,16 @@ class SenzaGhNeGit(unittest.TestCase):
         self.assertEqual(cp.oggetto_di("ai-house/X", "", senza_gh), "")
         fallito = lambda cmd, **kw: SimpleNamespace(returncode=1, stdout="x", stderr="")
         self.assertEqual(cp.titolo_pr_privata("ai-house/X", fallito), "")
+
+
+class ControlloDelloScanner(unittest.TestCase):
+    """K81: anche qui le regole fisse dello scanner della copia pubblica (i valori finti sono scritti a pezzi)."""
+
+    def test_casi_dello_scanner_danno_la_frase_generica(self):
+        for frase in ("Per: chiamare il +39 333 " + "1234567", "Per: la posta privaterela" + "y nuova",
+                      "Per: il computer studio-mac" + "book.local", "Per: la scheda aa:bb:cc:" + "dd:ee:ff"):
+            self.assertEqual(t.pulita(frase), "", frase)
+            self.assertEqual(t.per_lavoro(frase), "Verde per: un lavoro della casa", frase)
+
+    def test_frase_pulita_resta_uguale(self):
+        self.assertEqual(t.pulita("Per: leggere i dati salvati dall'app"), "Per: leggere i dati salvati dall'app")
