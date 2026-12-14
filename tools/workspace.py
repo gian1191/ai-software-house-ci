@@ -1424,6 +1424,18 @@ def dipendenze_non_ammesse_nei_dati(worktree: Path, name: str, dati: bytes) -> s
             if riga and _riga_pip_non_ammessa(riga, (worktree, path.parent)):
                 return (f"{name}: riga non ammessa «{riga}». Scrivi solo nomi e versioni dei pacchetti "
                         "(niente opzioni, indirizzi, percorsi o git)")
+    elif path.name == "pyproject.toml":
+        try:
+            dipendenze, per_costruire = scarico_pacchetti.dipendenze_pyproject(dati, name)
+        except scarico_pacchetti.ScaricoNonRiuscito as errore:
+            return str(errore)
+        for voce in dipendenze + per_costruire:
+            # Ogni voce diventa una riga del foglio di pip: niente a capo o caratteri strani (K63). «\» e «#»
+            # li rifiuta già _riga_pip_non_ammessa, come ogni segno che non serve a nome e versione.
+            if (any(not " " <= carattere <= "~" for carattere in voce)
+                    or _riga_pip_non_ammessa(voce.strip(), (worktree, path.parent))):
+                return (f"{name}: dipendenza non ammessa «{voce.encode('unicode_escape').decode('ascii')}». "
+                        "Scrivi solo nomi e versioni dei pacchetti (niente opzioni, indirizzi, percorsi o git)")
     elif path.name == "package.json":
         try:
             contenuto = json.loads(dati.decode("utf-8"))
@@ -1440,6 +1452,28 @@ def dipendenze_non_ammesse_nei_dati(worktree: Path, name: str, dati: bytes) -> s
 def _rifiuto(motivo: str) -> str:
     """Un comando che non installa niente: dice solo perché, ed esce con errore."""
     return f"printf '%s\\n' {shlex.quote(motivo)} >&2; exit 1"
+
+
+# Programmi che installano a modo loro: leggono il loro file di blocco, ignorano PIP_* e vanno su
+# internet. La casa non sa preparare la scorta per loro: meglio dirlo subito (K63).
+INSTALLATORI_SCONOSCIUTI = ("uv", "uvx", "poetry")
+
+
+def _installatore_sconosciuto(comando: str) -> str | None:
+    """Il primo programma di INSTALLATORI_SCONOSCIUTI che il comando scritto a mano fa partire, anche
+    come «python -m poetry» o con il percorso intero. Guarda il primo nome di ogni pezzo del comando."""
+    for pezzo in re.split(r"&&|\|\||[;&|()\n]", comando):
+        parole = [p for p in pezzo.split() if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", p)]
+        if len(parole) > 2 and PurePosixPath(parole[0]).name.startswith("python") and parole[1] == "-m":
+            parole = parole[2:]
+        if parole and (nome := PurePosixPath(parole[0].strip("'\"")).name) in INSTALLATORI_SCONOSCIUTI:
+            return nome
+    return None
+
+
+def _rifiuto_e_scorta_buttata(worktree: Path, motivo: str) -> str:
+    """Il rifiuto, e la scorta di un giro precedente non resta: non corrisponde più a niente (K64)."""
+    return _rifiuto(scarico_pacchetti.motivo_e_scorta_buttata(worktree, motivo))
 
 
 def _verso_la_scorta(scorta: Path) -> str:
@@ -1467,29 +1501,38 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         return None
     if motivo := dipendenze_non_ammesse(worktree, changed):
         # Niente scaricamento e niente installazione: il comando dice solo perché (K03, K40).
-        return _rifiuto(motivo)
+        return _rifiuto_e_scorta_buttata(worktree, motivo)
     words = shlex.split(tests_cfg.get("command") or "")
     python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
     a_mano = tests_cfg.get("install")
+    if a_mano and (programma := _installatore_sconosciuto(a_mano)):
+        # Niente tentativi con la rete: si dice perché, con parole chiare (K63).
+        return _rifiuto_e_scorta_buttata(worktree, (
+            f"non so preparare i pacchetti per questo progetto: il comando di installazione usa «{programma}», "
+            "che sceglie i pacchetti dal suo file di blocco e li prende da internet. Elenca i pacchetti in "
+            "requirements.txt o in pyproject.toml e installali con pip"))
     da_scaricare = [n for n in changed if PurePosixPath(n).name == "package.json"
-                    or (n.endswith(".txt") and (python or a_mano))]
+                    or ((n.endswith(".txt") or PurePosixPath(n).name == "pyproject.toml") and (python or a_mano))]
     if not da_scaricare and not a_mano:
         return None
+    avvisi: list[str] = []
     try:
-        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python)
+        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python, avvisi)
     except scarico_pacchetti.ScaricoNonRiuscito as errore:
         return _rifiuto(str(errore))
+    # Gli avvisi dello scarico (per quale Python) si leggono in testa all'uscita dell'installazione.
+    prima = "".join(f"printf '%s\\n' {shlex.quote(avviso)} >&2; " for avviso in avvisi)
     if a_mano:
-        return Installazione(_verso_la_scorta(scorta) + a_mano, scorta)
+        return Installazione(prima + _verso_la_scorta(scorta) + a_mano, scorta)
     commands = []
     for name in da_scaricare:
         path = PurePosixPath(name)
-        if path.name.endswith(".txt"):
+        if path.name.endswith(".txt") or path.name == "pyproject.toml":
             # Solo dalla scorta (niente indice, niente rete) e solo pacchetti già pronti (wheel).
             # -r: la copia controllata nella scorta, non il file del lavoro (K40).
             commands.append(f"{shlex.quote(python)} -m pip install -q --isolated --no-index "
                             f"--find-links {shlex.quote(str(scorta / 'pip'))} --only-binary=:all: "
-                            f"-r {shlex.quote(str(scarico_pacchetti.copia_del_foglio(scorta, name)))}")
+                            f"-r {shlex.quote(str(scarico_pacchetti.foglio_dei_pacchetti(scorta, name)))}")
         else:
             # Solo dalla memoria di npm scaricata nella scorta; niente script, niente git (K03, K40).
             # La scorta nel recinto si legge e basta, e npm senza lockfile scrive nella sua memoria:
@@ -1500,7 +1543,7 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
                             f"npm install --offline --cache \"$m/npm\" --ignore-scripts "
                             f"--git=/usr/bin/false --registry={NPM_REGISTRO} --no-audit --no-fund; "
                             "e=$?; [ -n \"$m\" ] && rm -rf \"$m\"; exit $e)")
-    return Installazione(" && ".join(commands), scorta)
+    return Installazione(prima + " && ".join(commands), scorta)
 
 
 def reset_to(worktree: Path, sha: str) -> str:
@@ -1575,16 +1618,61 @@ def commit_all(worktree: Path, message: str, protected: list[str] | None = None)
 
 
 # Chiavi riconoscibili dal prefisso, e assegnazioni di valori lunghi a nomi da segreto.
+# B96: tutte le forme di chiave che il progetto usa. Il primo gruppo, se c'è, è il segreto; senza gruppo è tutto.
+# Le più precise prima: una riga si segnala una volta sola, con il primo tipo che combacia.
 SECRET_PATTERNS = [
+    ("chiave privata", re.compile(r"-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY-----")),
+    ("chiave Anthropic", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
     ("chiave OpenAI o simile", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
-    ("token GitHub", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}")),
+    ("token GitHub", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}")),
+    ("token Sonar", re.compile(r"\bsq[pua]_[A-Za-z0-9]{30,}")),
+    ("token Telegram", re.compile(r"(?<![\w:])\d{6,12}:[A-Za-z0-9_-]{35}(?![\w-])")),
     ("chiave AWS", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("chiave Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("indirizzo con dentro un segreto", re.compile(
+        r"\b[A-Za-z][A-Za-z0-9+.-]{1,20}://[^\s:/@\"'`]{1,100}:([^\s/@\"'`]{3,200})@")),
+    ("intestazione Bearer", re.compile(r"\bBearer\s{1,5}([A-Za-z0-9_.=+/-]{16,400})")),
     ("valore assegnato a un nome da segreto", re.compile(
         r"(?i)[\w.-]{0,60}(?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20}[\"']([^\"'\s]{16,200})[\"']")),
+    # Righe di .env e di shell senza virgolette: nome in maiuscolo, valore con almeno una cifra fino a fine riga.
+    ("valore senza virgolette dato a un nome da segreto", re.compile(
+        r"(?<![\w.])(?:export\s{1,5})?[A-Z][A-Z0-9_]{0,60}(?:API_?KEY|SECRET|PASSWORD|PASSWD|TOKEN)[A-Z0-9_]{0,60}"
+        r"\s{0,5}=\s{0,5}((?=[A-Za-z0-9_./+:=-]{0,200}\d)[A-Za-z0-9_./+:=-]{16,200})\s{0,20}(?:#.{0,500})?$")),
 ]
 # Valori finti tipici di esempi e documentazione.
 PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|your|example|esempio|changeme|placeholder")
+
+
+def _tipo_segreto(riga: str) -> str | None:
+    """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano)."""
+    for kind, pattern in SECRET_PATTERNS:
+        match = pattern.search(riga)
+        if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
+            return kind
+    return None
+
+
+def find_secrets_testo(testo: str, nome: str = "registro") -> list[dict]:
+    """B96: chiavi in un testo che non è un diff (il registro delle prove che va nel testo della richiesta).
+
+    Ogni riga si guarda per intero; il risultato ha il nome del testo, la riga e il tipo, mai il valore."""
+    return [{"file": nome, "line": numero, "kind": kind}
+            for numero, riga in enumerate((testo or "").split("\n"), 1) if (kind := _tipo_segreto(riga))]
+
+
+def copri_segreti(testo: str) -> str:
+    """B96: il testo con ogni chiave coperta: restano i primi 4 caratteri e «…». Il resto non cambia."""
+    def copri(match: re.Match) -> str:
+        gruppo = match.lastindex or 0
+        segreto = match.group(gruppo)
+        if PLACEHOLDER_RE.search(segreto):
+            return match.group(0)
+        inizio, fine = match.start(gruppo) - match.start(), match.end(gruppo) - match.start()
+        return match.group(0)[:inizio] + segreto[:4] + "…" + match.group(0)[fine:]
+    righe = (testo or "").split("\n")
+    for _, pattern in SECRET_PATTERNS:
+        righe = [pattern.sub(copri, riga) for riga in righe]
+    return "\n".join(righe)
 
 
 def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
@@ -1606,11 +1694,8 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
         if line is None:
             found.append({"file": path or "(file sconosciuto)", "line": line_no, "kind": DIFF_NON_LEGGIBILE})
             continue
-        for kind, pattern in SECRET_PATTERNS:
-            match = pattern.search(line)
-            if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
-                found.append({"file": path, "line": line_no, "kind": kind})
-                break
+        if kind := _tipo_segreto(line[1:]):
+            found.append({"file": path, "line": line_no, "kind": kind})
         if words_lower:
             line_lower = line[1:].lower()
             for w in words_lower:
