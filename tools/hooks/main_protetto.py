@@ -11,15 +11,17 @@ import comune
 
 PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della cartella condivisa
 # K61: i rami che non si cancellano e i pezzi di nome da togliere stanno in un posto solo, tools/ramo_base.py e
-# tools/rami_protetti.py. Se non si riesce a leggerli il gancio non si apre: usa queste copie di scorta, che
-# tests/test_rete_rami_protetti.py tiene uguali, nome per nome, agli elenchi veri.
+# tools/rami_protetti.py. Quei due file non sono protetti, questo sì: per questo la copia di scorta qui sotto vale
+# sempre, e l'elenco del progetto può solo AGGIUNGERE rami, mai toglierne. Un nome è protetto se lo è pulito in uno
+# dei due modi (scorta o progetto). tests/test_rete_rami_protetti.py tiene la scorta uguale, nome per nome, agli
+# elenchi veri, così non si dimentica di aggiornarla.
 _SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
 _SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 _RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _nome_semplice_scorta(ramo):
-    """Come tools/rami_protetti.nome_semplice, con i prefissi di scorta: si usa solo se l'import non riesce."""
+    """Come tools/rami_protetti.nome_semplice, con i prefissi di scorta: vale sempre, anche se l'import riesce."""
     nome = (ramo or "").strip()
     cambiato = True
     while cambiato:
@@ -31,23 +33,26 @@ def _nome_semplice_scorta(ramo):
 
 
 def _elenchi_del_progetto():
-    """(rami non cancellabili, nome_semplice) presi dal progetto del gancio, mai dalla cartella di lavoro; None se non si può.
+    """(rami in più in minuscolo, nome_semplice) presi dal progetto del gancio, mai dalla cartella di lavoro; None se non si può.
 
     La cartella va in fondo a `sys.path`: un file del progetto non prende il posto di un modulo di Python. Un
-    pacchetto «tools» che non sta nel progetto del gancio non conta."""
+    pacchetto «tools» che non sta nel progetto del gancio non conta. Tutto il calcolo sta dentro il `try`: il
+    gancio non deve mai fermarsi all'avvio, perché un gancio fermo lascia passare il comando."""
     if _RADICE not in sys.path:
         sys.path.append(_RADICE)
     try:
         from tools import rami_protetti, ramo_base
         dentro = all(os.path.dirname(os.path.dirname(os.path.abspath(m.__file__))) == _RADICE
                      for m in (ramo_base, rami_protetti))
-        return (tuple(ramo_base.PROTETTI), rami_protetti.nome_semplice) if dentro else None
+        return (tuple(nome.lower() for nome in ramo_base.PROTETTI), rami_protetti.nome_semplice) if dentro else None
     except Exception:  # nel dubbio la scorta: il gancio non deve mai aprirsi
         return None
 
 
-_NOMI, _nome_semplice = _elenchi_del_progetto() or (_SCORTA_NON_CANCELLABILI, _nome_semplice_scorta)
-NON_CANCELLABILI = tuple(nome.lower() for nome in _NOMI)  # confrontati con il nome già in minuscolo
+_PROGETTO = _elenchi_del_progetto() or ((), None)
+_nome_semplice_progetto = _PROGETTO[1]
+# confrontati con il nome già in minuscolo: prima la scorta, poi quelli che il progetto aggiunge
+NON_CANCELLABILI = tuple(dict.fromkeys((*(n.lower() for n in _SCORTA_NON_CANCELLABILI), *_PROGETTO[0])))
 MOTIVO_CANCELLA = "Mai cancellare main o sviluppo, per nessun motivo."
 MOTIVO_FORZA = "Mai forzare un push."
 MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, l'asterisco) e mai cambiare "
@@ -83,12 +88,26 @@ def _pr_da_protetto(parole, ramo):
 
 def _punta_a_protetto(argomento):
     """K58: anche `HEAD:heads/main`, `x:/main` e `x:HEADS/Main` scrivono in main."""
-    return _nome_ramo(argomento) in PROTETTI
+    return _tra(argomento, PROTETTI)
 
 
-def _nome_ramo(argomento):
-    """Il nome semplice, minuscolo: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo)."""
-    return _nome_semplice(argomento.split(":")[-1]).lower()
+def _nomi_ramo(argomento):
+    """I nomi semplici, minuscoli: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo).
+
+    Due puliture, quella di scorta e quella del progetto: basta che una dia un ramo protetto. Se quella del
+    progetto si rompe, resta quella di scorta."""
+    pezzo = argomento.split(":")[-1]
+    nomi = {_nome_semplice_scorta(pezzo).lower()}
+    try:
+        nomi.add(_nome_semplice_progetto(pezzo).lower())
+    except Exception:  # anche quando manca (None): resta la pulitura di scorta
+        pass
+    return nomi
+
+
+def _tra(argomento, elenco):
+    """Vero se una delle due puliture del nome dà un ramo dell'elenco."""
+    return any(nome in elenco for nome in _nomi_ramo(argomento))
 
 
 def _corta(parola):
@@ -120,9 +139,9 @@ def _cancella_protetto(resto):
     if resto[0] == "push":
         parole = [p for p in resto[1:] if not p.startswith("-")][1:]
         con_delete = _ha_cancella(resto[1:])
-        return any(_nome_ramo(p) in NON_CANCELLABILI and (con_delete or p.startswith(":")) for p in parole)
+        return any(_tra(p, NON_CANCELLABILI) and (con_delete or p.startswith(":")) for p in parole)
     if resto[0] == "branch" and _ha_cancella(resto[1:], branch=True):
-        return any(_nome_ramo(p) in NON_CANCELLABILI for p in resto[1:] if not p.startswith("-"))
+        return any(_tra(p, NON_CANCELLABILI) for p in resto[1:] if not p.startswith("-"))
     return False
 
 
@@ -176,7 +195,7 @@ def _base_su_protetto(resto):
     if comando in _BASE_SEMPRE or (comando == "subtree" and "push" in argomenti):
         return True
     # «HEAD» scritto così è il commit attuale, non un ramo: `git branch -f ai/x HEAD` resta libero (K61)
-    nomina = any(_nome_ramo(p) in NON_CANCELLABILI for p in argomenti if not p.startswith("-") and p != "HEAD")
+    nomina = any(_tra(p, NON_CANCELLABILI) for p in argomenti if not p.startswith("-") and p != "HEAD")
     if comando in ("update-ref", "symbolic-ref"):
         return nomina or "--stdin" in argomenti
     if comando == "branch":
@@ -232,7 +251,7 @@ def _variabili_config(parole):
 def _tutti_i_rami(opzioni, refspec):
     """K59: `--mirror`, `--prune`, `--all`, `--branches` (anche accorciati), un `*` o una destinazione vuota."""
     return (any(_inizio_di(o, intera, minimo) for o in opzioni for intera, minimo in _TUTTI)
-            or any("*" in p or not _nome_ramo(p) for p in refspec))
+            or any("*" in p or "" in _nomi_ramo(p) for p in refspec))
 
 
 def _gh_api_protetto(parole):
@@ -250,12 +269,12 @@ def _gh_api_protetto(parole):
             indirizzi.append(trovato)
     metodo = metodo.upper()
     for trovato in indirizzi:
-        if trovato.group("rif") is not None and _nome_ramo(trovato.group("rif")) in NON_CANCELLABILI:
+        if trovato.group("rif") is not None and _tra(trovato.group("rif"), NON_CANCELLABILI):
             if metodo == "DELETE":
                 return MOTIVO_CANCELLA
             if metodo == "PATCH":
                 return MOTIVO_FORZA
-        if trovato.group("prot") is not None and metodo == "DELETE" and _nome_ramo(trovato.group("prot")) in NON_CANCELLABILI:
+        if trovato.group("prot") is not None and metodo == "DELETE" and _tra(trovato.group("prot"), NON_CANCELLABILI):
             return MOTIVO_CANCELLA
     return None
 

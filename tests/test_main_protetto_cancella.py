@@ -69,8 +69,57 @@ class TestElencoUnico(unittest.TestCase):
         modulo = self.carica_senza_progetto()
         self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
         for c in ("git push origin --delete main", "git push origin --delete heads/sviluppo",
-                  "git push origin --delete cartella-condivisa"):
+                  "git push origin --delete cartella-condivisa", "git push origin --delete HEADS/Main"):
             self.assertEqual(modulo.decidi(c, "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA), c)
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def carica_con(self, protetti=None, nome_semplice=None):
+        """Il gancio caricato da capo con un tools/ramo_base.py o un tools/rami_protetti.py cambiati, ma nel progetto.
+
+        Quei due file non sono protetti: cambiarli non deve mai aprire il gancio, solo aggiungere rami."""
+        from tools import rami_protetti, ramo_base
+        radice = Path(mp.__file__).resolve().parent.parent.parent
+        base = mock.Mock(__file__=str(radice / "tools" / "ramo_base.py"),
+                         PROTETTI=ramo_base.PROTETTI if protetti is None else protetti)
+        prot = mock.Mock(__file__=str(radice / "tools" / "rami_protetti.py"),
+                         nome_semplice=nome_semplice or rami_protetti.nome_semplice)
+        pacchetto = mock.Mock(ramo_base=base, rami_protetti=prot)
+        spec = importlib.util.spec_from_file_location("main_protetto_cambiato", mp.__file__)
+        modulo = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"tools": pacchetto, "tools.ramo_base": base, "tools.rami_protetti": prot}):
+            spec.loader.exec_module(modulo)
+        return modulo
+
+    def test_togliere_main_dal_progetto_non_apre(self):
+        modulo = self.carica_con(protetti=("master", "HEAD", "sviluppo", "cartella-condivisa"))
+        for c in ("git push origin --delete main", "git push origin --delete heads/main", "git branch -D main"):
+            self.assertEqual(modulo.decidi(c, "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA), c)
+
+    def test_togliere_un_prefisso_dal_progetto_non_apre(self):
+        def senza_heads(ramo):
+            return (ramo or "").strip().removeprefix("origin/")
+        modulo = self.carica_con(nome_semplice=senza_heads)
+        for c in ("git push origin --delete heads/main", "git push origin --delete refs/heads/sviluppo",
+                  "git push origin :HEADS/Main"):
+            self.assertEqual(modulo.decidi(c, "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA), c)
+
+    def test_elenco_rotto_non_ferma_il_gancio(self):
+        """Un valore che non è un nome non fa rompere il gancio all'avvio: resta la scorta."""
+        modulo = self.carica_con(protetti=(1,))
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+        self.assertEqual(modulo.decidi("git push origin --delete main", "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA))
+
+    def test_pulizia_del_progetto_rotta_non_ferma_il_gancio(self):
+        def rotta(ramo):
+            raise RuntimeError("rotta")
+        modulo = self.carica_con(nome_semplice=rotta)
+        self.assertEqual(modulo.decidi("git push origin --delete heads/main", "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA))
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def test_il_progetto_puo_aggiungere_un_ramo(self):
+        modulo = self.carica_con(protetti=("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "Rilascio"))
+        self.assertEqual(modulo.decidi("git push origin --delete heads/rilascio", "ai/x"),
+                         ("blocca", modulo.MOTIVO_CANCELLA))
         self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
 
     def test_cartella_del_progetto_in_fondo_al_percorso(self):
