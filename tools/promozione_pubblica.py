@@ -4,6 +4,8 @@ Si accende con `--verifica-pubblica`, con PROMOZIONE_VERIFICA_PUBBLICA=1 o scriv
 La copia la fa uno script che sta fuori dal repo (~/.house-notify/pubblico-giro/): toglie i dati personali, scansiona,
 spinge l'albero da promuovere sul ramo sviluppo del repo copia, con la PR verso il suo main, e dice com'è finita la CI.
 Poi Sonar del progetto copia deve passare lo stesso blocco «non peggiorare» di sempre. Qualunque dubbio ferma.
+C95: se il portiere è occupato da un altro giro, la promozione riprova ogni RIPROVA_OCCUPATO secondi fino a
+ATTESA_OCCUPATO, invece di rinunciare subito; il portiere le dà la precedenza sugli altri (--promozione).
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import promuovi, sonar_copertura, sonar_segnalazioni, titoli_pubblici
+from tools import promuovi, pubblico_giro, sonar_copertura, sonar_segnalazioni, titoli_pubblici
 
 SCRIPT = Path.home() / ".house-notify" / "pubblico-giro" / "sync_pubblico.sh"
 VARIABILE = "PROMOZIONE_VERIFICA_PUBBLICA"
@@ -23,6 +25,8 @@ VERDE, IN_ATTESA = 0, 3  # esiti dello script; 1 è rosso o errore, 2 bloccato d
 ATTESA = 20 * 60  # secondi massimi di attesa della CI nel comando a mano
 PASSO = 60
 TEMPO_SCRIPT = 600
+RIPROVA_OCCUPATO = 30  # secondi tra due tentativi quando il portiere è occupato
+ATTESA_OCCUPATO = 8 * 60  # poi si rinuncia: più corto del passo della promozione (promozione_giro.INTERVALLO)
 ALBERO = re.compile(r"[0-9a-f]{40,64}")
 CANDIDATA = re.compile(r"^candidata: ([0-9a-f]{40,64})$", re.MULTILINE)
 
@@ -51,14 +55,24 @@ def casi_scanner(elenco: Path = SCRIPT.parent / "scansione-candidata.txt", massi
             "(/home/u/ al posto di /Users/<nome>/), poi rifai land")
 
 
-def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
-    """(esito, commit sul repo copia, ultima riga dello script) per l'albero da promuovere."""
+def candidata(albero: str, esegui=subprocess.run, dormi=time.sleep, orologio=time.monotonic) -> tuple[int, str, str]:
+    """(esito, commit sul repo copia, ultima riga dello script); con il portiere occupato aspetta il suo turno."""
+    fine = orologio() + ATTESA_OCCUPATO
+    while True:
+        esito = _candidata(albero, esegui)
+        if esito != (IN_ATTESA, "", pubblico_giro.OCCUPATO) or orologio() >= fine:
+            return esito
+        dormi(RIPROVA_OCCUPATO)
+
+
+def _candidata(albero: str, esegui) -> tuple[int, str, str]:
     if not ALBERO.fullmatch(albero):
         return 1, "", "albero da copiare non valido"
     if not SCRIPT.is_file():
         return 1, "", f"manca lo script della copia pubblica ({SCRIPT})"
     try:
-        r = esegui([str(SCRIPT), "--candidata", albero, "--titolo", titoli_pubblici.PROMOZIONE], capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
+        r = esegui([str(SCRIPT), "--candidata", albero, "--titolo", titoli_pubblici.PROMOZIONE, pubblico_giro.PROMOZIONE],
+                  capture_output=True, text=True, timeout=TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
         return 1, "", f"lo script della copia pubblica non ha risposto ({type(errore).__name__})"
     trovata = CANDIDATA.search(r.stdout)
@@ -76,7 +90,7 @@ def motivo_ci(commit: str, attesa: float = ATTESA, esegui=subprocess.run, dormi=
     albero = promuovi.albero_filtrato(commit)
     fine = orologio() + attesa
     while True:
-        esito, _, dettaglio = candidata(albero, esegui)
+        esito, _, dettaglio = candidata(albero, esegui, dormi, orologio)
         if esito == VERDE:
             return None
         if esito != IN_ATTESA:

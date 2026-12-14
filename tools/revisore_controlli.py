@@ -1,12 +1,18 @@
 """Raccoglie l'esito dei controlli (land_checks) e delle prove automatiche toccate dal lavoro.
 
 Fornisce al Revisore un testo chiaro con le prove, senza chiamate ai modelli.
+G27: i controlli (land_checks) girano con i tools/ del ramo base (la copia fidata), non con quelli del lavoro:
+un lavoro che cambia il programma dei controlli non può farsi dire «superati» da solo.
+G28: le prove toccate dal lavoro si contano dal ramo base (sviluppo), non da main.
 """
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from tools import recinto
+from tools import ramo_base, recinto
 from tools.ambiente_pulito import ambiente
 
 from tools.revisore_sonar_gate import sezione_gate_sonar
@@ -14,7 +20,7 @@ from tools.revisore_sonar_gate import sezione_gate_sonar
 
 def file_di_prova_toccati(radice: str, tema: str, cartella_lavoro: str | None = None) -> list[str]:
     """Ritorna i file di prova (tests/test_*.py) toccati dal branch ai/<tema>."""
-    cmd = ["git", "-C", radice, "diff", "--name-only", f"origin/main...ai/{tema}"]
+    cmd = ["git", "-C", radice, "diff", "--name-only", f"{ramo_base.riferimento()}...ai/{tema}"]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=30)
         if res.returncode != 0:
@@ -31,12 +37,14 @@ def file_di_prova_toccati(radice: str, tema: str, cartella_lavoro: str | None = 
     return toccati
 
 
-def esegui(comando: list[str], cartella: str, timeout: int = 600) -> tuple[int, str]:
-    """Esegue un comando nel recinto e ritorna (codice, ultime 40 righe di stdout+stderr)."""
+def esegui(comando: list[str], cartella: str, timeout: int = 600, scorta: Path | None = None) -> tuple[int, str]:
+    """Esegue un comando nel recinto e ritorna (codice, ultime 40 righe di stdout+stderr).
+
+    `scorta` è una cartella in più che il comando può solo leggere (la copia fidata dei controlli, G27)."""
     try:
         # Le prove toccate dal lavoro sono codice dei modelli: girano nel recinto, con una provvisoria
         # solo loro (K03, K43). Solo lo stretto necessario: niente chiavi segrete, HOME finta e vuota.
-        with recinto.chiuso(comando, cartella) as dentro:
+        with recinto.chiuso(comando, cartella, scorta=scorta) as dentro:
             res = subprocess.run(
                 dentro.argv,
                 cwd=cartella,
@@ -59,6 +67,48 @@ def esegui(comando: list[str], cartella: str, timeout: int = 600) -> tuple[int, 
     return res.returncode, ultime
 
 
+def copia_fidata(radice: str, arrivo: Path) -> str:
+    """G27: scrive in `arrivo`/tools i tools/ del ramo base, letti dal git della casa. "" se riesce, altrimenti il motivo.
+
+    Come K04 e G15: l'albero si legge in un indice provvisorio (mai quello del lavoro) e i file si scrivono così come
+    sono salvati (niente `git archive`, che ubbidisce al foglietto .gitattributes)."""
+    albero = f"{ramo_base.riferimento()}:tools"
+    with tempfile.TemporaryDirectory(prefix="revisore-indice-") as indice:
+        ambiente_git = {**os.environ, "GIT_INDEX_FILE": str(Path(indice) / "index")}
+        for argomenti in (["read-tree", albero], ["checkout-index", "--all", f"--prefix={arrivo / 'tools'}{os.sep}"]):
+            comando = ["git", "-C", radice, *argomenti]
+            try:
+                res = subprocess.run(comando, env=ambiente_git, capture_output=True, text=True, check=False, timeout=60)
+            except (subprocess.TimeoutExpired, OSError) as errore:
+                return f"git {argomenti[0]}: {errore}"
+            if res.returncode != 0:
+                return f"git {argomenti[0]} {albero}: {res.stderr.strip()[:200]}"
+    if not (arrivo / "tools" / "land_checks.py").is_file():
+        return f"in {albero} manca land_checks.py"
+    return ""
+
+
+def sezione_controlli(radice: str, cartella: str, esegui_comando) -> str:
+    """La sezione «land_checks» del testo, con il programma della copia fidata (G27), mai con quello del lavoro.
+
+    `python -P` con PYTHONPATH = la copia: la cartella del lavoro non entra fra i posti da cui si caricano i moduli.
+    Il lavoro è guardato da fuori con --repo, e il comando resta nel recinto, che la copia la può solo leggere."""
+    titolo = "Controlli di stile, tipi e regole (land_checks):"
+    copia = Path(tempfile.mkdtemp(prefix="revisore-fidata-")).resolve()
+    try:
+        motivo = copia_fidata(radice, copia)
+        if motivo:
+            return f"{titolo}\nNON superati: controlli non lanciati ({motivo})"
+        comando = ["/usr/bin/env", f"PYTHONPATH={copia}", sys.executable, "-P", "-m", "tools.land_checks",
+                   "--repo", str(Path(cartella).resolve()), ramo_base.riferimento()]
+        code, out = esegui_comando(comando, cartella, scorta=copia)
+    finally:
+        shutil.rmtree(copia, ignore_errors=True)
+    if code == 0:
+        return f"{titolo}\nsuperati"
+    return f"{titolo}\nNON superati\n{out}"
+
+
 def raccogli(
     radice: str,
     tema: str,
@@ -73,12 +123,8 @@ def raccogli(
     richiesta_testo = richiesta.strip() if richiesta else "non indicata"
     sezioni = [f"Richiesta originale:\n{richiesta_testo}"]
 
-    # Sezione 2: Controlli land_checks
-    code, out = esegui_comando([sys.executable, "-m", "tools.land_checks"], cartella)
-    if code == 0:
-        sezioni.append("Controlli di stile, tipi e regole (land_checks):\nsuperati")
-    else:
-        sezioni.append(f"Controlli di stile, tipi e regole (land_checks):\nNON superati\n{out}")
+    # Sezione 2: Controlli land_checks, con la copia fidata della casa (G27)
+    sezioni.append(sezione_controlli(radice, cartella, esegui_comando))
 
     # Sezione 3: Prove automatiche toccate
     prove = file_di_prova_toccati(radice, tema, cartella_lavoro)
