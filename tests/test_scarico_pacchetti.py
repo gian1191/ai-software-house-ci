@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -732,6 +734,84 @@ class VersionePythonTest(Base):
             avvisi = []
             scarico_pacchetti.scarica(self.lavoro, ["package.json"], None, avvisi)
         self.assertEqual(avvisi, [])
+
+
+class FormuleComeLeVecchieTest(unittest.TestCase):
+    """K94: le due formule riscritte rispondono come le vecchie, e non perdono tempo su un testo fatto apposta.
+
+    Le vecchie sono copiate qui così come erano (Sonar python:S8786: un \\s*, un pezzo che può essere
+    vuoto e un altro \\s* accostati). Ogni riga della tabella dice anche la risposta attesa: se la
+    formula nuova cambia anche un solo caso, la prova diventa rossa.
+    """
+
+    VECCHIA_RIMANDO = r"\s*([A-Za-z0-9._-]+)\s*(?:\[[A-Za-z0-9._,\s-]*\])?\s*(?:;.*)?"
+    VECCHIA_VERSIONE = r"\s*(>=|~=|===?|)\s*(\d+)\.(\d+)[0-9.*]*\s*"
+
+    RIMANDI = (  # (voce, è un rimando a «progetto-prova»?)
+        ("progetto-prova", True), ("progetto_prova", True), ("Progetto.Prova", True), ("PROGETTO__prova", True),
+        ("progetto-prova[x]", True), ("progetto-prova[a, b]", True), ("progetto-prova []", True),
+        ("  progetto-prova  ", True), ("\tprogetto-prova\t[x]\t", True), ("\u00a0progetto-prova\u3000", True),
+        ("progetto-prova[a,\tb\n]", True), ("\nprogetto-prova\n", True), ("progetto-prova\n;x", True),
+        ("progetto-prova ; python_version < '3.11'", True), ("progetto-prova[x];sys_platform=='linux'", True),
+        ("progetto-prova;", True), ("progetto-prova ; \t", True), ("progetto-prova; x; y", True),
+        ("progetto-prova;x\r", True), ("progetto-prova;\n", False), ("progetto-prova ;x\n--index-url y", False),
+        ("progetto-prova @ https://altrove.example/p.whl", False), ("progetto-prova[x] @ file:///tmp/p", False),
+        ("progetto-prova==1.0", False), ("", False), ("   ", False), ("progetto-prova[x", False),
+        ("progetto-prova]", False), ("progetto-prova[x][y]", False), ("progetto-prova[a]b]", False),
+        ("progetto-prova[x] y", False), ("[x]", False), (" [x] ", False), ("progetto prova", False),
+        ("altro", False), ("altro[x]", False), ("progetto-prova[é]", False), ("pròva", False),
+        ("progetto-prova\x1c", True), (";progetto-prova", False),
+    )
+
+    VERSIONI = (  # (requires-python, versione più vecchia letta)
+        (">=3.11", "3.11"), (" ~= 3.12.1 ", "3.12"), ("==3.11.*", "3.11"), ("===3.11", "3.11"), ("3.11", "3.11"),
+        ("<4,>=3.10", "3.10"), (">3.9", None), ("!=3.8", None), (">= 3", None), ("", None), ("   ", None),
+        (">=  3.10  ", "3.10"), ("~=3.12.*.1", "3.12"), ("====3.11", None), ("= 3.11", None), (">=3.", None),
+        (">=.11", None), ("<3.13, >= 3.9", "3.9"), (",,3.8", "3.8"), (">=3.11 3", None), ("3 .11", None),
+        ("3.11*", "3.11"), ("<", None), (">=3.11; x", None), ("3\u00a0.11", None), (">=\t3.11", None),
+        ("3.11.", "3.11"), ("3.11.2", "3.11"), ("3.11a", None), ("3.11.*a", None),
+    )
+
+    def vecchio_rimando(self, voce):
+        trovata = re.fullmatch(self.VECCHIA_RIMANDO, voce)
+        return bool(trovata) and scarico_pacchetti._nome_normale(trovata.group(1)) == "progetto-prova"
+
+    def vecchia_versione(self, richiesta):
+        if not re.fullmatch(r"[0-9.*<>=!~, ]+", richiesta):
+            return None
+        for regola in richiesta.split(","):
+            if trovata := re.fullmatch(self.VECCHIA_VERSIONE, regola):
+                return f"{trovata.group(2)}.{trovata.group(3)}"
+        return None
+
+    def test_le_formule_nuove_rispondono_come_le_vecchie(self):
+        self.assertGreaterEqual(len(self.RIMANDI), 30)
+        self.assertGreaterEqual(len(self.VERSIONI), 20)
+        for voce, atteso in self.RIMANDI:
+            with self.subTest(voce=voce):
+                self.assertEqual(self.vecchio_rimando(voce), atteso)
+                self.assertEqual(scarico_pacchetti._rimando_a_se_stesso(voce, "progetto-prova"), atteso)
+        for richiesta, attesa in self.VERSIONI:
+            with self.subTest(richiesta=richiesta):
+                self.assertEqual(self.vecchia_versione(richiesta), attesa)
+                self.assertEqual(scarico_pacchetti._versione_minima(richiesta), attesa)
+
+    def test_requires_python_che_non_e_un_testo_non_conta(self):
+        for richiesta in (None, 3.11, ["3.11"]):
+            with self.subTest(richiesta=richiesta):
+                self.assertIsNone(scarico_pacchetti._versione_minima(richiesta))
+
+    def test_un_testo_fatto_apposta_si_legge_in_fretta(self):
+        # Con le formule vecchie questi due testi chiedono secondi interi (misurati sul Mac il 14/12/2026:
+        # circa 6 s e 2 s), e il tempo cresce con il quadrato della lunghezza. Con le nuove, millesimi.
+        # Lo stesso per le cifre lunghe: «3.» con 20.000 «1» e un «<» in fondo (con [0-9.*]* subito dopo
+        # le cifre del secondo numero, 1,2 s: segnalato dal thread del file sul commit 614727b0).
+        spazi = " " * 20_000
+        inizio = time.monotonic()
+        self.assertFalse(scarico_pacchetti._rimando_a_se_stesso("a" + spazi + "!", "a"))
+        self.assertIsNone(scarico_pacchetti._versione_minima(spazi + "<"))
+        self.assertIsNone(scarico_pacchetti._versione_minima("3." + "1" * 20_000 + "<"))
+        self.assertLess(time.monotonic() - inizio, 1.0)
 
 
 class InstallazioneDaPyprojectTest(unittest.TestCase):
