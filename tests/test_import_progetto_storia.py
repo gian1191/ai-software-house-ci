@@ -1,4 +1,5 @@
-"""Ordine B97: l'importazione non manda su GitHub una chiave rimasta nei salvataggi vecchi.
+"""Ordini B97 e K86: l'importazione non manda su GitHub una chiave rimasta nei salvataggi vecchi, e lo dice anche
+quando non spinge.
 
 Git è vero (cartelle temporanee, un remoto «bare» al posto di GitHub), gh è finto.
 """
@@ -11,6 +12,7 @@ from pathlib import Path
 from tests.test_shell_prove import Ambiente
 
 FRASE = "la chiave è nella storia: cambiala e ripulisci la storia"
+AVVISO = "nella storia c'è una chiave: prima di spingere a mano, cambiala e ripulisci la storia"
 OPZIONE = "--ho-cambiato-le-chiavi"
 FIRMA = {"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@t",
          "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
@@ -30,9 +32,10 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.salva("file.txt")
 
-    def git(self, *args, cartella: Path | None = None) -> str:
-        env = {**os.environ, "HOME": str(self.a.home), **FIRMA}
-        return subprocess.run(["git", *args], cwd=cartella or self.progetto, env=env, capture_output=True, text=True, check=True).stdout
+    def git(self, *args, cartella: Path | None = None, input_: str | None = None, env: dict | None = None) -> str:
+        tutto = {**os.environ, "HOME": str(self.a.home), **FIRMA, **(env or {})}
+        return subprocess.run(["git", *args], cwd=cartella or self.progetto, env=tutto, input=input_,
+                              capture_output=True, text=True, check=True).stdout
 
     def salva(self, *nomi: str) -> None:
         """Un salvataggio vero che aggiunge questi file (anche se ignorati)."""
@@ -180,6 +183,130 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.salva(".env")
         esito = self.importa("--no-github")
         self.assertEqual(esito.returncode, 0, esito.stderr)
+
+    # Ordine K86: il controllo gira sempre, i tag che puntano dritti a un albero o a un file, messaggi precisi,
+    # .gitignore che copre le chiavi e nomi nuovi.
+
+    def test_senza_github_avvisa_e_dice_il_ramo(self):
+        self.salva(".env")
+        self.togli(".env")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn(AVVISO, esito.stdout)
+        self.assertIn(".env (ramo main)", esito.stdout)
+        self.assertNotIn("repo create", self.a.registro())
+
+    def test_senza_github_storia_pulita_nessun_avviso(self):
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn("chiave", esito.stdout + esito.stderr)
+
+    def test_tag_che_punta_dritto_a_un_albero(self):
+        albero = self.albero_con(".env")
+        self.git("tag", "albero", albero)
+        esito = self.importa()
+        self.fermato(esito, ".env (etichetta albero)")
+
+    def test_tag_annotato_che_punta_a_un_albero(self):
+        albero = self.albero_con("conf/server.pem")
+        self.git("tag", "-a", "-m", "albero", "annotato", albero)
+        self.fermato(self.importa(), "conf/server.pem (etichetta annotato)")
+
+    def test_tag_che_punta_dritto_a_un_file_ferma_e_dice_quale(self):
+        file = self.git("hash-object", "-w", "--stdin", input_="SEGRETO=1\n").strip()
+        self.git("tag", "solofile", file)
+        esito = self.importa()
+        self.fermato(esito, "etichetta solofile: punta dritta a un file senza nome")
+
+    def test_l_errore_dice_dove_sta_ogni_file(self):
+        self.git("checkout", "-q", "-b", "vecchio")
+        self.salva("segreto.pem")
+        self.git("tag", "v1")
+        self.git("checkout", "-q", "main")
+        self.salva("doppio.key")
+        self.togli("doppio.key")
+        self.git("branch", "copia")
+        esito = self.importa()
+        self.fermato(esito, "file trovato: segreto.pem (ramo vecchio, etichetta v1)",
+                     "file trovato: doppio.key (ramo copia, ramo main)")
+
+    def test_chiave_nella_stash_dice_dove(self):
+        (self.progetto / "nascosto.pem").write_text("x\n", encoding="utf-8")
+        self.git("stash", "push", "-q", "-u")
+        self.fermato(self.importa(), "nascosto.pem (riferimento refs/stash)")
+
+    def test_chiave_nel_salvataggio_attuale_fuori_dai_rami(self):
+        self.git("checkout", "-q", "--detach")
+        self.salva("staccato.key")
+        self.fermato(self.importa(), "staccato.key (salvataggio attuale, fuori dai rami)")
+
+    def test_con_l_opzione_distingue_cosa_parte(self):
+        self.salva(".env")
+        self.togli(".env")
+        self.git("checkout", "-q", "-b", "altro")
+        self.salva("altro.pem")
+        self.git("checkout", "-q", "main")
+        remoto = self.remoto()
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("parte con questa spinta: .env (ramo altro, ramo main)", esito.stdout)
+        self.assertIn("resta fuori da questa spinta: altro.pem (ramo altro)", esito.stdout)
+        self.assertNotIn("vanno su GitHub", esito.stdout)
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", cartella=remoto).split(), ["refs/heads/main"])
+
+    def test_chiave_solo_sul_disco_non_viene_salvata_dallo_script(self):
+        nomi = ["server.pem", "x.key", "prod.env", "credentials-x.json", ".env.locale", "id_rsa", "id_ed25519",
+                "cert.p12", "cert.pfx", ".npmrc", ".netrc", "secrets.json"]
+        for nome in [*nomi, ".env.example"]:
+            (self.progetto / "sotto" / nome).parent.mkdir(exist_ok=True)
+            (self.progetto / "sotto" / nome).write_text("x\n", encoding="utf-8")
+        remoto = self.remoto()
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        salvati = self.git("ls-tree", "-r", "--name-only", "HEAD").split("\n")
+        for nome in nomi:
+            self.assertNotIn(f"sotto/{nome}", salvati, nome)
+        self.assertIn("sotto/.env.example", salvati)
+        self.assertTrue(self.spinto(remoto))
+
+    def nome_nuovo(self, nome: str) -> None:
+        self.salva(nome)
+        self.togli(nome)
+        self.fermato(self.importa(), nome)
+
+    def test_nome_id_rsa(self):
+        self.nome_nuovo("ssh/id_rsa")
+
+    def test_nome_id_ed25519(self):
+        self.nome_nuovo("id_ed25519")
+
+    def test_nome_p12(self):
+        self.nome_nuovo("cert/firma.p12")
+
+    def test_nome_pfx(self):
+        self.nome_nuovo("firma.PFX")
+
+    def test_nome_npmrc(self):
+        self.nome_nuovo(".npmrc")
+
+    def test_nome_netrc(self):
+        self.nome_nuovo("casa/.netrc")
+
+    def test_nome_secrets_json(self):
+        self.nome_nuovo("config/secrets.json")
+
+    def test_nomi_simili_non_fermano(self):
+        self.salva("id_rsa.pub", "secrets.json.example", "netrc.txt", "npmrc.md")
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn("chiave", esito.stdout + esito.stderr)
+
+    def albero_con(self, nome: str) -> str:
+        """Un albero (una fotografia di cartella) con dentro `nome`, senza nessun salvataggio che lo usi."""
+        file = self.git("hash-object", "-w", "--stdin", input_="SEGRETO=1\n").strip()
+        indice = {"GIT_INDEX_FILE": str(self.a.dir / "indice-finto")}
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{file},{nome}", env=indice)
+        return self.git("write-tree", env=indice).strip()
 
 
 if __name__ == "__main__":
