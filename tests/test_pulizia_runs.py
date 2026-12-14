@@ -1,5 +1,11 @@
 """Test per tools.pulizia_runs."""
+import os
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
+
 from tools import pulizia_runs as pr
 
 
@@ -95,6 +101,117 @@ class TestCartelleDaTogliere(unittest.TestCase):
         # Con eta_minima_ore=48 (default), cartella di 30h NON viene tolta
         da_togliere2 = pr.cartelle_da_togliere(cartelle, set(), set(), tieni=0, eta_minima_ore=48.0)
         self.assertEqual(da_togliere2, [])
+
+
+class ScorteDeiPacchettiTest(unittest.TestCase):
+    """K64: tolta o pulita una sessione, non resta nessuna scorta dei pacchetti (*.scorta-pacchetti)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.runs = self.root / "runs"
+        for toppa in (mock.patch.object(pr, "_get_git_root", return_value=self.root),
+                      mock.patch.object(pr.pa, "registra")):
+            self.registra = toppa.start()
+            self.addCleanup(toppa.stop)
+
+    def sessione(self, nome, con_lavoro=True):
+        cartella = self.runs / nome
+        if con_lavoro:
+            (cartella / "worktree").mkdir(parents=True)
+        scorta = cartella / "worktree.scorta-pacchetti"
+        (scorta / "pip").mkdir(parents=True)
+        (scorta / "pip" / "six.whl").write_text("pacchetto")
+        return cartella
+
+    def scorte_rimaste(self):
+        return sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*.scorta-pacchetti"))
+
+    def test_tolta_la_sessione_non_resta_nessuna_scorta(self):
+        self.sessione("Ai-Software-House-20261101-100000")
+        righe = pr.esegui_runs(["Ai-Software-House-20261101-100000"], self.root, lambda _m: None)
+        self.assertEqual(self.scorte_rimaste(), [])
+        self.assertFalse((self.runs / "Ai-Software-House-20261101-100000").exists())
+        self.assertTrue(any("scorta dei pacchetti" in riga for riga in righe), righe)
+
+    def test_la_scorta_si_toglie_anche_se_la_cartella_della_sessione_resta(self):
+        cartella = self.sessione("Ai-Software-House-20261101-100000")
+        vero = shutil.rmtree
+
+        def solo_le_scorte(percorso, *argomenti, **opzioni):
+            if not str(percorso).endswith(".scorta-pacchetti"):
+                raise OSError("occupata")
+            vero(percorso, *argomenti, **opzioni)
+
+        with mock.patch.object(pr.shutil, "rmtree", side_effect=solo_le_scorte):
+            righe = pr.esegui_runs(["Ai-Software-House-20261101-100000"], self.root, lambda _m: None)
+        self.assertTrue(any("Errore eliminando" in riga for riga in righe))
+        self.assertTrue(cartella.is_dir())
+        self.assertEqual(self.scorte_rimaste(), [])
+
+    def test_scorta_di_un_lavoro_gia_tolto_si_butta(self):
+        # La casa ha tolto la cartella di lavoro (sessione pulita) ma la sessione resta in runs/: la scorta va.
+        orfana = self.sessione("Ai-Software-House-20261102-100000", con_lavoro=False)
+        viva = self.sessione("Ai-Software-House-20261103-100000")
+        scritte = []
+        righe = pr.esegui_runs([], self.root, scritte.append)
+        self.assertEqual(self.scorte_rimaste(),
+                         ["runs/Ai-Software-House-20261103-100000/worktree.scorta-pacchetti"])
+        self.assertTrue(orfana.is_dir())  # la sessione resta: si toglie solo la scorta
+        self.assertTrue((viva / "worktree").is_dir())
+        self.assertEqual(scritte, righe)
+        self.assertEqual(len(righe), 1)
+        self.assertIn("Ai-Software-House-20261102-100000", righe[0])
+        self.registra.assert_called_once()
+
+    def test_scorta_orfana_collegata_toglie_solo_il_collegamento(self):
+        fuori = self.root / "fuori"
+        fuori.mkdir()
+        (fuori / "importante").write_text("da non toccare")
+        (self.runs / "s1").mkdir(parents=True)
+        (self.runs / "s1" / "worktree.scorta-pacchetti").symlink_to(fuori)
+        pr.esegui_runs([], self.root, lambda _m: None)
+        self.assertFalse(os.path.lexists(self.runs / "s1" / "worktree.scorta-pacchetti"))
+        self.assertEqual((fuori / "importante").read_text(), "da non toccare")
+
+    def test_sessione_collegata_non_si_guarda_dentro(self):
+        fuori = self.root / "fuori"
+        (fuori / "worktree.scorta-pacchetti").mkdir(parents=True)
+        self.runs.mkdir()
+        (self.runs / "s2").symlink_to(fuori)
+        (self.runs / "un-file.log").write_text("x")
+        self.assertEqual(pr.scorte_orfane(self.runs), [])
+        self.assertTrue((fuori / "worktree.scorta-pacchetti").is_dir())
+
+    def test_lavoro_che_e_un_collegamento_rotto_tiene_la_sua_scorta(self):
+        # Ricontrollo PR 935, punto A3: un collegamento rotto con il nome del lavoro conta come «c'è».
+        cartella = self.sessione("s4", con_lavoro=False)
+        (cartella / "worktree").symlink_to(self.root / "non-esiste")
+        self.assertEqual(pr.scorte_orfane(self.runs), [])
+        self.assertEqual(pr.esegui_runs([], self.root, lambda _m: None), [])
+        self.assertEqual(self.scorte_rimaste(), ["runs/s4/worktree.scorta-pacchetti"])
+
+    def test_voce_chiamata_solo_scorta_pacchetti_non_ferma_la_pulizia(self):
+        # Ricontrollo PR 935, punto A4: «.scorta-pacchetti» senza nome del lavoro non è una scorta.
+        (self.runs / "s5" / ".scorta-pacchetti").mkdir(parents=True)
+        orfana = self.sessione("s6", con_lavoro=False)
+        righe = pr.esegui_runs([], self.root, lambda _m: None)
+        self.assertEqual(len(righe), 1)
+        self.assertIn("s6", righe[0])
+        self.assertTrue((self.runs / "s5" / ".scorta-pacchetti").is_dir())
+        self.assertFalse(os.path.lexists(orfana / "worktree.scorta-pacchetti"))
+
+    def test_senza_runs_niente_da_fare(self):
+        self.assertEqual(pr.scorte_orfane(self.runs), [])
+        self.assertEqual(pr.esegui_runs([], self.root, lambda _m: None), [])
+        self.registra.assert_not_called()
+
+    def test_errore_togliendo_una_scorta_orfana_si_scrive(self):
+        self.sessione("s3", con_lavoro=False)
+        with mock.patch.object(pr.scarico_pacchetti, "butta_scorta", side_effect=OSError("bloccata")):
+            righe = pr.esegui_runs([], self.root, lambda _m: None)
+        self.assertEqual(len(righe), 2)
+        self.assertIn("bloccata", righe[1])
 
 
 if __name__ == "__main__":
