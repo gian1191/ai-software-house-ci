@@ -142,6 +142,41 @@ class RamiGiovaniTest(unittest.TestCase):
         self.assertIn("ai/muto", rami(self.c))
         self.assertIn("Lascio ai/muto: non riesco a sapere quando è nato il ramo.", righe)
 
+    def _gh_rotto(self, risposta):
+        def esegui(cmd, **kw):
+            if cmd[0] == "gh":
+                if isinstance(risposta, Exception):
+                    raise risposta
+                return subprocess.CompletedProcess(cmd, 0, stdout=risposta, stderr="")
+            return subprocess.run(cmd, **kw)
+        return esegui
+
+    def test_gh_che_non_parte_lascia_il_ramo(self):
+        percorso = self._cartella("ai/senza-gh")
+        righe = pulizia_rami_locali.passo(self.c, esegui=self._gh_rotto(OSError("gh non c'è")))
+        self.assertTrue(percorso.exists())
+        self.assertIn("Lascio ai/senza-gh: cartella nata da poco (0 minuti).", righe)
+
+    def test_gh_che_risponde_non_json_lascia_il_ramo(self):
+        percorso = self._cartella("ai/gh-strano")
+        righe = pulizia_rami_locali.passo(self.c, esegui=self._gh_rotto("non è json"))
+        self.assertTrue(percorso.exists())
+        self.assertIn("Lascio ai/gh-strano: cartella nata da poco (0 minuti).", righe)
+
+    def test_commondir_non_leggibile_resta(self):
+        percorso = self._cartella("ai/senza-data")
+        self._senza_registro("ai/senza-data")
+        vero_stat = Path.stat
+
+        def stat(self_path, *a, **kw):
+            if self_path.name == "commondir":
+                raise PermissionError("non leggibile")
+            return vero_stat(self_path, *a, **kw)
+        with mock.patch.object(Path, "stat", stat):
+            righe = pulizia_rami_locali.passo(self.c, esegui=gh_finto())
+        self.assertTrue(percorso.exists())
+        self.assertIn("Lascio ai/senza-data: non riesco a sapere quando è nata la cartella.", righe)
+
     def test_cartella_che_git_non_legge_resta(self):
         percorso = self._cartella("ai/rotta")
         self._senza_registro("ai/rotta")

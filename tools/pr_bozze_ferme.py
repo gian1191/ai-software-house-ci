@@ -13,15 +13,15 @@ from tools import verde_ufficiale
 
 ORE_FERMA = 24
 RIGHE_TOLTE_MINIME = 20
-BUONI = ("SUCCESS", "NEUTRAL", "SKIPPED")
+# B12: rosso solo con un fallimento vero. Un controllo in coda o in corso (esito vuoto, PENDING, QUEUED,
+# IN_PROGRESS, EXPECTED) o un esito che non si conosce vuol dire «non lo so ancora»: la bozza non si chiude.
+FALLITI = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED")
 
 
 def sonar_rosso(pr: dict, esegui=subprocess.run) -> bool:
-    """Vero se Sonar è fallito o se non c'è nessun controllo con esito; falso se la fonte ufficiale non lo sa."""
+    """Vero solo se almeno un controllo è fallito davvero; falso se nessun controllo ha finito o se la fonte non lo sa."""
     esiti = verde_ufficiale.esiti_pr(pr, esegui)
-    if esiti is None:
-        return False
-    return not esiti or any(e not in BUONI for e in esiti)
+    return bool(esiti) and any(str(e or "").upper() in FALLITI for e in esiti)
 
 
 def bozza_ferma(pr: dict, adesso: datetime | None = None, esegui=subprocess.run) -> str:
