@@ -46,7 +46,7 @@ class LandSenzaRifareTest(unittest.TestCase):
         self.controlli = self.tmp / "controlli.txt"
         self.controlli.write_text("")
 
-    def _land(self, file_che_main_cambia, testo_di_main="x", file_della_pr="pr.txt"):
+    def _land(self, file_che_main_cambia, testo_di_main="x", file_della_pr="pr.txt", muovi=True):
         sync = self.root / "tools" / "session_sync.sh"
         subprocess.run([str(sync), "start", "tema"], check=True, capture_output=True, text=True, cwd=self.root)
         wt = self.root / "work" / "tema"
@@ -59,7 +59,7 @@ class LandSenzaRifareTest(unittest.TestCase):
         finto = self.tmp / "suite.sh"
         finto.write_text(
             "#!/usr/bin/env bash\n"
-            f"if [ ! -s {self.conta} ]; then\n"
+            f"if [ ! -s {self.conta} ] && {'true' if muovi else 'false'}; then\n"
             f"  cd {self.altro} && git pull -q origin main && mkdir -p \"$(dirname {file_che_main_cambia})\""
             f" && echo '{testo_di_main}' >> {file_che_main_cambia} && git add -A"
             " && git commit -q -m 'altra PR' && git push -q origin HEAD:main\n"
@@ -96,6 +96,37 @@ class LandSenzaRifareTest(unittest.TestCase):
 
     def test_file_nuovo_di_main_senza_legami_non_rilancia_niente(self):  # B13: veloce come oggi
         self.assertEqual(self._land("tools/b.py", "import json", file_della_pr="tools/a.py"), 1)
+
+    def registro(self):
+        return (self.root / "runs" / "land-esiti.log").read_text().splitlines()
+
+    def corto(self, rif):
+        return subprocess.run(["git", "-C", str(self.root), "rev-parse", "--short", rif], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def test_prove_non_rifatte_lascia_una_riga_prima_di_pubblicato(self):  # B34
+        provata = self.corto("origin/main")
+        self.assertEqual(self._land("altro.txt"), 1)
+        git(self.root, "fetch", "-q", "origin")
+        nuova = self.corto("origin/main~1")  # la base mossa dall'altra PR, sotto il lavoro pubblicato
+        righe = self.registro()
+        salto = [i for i, riga in enumerate(righe) if "prove non rifatte" in riga]
+        pubblicato = [i for i, riga in enumerate(righe) if ": pubblicato " in riga]
+        self.assertEqual(len(salto), 1, righe)
+        self.assertLess(salto[0], pubblicato[0])
+        self.assertIn(f"land tema: prove non rifatte: main da {provata} a {nuova}, 1 file cambiati in main, "
+                      "nessuno in comune", righe[salto[0]])
+
+    def test_land_normale_non_scrive_prove_non_rifatte(self):  # B34
+        for file_che_main_cambia, muovi, della_pr in (("requirements.txt", True, "pr.txt"), ("altro.txt", False, "pr2.txt")):
+            with self.subTest(file=file_che_main_cambia, muovi=muovi):
+                self._land(file_che_main_cambia, muovi=muovi, file_della_pr=della_pr)
+                self.assertTrue(any(": pubblicato " in riga for riga in self.registro()))
+                self.assertFalse([riga for riga in self.registro() if "prove non rifatte" in riga])
+                (self.root / "runs" / "land-esiti.log").unlink()
+                (self.root / "runs" / "sonar-blocco.txt").unlink(missing_ok=True)  # nella casa finta Sonar non c'è
+                subprocess.run([str(self.root / "tools" / "session_sync.sh"), "finish", "tema"], check=True,
+                               capture_output=True, cwd=self.root)
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@
 # K07: prima del push land chiede da sé il verde pubblico (tools/verde_pubblico_prova.py), che nessuna variabile salta.
 # G16: anche gli attrezzi piccoli del land (sovrapposizioni, avvisi, Sonar dopo il land, attesa del lucchetto) girano con
 # i tools/ già approvati, mai con quelli del lavoro; e il land si lancia solo con lo script della casa, non con quello di un worktree.
+# B32: prima del rebase land chiede da sé la revisione firmata di work/<tema> (interruttore runs/revisione-land.txt).
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
@@ -172,6 +173,27 @@ copia_fidata() {
   ln -s "$FIDATA/tools" "$IMPORT/tools"
 }
 
+# B32: il sì firmato del Revisore lo controlla il land stesso, prima del rebase: non conta come è scritto il comando
+# che lo lancia (il guardiano di Claude legge solo il testo). Programma di verifica preso da origin/$BASE come la
+# copia fidata (K04, python -P), chiave del Revisore della casa, commit e diff letti in work/<tema>. Vale solo la
+# riga «REVISIONE FIRMATA VALIDA» con uscita 0: ogni altro esito (errore, file rotto, chiave illeggibile) è un no.
+# Interruttore runs/revisione-land.txt: «acceso» ferma il land; altrimenti scrive solo un avviso nel registro.
+revisione_firmata() {
+  local verifica uscita="" motivo
+  verifica="$(mktemp -d "${TMPDIR:-/tmp}/revisione-land.XXXXXX")" || die "non riesco a preparare la verifica della revisione: non pubblico"
+  if copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
+     && uscita="$(cd "$ROOT" && env PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
+     && [[ "$(tail -n 1 <<< "$uscita")" == "REVISIONE FIRMATA VALIDA" ]]; then
+    rm -rf "$verifica"; return 0
+  fi
+  rm -rf "$verifica"
+  motivo="$(tail -n 1 <<< "$uscita")"
+  [[ "$motivo" == "Revisione firmata non valida per "* ]] || motivo="Revisione firmata non valida per '$tema': non riesco a verificarla. Rilancia il Revisore."
+  [[ "$(tr -d '[:space:]' < "$ROOT/runs/revisione-land.txt" 2>/dev/null)" != acceso ]] || die "$motivo"
+  echo "AVVISO: $motivo (controllo spento: runs/revisione-land.txt non dice «acceso»)" >&2
+  esito_land "avviso, revisione: $motivo (controllo spento)"
+}
+
 cmd="${1:-}"; tema="${2:-}"
 case "$cmd" in
   start)
@@ -205,6 +227,7 @@ case "$cmd" in
     fi
     lock
     trap 'rm -rf "$LOCK" "${FIDATA:-}" "${IMPORT:-}"' EXIT  # K04: anche la copia fidata, a ogni uscita
+    revisione_firmata  # B32: prima del rebase, sul commit di work/<tema>
     if [[ -n "$COMANDI_IGNORATI" ]]; then
       echo "Comandi dati nell'ambiente ignorati (${COMANDI_IGNORATI% }): valgono solo con $EMERGENZA di meno di 1 ora. Girano i controlli veri." >&2
     elif [[ -n "$COMANDI_DATI" ]]; then
@@ -222,10 +245,13 @@ case "$cmd" in
       fi
       salta=0 PROVE_DA="origin/$BASE"  # salta: 0 tutto da capo, 1 niente da rifare, 2 solo le prove mirate (B13)
       if [[ -n "$provata" ]]; then
-        esito_salta=0
-        (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD) || esito_salta=$?
+        esito_salta=0 uscita_salta=""
+        uscita_salta="$(cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD)" || esito_salta=$?
+        [[ -z "$uscita_salta" ]] || echo "$uscita_salta"
         case "$esito_salta" in
-          0) salta=1 ;;
+          0) salta=1  # B34: il salto lascia una riga nel registro, prima di «pubblicato»
+             quanti="$(sed -n 's/^file cambiati: \([0-9][0-9]*\)$/\1/p' <<< "$uscita_salta" | head -n 1)"
+             esito_land "prove non rifatte: $BASE da $(git -C "$wt" rev-parse --short "$provata") a $(git -C "$wt" rev-parse --short "origin/$BASE"), ${quanti:-?} file cambiati in $BASE, nessuno in comune" ;;
           2) salta=2; PROVE_DA="$provata" ;;  # le prove dei file della PR più quelle dei file nuovi di main
         esac
       fi

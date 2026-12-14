@@ -22,6 +22,10 @@ class TestHookRevisioneProtetta(unittest.TestCase):
     def test_write_config_key(self):
         self.assertEqual(revisione_protetta.decidi("Write", "~/.config/ai-house/revisore.key", ""), BLOCCO)
 
+    def test_read_chiave_bloccata(self):  # B03: la chiave non si legge neppure
+        self.assertEqual(revisione_protetta.decidi("Read", "/Users/x/.config/ai-house/revisore.key", ""), BLOCCO)
+        self.assertIsNone(revisione_protetta.decidi("Read", "runs/revisioni/tema.json", ""))
+
     def test_edit_altro(self):
         self.assertIsNone(revisione_protetta.decidi("Edit", "tools/altro.py", ""))
 

@@ -27,5 +27,45 @@ class ComandiDistruttiviRegolaTest(unittest.TestCase):
         self.assertIsNone(decidi("echo skill"))
 
 
+class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
+    """Ordine B04: il comando pericoloso è visto anche dopo la prima riga e dentro i blocchi."""
+
+    CASI = (
+        ("echo ok\ngit reset --hard HEAD~3", "git reset --hard HEAD~3"),
+        ("cd /x\ngit clean -fd", "git clean -fd"),
+        ("if true; then git reset --hard; fi", "git reset --hard"),
+        ("if x; then echo; else git clean -fdx; fi", "git clean -fdx"),
+        ("for i in 1; do pkill -f casa; done", "pkill -f casa"),
+        ("{ git reset --hard; }", "git reset --hard"),
+        ("bash -c 'git reset --hard'", "git reset --hard"),
+        ('sh -c "cd x && git clean -f"', "git clean -f"),
+        ("eval 'kill 12'", "kill 12"),
+        ("eval git reset --hard", "git reset --hard"),
+        ("echo $(git reset --hard)", "git reset --hard"),
+        ("echo `pkill casa`", "pkill casa"),
+        ("sudo git reset --hard", "git reset --hard"),
+        ("sudo -u io killall Python", "killall Python"),
+        ("ls\npwd\npkill -f orchestrator", "pkill -f orchestrator"),
+    )
+
+    def test_stessa_risposta_del_comando_da_solo(self):
+        for comando, da_solo in self.CASI:
+            with self.subTest(comando=comando):
+                atteso = decidi(da_solo)
+                self.assertIsNotNone(atteso)
+                self.assertEqual(decidi(comando), atteso)
+
+    def test_restano_liberi(self):
+        for comando in ('echo "git reset --hard"', 'grep -n "kill" file', "git status\necho reset --hard",
+                        "git commit -F - <<EOF\ngit reset --hard\nEOF", "echo ok\ngit reset --soft HEAD~1",
+                        "printf 'bash -c' ; ls", "cat <<'FINE'\npkill -f casa\nFINE\nls"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+    def test_testo_incorporato_dato_a_una_shell_si_guarda(self):
+        self.assertEqual(decidi("bash <<EOF\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<FINE\nnulla\nFINE\nkill 3")[0], "chiedi")
+
+
 if __name__ == "__main__":
     unittest.main()

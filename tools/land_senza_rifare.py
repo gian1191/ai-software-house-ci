@@ -155,6 +155,7 @@ def main(argv: list[str]) -> int:
     if nuovi is None or della_pr is None:
         print("non riesco a leggere i file cambiati: rifaccio la suite")
         return 1
+    print(f"file cambiati: {len(nuovi)}")  # B34: il land scrive il conto nel registro quando salta le prove
     esito = scelta(della_pr, nuovi)
     if esito == SALTA:
         print(f"main ha toccato {len(nuovi)} file, nessuno della PR: la suite già passata vale ancora")
