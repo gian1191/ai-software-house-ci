@@ -37,6 +37,15 @@ class DatiPrivatiTest(unittest.TestCase):
         self.assertIsNone(hook.da_evento({"tool_input": {"file_path": "t.py"}}))
         self.assertIsNone(hook.decidi("x/.git/a", VERO))
 
+    def test_hook_guarda_anche_i_quaderni(self):
+        """B57 (R2-5.9): NotebookEdit porta il testo in `new_source` e il percorso in `notebook_path`."""
+        r = hook.da_evento({"tool_name": "NotebookEdit",
+                            "tool_input": {"notebook_path": "conti.ipynb", "new_source": "p = '" + VERO + "'"}})
+        self.assertEqual(r[0], "blocca")
+        self.assertIn("conti.ipynb", r[1])
+        self.assertIsNone(hook.da_evento({"tool_name": "NotebookEdit",
+                                          "tool_input": {"notebook_path": "conti.ipynb", "new_source": "/home/u/x"}}))
+
     def test_land_segnala_riga_nuova(self):
         trovati = land_checks.privacy_findings({"tests/t.py": {7: VERO}, "a.py": {1: "ok"}})
         self.assertEqual([(p, n) for p, n, _ in trovati], [("tests/t.py", 7)])

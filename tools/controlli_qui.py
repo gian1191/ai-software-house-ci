@@ -11,19 +11,18 @@ senza rete e senza le tue chiavi. Dove il recinto non c'è, il comando si ferma:
 """
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from tools import controlli_pubblici, limite_tempo, load_guard, recinto
+from tools import ambiente_pulito, controlli_pubblici, limite_tempo, load_guard, recinto
 
 CONTESTO = "Controlli sul nostro computer"
 MAX_DESCRIZIONE = 140
 REPO_COPIA = controlli_pubblici.REPO_COPIA  # il progetto pubblico di copia: qui non si lavora
-SEGRETI = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")  # non arrivano alle prove del progetto
 FRASE_NIENTE_RECINTO = "il recinto non c'è o non accetta questa cartella: niente prove e niente bollino"
 _REPO = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
@@ -39,26 +38,37 @@ def _lancia_con_limite(argv, cwd=None, env=None, **_):
     """Lancia un passo dentro il recinto, nella cartella del progetto, e lo ferma se supera il tempo massimo.
 
     Il recinto chiude la rete e le tue cose; se manca alza recinto.RecintoMancante e il passo non parte.
+    Il passo riceve l'ambiente minimo (`env`, oppure quello di ambiente_pulito se manca) con come HOME la
+    casa finta del recinto: vuota, solo di questo passo, l'unica che il recinto lascia usare (K56).
     """
     cartella = Path(cwd or ".").resolve()  # percorso intero: «cd -» o «cd -P» porterebbero in un'altra cartella
     with recinto.chiuso(argv, cartella) as chiuso:  # una provvisoria solo per questo passo, buttata alla fine (K43)
         dentro = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(cartella), *chiuso.argv]
+        base = ambiente_pulito.ambiente(chiuso.casa_finta) if env is None else env
+        env = {**base, "HOME": str(chiuso.casa_finta)}
         codice = limite_tempo.esegui_con_limite(dentro, load_guard.secondi_massimi("suite"), env=env)
     return SimpleNamespace(returncode=codice, stdout="", stderr="")
 
 
-def _ambiente() -> dict:
-    return {k: v for k, v in os.environ.items() if k not in SEGRETI}
+def _ambiente(casa_finta: Path) -> dict:
+    """Solo lo stretto necessario (K56): le voci di tools/ambiente_pulito e una casa finta vuota come HOME.
+
+    Si sceglie cosa passa, non cosa si toglie: una chiave nuova nell'ambiente della casa (modelli, Sonar,
+    GitHub) non arriva mai alle prove del progetto. L'ordine C36 (variabili per l'ambiente del progetto)
+    non è ancora entrato: quando entra, le voci che servono si aggiungono qui, dette per nome."""
+    return ambiente_pulito.ambiente(casa_finta)
 
 
 def esegui(elenco, lancia=_lancia_con_limite, cartella: Path | None = None) -> tuple[bool, str]:
     """Lancia i passi uno dopo l'altro; si ferma al primo rosso. L'uscita delle prove resta sul terminale.
 
-    Col lanciatore di partenza ogni passo gira nel recinto; senza recinto alza recinto.RecintoMancante."""
-    for nome, argv in elenco:
-        r = lancia(argv, cwd=cartella, env=_ambiente(), capture_output=True, text=True, check=False)
-        if r.returncode != 0:
-            return False, f"rosso: {nome}"
+    Col lanciatore di partenza ogni passo gira nel recinto; senza recinto alza recinto.RecintoMancante.
+    La casa finta (HOME) nasce vuota per questo giro e alla fine si butta, anche se un passo si rompe."""
+    with tempfile.TemporaryDirectory(prefix="controlli-casa-finta-") as casa:
+        for nome, argv in elenco:
+            r = lancia(argv, cwd=cartella, env=_ambiente(Path(casa)), capture_output=True, text=True, check=False)
+            if r.returncode != 0:
+                return False, f"rosso: {nome}"
     return True, "tutto verde"
 
 

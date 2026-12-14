@@ -14,7 +14,9 @@ from tools import doc_obbligatoria  # le regole sono quelle del land: un solo po
 
 _e_codice = doc_obbligatoria.e_codice  # nome usato anche da registro_novita.py
 
-COMANDO = re.compile(r"(?:^|&&|\|\||;|\n)\s*(?:(?:\S*/)?session_sync\.sh\s+(land)\b|git\s+(?:-C\s+\S+\s+)?(commit)\b)")
+# B57: anche con `bash`/`sh` davanti allo script, e con `-c chiave=valore` fra `git` e `commit`
+COMANDO = re.compile(r"(?:^|&&|\|\||;|\n)\s*(?:(?:(?:ba)?sh\s+)?(?:\S*/)?session_sync\.sh\s+(land)\b"
+                     r"|git\s+(?:-[Cc]\s+\S+\s+)*(commit)\b)")
 
 
 def decidi(comando, file_cambiati):

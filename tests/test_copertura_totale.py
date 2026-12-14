@@ -102,6 +102,45 @@ class Progetti(unittest.TestCase):
         self.assertEqual(self.controlla(file), (0, []))
         self.assertEqual(self.controlla({**file, "tests/no.test.sh": "exit 1\n"})[0], ct.ROSSO)
 
+    def test_prova_mai_lanciata(self):
+        """B57 (R2-5.6): un file che sembra una prova ma che nessun comando lancia non sfugge alla regola."""
+        for nome, giusto in (("src/test/aiuto.js", "*.test.js"), ("src/ScontoTest.js", "*.test.js"),
+                             ("spec/passi.sh", "*.test.sh"), ("__tests__/conti.mjs", "*.test.mjs")):
+            codice, mancanti = self.controlla({nome: "let a = 1;\n"})
+            self.assertEqual(codice, ct.SOTTO, nome)
+            self.assertEqual(mancanti, [f"{nome}: prova mai lanciata: rinominala {giusto} oppure spostala"])
+        # le prove che si lanciano davvero, e gli aiuti Python in tests/, restano come prima
+        prova = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\n"
+        self.assertEqual(self.controlla({"tests/aiuto.py": "x = 1\n", "tests/test_a.py": prova}), (0, []))
+
+    @unittest.skipUnless(shutil.which("node"), "serve node")
+    def test_aiuto_caricato_dalle_prove(self):
+        """B57, controllore: un file di aiuto che una prova lanciata carica davvero non è una «prova mai lanciata»,
+        anche in una cartella test/ (che node toglie dal suo rapporto). Uno che nessuno carica resta segnalato."""
+        prova = ("const test = require('node:test');\nconst assert = require('node:assert');\n"
+                 "const { due } = require('./aiuto.js');\nconst { tre } = require('../test/aiuto.js');\n"
+                 "test('conti', () => { assert.equal(due() + tre(), 5); });\n")
+        file = {"tests/conti.test.js": prova, "tests/aiuto.js": "exports.due = () => 2;\n",
+                "test/aiuto.js": "exports.tre = () => 3;\n", "tests/aiuto.sh": "saluto=ciao\n",
+                "tests/ciao.test.sh": 'source tests/aiuto.sh\ntest "$saluto" = ciao\n'}
+        self.assertEqual(self.controlla(file), (0, []))
+        codice, mancanti = self.controlla({**file, "tests/mai.js": "let a = 1;\n", "spec/mai.sh": "a=1\n"})
+        self.assertEqual(codice, ct.SOTTO)
+        self.assertEqual(sorted(mancanti), ["spec/mai.sh: prova mai lanciata: rinominala *.test.sh oppure spostala",
+                                            "tests/mai.js: prova mai lanciata: rinominala *.test.js oppure spostala"])
+
+    def test_caricati_da_node(self):
+        """Il registro grezzo di V8: contano solo i file del progetto; un file rotto non ferma niente."""
+        with tempfile.TemporaryDirectory() as cartella:
+            registro, radice = Path(cartella) / "v8", Path(cartella) / "progetto"
+            self.assertEqual(ct.caricati_da_node(registro, radice), set())
+            registro.mkdir()
+            (registro / "rotto.json").write_text("{", encoding="utf-8")
+            voci = [{"url": (radice / "test" / "a%20b.js").as_uri()}, {"url": "node:internal/main"},
+                    {"url": (Path(cartella) / "fuori.js").as_uri()}]
+            (registro / "buono.json").write_text(json.dumps({"result": voci}), encoding="utf-8")
+            self.assertEqual(ct.caricati_da_node(registro, radice), {"test/a%20b.js"})
+
     def test_linguaggio_nuovo(self):
         base = {"app.zig": "x\n", "misura.py": "", "tests/t.zig": "y\n"}
         codice, mancanti = self.controlla(base)

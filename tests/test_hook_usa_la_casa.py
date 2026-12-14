@@ -122,5 +122,30 @@ class TestPercorsiPerComponenti(unittest.TestCase):
             self.assertEqual(usa_la_casa.da_evento(evento)[0], "blocca")
 
 
+class TestEstensioniECasaDaFuori(unittest.TestCase):
+    """B57 (R2-5.10): tutte le estensioni di codice, in maiuscolo o minuscolo, e i file della casa scritti da fuori."""
+
+    def test_estensioni_contate_come_codice(self):
+        for nome in ("a.tsx", "a.jsx", "a.mjs", "a.cjs", "a.TS", "a.PY", "a.Js", "a.bash", "a.htm"):
+            self.assertEqual(usa_la_casa.decidi("Write", f"/r/src/{nome}", [])[0], "blocca", nome)
+        self.assertIsNone(usa_la_casa.decidi("Write", "/r/src/a.MD", []))
+
+    def test_prova_python_fuori_da_tests_permessa(self):
+        self.assertIsNone(usa_la_casa.decidi("Write", "/r/src/test_conti.py", []))
+        self.assertEqual(usa_la_casa.decidi("Write", "/r/src/conti_test.py", [])[0], "blocca")
+
+    def test_file_della_casa_con_percorso_intero_da_un_altra_cartella(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as casa, tempfile.TemporaryDirectory() as altrove:
+            subprocess.run(["git", "init", "-q", casa], check=True)
+            percorso = os.path.join(casa, "tools", "nuova", "pezzo.py")  # la cartella non c'è ancora
+            evento = {"tool_name": "Write", "cwd": altrove, "tool_input": {"file_path": percorso}}
+            self.assertEqual(usa_la_casa.da_evento(evento)[0], "blocca")
+            os.makedirs(os.path.join(casa, ".claude"))
+            with open(os.path.join(casa, ".claude", "collegamento-minimo.txt"), "w", encoding="utf-8") as f:
+                f.write("tools/nuova/pezzo.py\n")
+            self.assertIsNone(usa_la_casa.da_evento(evento))
+
+
 if __name__ == "__main__":
     unittest.main()

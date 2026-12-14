@@ -1,7 +1,9 @@
 """Prove di tools/controlli_qui: i controlli girano sul nostro computer, il bollino va su GitHub."""
+import json
 import os
 import runpy
 import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -10,7 +12,21 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from tools import controlli_qui, load_guard, recinto
+from tools import ambiente_pulito, controlli_qui, limite_tempo, load_guard, recinto
+
+RADICE = Path(__file__).resolve().parent.parent
+# Il caso delle cartelle con nomi strani, lanciato in un programma a parte che parte nella cartella giusta.
+CASO_NOMI_STRANI = """
+import os, sys
+from unittest import mock
+from tools import controlli_qui
+nome, altro = sys.argv[1], sys.argv[2]
+scrivi_dove = [sys.executable, "-c", "import os; open('dove.txt', 'w').write(os.getcwd())"]
+env = {**os.environ, "OLDPWD": altro, "HOME": altro}
+with mock.patch.object(controlli_qui.recinto, "comando", side_effect=lambda argv, cartella, **_: list(argv)):
+    r = controlli_qui._lancia_con_limite(scrivi_dove, cwd=nome, env=env)
+sys.exit(r.returncode)
+"""
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
@@ -137,12 +153,42 @@ class MainTest(unittest.TestCase):
         with mock.patch("builtins.print"):
             self.assertEqual(controlli_qui.main(["/non/esiste/mai"]), 2)
 
-    def test_i_segreti_non_arrivano_alle_prove(self):
-        with mock.patch.dict("os.environ", {"GH_TOKEN": "finto", "GITHUB_TOKEN": "finto", "CIAO": "1"}):
-            env = controlli_qui._ambiente()
-        self.assertNotIn("GH_TOKEN", env)
-        self.assertNotIn("GITHUB_TOKEN", env)
-        self.assertEqual(env["CIAO"], "1")
+    def test_le_prove_ricevono_solo_lo_stretto_necessario(self):
+        """K56: con chiavi e una variabile inventata nell'ambiente, il lanciatore riceve solo le voci di
+        ambiente_pulito e una HOME vuota, diversa da quella vera, che dopo il giro non c'è più."""
+        visti = []
+
+        def lancia(argv, env=None, **_):
+            casa = Path(env["HOME"])
+            visti.append((dict(env), casa.is_dir(), list(casa.iterdir()) if casa.is_dir() else None))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        chiavi = {"ANTHROPIC_API_KEY": "sk-test", "SONAR_TOKEN": "finto", "GH_TOKEN": "finto",
+                  "INVENTATA_K56": "nuova", "PATH": "/usr/bin:/bin", "LANG": "it_IT.UTF-8"}
+        with mock.patch.dict("os.environ", chiavi):
+            vera = Path(os.environ.get("HOME") or Path.home())
+            self.assertEqual(controlli_qui.esegui([("uno", ["a"]), ("due", ["b"])], lancia), (True, "tutto verde"))
+            for env, era_cartella, contenuto in visti:
+                casa = Path(env["HOME"])
+                self.assertEqual(env, ambiente_pulito.ambiente(casa))
+                for chiave in ("ANTHROPIC_API_KEY", "SONAR_TOKEN", "GH_TOKEN", "INVENTATA_K56"):
+                    self.assertNotIn(chiave, env)
+                self.assertTrue(era_cartella)
+                self.assertEqual(contenuto, [])
+                self.assertNotEqual(casa.resolve(), vera.resolve())
+                self.assertNotEqual(casa.resolve(), Path.home().resolve())
+                self.assertFalse(casa.exists())  # dopo il giro la casa finta non c'è più
+
+    def test_la_casa_finta_si_butta_anche_se_un_passo_si_rompe(self):
+        case = []
+
+        def lancia(argv, env=None, **_):
+            case.append(Path(env["HOME"]))
+            raise RuntimeError("rotto")
+
+        with self.assertRaises(RuntimeError):
+            controlli_qui.esegui([("uno", ["a"])], lancia)
+        self.assertFalse(case[0].exists())
 
     def test_il_comando_vero_usa_il_lanciatore_con_tempo_massimo(self):
         """main senza `lancia`: i git vanno col subprocess vero, i passi col lanciatore con limite."""
@@ -189,13 +235,36 @@ class RecintoTest(unittest.TestCase):
             self.assertNotIn("a", lanciato[:-len(atteso)])  # il passo non gira mai fuori dal recinto
 
     def test_i_segreti_restano_tolti_anche_nel_recinto(self):
-        with mock.patch.dict("os.environ", {"GH_TOKEN": "finto", "GITHUB_TOKEN": "finto", "GH_ENTERPRISE_TOKEN": "f"}), \
+        """Nel recinto la HOME diventa la casa finta del recinto (vuota, solo di quel passo); il resto è minimo."""
+        visti = []
+
+        def limite_finto(argv, secondi, env=None):
+            casa = Path(env["HOME"])
+            visti.append((dict(env), casa.is_dir() and not any(casa.iterdir())))
+            return 0
+
+        segreti = {"GH_TOKEN": "finto", "GITHUB_TOKEN": "finto", "GH_ENTERPRISE_TOKEN": "f",
+                   "ANTHROPIC_API_KEY": "sk-test", "SONAR_TOKEN": "finto"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", segreti), \
+                mock.patch.object(controlli_qui.recinto, "comando", return_value=["r"]), \
+                mock.patch("tools.limite_tempo.esegui_con_limite", side_effect=limite_finto):
+            controlli_qui.esegui([("prove", ["x"])], cartella=Path(d))
+        env, vuota = visti[0]
+        for chiave in segreti:
+            self.assertNotIn(chiave, env)
+        self.assertTrue(vuota)
+        self.assertEqual(Path(env["HOME"]).name, "casa")  # la casa finta che il recinto lascia usare
+        self.assertEqual(env, ambiente_pulito.ambiente(Path(env["HOME"])))
+        self.assertFalse(Path(env["HOME"]).exists())  # buttata con la provvisoria del recinto
+
+    def test_senza_ambiente_il_passo_riceve_comunque_solo_il_minimo(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"SONAR_TOKEN": "finto"}), \
                 mock.patch.object(controlli_qui.recinto, "comando", return_value=["r"]), \
                 mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
-            controlli_qui.esegui([("prove", ["x"])], cartella=Path("/tmp"))
+            controlli_qui._lancia_con_limite(["x"], cwd=d)
         env = lim.call_args.kwargs["env"]
-        for chiave in controlli_qui.SEGRETI:
-            self.assertNotIn(chiave, env)
+        self.assertNotIn("SONAR_TOKEN", env)
+        self.assertEqual(env, ambiente_pulito.ambiente(Path(env["HOME"])))
 
     def _main_senza_recinto(self, errore, args=()):
         git, chiamate = _git_finto()
@@ -229,21 +298,19 @@ class RecintoTest(unittest.TestCase):
         self.assertIn("niente prove e niente bollino", testo)
 
     def test_cartelle_con_nomi_strani_le_prove_girano_proprio_li(self):
-        """Una cartella chiamata «-» o «-P» non deve far finire `cd` in un altro progetto (OLDPWD o HOME)."""
-        scrivi_dove = [sys.executable, "-c", "import os; open('dove.txt', 'w').write(os.getcwd())"]
+        """Una cartella chiamata «-» o «-P» non deve far finire `cd` in un altro progetto (OLDPWD o HOME).
+
+        Il caso gira in un programma a parte che parte nella cartella giusta: il programma delle prove non
+        cambia mai la sua cartella di lavoro, che vale per tutte le prove insieme (K56)."""
         for nome in ("-", "-P", "-L"):
             with self.subTest(nome), tempfile.TemporaryDirectory() as d:
                 radice, altro = Path(d), Path(d) / "altro-progetto"
                 (radice / nome).mkdir()
                 altro.mkdir()
-                prima = os.getcwd()
-                os.chdir(radice)
-                self.addCleanup(os.chdir, prima)
-                env = {**os.environ, "OLDPWD": str(altro), "HOME": str(altro)}
-                with mock.patch.object(controlli_qui.recinto, "comando", side_effect=lambda argv, cartella, **_: list(argv)):
-                    r = controlli_qui._lancia_con_limite(scrivi_dove, cwd=nome, env=env)
-                os.chdir(prima)
-                self.assertEqual(r.returncode, 0)
+                env = {**os.environ, "OLDPWD": str(altro), "HOME": str(altro), "PYTHONPATH": str(RADICE)}
+                r = subprocess.run([sys.executable, "-c", CASO_NOMI_STRANI, nome, str(altro)], cwd=radice,
+                                   env=env, capture_output=True, text=True, timeout=60, check=False)
+                self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertFalse((altro / "dove.txt").exists())
                 self.assertEqual(Path((radice / nome / "dove.txt").read_text()).resolve(), (radice / nome).resolve())
 
@@ -257,8 +324,27 @@ class RecintoTest(unittest.TestCase):
         self.assertEqual(Path(rec.call_args.args[1]), Path(lanciato[3]))
 
     def test_nessuna_opzione_per_saltare_il_recinto(self):
-        sorgente = Path(controlli_qui.__file__).read_text(encoding="utf-8")
-        self.assertNotRegex(sorgente, r"--senza-recinto|--no-recinto|SENZA_RECINTO")
+        """K56, di comportamento: con qualunque opzione sconosciuta (prima o dopo la cartella, e con una
+        variabile che chiede di saltarlo) o il comando si rifiuta, o ogni passo passa dal recinto."""
+        opzioni = ("--senza-recinto", "--no-recinto", "--recinto=no", "--fuori", "-x")
+        for opzione in opzioni:
+            for prima in (True, False):
+                with self.subTest(opzione=opzione, prima=prima):
+                    git, _ = _git_finto()
+                    with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print"), \
+                            mock.patch.dict("os.environ", {"SENZA_RECINTO": "1", "NO_RECINTO": "1"}), \
+                            mock.patch.object(controlli_qui.subprocess, "run", side_effect=git), \
+                            mock.patch.object(controlli_qui.recinto, "comando",
+                                              side_effect=lambda argv, cartella, **_: ["RECINTO", *argv]) as rec, \
+                            mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
+                        argv = [opzione, d, "--senza-bollino"] if prima else [d, opzione, "--senza-bollino"]
+                        rc = controlli_qui.main(argv, guardia=mock.MagicMock())
+                    if lim.call_count == 0:
+                        self.assertEqual(rc, 2)  # rifiutata: niente prove
+                        continue
+                    self.assertEqual(rec.call_count, lim.call_count)  # ogni passo lanciato è passato dal recinto
+                    for chiamata in lim.call_args_list:
+                        self.assertIn("RECINTO", chiamata.args[0])
 
 
 PROVA_NORMALE = """
@@ -303,6 +389,18 @@ class ApreInternet(unittest.TestCase):
 """
 
 
+# K56: la prova scrive nel progetto tutto quello che riceve dal computer.
+PROVA_AMBIENTE = """
+import json
+import os
+import unittest
+
+class ScriveLeSueVariabili(unittest.TestCase):
+    def test_scrive(self):
+        open("ambiente.json", "w").write(json.dumps(dict(os.environ)))
+"""
+
+
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
 class RecintoVeroTest(unittest.TestCase):
     """Il criterio di K53 provato davvero: un progetto finto, le sue prove dentro il recinto del Mac."""
@@ -344,6 +442,26 @@ class RecintoVeroTest(unittest.TestCase):
                  "test_rete.py": PROVA_INTERNET, "test_normale.py": PROVA_NORMALE}
         rc, frasi = self.controlla(self.progetto("cattivo", prove))
         self.assertEqual((rc, frasi[-1]), (1, "rosso: prove"))
+
+    def test_le_prove_del_progetto_non_ricevono_nessuna_chiave(self):
+        """K56 sul Mac: un progettino scrive le sue variabili in un file; nessuna chiave della casa c'è."""
+        chiavi = {"ANTHROPIC_API_KEY": "sk-K56", "SONAR_TOKEN": "son-K56", "GH_TOKEN": "gh-K56",
+                  "GITHUB_TOKEN": "ghb-K56", "INVENTATA_K56": "nuova-K56"}
+        cartella = self.progetto("ambiente", {"test_ambiente.py": PROVA_AMBIENTE})
+        with mock.patch.dict("os.environ", chiavi):
+            rc, frasi = self.controlla(cartella)
+        self.assertEqual((rc, frasi[-1]), (0, "tutto verde"))
+        ricevuto = json.loads((cartella / "ambiente.json").read_text(encoding="utf-8"))
+        for chiave, valore in chiavi.items():
+            self.assertNotIn(chiave, ricevuto)
+            self.assertNotIn(valore, json.dumps(ricevuto))
+        self.assertNotEqual(Path(ricevuto["HOME"]).resolve(), Path.home().resolve())
+        ammesse = {*ambiente_pulito.VOCI_AMMESSE, "CI", "NODE_DISABLE_COMPILE_CACHE", "HOME", "TMP", "TEMP"}
+        aggiunte_da_python = {"PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING", "LC_CTYPE"}  # sh, Python, il Mac
+        # K55: il segno con cui limite_tempo ritrova i processi rimasti accesi; è un numero a caso, non una chiave.
+        segno = {limite_tempo.NOME_SEGNO}
+        self.assertRegex(ricevuto[limite_tempo.NOME_SEGNO], r"^[0-9a-f]{32}$")
+        self.assertEqual(set(ricevuto) - ammesse - aggiunte_da_python - segno, set())
 
     def test_ognuna_da_sola_da_rosso(self):
         """Ciascuna delle prove cattive viene fermata dal recinto, non solo una di loro."""
