@@ -335,3 +335,8 @@ tools/mutazioni_pubbliche.py
 .github/workflows/mutazioni.yml
 # 14/12/2026: sessione L200, ordine B97
 scripts/import_project.sh
+# 14/12/2026: sessione L216, ordine G14
+tools/ambiente_pulito.py
+tools/copertura_js.py
+tools/mutazioni_tutte.py
+tools/hooks/copertura_totale.py
