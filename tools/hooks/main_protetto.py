@@ -10,7 +10,44 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 
 PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della cartella condivisa
-NON_CANCELLABILI = ("main", "master", "sviluppo", "cartella-condivisa")
+# K61: i rami che non si cancellano e i pezzi di nome da togliere stanno in un posto solo, tools/ramo_base.py e
+# tools/rami_protetti.py. Se non si riesce a leggerli il gancio non si apre: usa queste copie di scorta, che
+# tests/test_rete_rami_protetti.py tiene uguali, nome per nome, agli elenchi veri.
+_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+_SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
+_RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _nome_semplice_scorta(ramo):
+    """Come tools/rami_protetti.nome_semplice, con i prefissi di scorta: si usa solo se l'import non riesce."""
+    nome = (ramo or "").strip()
+    cambiato = True
+    while cambiato:
+        cambiato = False
+        for prefisso in _SCORTA_PREFISSI:
+            if nome.lower().startswith(prefisso):
+                nome, cambiato = nome[len(prefisso):].strip(), True
+    return nome
+
+
+def _elenchi_del_progetto():
+    """(rami non cancellabili, nome_semplice) presi dal progetto del gancio, mai dalla cartella di lavoro; None se non si può.
+
+    La cartella va in fondo a `sys.path`: un file del progetto non prende il posto di un modulo di Python. Un
+    pacchetto «tools» che non sta nel progetto del gancio non conta."""
+    if _RADICE not in sys.path:
+        sys.path.append(_RADICE)
+    try:
+        from tools import rami_protetti, ramo_base
+        dentro = all(os.path.dirname(os.path.dirname(os.path.abspath(m.__file__))) == _RADICE
+                     for m in (ramo_base, rami_protetti))
+        return (tuple(ramo_base.PROTETTI), rami_protetti.nome_semplice) if dentro else None
+    except Exception:  # nel dubbio la scorta: il gancio non deve mai aprirsi
+        return None
+
+
+_NOMI, _nome_semplice = _elenchi_del_progetto() or (_SCORTA_NON_CANCELLABILI, _nome_semplice_scorta)
+NON_CANCELLABILI = tuple(nome.lower() for nome in _NOMI)  # confrontati con il nome già in minuscolo
 MOTIVO_CANCELLA = "Mai cancellare main o sviluppo, per nessun motivo."
 MOTIVO_FORZA = "Mai forzare un push."
 MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, l'asterisco) e mai cambiare "
@@ -49,19 +86,9 @@ def _punta_a_protetto(argomento):
     return _nome_ramo(argomento) in PROTETTI
 
 
-_PREFISSI_RAMO = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
-
-
 def _nome_ramo(argomento):
     """Il nome semplice, minuscolo: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo)."""
-    nome = argomento.split(":")[-1].strip().lower()
-    cambiato = True
-    while cambiato:
-        cambiato = False
-        for prefisso in _PREFISSI_RAMO:
-            if nome.startswith(prefisso):
-                nome, cambiato = nome[len(prefisso):].strip(), True
-    return nome
+    return _nome_semplice(argomento.split(":")[-1]).lower()
 
 
 def _corta(parola):
@@ -148,7 +175,8 @@ def _base_su_protetto(resto):
     comando, argomenti = resto[0], resto[1:]
     if comando in _BASE_SEMPRE or (comando == "subtree" and "push" in argomenti):
         return True
-    nomina = any(_nome_ramo(p) in NON_CANCELLABILI for p in argomenti if not p.startswith("-"))
+    # «HEAD» scritto così è il commit attuale, non un ramo: `git branch -f ai/x HEAD` resta libero (K61)
+    nomina = any(_nome_ramo(p) in NON_CANCELLABILI for p in argomenti if not p.startswith("-") and p != "HEAD")
     if comando in ("update-ref", "symbolic-ref"):
         return nomina or "--stdin" in argomenti
     if comando == "branch":
@@ -326,4 +354,4 @@ def da_evento(evento):
 
 
 if __name__ == "__main__":
-    comune.esegui(da_evento)
+    comune.esegui(da_evento, nel_dubbio="blocca")

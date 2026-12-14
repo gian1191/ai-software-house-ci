@@ -14,6 +14,11 @@ class ProtettiTest(unittest.TestCase):
         for r in ("main", "master", "HEAD", "sviluppo", "origin/sviluppo", "refs/heads/sviluppo", " Sviluppo ", ""):
             self.assertTrue(rami_protetti.protetto(r), r)
 
+    def test_elenco_completo(self):
+        """K61: un elenco solo, con anche il ramo della cartella condivisa."""
+        for r in ("cartella-condivisa", "HEAD", "origin/cartella-condivisa", "heads/HEAD"):
+            self.assertTrue(rami_protetti.protetto(r), r)
+
     def test_rami_normali(self):
         for r in ("ai/x", "ai-house/Ai-Software-House-1", "origin/ai/x"):
             self.assertFalse(rami_protetti.protetto(r), r)

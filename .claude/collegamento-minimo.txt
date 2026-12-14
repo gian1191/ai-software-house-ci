@@ -384,6 +384,16 @@ tools/scarico_pacchetti.py
 tools/notifica_mac.py
 tools/promozione_pubblica.py
 tools/pubblico_giro.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L118, ordini B03, K77, B31, B04)
+.claude/settings.json
+tools/hooks/comune.py
+tools/hooks/revisione_protetta.py
+tools/hooks/revisione_land.py
+tools/hooks/main_protetto.py
+tools/hooks/comandi_distruttivi_hook.py
+tools/hooks/cartella_condivisa.py
+tools/comandi_distruttivi_regola.py
+tools/hooks/settings.esempio.json
 # 14/12/2026: sessione L199, ordine B96
 start_house.py
 tools/workspace.py
@@ -402,3 +412,5 @@ tools/hooks/copertura_notte.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L84, ordini K56 e K55)
 tools/controlli_qui.py
 tools/limite_tempo.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L88, ordini K60 e K61)
+tools/ramo_base.py

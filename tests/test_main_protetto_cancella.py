@@ -1,9 +1,12 @@
 """L'hook main_protetto non lascia cancellare main, master e sviluppo."""
+import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
 import main_protetto as mp  # noqa: E402
@@ -35,6 +38,64 @@ class TestCancellaProtetti(unittest.TestCase):
     def test_permessi(self):
         for c in ("git push origin --delete ai/x", "git push origin --delete refs/heads/ai/x", "git branch -D ai/x", "git push origin ai/x", "git branch sviluppo"):
             self.assertFalse(self.blocca(c), c)
+
+
+class TestElencoUnico(unittest.TestCase):
+    """K61: il gancio prende l'elenco dei rami da tools/ramo_base.py; se non ci riesce usa la sua copia di scorta."""
+
+    def test_cartella_condivisa_e_head(self):
+        for c in ("git push origin --delete cartella-condivisa", "git push origin --delete HEAD",
+                  "git push origin -d heads/cartella-condivisa", "git branch -D cartella-condivisa"):
+            self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CANCELLA), c)
+
+    def test_elenco_preso_dal_progetto(self):
+        from tools import ramo_base
+        self.assertEqual(mp.NON_CANCELLABILI, tuple(r.lower() for r in ramo_base.PROTETTI))
+
+    def test_head_come_commit_resta_libero(self):
+        for c in ("git update-ref refs/heads/ai/x HEAD", "git branch -f ai/x HEAD", "git symbolic-ref HEAD"):
+            self.assertIsNone(mp.decidi(c, "ai/x"), c)
+        self.assertEqual(mp.decidi("git update-ref refs/heads/HEAD ai/x", "ai/x"), ("blocca", mp.MOTIVO_BASE))
+
+    def carica_senza_progetto(self):
+        """Il gancio caricato da capo con l'import dei programmi della casa reso impossibile."""
+        spec = importlib.util.spec_from_file_location("main_protetto_senza_import", mp.__file__)
+        modulo = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"tools": None, "tools.ramo_base": None, "tools.rami_protetti": None}):
+            spec.loader.exec_module(modulo)
+        return modulo
+
+    def test_senza_import_blocca_ancora(self):
+        modulo = self.carica_senza_progetto()
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+        for c in ("git push origin --delete main", "git push origin --delete heads/sviluppo",
+                  "git push origin --delete cartella-condivisa"):
+            self.assertEqual(modulo.decidi(c, "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA), c)
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def test_cartella_del_progetto_in_fondo_al_percorso(self):
+        """Il gancio lanciato da solo aggiunge la cartella del progetto, ricavata dal suo percorso, in fondo a sys.path."""
+        radice = str(Path(mp.__file__).resolve().parent.parent.parent)
+        spec = importlib.util.spec_from_file_location("main_protetto_percorso", mp.__file__)
+        modulo = importlib.util.module_from_spec(spec)
+        senza = [p for p in sys.path if os.path.abspath(p or ".") != radice]
+        with mock.patch.object(sys, "path", senza):
+            spec.loader.exec_module(modulo)
+            self.assertEqual(sys.path[-1], radice)
+        from tools import ramo_base
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in ramo_base.PROTETTI))
+
+    def test_tools_di_un_altro_posto_non_vale(self):
+        """Un pacchetto «tools» che non è quello del progetto non decide l'elenco: si usa la scorta."""
+        finto = mock.Mock(__file__="/altrove/tools/ramo_base.py", PROTETTI=("ai/x",))
+        prot = mock.Mock(__file__="/altrove/tools/rami_protetti.py", _PREFISSI=())
+        pacchetto = mock.Mock(ramo_base=finto, rami_protetti=prot)
+        spec = importlib.util.spec_from_file_location("main_protetto_altro_tools", mp.__file__)
+        modulo = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"tools": pacchetto, "tools.ramo_base": finto, "tools.rami_protetti": prot}):
+            spec.loader.exec_module(modulo)
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+        self.assertEqual(modulo.decidi("git push origin --delete main", "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA))
 
 
 class TestFormeCorte(unittest.TestCase):

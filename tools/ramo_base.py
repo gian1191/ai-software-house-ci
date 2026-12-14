@@ -8,7 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROTETTI = ("main", "master", "HEAD", "sviluppo")  # rami che nessuna pulizia deve cancellare
+# K61: l'elenco unico dei rami che nessuna pulizia e nessun gancio deve cancellare (tools/hooks/main_protetto.py
+# lo legge da qui; la sua copia di scorta deve restare uguale: lo controlla tests/test_rete_rami_protetti.py).
+PROTETTI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
 _VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/_-]*$")
 
 

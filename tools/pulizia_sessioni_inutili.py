@@ -20,8 +20,9 @@ import time
 from pathlib import Path
 
 from tools import pulizia_automatica, sessione_unica_togli, sessioni_scartate, sessioni_superate
+from tools.pulizia_rami_remoti import non_si_toglie
 from tools.ramo_base import ramo_base, riferimento
-from tools.rami_protetti import comando_cancella, protetto
+from tools.rami_protetti import comando_cancella
 from tools.percorsi_ordini import cartella_ordini
 from tools.sessione_unica import stato_di
 
@@ -168,7 +169,10 @@ def _togli(voce: dict, cwd: Path, fatti, esegui) -> str | None:
     nota = ""
     if f["rif"]:
         nota = f" [ramo {f['ramo']} a {f['sha']}]"
-        if f["in_main"] and not protetto(f["ramo"]):
+        rifiuto = non_si_toglie(f["ramo"]) if f["in_main"] else None
+        if rifiuto:  # K60: col nome insolito si cancellerebbe un altro ramo; i protetti non si toccano mai
+            nota += f" ({rifiuto})"
+        elif f["in_main"]:
             _git(esegui, cwd, "branch", "-D", f["ramo"])
             esegui(comando_cancella(f["ramo"]), cwd=str(cwd), capture_output=True, text=True)
     return nota
