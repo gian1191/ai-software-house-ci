@@ -21,6 +21,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from tools import ambiente_pulito
+
 RADICE = Path(__file__).resolve().parent.parent
 BASE_JSON = Path(__file__).with_name("copertura_js_base.json")
 RIFERIMENTO = re.compile(r"^[\w./-]{1,100}$")
@@ -77,13 +79,10 @@ def misura(radice: Path = RADICE) -> dict[str, dict[int, int]]:
         return {}
     with tempfile.TemporaryDirectory() as cartella:
         destinazione = Path(cartella) / "copertura.lcov"
-        # Node gira fuori dal recinto: niente memoria dei programmi già letti, che sta nella cartella
-        # provvisoria e chiunque potrebbe averci lasciato qualcosa (K62).
-        env = {nome: valore for nome, valore in os.environ.items() if nome != "NODE_COMPILE_CACHE"}
-        env["NODE_DISABLE_COMPILE_CACHE"] = "1"
+        # Node gira fuori dal recinto: niente memoria dei programmi già letti (K62, G14).
         esito = subprocess.run(["node", "--test", "--experimental-test-coverage", "--test-reporter=lcov",
                                 f"--test-reporter-destination={destinazione}", *prove], cwd=radice, capture_output=True,
-                               text=True, check=False, env=env)
+                               text=True, check=False, env=ambiente_pulito.per_node(os.environ))
         if esito.returncode != 0:
             raise RuntimeError("una prova JavaScript è rossa:\n" + (esito.stdout + esito.stderr)[-1500:])
         return leggi_lcov(destinazione.read_text(encoding="utf-8")) if destinazione.exists() else {}

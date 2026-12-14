@@ -9,3 +9,4 @@ roles: [Developer_Agent, QA_Agent]
 - Crea backup automatico prima di modificare file esistenti
 - Valida i percorsi: niente traversal (../), niente percorsi assoluti fuori progetto
 - Logga ogni operazione bloccata con motivo e timestamp
+- Nota della casa: i file che finiscono in `.env` non si leggono nel recinto, per scelta: se un progetto ne ha bisogno mentre gira, si ferma con Operation not permitted

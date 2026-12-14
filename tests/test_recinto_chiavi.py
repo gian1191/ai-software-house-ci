@@ -20,6 +20,9 @@ from unittest import mock
 from tools import recinto
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
+# K83: i nomi delle chiavi restano chiusi, i file di codice con «.env.» in mezzo al nome si leggono.
+CHIUSI_K83 = ("telegram.env", "qualcosa.env", ".env", ".env.local", ".env.example")
+LEGGIBILI_K83 = ("jest.env.js", "config.env.ts", ".envrc", "environment.py")
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
                 "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
 
@@ -107,6 +110,22 @@ class ProfiloChiaviTest(unittest.TestCase):
             with self.subTest(percorso=percorso):
                 self.assertTrue(leggibile(profilo, percorso))
 
+    def test_k83_chiusi_i_nomi_delle_chiavi_e_leggibile_il_codice_con_env_in_mezzo(self):
+        # K83: chiusi i nomi che cominciano con «.env» e quelli che finiscono proprio in «.env»;
+        # un file di codice con «.env.» in mezzo al nome (jest.env.js) si legge.
+        profilo = self.profilo()
+        for nome in CHIUSI_K83:
+            with self.subTest(nome=nome):
+                self.assertFalse(leggibile(profilo, self.lavoro / nome))
+                self.assertFalse(leggibile(profilo, self.lavoro / "sotto" / nome))
+        for nome in LEGGIBILI_K83:
+            with self.subTest(nome=nome):
+                self.assertTrue(leggibile(profilo, self.lavoro / nome))
+                self.assertTrue(leggibile(profilo, self.lavoro / "sotto" / nome))
+
+    def test_k83_la_regola_sono_due_regole_semplici(self):
+        self.assertEqual(recinto.NOMI_CON_CHIAVI, '(regex #"/\\.env(\\.[^/]*)?$") (regex #"\\.env$")')
+
     def test_restano_chiusi_anche_se_la_cartella_personale_venisse_riaperta(self):
         # Seconda difesa: se un giorno una porta riaprisse tutta la cartella personale, questi divieti
         # (che stanno dopo tutti i permessi) la richiudono.
@@ -169,6 +188,30 @@ class ChiaviConIlRecintoVeroTest(unittest.TestCase):
         aperto = self.gira("cat config/normale.txt")
         self.assertEqual(aperto.returncode, 0, aperto.stderr)
         self.assertEqual(aperto.stdout, "si legge")
+
+    def test_k83_i_nomi_delle_chiavi_chiusi_e_il_codice_con_env_in_mezzo_si_legge(self):
+        for nome in (*CHIUSI_K83, *LEGGIBILI_K83):
+            (self.lavoro / nome).write_text(f"contenuto-finto-{nome}")
+        for nome in CHIUSI_K83:
+            with self.subTest(nome=nome):
+                esito = self.gira(["/bin/cat", nome])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("contenuto-finto", esito.stdout)
+                self.assertIn("Operation not permitted", esito.stderr)
+        for nome in LEGGIBILI_K83:
+            with self.subTest(nome=nome):
+                esito = self.gira(["/bin/cat", nome])
+                self.assertEqual(esito.returncode, 0, esito.stderr)
+                self.assertEqual(esito.stdout, f"contenuto-finto-{nome}")
+
+
+class NotaPerIlDeveloperTest(unittest.TestCase):
+    """K83: chi scrive il codice sa perché un file che finisce in .env si ferma con «Operation not permitted»."""
+
+    def test_la_nota_sui_file_env_c_e(self):
+        foglio = Path(__file__).resolve().parent.parent / "skills" / "hook-di-sicurezza.md"
+        self.assertIn("i file che finiscono in `.env` non si leggono nel recinto, per scelta: se un progetto ne "
+                      "ha bisogno mentre gira, si ferma con Operation not permitted", foglio.read_text())
 
 
 if __name__ == "__main__":

@@ -136,6 +136,54 @@ class Progetti(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(ct.prova_js(radice, ["t.test.js"], [], radice, {"PATH": ""}), (False, []))
 
+    def test_node_parte_senza_la_memoria_dei_programmi_gia_letti(self):
+        # G14: i due lanci di Node (prove con copertura e mutazioni) non usano la memoria della cartella provvisoria.
+        radice = self.progetto({"src/a.js": "module.exports = 1;\n", "tests/a.test.js": "require('../src/a.js');\n"})
+        ambienti = []
+
+        def finto(argv, **opzioni):
+            ambienti.append((Path(argv[0]).name, opzioni.get("env")))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        def mutazioni_finte(radice, linguaggi, comandi, prepara, ambiente):
+            ambienti.extend((Path(c[0]).name, ambiente) for c in comandi if Path(c[0]).name == "node")
+            return []
+
+        voci = {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata", "PATH": os.environ.get("PATH", "")}
+        with mock.patch.dict(os.environ, voci), mock.patch.object(ct.subprocess, "run", side_effect=finto), \
+                mock.patch.object(ct.shutil, "which", return_value="/bin/node"), \
+                mock.patch.object(ct, "file_del_progetto", return_value=["src/a.js", "tests/a.test.js"]), \
+                mock.patch.object(ct, "scoperte_lcov", return_value=[]), \
+                mock.patch.object(ct.copertura_shell, "eseguite", return_value=set()), \
+                mock.patch.object(ct.copertura_mutazioni, "verifica", side_effect=mutazioni_finte), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(ct.controlla(radice, con_mutazioni=True), (0, []))
+        self.assertEqual([nome for nome, _ in ambienti], ["node", "node"])
+        for _, env in ambienti:
+            self.assertEqual(env.get("NODE_DISABLE_COMPILE_CACHE"), "1")
+            self.assertFalse("NODE_COMPILE_CACHE" in env, "Node riceve ancora la memoria della cartella provvisoria")
+
+    def test_copia_dentro_un_progetto_si_carica_da_sola(self):
+        # G14: la copia in un progetto (tools/copertura_totale.py) non ha accanto tools/ambiente_pulito.py della casa:
+        # parte lo stesso, e la cartella sopra (quella del progetto) non viene mai letta come codice.
+        casa = Path(__file__).resolve().parents[1] / "tools" / "hooks"
+        with tempfile.TemporaryDirectory() as d:
+            cartella = Path(d) / "tools"
+            cartella.mkdir()
+            for nome in ("copertura_totale.py", "copertura_shell.py", "copertura_mutazioni.py"):
+                shutil.copyfile(casa / nome, cartella / nome)
+            (Path(d) / "ambiente_pulito.py").write_text("raise SystemExit('letto il codice del progetto')\n")
+            sonda = (f"import runpy; m = runpy.run_path({str(cartella / 'copertura_totale.py')!r}); "
+                     "print(m['per_node']({'NODE_COMPILE_CACHE': 'a', 'B': 'b'}))")
+            uscita = subprocess.run([sys.executable, "-c", sonda], cwd=d, capture_output=True, text=True, check=False)
+        self.assertNotIn("letto il codice del progetto", uscita.stdout + uscita.stderr)
+        self.assertEqual(uscita.stdout.strip(), "{'NODE_COMPILE_CACHE': 'a', 'B': 'b'}", uscita.stderr)
+        with tempfile.TemporaryDirectory() as d:
+            for posto in ("tools/copertura_totale.py", "tools/hooks/copertura_totale.py"):  # copia; casa senza il file
+                with mock.patch.object(ct, "__file__", str(Path(d) / posto)):
+                    self.assertIs(ct._funzione_per_node(), dict, posto)
+        self.assertIsNot(ct.per_node, dict)  # nella casa la funzione vera
+
     def test_messaggi(self):
         for esito, atteso in (((0, []), "ok"), ((ct.ROSSO, []), "FAIL: almeno"), ((ct.SOTTO, ["x"] * 31), "e altre 1")):
             with mock.patch.object(ct, "controlla", return_value=esito), redirect_stdout(io.StringIO()) as uscita:

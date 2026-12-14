@@ -17,6 +17,7 @@ Uscita: 0 tutto a posto; 1 una prova è rossa; 3 prove verdi ma copertura sotto 
 """
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
@@ -33,6 +34,25 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))
 import copertura_mutazioni  # noqa: E402
 import copertura_shell  # noqa: E402  (sta accanto a questo file, anche nella copia dentro il progetto)
+
+
+def _funzione_per_node():
+    """`per_node` di tools/ambiente_pulito.py: l'ambiente di Node senza la memoria della cartella provvisoria (G14).
+
+    Si carica solo nella casa, dove questo file sta in tools/hooks/ e la funzione una cartella sopra. La copia
+    dentro un progetto (tools/copertura_totale.py) non ce l'ha: lì la cartella sopra è quella del progetto, il cui
+    codice non si carica mai qui dentro, e l'ambiente resta com'è (una copia)."""
+    qui = Path(__file__).resolve().parent
+    file = qui.parent / "ambiente_pulito.py"
+    if qui.name != "hooks" or not file.is_file():
+        return dict
+    spec = importlib.util.spec_from_file_location("ambiente_pulito_della_casa", file)
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo.per_node
+
+
+per_node = _funzione_per_node()
 
 ROSSO, SOTTO = 1, 3
 DICHIARAZIONI = "copertura.json"
@@ -238,7 +258,7 @@ def mutazioni(radice: Path, sorgenti: dict[str, str], misure: list[dict], prove:
                                                             misura.get("compila")))
             comandi.append(shlex.split(misura["comando"]))
             prepara += [shlex.split(misura["prepara"])] if misura.get("prepara") else []
-    pulito = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    pulito = per_node({**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
     return copertura_mutazioni.verifica(radice, [x for x in linguaggi if x.file], comandi, prepara, pulito)
 
 
@@ -259,7 +279,7 @@ def controlla(radice: Path, con_mutazioni: bool = False) -> tuple[int, list[str]
     sh_prove = [n for n in di(prove, SHELL) if Path(n).stem.endswith(".test")]
     with tempfile.TemporaryDirectory() as cartella:
         tmp = Path(cartella)
-        ambiente = {**os.environ, **copertura_shell.ambiente(tmp), "PYTHONDONTWRITEBYTECODE": "1"}
+        ambiente = per_node({**os.environ, **copertura_shell.ambiente(tmp), "PYTHONDONTWRITEBYTECODE": "1"})
         esiti = [prova_python(radice, py_prove, di(sorgenti, PY), tmp, ambiente),
                  prova_js(radice, js_prove, di(sorgenti, JS), tmp, ambiente)]
         for misura in misure:
