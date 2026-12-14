@@ -11,7 +11,10 @@ from tools import land_checks as lc
 
 class TestRari(unittest.TestCase):
     def test_git_rifiuta_argomenti_strani(self):
-        self.assertEqual(lc.git("diff", "a b; rm"), "")
+        # G47: un argomento rifiutato non è «git ha risposto vuoto»: è un errore, e git non parte nemmeno.
+        with mock.patch.object(lc.subprocess, "run") as lanciato, self.assertRaises(lc.GitNonLeggibile):
+            lc.git("diff", "a b; rm")
+        lanciato.assert_not_called()
 
     def test_argument_findings_file_non_python_valido(self):
         with tempfile.TemporaryDirectory() as d:
@@ -44,6 +47,10 @@ class TestRari(unittest.TestCase):
             self.assertEqual(lc.utf8_findings(["a", "b"]), [("a", 0, "codifica: BOM")])
 
     def test_main_senza_file_e_con_problemi(self):
+        # G47: git risponde vuoto (nessun .gitattributes, nessun commit): la prova non dipende dal .git di chi la lancia.
+        git_vuoto = mock.patch.object(lc, "git", return_value="")
+        git_vuoto.start()
+        self.addCleanup(git_vuoto.stop)
         with mock.patch.object(lc, "added_lines", return_value={}), redirect_stdout(io.StringIO()) as out:
             self.assertEqual(lc.main("base"), 0)
         self.assertIn("nessun file modificato", out.getvalue())
