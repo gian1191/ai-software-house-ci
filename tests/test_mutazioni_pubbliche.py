@@ -40,12 +40,17 @@ A_META = registro(mp.INIZIO, f"File: {FILE}", f"Misura a metà di {FILE}: fatti 
 
 
 class GhFinto:
-    """Risponde ai comandi `gh` come la copia pubblica; si ricorda ogni comando ricevuto."""
+    """Risponde ai comandi `gh` come la copia pubblica; si ricorda ogni comando ricevuto.
+    I comandi `git` vanno al git vero (sulla cartella finta) e si ricordano a parte, in `git`."""
 
     def __init__(self, giri=(), registri=None, rotto=None):
         self.giri, self.registri, self.rotto, self.chiamate, self.opzioni = list(giri), registri or {}, rotto, [], []
+        self.git = []
 
     def __call__(self, argv, **kw):
+        if argv[0] == "git":
+            self.git.append(argv)
+            return subprocess.run(argv, **kw)
         self.chiamate.append(argv)
         self.opzioni.append(kw)
         if self.rotto and self.rotto in argv:
@@ -69,12 +74,28 @@ class Base(unittest.TestCase):
         (self.radice / "tools").mkdir(parents=True)
         for nome in ("ramo_base.py", "gate.py", "pulizia.py", "app.js"):
             (self.radice / "tools" / nome).write_text("x = 1\n", encoding="utf-8")
+        # K85: una copia finta del progetto, con git e con l'elenco dei file pubblici (solo tools/)
+        (self.radice / "tools" / "produzione_manifesto.txt").write_text("# elenco finto\ntools/\n", encoding="utf-8")
+        self.git("init", "-q")
+        self.git("add", "tools")
         self.cartella = self.d / "stato"
         self.base = self.d / "base.json"
         self.detti: list[str] = []
 
     def say(self, testo):
         self.detti.append(testo)
+
+    def git(self, *argomenti):
+        subprocess.run(["git", "-C", str(self.radice), *argomenti], capture_output=True, text=True, check=True)
+
+    def file_vero(self, nome, salva=True):
+        """Un file vero nella copia finta; con `salva` anche salvato in git."""
+        percorso = self.radice / nome
+        percorso.parent.mkdir(parents=True, exist_ok=True)
+        percorso.write_text("x = 1\n", encoding="utf-8")
+        if salva:
+            self.git("add", "--", nome)
+        return nome
 
 
 class LanciaTest(Base):
@@ -85,6 +106,9 @@ class LanciaTest(Base):
                                         "--ref", "sviluppo", "-f", f"file={FILE}"]])
         self.assertEqual(gh.opzioni, [{"capture_output": True, "text": True, "timeout": 120, "check": False}])
         self.assertIn("leggi tools/ramo_base.py", self.detti[-1])
+        self.assertEqual(len(gh.git), 1)  # una sola domanda a git, sul file soltanto (il resto lo provano i file veri)
+        self.assertEqual(gh.git[0][:4], ["git", "--literal-pathspecs", "-C", str(self.radice)])
+        self.assertEqual(gh.git[0][-3:], ["--error-unmatch", "--", FILE])
 
     def test_un_altro_ramo_si_puo_scegliere(self):
         gh = GhFinto()
@@ -98,6 +122,59 @@ class LanciaTest(Base):
                 self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 2)
                 self.assertEqual(gh.chiamate, [])
 
+    def test_un_file_vero_dal_nome_strano_non_parte(self):
+        """K85 nota A: i file ci sono davvero e sono salvati in git: li ferma solo la regola sul nome."""
+        for nome in ("tools/a b.py", "tools/a;b.py", "tools/a$b.py", "tools/a`b`.py", "tools/a\nb.py"):
+            with self.subTest(nome=nome):
+                self.file_vero(nome)
+                gh = GhFinto()
+                self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 2)
+                self.assertEqual((gh.chiamate, gh.git), ([], []))
+
+    def test_un_file_non_salvato_in_git_non_parte(self):
+        """K85 nota C: un file sul disco ma non salvato nel progetto non finisce nel titolo di un giro pubblico."""
+        nome = self.file_vero("tools/di_lavoro.py", salva=False)
+        gh = GhFinto()
+        self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+        self.assertIn("non fa parte della copia pubblica", self.detti[-1])
+        self.assertIn("git", self.detti[-1])
+
+    def test_un_file_fuori_dall_elenco_pubblico_non_parte(self):
+        """K85 nota C: salvato in git ma fuori da tools/produzione_manifesto.txt (per esempio dentro runs/)."""
+        for nome in ("runs/casa/giro.py", "privato/x.js"):
+            with self.subTest(nome=nome):
+                self.file_vero(nome)
+                gh = GhFinto()
+                self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 3)
+                self.assertEqual((gh.chiamate, gh.git), ([], []))  # git non serve: l'elenco basta
+                self.assertIn("non fa parte della copia pubblica", self.detti[-1])
+                self.assertIn("produzione_manifesto.txt", self.detti[-1])
+
+    def test_un_file_tolto_dall_elenco_con_il_punto_esclamativo_non_parte(self):
+        (self.radice / "tools" / "produzione_manifesto.txt").write_text("tools/\n!tools/gate.py\n", encoding="utf-8")
+        gh = GhFinto()
+        self.assertEqual(mp.lancia("tools/gate.py", esegui=gh, radice=self.radice, say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+
+    def test_senza_elenco_pubblico_non_parte_niente(self):
+        (self.radice / "tools" / "produzione_manifesto.txt").unlink()
+        gh = GhFinto()
+        self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+        self.assertIn("non trovo l'elenco", self.detti[-1])
+
+    def test_git_che_non_risponde_non_fa_partire_niente(self):
+        chiamate = []
+
+        def senza_git(argv, **kw):
+            chiamate.append(argv)
+            if argv[0] == "git":
+                raise FileNotFoundError("git")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        self.assertEqual(mp.lancia(FILE, esegui=senza_git, radice=self.radice, say=self.say), 3)
+        self.assertEqual([c[0] for c in chiamate], ["git"])
+
     def test_gh_che_rifiuta_lo_dice(self):
         gh = GhFinto(rotto="workflow")
         self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, say=self.say), 1)
@@ -105,6 +182,8 @@ class LanciaTest(Base):
 
     def test_gh_che_rifiuta_senza_dire_perche(self):
         def muto(argv, **kw):
+            if argv[0] == "git":
+                return subprocess.run(argv, **kw)
             return subprocess.CompletedProcess(argv, 1, "", "")
         self.assertEqual(mp.lancia(FILE, esegui=muto, radice=self.radice, say=self.say), 1)
         self.assertIn("nessun messaggio", self.detti[-1])
@@ -115,6 +194,8 @@ class LanciaTest(Base):
 
     def test_gh_che_manca_lo_dice(self):
         def manca(argv, **kw):
+            if argv[0] == "git":
+                return subprocess.run(argv, **kw)
             raise FileNotFoundError("gh")
         self.assertEqual(mp.lancia(FILE, esegui=manca, radice=self.radice, say=self.say), 1)
         self.assertIn("gh", self.detti[-1])
@@ -144,7 +225,7 @@ class LeggiTest(Base):
         self.leggi(gh)
         self.assertEqual(self.base.read_text(encoding="utf-8"),
                          '{\n "nota": "già",\n "voti": {\n  "tools/ramo_base.py": 90,\n  "tools/zeta.py": 80\n }\n}\n')
-        self.assertFalse(any(c[0] == "git" for c in gh.chiamate))  # senza controlla_cartella git non si chiede
+        self.assertEqual(gh.git, [])  # senza controlla_cartella git non si chiede
 
     def test_senza_base_aggiorna_non_tocca_niente(self):
         self.leggi(GhFinto([giro(7)], {7: FINITO}), aggiorna=False)
@@ -279,6 +360,23 @@ class ScegliTest(Base):
         for nome in ("../r/tools/gate.py", "tools/gate.txt", "tools/manca.py", "tools/$(x).py"):
             with self.subTest(nome=nome), self.assertRaises(ValueError):
                 self.scegli(nome)
+
+    def test_il_file_chiesto_vero_dal_nome_strano_e_rifiutato(self):
+        for nome in ("tools/a b.py", "tools/a;b.py", "tools/a$b.py"):
+            with self.subTest(nome=nome), self.assertRaises(ValueError):
+                self.scegli(self.file_vero(nome))
+
+    def test_il_file_chiesto_fuori_dalla_copia_pubblica_e_rifiutato(self):
+        for nome in (self.file_vero("tools/di_lavoro.py", salva=False), self.file_vero("runs/giro.py")):
+            with self.subTest(nome=nome), self.assertRaises(ValueError) as errore:
+                self.scegli(nome)
+            self.assertIn("non fa parte della copia pubblica", str(errore.exception))
+
+    def test_di_notte_salta_i_file_fuori_dalla_copia_pubblica(self):
+        elenco = self.d / "importanti.txt"
+        elenco.write_text(f"{self.file_vero('tools/di_lavoro.py', salva=False)}  C80\n"
+                          f"{self.file_vero('runs/giro.py')}  C80\ntools/pulizia.py  C80\n", encoding="utf-8")
+        self.assertEqual(mp.scegli("", radice=self.radice, cartella=self.cartella, elenco=elenco), "tools/pulizia.py")
 
     def test_di_notte_il_primo_mai_misurato(self):
         self.assertEqual(self.scegli(), "tools/gate.py")
@@ -428,12 +526,23 @@ class MainTest(Base):
         self.assertEqual(uscita.returncode, 2)
 
     def test_da_riga_di_comando_passa_gli_argomenti_e_il_codice(self):
+        # Il git vero non serve e a volte non c'è: la verifica della promozione lancia le prove in una cartella
+        # estratta, senza .git. Qui git è finto e risponde «salvato» solo alla domanda giusta, sul file chiesto.
+        domande = []
+
+        def git_finto(argv, **kw):
+            domande.append(argv)
+            salvato = argv[:2] == ["git", "--literal-pathspecs"] and argv[-3:] == ["--error-unmatch", "--", FILE]
+            return subprocess.CompletedProcess(argv, 0 if salvato else 1, "", "")
+
         uscita = io.StringIO()
         with mock.patch.object(sys, "argv", ["mutazioni_pubbliche", "scegli", FILE]), redirect_stdout(uscita), \
-                warnings.catch_warnings(), self.assertRaises(SystemExit) as fine:
+                mock.patch("subprocess.run", git_finto), warnings.catch_warnings(), \
+                self.assertRaises(SystemExit) as fine:
             warnings.simplefilter("ignore", RuntimeWarning)  # runpy avvisa che il modulo è già caricato
             runpy.run_module("tools.mutazioni_pubbliche", run_name="__main__")
         self.assertEqual((fine.exception.code, uscita.getvalue()), (0, FILE + "\n"))
+        self.assertEqual(len(domande), 1)
 
 
 if __name__ == "__main__":
