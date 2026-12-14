@@ -1,4 +1,6 @@
 """Controllo di un riferimento git ricevuto da fuori: niente opzioni, niente spazi o caratteri strani."""
+from __future__ import annotations
+
 import re
 
 _RIFERIMENTO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./@^~-]{0,199}")

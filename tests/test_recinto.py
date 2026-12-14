@@ -218,8 +218,8 @@ class ProfiloTest(unittest.TestCase):
             self.assertIn(str((self.casa / nome).resolve()), self.profilo)
 
     def test_file_env_nascosti_ovunque(self):
-        # B95: ogni nome che finisce in .env, non solo quelli che si chiamano proprio .env
-        self.assertIn('(deny file-read* (regex #"\\.env(\\.[^/]*)?$"))', self.profilo)
+        # B95 e K83: i nomi che cominciano con .env e quelli che finiscono proprio in .env
+        self.assertIn('(deny file-read* (regex #"/\\.env(\\.[^/]*)?$") (regex #"\\.env$"))', self.profilo)
 
     def test_si_scrive_solo_nel_lavoro_e_nella_provvisoria_del_comando(self):
         self.assertIn("(deny file-write*)", self.profilo)
@@ -315,11 +315,13 @@ class ProfiloIdenticoTest(unittest.TestCase):
     # K41 (sessione L69): impronte rifatte apposta, il recinto ora parte da «tutto vietato».
     # B95 (sessione L198): impronte rifatte apposta, chiusi per nome anche la chiave di Telegram, i file
     # sciolti con le password e ogni nome che finisce in .env.
+    # K83 (sessione L246): impronte rifatte apposta, la regola dei .env torna a due regole semplici:
+    # i nomi che cominciano con .env e quelli che finiscono proprio in .env (jest.env.js si legge).
     PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
                   "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "da17abfe2bb407490cb156c20a32de7c1e5d845dd5d0dea8c3adbbfc6937827f",
-             SCORTA: "74e7fdbd652d9a2bca802ae803797e8340196b6707bf648897d235d5191ce9ed"}
+    PRIMA = {None: "270064babfa52f4aa1ce1e70ff64e6f1db137be6ab920bb8b25b5c5ef0753e21",
+             SCORTA: "4b8647eca8f84b785c4916f2f6c0e625414472064da63f0db0b9d14068244072"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
