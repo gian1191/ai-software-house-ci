@@ -8,6 +8,8 @@ Serve per le riparazioni di sicurezza non ancora pubblicate: nella copia si legg
 """
 import re
 
+from tools import pubblico_scanner
+
 PROMOZIONE = "Promozione in main (automatica)"
 GENERICO = "un lavoro della casa"
 MASSIMO = 100
@@ -27,9 +29,15 @@ def riservato(oggetto: str) -> bool:
 def pulita(frase: str, massimo: int = MASSIMO) -> str:
     """Una riga breve e sicura; vuota se contiene dati personali o se il lavoro è riservato."""
     riga = _TITOLARE.sub("Titolare", " ".join((frase or "").split()))
-    if not riga or riservato(riga) or _PERSONALE.search(riga):
+    if not riga or riservato(riga) or _PERSONALE.search(riga) or _caso_dello_scanner(riga):
         return ""
     return _intera(riga, massimo)
+
+
+def _caso_dello_scanner(riga: str) -> bool:
+    """K81: le regole fisse dello scanner della copia pubblica. Le parole private (file sul Mac) le guarda il portiere
+    in pubblico_giro.titolo_sicuro, da cui passa ogni titolo prima di andare nella copia: qui non si rilegge niente."""
+    return any(True for _ in pubblico_scanner.casi_nel_testo(riga, "titolo", {}))
 
 
 def _intera(riga: str, massimo: int) -> str:

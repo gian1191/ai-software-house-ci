@@ -526,12 +526,23 @@ class MainTest(Base):
         self.assertEqual(uscita.returncode, 2)
 
     def test_da_riga_di_comando_passa_gli_argomenti_e_il_codice(self):
+        # Il git vero non serve e a volte non c'è: la verifica della promozione lancia le prove in una cartella
+        # estratta, senza .git. Qui git è finto e risponde «salvato» solo alla domanda giusta, sul file chiesto.
+        domande = []
+
+        def git_finto(argv, **kw):
+            domande.append(argv)
+            salvato = argv[:2] == ["git", "--literal-pathspecs"] and argv[-3:] == ["--error-unmatch", "--", FILE]
+            return subprocess.CompletedProcess(argv, 0 if salvato else 1, "", "")
+
         uscita = io.StringIO()
         with mock.patch.object(sys, "argv", ["mutazioni_pubbliche", "scegli", FILE]), redirect_stdout(uscita), \
-                warnings.catch_warnings(), self.assertRaises(SystemExit) as fine:
+                mock.patch("subprocess.run", git_finto), warnings.catch_warnings(), \
+                self.assertRaises(SystemExit) as fine:
             warnings.simplefilter("ignore", RuntimeWarning)  # runpy avvisa che il modulo è già caricato
             runpy.run_module("tools.mutazioni_pubbliche", run_name="__main__")
         self.assertEqual((fine.exception.code, uscita.getvalue()), (0, FILE + "\n"))
+        self.assertEqual(len(domande), 1)
 
 
 if __name__ == "__main__":

@@ -340,5 +340,8 @@ tools/ambiente_pulito.py
 tools/copertura_js.py
 tools/mutazioni_tutte.py
 tools/hooks/copertura_totale.py
+# 14/12/2026: sessione L245, ordine K81
+tools/pubblico_giro.py
+tools/titoli_pubblici.py
 # 14/12/2026: sessione L249, ordine K85
 tools/mutazioni_pubbliche.py
