@@ -6,6 +6,7 @@ gira anche in una cartella estratta senza .git, come fa tools/promozione_verific
   Il Revisore deve lanciare il land_checks della copia fidata (la base), quindi «NON superati».
 - G28: le prove toccate dal lavoro si contano dal ramo base (sviluppo), non da main.
 """
+import contextlib
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import revisore_controlli
+from tools import recinto, revisore_controlli
 
 RADICE = Path(__file__).resolve().parent.parent
 FINTO_LAND_CHECKS = 'print("ok")\nraise SystemExit(0)\n'
@@ -124,6 +125,8 @@ class RevisoreControlliFidati(unittest.TestCase):
             testo = revisore_controlli.raccogli(str(self.casa.radice), "senza-base", "x", esegui_comando=registra)
         self.assertTrue(self.sezione_controlli(testo).startswith(
             "Controlli di stile, tipi e regole (land_checks):\nNON superati: controlli non lanciati"), testo)
+        # Il motivo vero: il ramo base non c'è, quindi è «git read-tree» a fallire (non «manca land_checks.py»).
+        self.assertIn("(git read-tree origin/ramo-che-non-esiste:tools: ", testo)
         self.assertFalse(revisore_controlli.tutto_ok(testo))
         self.assertFalse(any("tools.land_checks" in comando for comando in chiamati))
 
@@ -145,6 +148,26 @@ class RevisoreControlliFidati(unittest.TestCase):
         self.assertEqual(cartella, str(self.casa.radice))
         self.assertNotEqual(sorgente, FINTO_LAND_CHECKS)
         self.assertFalse(Path(scorta).exists(), "la copia fidata si butta alla fine")
+
+
+class EseguiPassaLaScortaAlRecinto(unittest.TestCase):
+    """G27: `esegui` dà la copia fidata al recinto. Senza, dentro il recinto la copia non si legge
+    («No module named 'tools'») e il Revisore boccia ogni lavoro, anche quelli puliti."""
+
+    def test_la_scorta_arriva_al_recinto(self):
+        visti = []
+
+        @contextlib.contextmanager
+        def chiuso_finto(comando, cartella, **opzioni):
+            visti.append((comando, cartella, opzioni))
+            yield recinto.Chiuso(["/bin/sh", "-c", "exit 0"], Path(cartella), Path(cartella))
+
+        with tempfile.TemporaryDirectory() as cartella, \
+                mock.patch.object(revisore_controlli.recinto, "chiuso", chiuso_finto):
+            copia = Path(cartella) / "copia-fidata"
+            codice, _ = revisore_controlli.esegui(["true"], cartella, scorta=copia)
+        self.assertEqual(codice, 0)
+        self.assertEqual(visti, [(["true"], cartella, {"scorta": copia})])
 
 
 class CopiaFidataCheNonSiFa(unittest.TestCase):
