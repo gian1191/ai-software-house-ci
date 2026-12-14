@@ -357,6 +357,24 @@ class TestJs(Base):
         with mock.patch.object(mt.subprocess, "run", return_value=mock.Mock(returncode=1, stderr=b"")):
             self.assertEqual(mt.perche_non_valido("", "x.js"), "node: non si legge")
 
+    def test_node_parte_senza_la_memoria_dei_programmi_gia_letti(self):
+        # G14: anche qui Node non prende per buona la memoria lasciata nella cartella provvisoria.
+        ambienti = []
+
+        def finto(argv, **opzioni):
+            ambienti.append((argv[:2], opzioni.get("env")))
+            return mock.Mock(returncode=0, stderr=b"")
+
+        with mock.patch.dict(os.environ, {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata"}), \
+                mock.patch.object(mt.subprocess, "run", side_effect=finto):
+            mt.lancia(mt.comando("templates/office/mini.js", ["tests/js/mini.test.js"]), self.d, 5)
+            mt.perche_non_valido("let a = 1;\n", "x.js")
+        self.assertEqual([argv for argv, _ in ambienti], [["node", "--test"], ["node", "--check"]])
+        for _, env in ambienti:
+            self.assertEqual(env.get("NODE_DISABLE_COMPILE_CACHE"), "1")
+            self.assertFalse("NODE_COMPILE_CACHE" in env, "Node riceve ancora la memoria della cartella provvisoria")
+            self.assertTrue("PATH" in env)
+
     def test_js_modulo_controllato_come_modulo(self):
         modulo = "export function grande(a) {\n  return a > 1;\n}\nimport { x } from './y.js';\n"
         self.assertTrue(mt.valido(modulo, "x.js"))

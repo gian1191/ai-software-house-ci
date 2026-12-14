@@ -39,7 +39,7 @@ import zlib
 from pathlib import Path
 from typing import Callable
 
-from tools import load_guard, notifica_esito, percorsi
+from tools import ambiente_pulito, load_guard, notifica_esito, percorsi
 from tools import mutazioni_critici as critici
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -175,10 +175,11 @@ def comando(modulo: str, prove: list[str]) -> list[str]:
 
 
 def lancia(argv: list[str], copia: Path, limite: float) -> str:
-    """«verdi», «rosse» o «tempo» (niente .pyc: una mutazione della stessa lunghezza userebbe il codice vecchio)."""
+    """«verdi», «rosse» o «tempo» (niente .pyc: una mutazione della stessa lunghezza userebbe il codice vecchio).
+    Node, quando c'è, non usa la memoria dei programmi già letti lasciata nella cartella provvisoria (G14)."""
     try:
         esito = subprocess.run(argv, cwd=copia, capture_output=True, check=False, timeout=limite,
-                               env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                               env=ambiente_pulito.per_node({**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}))
     except subprocess.TimeoutExpired:
         return "tempo"
     except OSError:
@@ -199,7 +200,8 @@ def perche_non_valido(mutato: str, modulo: str) -> str:
         return ""
     argv = ["node", "--check", *(["--input-type=module"] if _MODULO_JS.search(mutato) else [])]
     try:
-        esito = subprocess.run(argv, input=mutato.encode("utf-8"), capture_output=True, check=False, timeout=60)
+        esito = subprocess.run(argv, input=mutato.encode("utf-8"), capture_output=True, check=False, timeout=60,
+                               env=ambiente_pulito.per_node(os.environ))
     except (OSError, subprocess.SubprocessError) as errore:
         return f"node non risponde: {type(errore).__name__}"
     righe = [r for r in esito.stderr.decode("utf-8", "replace").splitlines() if "Error" in r]
