@@ -297,6 +297,11 @@ def controlla(radice: Path, con_mutazioni: bool = False) -> tuple[int, list[str]
     mancanti += [f"{n}: linguaggio {t} senza misura; dichiarala in {DICHIARAZIONI} (comando e rapporto lcov)"
                  for n, t in sorgenti.items() if t not in note]
     mancanti += vie_di_fuga(radice, sorgenti)
+    # B57: JavaScript e shell che sembrano prove (cartella test/, …Test.js) ma che nessun comando lancia non sono
+    # né provati né misurati. Python no: coverage misura tutto fuori da tests/.
+    lanciate = set(js_prove + sh_prove)
+    mancanti += [f"{n}: prova mai lanciata: rinominala *.test{Path(n).suffix} oppure spostala"
+                 for n in di(prove, JS | SHELL) if n not in lanciate]
     if con_mutazioni and not mancanti:
         mancanti = mutazioni(radice, sorgenti, misure, (py_prove, js_prove, sh_prove), ambiente)
     return (SOTTO, mancanti) if mancanti else (0, [])

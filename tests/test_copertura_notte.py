@@ -53,6 +53,35 @@ class NotteTest(unittest.TestCase):
         self.assertEqual(self.giro(NOTTE + datetime.timedelta(days=3), 0), 0)
         self.assertEqual(json.loads(self.stato.read_text())[str(self.progetto)]["notti"], 0)
 
+    def test_il_rilancio_non_ferma_il_giro(self):
+        """B57 (R2-5.12): il primo progetto da rilanciare non fa saltare la notte al secondo."""
+        secondo = self.d / "secondo"
+        secondo.mkdir()
+        (secondo / "house-config.json").write_text("{}")
+        self.registro.write_text(f"{self.progetto}\n{secondo}\n")
+        orologio, controllati, rilanci = [NOTTE], [], []
+
+        def rilancio(progetto, uscita):  # la casa dura ore: al ritorno è già giorno
+            rilanci.append(progetto)
+            orologio[0] = GIORNO
+
+        def controllo(progetto):
+            controllati.append(progetto)
+            return (3, "FAIL: x") if progetto == self.progetto else (0, "")
+
+        with redirect_stdout(io.StringIO()):
+            esito = cn.giro(lambda: orologio[0], self.registro, self.stato, self.avvisi, controllo, rilancio)
+        self.assertEqual(controllati, [self.progetto, secondo])
+        self.assertEqual(rilanci, [self.progetto])
+        self.assertEqual(esito, [str(self.progetto)])
+        self.assertEqual(sorted(json.loads(self.stato.read_text())), sorted([str(self.progetto), str(secondo)]))
+
+    def test_avviso_una_volta_sola(self):
+        """Confine: l'avviso si scrive alla terza notte, non alla quarta né alla quinta."""
+        for giorni in range(5):
+            self.assertEqual(self.giro(NOTTE + datetime.timedelta(days=giorni), 3), 1)
+        self.assertEqual(len(self.avvisi.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_registro(self):
         registro = self.d / "nuovo" / "p.txt"
         cn.registra(self.progetto, registro)

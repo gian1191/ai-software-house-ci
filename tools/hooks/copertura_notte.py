@@ -85,8 +85,11 @@ def _leggi_stato(stato: Path) -> dict:
 
 def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = STATO, avvisi: Path = AVVISI,
          controllo=controlla_progetto, rilancio=rilancia) -> list[str]:
-    """I progetti per cui la casa è stata rilanciata."""
-    memoria, rilanciati = _leggi_stato(stato), []
+    """I progetti per cui la casa è stata rilanciata.
+
+    B57: prima si controllano tutti i progetti, poi si rilancia la casa (che può durare ore): un progetto che
+    fallisce non fa più saltare la notte a quelli che vengono dopo di lui."""
+    memoria, da_rilanciare = _leggi_stato(stato), []
     for nome in progetti(registro):
         ora, progetto = adesso(), Path(nome)
         if ora.hour not in ORE_NOTTE:
@@ -108,9 +111,10 @@ def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = 
             with open(avvisi, "a", encoding="utf-8") as aperto:
                 aperto.write(f"{ora:%F}: {nome} fallisce il controllo notturno da {notti} notti sullo stesso "
                              "commit: forse il lavoro della casa aspetta di essere unito.\n")
+        da_rilanciare.append((nome, progetto, uscita))
+    for _, progetto, uscita in da_rilanciare:
         rilancio(progetto, uscita)
-        rilanciati.append(nome)
-    return rilanciati
+    return [nome for nome, _, _ in da_rilanciare]
 
 
 def installa(agenti: Path | None = None, lancia=subprocess.run) -> Path:

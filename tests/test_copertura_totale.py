@@ -102,6 +102,17 @@ class Progetti(unittest.TestCase):
         self.assertEqual(self.controlla(file), (0, []))
         self.assertEqual(self.controlla({**file, "tests/no.test.sh": "exit 1\n"})[0], ct.ROSSO)
 
+    def test_prova_mai_lanciata(self):
+        """B57 (R2-5.6): un file che sembra una prova ma che nessun comando lancia non sfugge alla regola."""
+        for nome, giusto in (("src/test/aiuto.js", "*.test.js"), ("src/ScontoTest.js", "*.test.js"),
+                             ("spec/passi.sh", "*.test.sh"), ("__tests__/conti.mjs", "*.test.mjs")):
+            codice, mancanti = self.controlla({nome: "let a = 1;\n"})
+            self.assertEqual(codice, ct.SOTTO, nome)
+            self.assertEqual(mancanti, [f"{nome}: prova mai lanciata: rinominala {giusto} oppure spostala"])
+        # le prove che si lanciano davvero, e gli aiuti Python in tests/, restano come prima
+        prova = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\n"
+        self.assertEqual(self.controlla({"tests/aiuto.py": "x = 1\n", "tests/test_a.py": prova}), (0, []))
+
     def test_linguaggio_nuovo(self):
         base = {"app.zig": "x\n", "misura.py": "", "tests/t.zig": "y\n"}
         codice, mancanti = self.controlla(base)

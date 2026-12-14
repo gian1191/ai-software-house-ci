@@ -92,6 +92,15 @@ class MutazioniTest(unittest.TestCase):
             esito = copertura_totale.prova_python(radice, ["tests/test_a.py"], [], radice, {})
         self.assertEqual((esito, lancio.call_count), ((True, []), 1))
 
+    def test_soglia_esatta_basta(self):
+        """Confine: il 60% esatto di mutazioni scoperte basta, una in meno no."""
+        prove = [(cm.Mutazione("a.py", n, 0, "=="), n <= 3) for n in range(1, 6)]
+        self.assertEqual(cm.giudica({"Python": prove}), [])
+        prove[0] = (prove[0][0], False)
+        mancanti = cm.giudica({"Python": prove})
+        self.assertIn("solo di 2 su 5", mancanti[0])
+        self.assertEqual(mancanti[1:], [f"a.py:{n}: cambiando «==» in «!=» le prove passano lo stesso" for n in (1, 4, 5)])
+
     def test_avvio_da_riga_di_comando(self):
         cartella = Path(cm.__file__).parent
         ingresso = io.StringIO('{"hook_event_name": "PreToolUse", "tool_input": {"command": "ls"}}')

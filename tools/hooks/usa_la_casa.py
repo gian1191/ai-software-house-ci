@@ -6,7 +6,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 
-ESTENSIONI_CODICE = (".py", ".js", ".ts", ".sh", ".css", ".html")
+ESTENSIONI_CODICE = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".sh", ".bash", ".css",
+                     ".html", ".htm")  # B57: confrontate in minuscolo
 CARTELLE_ESCLUSE = ("tests", "tools/hooks", ".claude", "runs", "docs")
 STRUMENTI_AGENTI = ("Agent", "Task")
 
@@ -27,7 +28,7 @@ def decidi(nome_strumento, percorso, dichiarati):
         return ("chiedi", "Stai per far lavorare altri agenti Claude: serve davvero? Il lavoro va dato alla software house, Claude solo per coordinare.")
 
     nome = os.path.basename(percorso)
-    if not percorso.endswith(ESTENSIONI_CODICE) or nome.startswith("test_"):
+    if not percorso.lower().endswith(ESTENSIONI_CODICE) or nome.startswith("test_"):
         return None
     if any(_in_cartella(percorso, cartella) for cartella in CARTELLE_ESCLUSE):
         return None
@@ -47,11 +48,20 @@ def _leggi_dichiarati(cwd):
         return []
 
 
+def _radice_del_file(percorso):
+    """B57: la radice git del file (non quella della sessione); vuoto se il file non sta in un repository."""
+    cartella = os.path.dirname(percorso)
+    while cartella and not os.path.isdir(cartella) and os.path.dirname(cartella) != cartella:
+        cartella = os.path.dirname(cartella)  # la cartella del file nuovo può non esserci ancora
+    return comune.git(cartella, "rev-parse", "--show-toplevel") if os.path.isdir(cartella) else ""
+
+
 def da_evento(evento):
     nome_strumento = evento.get("tool_name", "")
     percorso = comune.campo(evento, "file_path")
     cwd = evento.get("cwd") or "."
-    radice = comune.git(cwd, "rev-parse", "--show-toplevel") or cwd
+    radice = (percorso and os.path.isabs(percorso) and _radice_del_file(percorso)) \
+        or comune.git(cwd, "rev-parse", "--show-toplevel") or cwd
     if percorso and os.path.isabs(percorso) and \
             os.path.commonpath([os.path.realpath(radice), os.path.realpath(percorso)]) != os.path.realpath(radice):
         return None
