@@ -29,7 +29,10 @@ SECONDI_MASSIMI = 2
 USCITA = Path("docs/architettura/prove-ballerine.md")
 
 # File guardati a mano e giudicati sicuri: (percorso dalla radice, motivo). Vuoto alla nascita.
-ECCEZIONI: tuple[tuple[str, str], ...] = ()
+ECCEZIONI: tuple[tuple[str, str], ...] = (
+    # K54: le prove vere del recinto aspettano in un posto solo (non_compare) e diventano rosse subito.
+    ("tests/test_recinto.py", "attesa necessaria: si controlla che una cosa non succeda"),
+)
 
 _ADESSO = {"now", "today", "utcnow"}
 _NOMI_DATA = {"datetime", "date"}
