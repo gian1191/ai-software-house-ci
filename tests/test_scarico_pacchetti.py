@@ -750,7 +750,7 @@ class FormuleComeLeVecchieTest(unittest.TestCase):
     RIMANDI = (  # (voce, è un rimando a «progetto-prova»?)
         ("progetto-prova", True), ("progetto_prova", True), ("Progetto.Prova", True), ("PROGETTO__prova", True),
         ("progetto-prova[x]", True), ("progetto-prova[a, b]", True), ("progetto-prova []", True),
-        ("  progetto-prova  ", True), ("\tprogetto-prova\t[x]\t", True), (" progetto-prova　", True),
+        ("  progetto-prova  ", True), ("\tprogetto-prova\t[x]\t", True), ("\u00a0progetto-prova\u3000", True),
         ("progetto-prova[a,\tb\n]", True), ("\nprogetto-prova\n", True), ("progetto-prova\n;x", True),
         ("progetto-prova ; python_version < '3.11'", True), ("progetto-prova[x];sys_platform=='linux'", True),
         ("progetto-prova;", True), ("progetto-prova ; \t", True), ("progetto-prova; x; y", True),
@@ -768,7 +768,8 @@ class FormuleComeLeVecchieTest(unittest.TestCase):
         ("<4,>=3.10", "3.10"), (">3.9", None), ("!=3.8", None), (">= 3", None), ("", None), ("   ", None),
         (">=  3.10  ", "3.10"), ("~=3.12.*.1", "3.12"), ("====3.11", None), ("= 3.11", None), (">=3.", None),
         (">=.11", None), ("<3.13, >= 3.9", "3.9"), (",,3.8", "3.8"), (">=3.11 3", None), ("3 .11", None),
-        ("3.11*", "3.11"), ("<", None), (">=3.11; x", None), ("3 .11", None), (">=\t3.11", None),
+        ("3.11*", "3.11"), ("<", None), (">=3.11; x", None), ("3\u00a0.11", None), (">=\t3.11", None),
+        ("3.11.", "3.11"), ("3.11.2", "3.11"), ("3.11a", None), ("3.11.*a", None),
     )
 
     def vecchio_rimando(self, voce):
@@ -803,10 +804,13 @@ class FormuleComeLeVecchieTest(unittest.TestCase):
     def test_un_testo_fatto_apposta_si_legge_in_fretta(self):
         # Con le formule vecchie questi due testi chiedono secondi interi (misurati sul Mac il 14/12/2026:
         # circa 6 s e 2 s), e il tempo cresce con il quadrato della lunghezza. Con le nuove, millesimi.
+        # Lo stesso per le cifre lunghe: «3.» con 20.000 «1» e un «<» in fondo (con [0-9.*]* subito dopo
+        # le cifre del secondo numero, 1,2 s: segnalato dal thread del file sul commit 614727b0).
         spazi = " " * 20_000
         inizio = time.monotonic()
         self.assertFalse(scarico_pacchetti._rimando_a_se_stesso("a" + spazi + "!", "a"))
         self.assertIsNone(scarico_pacchetti._versione_minima(spazi + "<"))
+        self.assertIsNone(scarico_pacchetti._versione_minima("3." + "1" * 20_000 + "<"))
         self.assertLess(time.monotonic() - inizio, 1.0)
 
 

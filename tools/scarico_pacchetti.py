@@ -204,7 +204,7 @@ def _versione_minima(richiesta) -> str | None:
     if not isinstance(richiesta, str) or not re.fullmatch(r"[0-9.*<>=!~, ]+", richiesta):
         return None
     for regola in richiesta.split(","):
-        if trovata := re.fullmatch(r"(>=|~=|===?)?\s*(\d+)\.(\d+)[0-9.*]*", regola.strip()):
+        if trovata := re.fullmatch(r"(>=|~=|===?)?\s*(\d+)\.(\d+)(?:[.*][0-9.*]*)?", regola.strip()):
             return f"{trovata.group(2)}.{trovata.group(3)}"
     return None
 
