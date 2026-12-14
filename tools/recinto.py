@@ -138,7 +138,7 @@ PASSAGGI_DI_SISTEMA = tuple(os.sep + pezzo for pezzo in (
     "dev", "dev/stdin", "dev/stdout", "dev/stderr"))
 # Accanto ai programmi di Homebrew stanno i dati dei suoi servizi (banche dati locali, registri): mai.
 DATI_DEI_SERVIZI = ("/usr/local/var", "/opt/homebrew/var")  # solo-mac: ok (divieti nel profilo del Mac)
-# Le impostazioni di Homebrew (G41): quando /opt/homebrew è riaperta (i suoi programmi stanno nel PATH)
+# Le impostazioni di Homebrew (G41): quando la sua cartella è riaperta (i suoi programmi stanno nel PATH)
 # di questa cartella si leggono solo i certificati pubblici e le impostazioni di openssl (openssl@3,
 # openssl@4…): provato nel recinto, Python e node con le loro librerie di openssl leggono solo quelli.
 # Più `gitconfig`, il file che il git di Homebrew legge per forza quando c'è (senza, si ferma).
@@ -249,7 +249,7 @@ _LANCIATORE = (
     "try:\n    os.setsid()\n"
     "except OSError:\n    pass\n"  # già capo di un gruppo suo (start_new_session di chi chiama): va bene così
     "with open(sys.argv[1], 'a') as segno:\n    segno.write(str(os.getpgrp()) + '\\n')\n"
-    "os.execv(sys.argv[2], sys.argv[2:])\n")
+    "os.execvp(sys.argv[2], sys.argv[2:])\n")  # come subprocess: un nome senza cartella si cerca nel PATH
 
 
 def _lanciatore(segno: Path) -> list[str]:

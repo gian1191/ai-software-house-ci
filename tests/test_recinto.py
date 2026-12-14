@@ -1390,6 +1390,13 @@ class ProgrammiRimastiTest(ProgrammiRimastiMixin, unittest.TestCase):
             self.assertNotEqual(int(esito.stdout), os.getpgrp())
         self.assertFalse(segno.exists())  # il segno se ne va con la provvisoria
 
+    def test_un_recinto_scritto_senza_cartella_si_cerca_nel_path(self):
+        # Come prima di G37: il primo pezzo del comando pronto può essere un nome solo (su Linux, nelle prove).
+        with mock.patch.object(recinto, "comando", return_value=["echo", "ciao"]), \
+                recinto.chiuso("echo ciao", self.lavoro) as dentro:
+            esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60)
+        self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "ciao"), esito.stderr)
+
     def test_chi_chiama_con_un_gruppo_suo_va_bene_lo_stesso(self):
         with recinto.chiuso(f"{self.comando_python()} >/dev/null 2>&1 & sleep 0.3", self.lavoro) as dentro:
             esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60,
