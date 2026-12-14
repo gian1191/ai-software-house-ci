@@ -3,7 +3,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import signal
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from tools import limite_tempo
 
@@ -47,6 +50,166 @@ class LimiteTempoTest(unittest.TestCase):
                     break
                 time.sleep(0.2)
             self.assertFalse(_esiste(pid))
+
+
+# K55: un figlio che si stacca dal gruppo (fork + setsid) non resta acceso dopo il tempo massimo.
+CODICE_STACCATO = (
+    "import os,sys,time\n"
+    "if os.fork()==0:\n"
+    "    os.setsid()\n"
+    "    open(sys.argv[1],'w').write(str(os.getpid()))\n"
+    "    time.sleep(30)\n"
+    "    os._exit(0)\n"
+    "time.sleep(30)\n"
+)
+
+
+def _leggi_numero(percorso: str) -> int:
+    for _ in range(50):
+        if os.path.exists(percorso) and open(percorso, encoding="utf-8").read().strip():
+            return int(open(percorso, encoding="utf-8").read())
+        time.sleep(0.1)
+    raise AssertionError("il figlio non ha scritto il suo numero")
+
+
+class FiglioStaccatoTest(unittest.TestCase):
+    def test_figlio_staccato_non_resta_acceso(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            file_pid = os.path.join(cartella, "pid")
+            inizio = time.time()
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            pid = _leggi_numero(file_pid)
+            vivo = _esiste(pid)
+            if vivo:  # non lasciarlo acceso nemmeno se la prova è rossa
+                os.kill(pid, signal.SIGKILL)
+            self.assertFalse(vivo, "il figlio staccato è ancora acceso")
+            self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
+            self.assertLess(time.time() - inizio, 8)
+
+    def test_figlio_staccato_trovato_anche_solo_col_segno(self):
+        # Senza l'elenco preso allo scadere resta il segno nell'ambiente, che il figlio eredita.
+        with tempfile.TemporaryDirectory() as cartella, \
+                mock.patch.object(limite_tempo, "_discendenti", side_effect=OSError("niente elenco")):
+            file_pid = os.path.join(cartella, "pid")
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            pid = _leggi_numero(file_pid)
+            vivo = _esiste(pid)
+            if vivo:
+                os.kill(pid, signal.SIGKILL)
+            self.assertFalse(vivo)
+            self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
+
+
+class RestaAccesoTest(unittest.TestCase):
+    """Cosa succede quando un processo non si lascia fermare, o non si riesce a controllare."""
+
+    def _scade(self, **finti):
+        with mock.patch.object(limite_tempo.subprocess, "Popen") as popen, \
+                mock.patch.object(limite_tempo.os, "getpgid", return_value=7), \
+                mock.patch.object(limite_tempo.os, "killpg"), \
+                mock.patch.object(limite_tempo, "_processi", return_value={}), \
+                mock.patch("sys.stderr") as errore:
+            popen.return_value.pid = 4242
+            popen.return_value.wait.side_effect = [subprocess.TimeoutExpired("x", 1), 0]
+            with mock.patch.object(limite_tempo, "_ferma_rimasti", **finti):
+                codice = limite_tempo.esegui_con_limite(["x"], 1)
+        scritto = "".join(c.args[0] for c in errore.write.call_args_list)
+        return codice, scritto, popen
+
+    def test_resta_acceso_un_processo(self):
+        codice, scritto, _ = self._scade(return_value=[555, 556])
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+        self.assertNotEqual(codice, limite_tempo.CODICE_SCADUTO)
+        self.assertIn("resta acceso un processo: 555, 556", scritto)
+
+    def test_non_riesco_a_controllare_e_rosso(self):
+        codice, scritto, _ = self._scade(side_effect=OSError("ps rotto"))
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+        self.assertIn("non riesco a controllare", scritto)
+
+    def test_segno_nell_ambiente_del_comando(self):
+        _, _, popen = self._scade(return_value=[])
+        ambiente = popen.call_args.kwargs["env"]
+        self.assertRegex(ambiente[limite_tempo.NOME_SEGNO], r"^[0-9a-f]{32}$")
+
+    def test_ambiente_dato_resta_com_e_piu_il_segno(self):
+        with mock.patch.object(limite_tempo.subprocess, "Popen") as popen:
+            popen.return_value.wait.return_value = 0
+            limite_tempo.esegui_con_limite(["x"], 1, env={"PATH": "/bin"})
+        self.assertEqual(set(popen.call_args.kwargs["env"]), {"PATH", limite_tempo.NOME_SEGNO})
+
+
+class ElenchiProcessiTest(unittest.TestCase):
+    def test_elenco_ps(self):
+        uscita = "  10     1 /bin/sh -c x A=1\n  11    10 sleep 30 ASH_LIMITE_TEMPO_SEGNO=abc\n  12 1\nrotta\n"
+        with mock.patch.object(limite_tempo.subprocess, "run") as run:
+            run.return_value.stdout = uscita
+            processi = limite_tempo._elenco_ps()
+        self.assertEqual(processi, {10: (1, "/bin/sh -c x A=1"), 11: (10, "sleep 30 ASH_LIMITE_TEMPO_SEGNO=abc"),
+                                    12: (1, "")})
+        self.assertIn("-E", run.call_args.args[0])
+
+    def test_elenco_proc(self):
+        with tempfile.TemporaryDirectory() as radice:
+            radice = Path(radice)
+            for numero, stato, comando, ambiente in (
+                    ("20", "20 (sh) S 1 20", b"sh\0-c\0", b"A=1\0"),
+                    ("21", "21 (a b) c) S 20 20", b"sleep\x0030\0", b"ASH_LIMITE_TEMPO_SEGNO=xyz\0"),
+                    ("22", "22 (rotto)", b"x", b"")):
+                cartella = radice / numero
+                cartella.mkdir()
+                (cartella / "stat").write_text(stato)
+                (cartella / "cmdline").write_bytes(comando)
+                (cartella / "environ").write_bytes(ambiente)
+            (radice / "23").mkdir()  # di un altro utente o già finito: niente da leggere
+            (radice / "self").mkdir()
+            processi = limite_tempo._elenco_proc(radice)
+        self.assertEqual(sorted(processi), [20, 21])
+        self.assertEqual(processi[21][0], 20)
+        self.assertIn("ASH_LIMITE_TEMPO_SEGNO=xyz", processi[21][1])
+
+    def test_processi_sceglie_la_strada(self):
+        with mock.patch.object(limite_tempo, "_elenco_proc", return_value={1: (0, "a")}) as proc, \
+                mock.patch.object(limite_tempo, "_elenco_ps", return_value={2: (0, "b")}) as ps, \
+                mock.patch.object(limite_tempo, "PROC", mock.Mock(is_dir=lambda: True)) as finta:
+            self.assertEqual(limite_tempo._processi("linux"), {1: (0, "a")})
+            self.assertEqual(limite_tempo._processi("darwin"), {2: (0, "b")})
+        proc.assert_called_once_with(finta)
+        ps.assert_called_once_with()
+
+    def test_discendenti(self):
+        processi = {1: (0, "init"), 5: (1, "a"), 6: (5, "b"), 7: (6, "c"), 8: (1, "estraneo")}
+        self.assertEqual(limite_tempo._discendenti(5, processi), {5: "a", 6: "b", 7: "c"})
+        self.assertEqual(limite_tempo._discendenti(99, {99: (99, "giro")}), {99: "giro"})
+
+    def test_rimasti_segno_o_stesso_discendente(self):
+        segno = "s1"
+        processi = {os.getpid(): (1, f"io {limite_tempo.NOME_SEGNO}=s1"), 30: (1, f"x {limite_tempo.NOME_SEGNO}=s1"),
+                    31: (1, "sleep 30 A=1"), 32: (1, "altro programma"), 33: (1, "y")}
+        with mock.patch.object(limite_tempo, "_processi", return_value=processi):
+            rimasti = limite_tempo._rimasti(segno, {31: "sleep 30 A=1", 32: "sleep 30 A=1", 34: "z"})
+        self.assertEqual(rimasti, [30, 31])  # 32 ha preso un numero libero: è un altro, non si tocca
+        self.assertFalse(limite_tempo._stesso("x", ""))
+
+    def test_manda_ignora_chi_non_c_e(self):
+        with mock.patch.object(limite_tempo.os, "kill", side_effect=[ProcessLookupError, PermissionError, None]) as kill:
+            limite_tempo._manda([1, 2, 3], signal.SIGTERM)
+        self.assertEqual(kill.call_count, 3)
+
+    def test_ferma_rimasti(self):
+        with mock.patch.object(limite_tempo, "_rimasti", return_value=[]) as rimasti, \
+                mock.patch.object(limite_tempo, "_manda") as manda:
+            self.assertEqual(limite_tempo._ferma_rimasti("s", {}), [])
+        rimasti.assert_called_once()
+        manda.assert_not_called()
+
+    def test_ferma_rimasti_testardo(self):
+        with mock.patch.object(limite_tempo, "_rimasti", return_value=[77]), \
+                mock.patch.object(limite_tempo, "_manda") as manda, \
+                mock.patch.object(limite_tempo, "SECONDI_DI_GARBO", 0.15), \
+                mock.patch.object(limite_tempo.time, "sleep"):
+            self.assertEqual(limite_tempo._ferma_rimasti("s", {}), [77])
+        self.assertEqual([c.args[1] for c in manda.call_args_list], [signal.SIGTERM, signal.SIGKILL])
 
 
 if __name__ == "__main__":
