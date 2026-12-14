@@ -149,10 +149,62 @@ class ParolaDiFineDelTestoIncorporato(unittest.TestCase):
         self.assertEqual(decidi("true # <<'EOF'\ngit clean -fd\nEOF")[0], "chiedi")
         self.assertEqual(decidi("cat <<<EOF\ngit reset --hard\nEOF")[0], "blocca")
 
+    def test_barra_alla_fine_della_parola_di_fine(self):
+        """Quinto giro 945, nota 1: «<<EO\\» + a capo + «F» per la shell è «<<EOF» senza apici: $(…) si esegue."""
+        self.assertEqual(decidi("cat <<EO\\\nF\n$(git reset --hard)\nEO\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat << \\\nEOF\n$(git clean -fdx)\nEOF")[0], "chiedi")
+        # Una barra in fondo all'ultima riga non fa da parola di fine tra apici.
+        self.assertEqual(decidi("git reset --hard; cat <<EO\\")[0], "blocca")
+
+    def test_barra_alla_fine_della_riga_con_il_segno(self):
+        """Quinto giro 945, nota 2: in «<<EOF \\» + a capo + «; comando» la seconda riga è ancora comando."""
+        self.assertEqual(decidi("cat <<EOF \\\n; git reset --hard\nx\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<'EOF' \\\n&& kill 3\nx\nEOF")[0], "chiedi")
+        # Il testo comincia dopo la riga intera: quello che c'è dentro resta testo.
+        self.assertIsNone(decidi("cat <<'EOF' \\\n> f.txt\ngit reset --hard\nEOF"))
+
+    def test_riga_di_fine_spezzata_dentro_un_testo_senza_apici(self):
+        """Dentro un testo senza apici «EO\\» + a capo + «F» chiude il testo per bash e zsh (anche con <<-)."""
+        self.assertEqual(decidi("cat <<EOF\nx\nEO\\\nF\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<-EOF\nx\n\tEO\\\nF\nkill 3\nEOF")[0], "chiedi")
+        # Con la parola di fine tra apici la barra resta una barra: il testo non si chiude lì.
+        self.assertIsNone(decidi("cat <<'EOF'\nx\nEO\\\nF\ngit reset --hard\nEOF"))
+
+    def test_segno_che_per_la_shell_non_apre_un_testo(self):
+        """Quinto giro 945, nota 3: dentro $'…', ${…} e nei conti (anche $[…] e fra virgolette) «<<» non apre un testo.
+
+        Provato in bash, zsh, sh e dash con un git finto: tutti eseguono il comando della seconda riga.
+        """
+        for comando in ("echo $'\\' <<EOF '\ngit reset --hard\nEOF",
+                        "echo ${x:-<<EOF }\ngit reset --hard\nEOF",
+                        "echo $((1<<EOF))\ngit reset --hard\nEOF",
+                        "(( y = 1<<EOF ))\ngit reset --hard\nEOF",
+                "echo \"$((1<<EOF))\"\ngit reset --hard\nEOF",
+                "echo \"${x:-$((1<<EOF))}\"\ngit reset --hard\nEOF",
+                "echo $[1<<EOF]\ngit reset --hard\nEOF]",
+                "echo $[ a[1]<<EOF ]\ngit reset --hard\nEOF",
+                "echo ${x:-{a}<<EOF}\ngit reset --hard\nEOF}"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        # Dentro $(…) messo in un ${…} il testo si apre davvero.
+        self.assertIsNone(decidi("echo ${x:-$(cat <<'EOF'\ngit reset --hard\nEOF\n)}"))
+
     def test_messaggio_dentro_dollaro_e_virgolette_resta_testo(self):
         """Il modo solito di scrivere un messaggio: «"$(cat <<'EOF' … EOF\n)"» è un testo vero."""
         self.assertIsNone(decidi("git commit -m \"$(cat <<'EOF'\nNon usare git reset --hard\nEOF\n)\""))
         self.assertEqual(decidi("git commit -m \"$(cat <<'EOF'\ntesto\nEOF\n)\"\ngit reset --hard")[0], "blocca")
+
+
+class FileSenzaAvvisi(unittest.TestCase):
+    def test_python_non_avvisa_quando_legge_il_file(self):
+        """Quinto giro 945, nota 4: nessuna barra sbagliata nei testi (SyntaxWarning in Python 3.14)."""
+        import pathlib
+        import warnings
+        import tools.comandi_distruttivi_regola as modulo
+        sorgente = pathlib.Path(modulo.__file__).read_text(encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(sorgente, modulo.__file__, "exec")
 
 
 if __name__ == "__main__":

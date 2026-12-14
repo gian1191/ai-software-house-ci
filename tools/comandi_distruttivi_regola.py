@@ -5,10 +5,15 @@ dopo le parole `then`, `do`, `else`, `elif`, `!`, `eval`, `exec`, `nohup`, `time
 Il testo tra virgolette dato a `bash -c`, `sh -c` o `eval` si guarda come un comando a sé. I testi incorporati
 (`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`), quando la riga di fine non arriva o
 quando la parola di fine è senza apici e dentro c'è `$(` o l'accento grave: lì la shell esegue quei comandi.
-Le righe spezzate con la barra rovescia e a capo si riuniscono senza spazio, come fa la shell (anche `$\` + a capo +
+Le righe spezzate con la barra rovescia e a capo si riuniscono senza spazio, come fa la shell (anche `$\\` + a capo +
 `(` dentro un testo `<<EOF`), e un a capo dentro un testo tra apici singoli non apre un comando nuovo.
+Si riuniscono prima di cercare i `<<`: così `<<EO\\` + a capo + `F` è `<<EOF` senza apici, e in `<<EOF \\` + a capo
++ `; comando` la seconda riga è ancora comando; il testo comincia dopo la riga intera. Dentro un testo senza apici
+anche la riga di fine si riunisce (`EO\\` + a capo + `F` chiude il testo, come per la shell).
 La parola di fine di un testo incorporato si legge come la legge la shell (`<<E-OF`, `<<E'OF'`), e un `<<` fra
-apici, fra virgolette, in un commento o in `<<<` non apre nessun testo.
+apici, fra virgolette, in un commento, in `<<<`, dentro `$'…'`, dentro `${…}` o in un conto (`$((…))`, `((…))`,
+`$[…]`, anche fra virgolette: lì `<<` sposta i bit) non apre nessun testo. Le parentesi `[` e `{` dentro un conto o
+un `${…}` si contano, come fa la shell.
 Un commento (`#` all'inizio di una parola) arriva fino all'a capo: un apostrofo lì dentro non apre un testo.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
@@ -25,6 +30,7 @@ DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
 FINE_PAROLA = " \t;&|<>()"
 ESEGUE_DENTRO = ("$(", "`")
+CONTI_E_VALORI = ("${", "((", "$[", "[", "{")
 SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)\s+(?:-\S+\s+)*<<|"
                              r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash)<<")
 
@@ -46,6 +52,8 @@ def _parola_di_fine(riga, i):
             parola.append(riga[i + 1:chiude])
             con_apici, i = True, chiude + 1
         elif c == "\\":
+            if i + 1 >= len(riga):
+                return None, False, i  # barra in fondo alla riga: parola non finita, nel dubbio si guarda
             parola.append(riga[i + 1:i + 2])
             con_apici, i = True, i + 2
         else:
@@ -55,10 +63,12 @@ def _parola_di_fine(riga, i):
 
 
 def _inizio_incorporato(riga, pila):
-    """Il primo `<<` della riga che apre davvero un testo incorporato: (parola, con_apici) oppure None.
+    """Il primo `<<` della riga che apre davvero un testo incorporato: (trovato, commento).
 
-    `pila` dice dove siamo (fra apici, fra virgolette, dentro `$(`) e passa da una riga all'altra: un `<<` fra
-    apici, fra virgolette o in un commento è solo testo, `<<<` non apre niente, ma `"$(cat <<'EOF'` sì.
+    `trovato` è (parola, con_apici) oppure None; `commento` è vero se la riga finisce dentro un commento.
+    `pila` dice dove siamo (fra apici, fra virgolette, dentro `$(`, `$'…'`, `${…}` o un conto) e passa da una riga
+    all'altra: un `<<` fra apici, fra virgolette, in un commento, in `${…}` o in un conto è solo testo, `<<<` non
+    apre niente, ma `"$(cat <<'EOF'` sì.
     """
     trovato, i = None, 0
     while i < len(riga):
@@ -67,36 +77,91 @@ def _inizio_incorporato(riga, pila):
             if c == "'":
                 pila.pop()
             i += 1
+        elif dove == "$'":
+            if c == "'":
+                pila.pop()
+            i += 2 if c == "\\" else 1  # in $'…' la barra toglie forza anche all'apice
         elif c == "\\":
             i += 2
         elif dove == '"':
             if c == '"':
                 pila.pop()
+            elif riga.startswith("$((", i) or riga.startswith("$[", i):
+                pila.append("((" if riga[i + 1] == "(" else "$[")  # un conto anche fra virgolette
+                i += 2 if riga[i + 1] == "(" else 1
             elif riga.startswith("$(", i):
                 pila.append("$(")
                 i += 1
             i += 1
         elif c == "#" and (i == 0 or riga[i - 1] in " \t;&|()"):
-            break  # un commento arriva fino all'a capo
+            return trovato, True  # un commento arriva fino all'a capo
         elif riga.startswith("<<<", i):
             i += 3
-        elif riga.startswith("<<", i):
+        elif riga.startswith("<<", i) and dove not in CONTI_E_VALORI:
             i += 3 if riga.startswith("<<-", i) else 2
             while i < len(riga) and riga[i] in " \t":
                 i += 1
             parola, con_apici, i = _parola_di_fine(riga, i)
             if parola and trovato is None:
                 trovato = (parola, con_apici)
+        elif riga.startswith("$'", i):
+            pila.append("$'")
+            i += 2
+        elif riga.startswith("${", i):
+            pila.append("${")
+            i += 2
+        elif riga.startswith("$((", i) or riga.startswith("((", i):
+            pila.append("((")  # un conto: lì `<<` sposta i bit, non apre un testo
+            i += 3 if c == "$" else 2
+        elif riga.startswith("$[", i):
+            pila.append("$[")  # il conto di una volta: `$[1<<2]`
+            i += 2
+        elif riga.startswith("))", i) and dove == "((":
+            pila.pop()
+            i += 2
+        elif c in "[{" and dove in CONTI_E_VALORI + ("[", "{"):
+            pila.append(c)  # parentesi dentro un conto o un `${…}`: si contano, come fa la shell
+            i += 1
+        elif c == "]" and dove in ("$[", "[") or c == "}" and dove in ("${", "{"):
+            pila.pop()
+            i += 1
         elif riga.startswith("$(", i):
             pila.append("$(")
             i += 2
         else:
-            if c == "`" and dove == "`" or c == ")" and dove in ("$(", "("):
+            if c == "`" and dove == "`" or c == ")" and dove in ("$(", "(") or c == "}" and dove == "${":
                 pila.pop()
             elif c in "'\"`(":
                 pila.append(c)
             i += 1
-    return trovato
+    return trovato, False
+
+
+def _barra_finale(riga):
+    """Vero se la riga finisce con un numero dispari di barre rovesce: la shell la unisce alla riga dopo."""
+    return (len(riga) - len(riga.rstrip("\\"))) % 2 == 1
+
+
+def _lega_fuori(pezzo, stima):
+    """Fuori dai testi la barra finale lega le righe, ma non dentro apici singoli, dentro `$'…'` o in un commento."""
+    _, commento = _inizio_incorporato(pezzo, stima)
+    return not commento and (not stima or stima[-1] not in ("'", "$'"))
+
+
+def _riga_logica(linee, k, stima=None):
+    """Unisce `linee[k]` alle righe dopo che la barra finale lega: (riga, k dopo).
+
+    Si toglie la barra e l'a capo, senza spazio, come fa la shell. Con `stima` (una copia della pila) si è fuori
+    dai testi e si guarda dove finisce ogni pezzo; senza, si è nel corpo di un testo senza apici e la barra lega
+    sempre. Ogni pezzo si guarda una volta sola: un testo lunghissimo non rallenta.
+    """
+    parti = [linee[k]]
+    k += 1
+    while k < len(linee) and _barra_finale(parti[-1]) and (stima is None or _lega_fuori(parti[-1], stima)):
+        parti[-1] = parti[-1][:-1]
+        parti.append(linee[k])
+        k += 1
+    return "".join(parti), k
 
 
 def _senza_testi_incorporati(comando):
@@ -105,21 +170,28 @@ def _senza_testi_incorporati(comando):
     Se la riga di fine non arriva (per esempio `<<FINE` era solo scritto dentro un testo), quelle righe restano:
     nel dubbio si guardano. Restano anche quando la parola di fine è senza apici (`<<EOF`, non `<<'EOF'` né
     `<<\\EOF`) e dentro c'è `$(` o l'accento grave: la shell esegue quei comandi anche dentro un messaggio.
-    Prima di cercarli si riuniscono le righe che finiscono con la barra, come fa la shell: `$\\` + a capo + `(`.
+    Prima di cercare i `<<` si riuniscono le righe che finiscono con la barra (fuori dagli apici singoli e dai
+    commenti), come fa la shell: `<<EO\\` + a capo + `F` è `<<EOF`, e il testo comincia dopo la riga intera.
+    Dentro un testo senza apici si riuniscono anche le sue righe, per trovare la riga di fine come la shell.
     """
     righe, fine, sospese, con_apici, pila = [], None, [], False, []
-    for riga in comando.split("\n"):
+    linee, k = comando.split("\n"), 0
+    while k < len(linee):
         if fine is None:
+            riga, k = _riga_logica(linee, k, list(pila))
             righe.append(riga)
-            trovato = _inizio_incorporato(riga, pila)
+            trovato, _ = _inizio_incorporato(riga, pila)
             fine, con_apici = trovato if trovato and not SHELL_CHE_LEGGE.search(riga) else (None, False)
-        elif riga.strip() == fine:
+            continue
+        inizio = k
+        riga, k = (linee[k], k + 1) if con_apici else _riga_logica(linee, k)
+        if riga.strip() == fine:
             unito = "\n".join(sospese).replace("\\\n", "")
             if not con_apici and any(s in unito for s in ESEGUE_DENTRO):
                 righe.extend(sospese)  # testo senza apici con comandi dentro: la shell li esegue, si guardano
             fine, sospese = None, []
         else:
-            sospese.append(riga)
+            sospese.extend(linee[inizio:k])
     return "\n".join(righe + sospese)
 
 
