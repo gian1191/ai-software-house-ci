@@ -12,6 +12,8 @@
 # Un solo land alla volta (blocco in .git, con il nome di chi lo tiene); chi arriva dopo aspetta, avvisa (Mac+Telegram) e riparte da solo.
 # «start», «status» e «land» avvisano se un file lo toccano anche altri temi o PR aperte (tools/sovrapposizioni.py); non blocca.
 # Se main si muove durante la suite su file che la PR non tocca (tools/land_senza_rifare.py), il giro dopo non rifà controlli e suite.
+# B13: se però i file nuovi di main parlano dei file della PR (una prova nuova che li importa o li nomina, un modulo che li importa),
+# il giro dopo rilancia solo le prove mirate dei file della PR e dei file nuovi di main (da $PROVE_DA), mai la suite intera.
 # Prima dei controlli land lancia tools/doc_obbligatoria.py e tools/doc_costanti.py: se cambia il codice devono cambiare i documenti.
 # RAMO_BASE=sviluppo pubblica su sviluppo invece che su main (predefinito: main).
 # K04: i controlli (DOC_CMD, REGOLE_CMD, CHECK_CMD, TEST_CMD) girano con tools/ di origin/$BASE (copia fidata, python -P):
@@ -54,7 +56,7 @@ REGOLE_CMD="${REGOLE_CMD:-$PYF -m tools.load_guard run suite -- env -u RAMO_BASE
 # Una sola suite alla volta sul Mac: le altre aspettano in coda (tools/load_guard.py).
 DOC_CMD="${DOC_CMD:-$PYF -m tools.doc_obbligatoria origin/$BASE && $PYF -m tools.doc_costanti}"
 CHECK_CMD="${CHECK_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.land_checks origin/$BASE && $PYF -m tools.non_rompere origin/$BASE && $PYF -m tools.copertura_js origin/$BASE && $PYF -m tools.copertura_shell --controlla origin/$BASE && $PYF -m tools.sonar_copertura land origin/$BASE}"
-TEST_CMD="${TEST_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.test_mirati_land origin/$BASE}"  # solo i test dei file toccati
+TEST_CMD="${TEST_CMD:-$PYF -m tools.load_guard run suite -- $PYF -m tools.test_mirati_land \"\$PROVE_DA\"}"  # solo i test dei file toccati da $PROVE_DA
 
 esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?}: $*" >> "$ROOT/runs/land-esiti.log" || true; }
 avvisa_land() { [[ "${cmd:-}" == land ]] && py_approvato -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*" >/dev/null 2>&1 || true; }
@@ -218,21 +220,28 @@ case "$cmd" in
         [[ ! -f "$IMPORT/tools/sovrapposizioni.py" ]] \
           || (cd "$wt" && eval "$PYF -m tools.sovrapposizioni --tema \"\$tema\" --base \"\$BASE\" --radice \"\$ROOT\"") || true
       fi
-      salta=0
-      if [[ -n "$provata" ]] && (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD); then salta=1; fi
+      salta=0 PROVE_DA="origin/$BASE"  # salta: 0 tutto da capo, 1 niente da rifare, 2 solo le prove mirate (B13)
+      if [[ -n "$provata" ]]; then
+        esito_salta=0
+        (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.land_senza_rifare "$provata" origin/$BASE HEAD) || esito_salta=$?
+        case "$esito_salta" in
+          0) salta=1 ;;
+          2) salta=2; PROVE_DA="$provata" ;;  # le prove dei file della PR più quelle dei file nuovi di main
+        esac
+      fi
       base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
       echo "Documentazione obbligatoria e numeri dei documenti ..."
       (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata (DOC_OBBLIGATORIA=avviso solo per un periodo di prova): non pubblico"
-      if [[ "$salta" != 1 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
+      if [[ "$salta" == 0 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
         echo "Prove di regola ..."
         (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
       fi
-      if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente; }; then
+      if [[ "$salta" == 0 ]] && ! { [[ "${SKIP_CHECKS:-0}" == 1 ]] && emergenza_recente; }; then
         echo "Controlli di qualità sul diff ..."
         (cd "$wt" && eval "$CHECK_CMD") || die "controlli di qualità non superati: non pubblico (SKIP_CHECKS=1 solo in emergenza)"
       fi
       if [[ "$salta" != 1 ]] && ! { [[ "${SKIP_TESTS:-0}" == 1 ]] && emergenza_recente; }; then
-        echo "Test in $wt ..."
+        if [[ "$salta" == 2 ]]; then echo "Test mirati in $wt (file della PR e file nuovi di $BASE) ..."; else echo "Test in $wt ..."; fi
         (cd "$wt" && eval "$TEST_CMD") > "$GITDIR/session-sync-test.log" 2>&1 || { tail -30 "$GITDIR/session-sync-test.log"; die "test falliti: non pubblico (log completo: $GITDIR/session-sync-test.log)"; }
         grep -E '^(Test mirati|Prove scelte|Senza prove|Solo documenti|Nessuna prova)' "$GITDIR/session-sync-test.log" || true  # quali prove sono partite
       fi
