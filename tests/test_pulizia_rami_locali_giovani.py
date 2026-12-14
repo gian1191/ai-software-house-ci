@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -28,12 +29,16 @@ def rami(cartella):
     return subprocess.run(["git", "branch"], cwd=cartella, capture_output=True, text=True).stdout
 
 
-def gh_finto(unite=()):
-    """`gh pr list --state merged` risponde con una richiesta unita solo per i rami in `unite`; il resto è git vero."""
+def quando_iso(secondi):
+    return datetime.fromtimestamp(secondi, timezone.utc).isoformat()
+
+
+def gh_finto(unite=None):
+    """`gh pr list --state merged` risponde con le richieste unite in `unite` (ramo -> elenco); il resto è git vero."""
     def esegui(cmd, **kw):
         if cmd[0] == "gh":
             ramo = cmd[cmd.index("--head") + 1]
-            risposta = [{"number": 1}] if ramo in unite else []
+            risposta = (unite or {}).get(ramo, [])
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(risposta), stderr="")
         return subprocess.run(cmd, **kw)
     return esegui
@@ -116,9 +121,36 @@ class RamiGiovaniTest(unittest.TestCase):
 
     def test_ramo_giovane_con_richiesta_unita_va_tolto(self):
         percorso = self._cartella("ai/pr-unita")
-        pulizia_rami_locali.passo(self.c, esegui=gh_finto(unite=("ai/pr-unita",)))
+        unita = {"headRefOid": "0" * 40, "mergedAt": quando_iso(time.time() + 60)}  # unita dopo la nascita
+        pulizia_rami_locali.passo(self.c, esegui=gh_finto(unite={"ai/pr-unita": [unita]}))
         self.assertFalse(percorso.exists())
         self.assertNotIn("ai/pr-unita", rami(self.c))
+
+    def test_richiesta_con_la_stessa_punta_conta_unita(self):
+        percorso = self._cartella("ai/stessa-punta")
+        punta = subprocess.run(["git", "rev-parse", "ai/stessa-punta"], cwd=self.c,
+                               capture_output=True, text=True, check=True).stdout.strip()
+        unita = {"headRefOid": punta, "mergedAt": quando_iso(time.time() - DUE_GIORNI)}
+        pulizia_rami_locali.passo(self.c, esegui=gh_finto(unite={"ai/stessa-punta": [unita]}))
+        self.assertFalse(percorso.exists())
+
+    def test_richiesta_vecchia_con_lo_stesso_nome_non_conta(self):
+        percorso = self._cartella("ai/nome-riusato")
+        vecchia = {"headRefOid": "0" * 40, "mergedAt": quando_iso(time.time() - DUE_GIORNI)}
+        righe = pulizia_rami_locali.passo(self.c, esegui=gh_finto(unite={"ai/nome-riusato": [vecchia]}))
+        self.assertTrue(percorso.exists())
+        self.assertIn("Lascio ai/nome-riusato: cartella nata da poco (0 minuti).", righe)
+
+    def test_gh_che_risponde_con_errore_lascia_il_ramo(self):
+        percorso = self._cartella("ai/gh-errore")
+
+        def esegui(cmd, **kw):
+            if cmd[0] == "gh":  # uscita con errore: anche se stampa qualcosa, non ci si crede
+                unita = [{"headRefOid": "0" * 40, "mergedAt": quando_iso(time.time() + 60)}]
+                return subprocess.CompletedProcess(cmd, 1, stdout=json.dumps(unita), stderr="niente rete")
+            return subprocess.run(cmd, **kw)
+        pulizia_rami_locali.passo(self.c, esegui=esegui)
+        self.assertTrue(percorso.exists())
 
     def test_senza_registro_conta_la_data_della_cartella(self):
         giovane = self._cartella("ai/giovane")

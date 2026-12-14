@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 from tools import sessione_attiva
@@ -72,13 +73,19 @@ def _pr_unita(ramo: str, cartella: Path, esegui) -> bool:
         return False
 
 
-def _pr_unita_col_nome(ramo: str, cartella: Path, esegui) -> bool:
-    """GitHub ha una richiesta unita da questo ramo (se gh non risponde: no, e il ramo resta)."""
+def _pr_unita_col_nome(ramo: str, nato: float, cartella: Path, esegui) -> bool:
+    """GitHub ha una richiesta unita da QUESTO ramo: con la sua stessa punta, o unita dopo la sua nascita.
+    Una richiesta vecchia con lo stesso nome (i nomi tornano) non conta. Se gh non risponde: no, e il ramo resta."""
+    punta = _git(["rev-parse", f"refs/heads/{ramo}"], cartella, esegui).stdout.strip()
     try:
-        pr = esegui(["gh", "pr", "list", "--head", ramo, "--state", "merged", "--json", "number"],
+        pr = esegui(["gh", "pr", "list", "--head", ramo, "--state", "merged", "--json", "headRefOid,mergedAt"],
                     cwd=str(cartella), capture_output=True, text=True, timeout=60)
-        return pr.returncode == 0 and bool(json.loads(pr.stdout or "[]"))
-    except (OSError, subprocess.SubprocessError, ValueError):
+        if pr.returncode != 0:
+            return False
+        return any((punta and x.get("headRefOid") == punta)
+                   or datetime.fromisoformat(x.get("mergedAt") or "1970-01-01T00:00:00+00:00").timestamp() >= nato
+                   for x in json.loads(pr.stdout or "[]"))
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
         return False
 
 
@@ -109,7 +116,7 @@ def _nato_da_poco(ramo: str, percorso: str | None, cartella: Path, esegui) -> st
         cosa = "nata la cartella" if percorso else "nato il ramo"
         return f"Lascio {ramo}: non riesco a sapere quando è {cosa}."
     minuti = max(0, int((time.time() - nato) // 60))
-    if minuti >= ORE_GIOVANE * 60 or _pr_unita_col_nome(ramo, cartella, esegui):
+    if minuti >= ORE_GIOVANE * 60 or _pr_unita_col_nome(ramo, nato, cartella, esegui):
         return None
     chi = "cartella nata" if percorso else "ramo nato"
     return f"Lascio {ramo}: {chi} da poco ({minuti} minuti)."
