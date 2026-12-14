@@ -371,3 +371,7 @@ tools/revisore_controlli.py
 tools/pulizia_runs.py
 tools/scarico_pacchetti.py
 tools/workspace.py
+# 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L262, ordine C95)
+tools/notifica_mac.py
+tools/promozione_pubblica.py
+tools/pubblico_giro.py
