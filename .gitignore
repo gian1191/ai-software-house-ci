@@ -1,6 +1,8 @@
 # Segreti
 .env
 .env.*
+*.env
+credentials*.json
 !.env.example
 databases/freellmapi.env
 databases/.env
