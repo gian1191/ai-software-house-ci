@@ -12,8 +12,10 @@ Si riuniscono prima di cercare i `<<`: così `<<EO\\` + a capo + `F` è `<<EOF` 
 anche la riga di fine si riunisce (`EO\\` + a capo + `F` chiude il testo, come per la shell).
 La parola di fine di un testo incorporato si legge come la legge la shell (`<<E-OF`, `<<E'OF'`), e un `<<` fra
 apici, fra virgolette, in un commento, in `<<<`, dentro `$'…'`, dentro `${…}` o in un conto (`$((…))`, `((…))`,
-`$[…]`, anche fra virgolette: lì `<<` sposta i bit) non apre nessun testo. Le parentesi `[` e `{` dentro un conto o
-un `${…}` si contano, come fa la shell.
+`$[…]`, anche fra virgolette: lì `<<` sposta i bit) non apre nessun testo. Le parentesi `[`, `{` e `(` dentro un
+conto o un `${…}` si contano, come fa la shell: `$(( (1<<EOF) ))` resta un conto.
+Per `git reset --hard` e `git clean -f` si guarda anche il testo con gli a capo fra apici singoli lasciati come sono:
+un apostrofo che per la shell non apre niente (`l'ordine` in un messaggio) non nasconde le righe dopo.
 Un commento (`#` all'inizio di una parola) arriva fino all'a capo: un apostrofo lì dentro non apre un testo.
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
@@ -30,7 +32,7 @@ DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
 FINE_PAROLA = " \t;&|<>()"
 ESEGUE_DENTRO = ("$(", "`")
-CONTI_E_VALORI = ("${", "((", "$[", "[", "{")
+CONTI_E_VALORI = ("${", "((", "$[", "[", "{", "(c")  # "(c": una tonda dentro un conto
 SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)\s+(?:-\S+\s+)*<<|"
                              r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash)<<")
 
@@ -128,6 +130,12 @@ def _inizio_incorporato(riga, pila):
         elif riga.startswith("$(", i):
             pila.append("$(")
             i += 2
+        elif c == "(" and dove in CONTI_E_VALORI:
+            pila.append("(c")  # una tonda dentro un conto o un `${…}` resta conto: lì `<<` sposta i bit
+            i += 1
+        elif c == ")" and dove == "(c":
+            pila.pop()
+            i += 1
         else:
             if c == "`" and dove == "`" or c == ")" and dove in ("$(", "(") or c == "}" and dove == "${":
                 pila.pop()
@@ -225,9 +233,14 @@ def righe_unite(testo, apici=True):
 
 
 def _testi(comando, profondita=0):
-    """Il comando senza testi incorporati e, uno per uno, i testi dati a `bash -c`, `sh -c` o `eval`."""
+    """Il comando senza testi incorporati e i testi dati a `bash -c`, `sh -c` o `eval`: (testo, per_tutti).
+
+    Il primo testo vale per tutti i comandi. Il secondo vale solo per git: lì un a capo resta un a capo anche
+    fra apici singoli, così un apostrofo letto male (`l'ordine` in un messaggio) non nasconde le righe dopo.
+    """
     pulito = _senza_testi_incorporati(comando)
-    yield righe_unite(pulito)
+    yield righe_unite(pulito), True
+    yield righe_unite(pulito, apici=False), False
     if profondita < 5:
         for trovato in DENTRO_SHELL.finditer(pulito):
             interno = next(g for g in trovato.groups() if g is not None)
@@ -265,10 +278,10 @@ def _risposta(parole):
 
 def decidi(comando):
     risposte = set()
-    for testo in _testi(comando or ""):
+    for testo, per_tutti in _testi(comando or ""):
         for pezzo in SEPARATORI.split(testo):
             risposta = _risposta(_senza_prefissi(pezzo.split()))
-            if risposta:
+            if risposta and (per_tutti or risposta[1] != MOTIVO_FERMA):
                 risposte.add(risposta)
     for azione, motivo in (("blocca", MOTIVO_RESET), ("chiedi", MOTIVO_PULIZIA), ("chiedi", MOTIVO_FERMA)):
         if (azione, motivo) in risposte:

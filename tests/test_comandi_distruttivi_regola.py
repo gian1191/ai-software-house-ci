@@ -206,6 +206,47 @@ class ParolaDiFineDelTestoIncorporato(unittest.TestCase):
         self.assertEqual(decidi("git commit -m \"$(cat <<'EOF'\ntesto\nEOF\n)\"\ngit reset --hard")[0], "blocca")
 
 
+class SestoGiro(unittest.TestCase):
+    """Sesto giro 945: casi provati in bash, zsh, sh e dash con un git finto; la shell esegue il comando."""
+
+    def test_parentesi_tonda_dentro_un_conto(self):
+        """Nota 1: dentro un conto o un ${…} una «(» resta conto, e «<<» lì sposta i bit."""
+        for comando in ("echo $(( (1<<EOF) ))\ngit reset --hard\nEOF",
+                        "(( (y = 1<<EOF) ))\ngit reset --hard\nEOF",
+                        "echo $[ (1<<EOF) ]\ngit reset --hard\nEOF",
+                        "echo ${x:-(<<EOF)}\ngit reset --hard\nEOF",
+                        "echo $(( (1+(2<<EOF)) ))\ngit reset --hard\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        # Dopo la «)» che chiude si è ancora nel conto, e dopo il conto un «<<» apre di nuovo un testo.
+        self.assertIsNone(decidi("echo $(( (1<<2) + 1 ))\ncat <<'EOF'\ngit reset --hard\nEOF"))
+        # Un $( dentro la tonda del conto apre davvero un comando, e lì il testo si apre.
+        self.assertIsNone(decidi("echo $(( ($(cat <<'EOF'\ngit reset --hard\nEOF\n)) ))"))
+
+    def test_apostrofo_che_non_apre_un_apice(self):
+        """Nota 2: un apostrofo che per la shell non apre niente non nasconde «git» nelle righe dopo."""
+        for comando, atteso in (("cat <<EOF\nTocca `tools/x.py` e l'ordine\nEOF\ngit reset --hard\necho l'altro",
+                                 "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit reset --hard\necho l'altro", "blocca"),
+                                ("cat <<'EOF'\n EOF\nl'uomo\nEOF\ngit reset --hard\necho l'x", "blocca"),
+                                ("echo \"$(echo \"'\")\"\ngit reset --hard\necho \\'", "blocca"),
+                                ("echo \"${x:-\"'\"}\"\ngit reset --hard\necho \\'", "blocca"),
+                                ("echo $'\\''\ngit reset --hard\necho \\'", "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit clean -fdx\necho l'altro", "chiedi"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit reset \\\n--hard\necho l'altro", "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\n# nota \\\ngit reset --hard\necho l'x", "blocca")):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], atteso)
+
+    def test_kill_dentro_un_testo_tra_apici_resta_testo(self):
+        """Il trucco degli apici singoli resta per «kill», il caso per cui era nato; per git nel dubbio si ferma."""
+        self.assertIsNone(decidi("gh pr create --title x --body 'Cosa cambia:\nkill del vecchio processo'"))
+        self.assertIsNone(decidi("git commit -m \"prova l'ordine\""))
+        self.assertEqual(decidi("echo 'a\ngit reset --hard'")[0], "blocca")  # falso allarme raro: va bene
+        # Una barra doppia in fondo alla riga non lega: il comando dopo resta un comando a sé.
+        self.assertEqual(decidi("cat <<EOF\n$(date) l'uomo\nEOF\necho \\\\\ngit reset --hard\necho l'x")[0], "blocca")
+
+
 class FileSenzaAvvisi(unittest.TestCase):
     def test_python_non_avvisa_quando_legge_il_file(self):
         """Quinto giro 945, nota 4: nessuna barra sbagliata nei testi (SyntaxWarning in Python 3.14)."""
