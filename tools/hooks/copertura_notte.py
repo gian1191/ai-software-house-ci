@@ -88,7 +88,8 @@ def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = 
     """I progetti per cui la casa è stata rilanciata.
 
     B57: prima si controllano tutti i progetti, poi si rilancia la casa (che può durare ore): un progetto che
-    fallisce non fa più saltare la notte a quelli che vengono dopo di lui."""
+    fallisce non fa più saltare la notte a quelli che vengono dopo di lui. Prima di ogni rilancio si guarda l'ora:
+    di giorno la casa non parte; il progetto resta segnato nello stato e riprova la notte dopo."""
     memoria, da_rilanciare = _leggi_stato(stato), []
     for nome in progetti(registro):
         ora, progetto = adesso(), Path(nome)
@@ -112,9 +113,14 @@ def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = 
                 aperto.write(f"{ora:%F}: {nome} fallisce il controllo notturno da {notti} notti sullo stesso "
                              "commit: forse il lavoro della casa aspetta di essere unito.\n")
         da_rilanciare.append((nome, progetto, uscita))
-    for _, progetto, uscita in da_rilanciare:
+    rilanciati = []
+    for nome, progetto, uscita in da_rilanciare:
+        if adesso().hour not in ORE_NOTTE:  # B57: la casa di prima può essere finita di giorno
+            print(f"{adesso():%F %T} {nome}: è giorno, la casa ripartirà la notte prossima", flush=True)
+            continue
         rilancio(progetto, uscita)
-    return [nome for nome, _, _ in da_rilanciare]
+        rilanciati.append(nome)
+    return rilanciati
 
 
 def installa(agenti: Path | None = None, lancia=subprocess.run) -> Path:

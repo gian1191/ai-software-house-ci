@@ -30,6 +30,7 @@ import tempfile
 from contextlib import redirect_stdout
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 sys.path.append(str(Path(__file__).resolve().parent))
 import copertura_mutazioni  # noqa: E402
@@ -192,6 +193,21 @@ def scoperte_lcov(lcov: str, radice: Path, sorgenti: list[str]) -> list[str]:
     return mancanti
 
 
+def caricati_da_node(registro: Path, radice: Path) -> set[str]:
+    """I file del progetto che node ha caricato, dal registro grezzo di V8 (NODE_V8_COVERAGE). Il rapporto lcov
+    non basta: node vi toglie da solo i file delle cartelle test/, anche quelli caricati dalle prove."""
+    basi = (os.path.abspath(radice), os.path.realpath(radice))
+    caricati = set()
+    for file in sorted(registro.glob("*.json")):
+        try:
+            voci = json.loads(file.read_text(encoding="utf-8", errors="replace"))["result"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        indirizzi = [urlparse(str(voce.get("url", ""))) for voce in voci]
+        caricati |= {copertura_shell.dentro(unquote(u.path), basi) for u in indirizzi if u.scheme == "file"}
+    return caricati - {""}
+
+
 def prova_js(radice: Path, prove: list[str], sorgenti: list[str], tmp: Path, ambiente: dict) -> tuple[bool, list[str]]:
     if not prove:
         return True, [f"{n}: nessuna prova JavaScript (*.test.js)" for n in sorgenti]
@@ -279,7 +295,8 @@ def controlla(radice: Path, con_mutazioni: bool = False) -> tuple[int, list[str]
     sh_prove = [n for n in di(prove, SHELL) if Path(n).stem.endswith(".test")]
     with tempfile.TemporaryDirectory() as cartella:
         tmp = Path(cartella)
-        ambiente = per_node({**os.environ, **copertura_shell.ambiente(tmp), "PYTHONDONTWRITEBYTECODE": "1"})
+        ambiente = per_node({**os.environ, **copertura_shell.ambiente(tmp), "PYTHONDONTWRITEBYTECODE": "1",
+                             "NODE_V8_COVERAGE": str(tmp / "v8")})
         esiti = [prova_python(radice, py_prove, di(sorgenti, PY), tmp, ambiente),
                  prova_js(radice, js_prove, di(sorgenti, JS), tmp, ambiente)]
         for misura in misure:
@@ -293,13 +310,14 @@ def controlla(radice: Path, con_mutazioni: bool = False) -> tuple[int, list[str]
         viste = copertura_shell.eseguite(Path(ambiente["COPERTURA_SHELL_LOG"]), radice)
         mancanti += [f"{r}: comando shell mai eseguito dalle prove (lancialo con bash)"
                      for r in copertura_shell.scoperte(radice, di(sorgenti, SHELL), viste)]
+        # B57: JavaScript e shell che sembrano prove (cartella test/, …Test.js) ma che nessun comando lancia non
+        # sono né provati né misurati. Un file di aiuto che le prove caricano (node) o eseguono (bash) va bene.
+        # Python no: coverage misura tutto fuori da tests/.
+        lanciate = set(js_prove + sh_prove) | caricati_da_node(tmp / "v8", radice) | set(viste)
     note = PY | JS | SHELL | PAGINE | altrove
     mancanti += [f"{n}: linguaggio {t} senza misura; dichiarala in {DICHIARAZIONI} (comando e rapporto lcov)"
                  for n, t in sorgenti.items() if t not in note]
     mancanti += vie_di_fuga(radice, sorgenti)
-    # B57: JavaScript e shell che sembrano prove (cartella test/, …Test.js) ma che nessun comando lancia non sono
-    # né provati né misurati. Python no: coverage misura tutto fuori da tests/.
-    lanciate = set(js_prove + sh_prove)
     mancanti += [f"{n}: prova mai lanciata: rinominala *.test{Path(n).suffix} oppure spostala"
                  for n in di(prove, JS | SHELL) if n not in lanciate]
     if con_mutazioni and not mancanti:
