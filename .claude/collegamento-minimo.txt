@@ -384,3 +384,6 @@ tools/scarico_pacchetti.py
 tools/notifica_mac.py
 tools/promozione_pubblica.py
 tools/pubblico_giro.py
+# 14/12/2026: sessione L199, ordine B96
+start_house.py
+tools/workspace.py
