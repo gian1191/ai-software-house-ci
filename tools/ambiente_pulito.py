@@ -6,6 +6,7 @@ firma delle revisioni) e la HOME vera, con dentro altre chiavi. Qui passa solo l
 necessario e una casa finta, vuota.
 """
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 VOCI_AMMESSE = ("PATH", "LANG", "LC_ALL", "TMPDIR")
@@ -23,3 +24,13 @@ def ambiente(casa_finta: Path) -> dict:
     env["NODE_DISABLE_COMPILE_CACHE"] = "1"
     env["HOME"] = str(casa_finta)
     return env
+
+
+def per_node(env: Mapping[str, str]) -> dict:
+    """L'ambiente di Node fuori dal recinto: una copia di `env` senza NODE_COMPILE_CACHE e con
+    NODE_DISABLE_COMPILE_CACHE=1. Node non usa la sua memoria dei programmi già letti, che sta nella cartella
+    provvisoria e prende per buona chiunque l'abbia scritta (K62). Tutti i programmi della casa che lanciano
+    Node passano da qui (G14); la prova tests/test_ambiente_pulito_regola_node.py lo controlla."""
+    pulito = {nome: valore for nome, valore in env.items() if nome != "NODE_COMPILE_CACHE"}
+    pulito["NODE_DISABLE_COMPILE_CACHE"] = "1"
+    return pulito
