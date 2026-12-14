@@ -288,9 +288,17 @@ def rispondi(codice, ultima, commit="", pr=0):
 
 
 def titolo_sicuro(frase, predefinito):
-    """Titolo letto dalla riga di comando: una riga breve, senza dati personali (il repo copia è pubblico)."""
+    """Titolo letto dalla riga di comando: una riga breve, senza dati personali (il repo copia è pubblico).
+
+    K81: la frase passa anche dallo scanner dei file, con le stesse parole private (personali()). Se trova un caso
+    torna il titolo predefinito e scrive nel registro solo il tipo del caso, mai la parola trovata.
+    """
     riga = re.sub(r"\s+", " ", (frase or "")).strip().replace("Titolare", "Titolare")
     if not riga or len(riga) > 120 or re.search(r"/Users/|/home/|~/|@\S+\.\S+|https?://", riga):
+        return predefinito
+    casi = sorted({categoria for categoria, _, _ in scanner.casi_nel_testo(riga, "titolo", personali())})
+    if casi:
+        print(f"titolo non usato: lo scanner ci ha trovato {', '.join(casi)}; uso «{predefinito}»", file=sys.stderr)
         return predefinito
     return riga
 

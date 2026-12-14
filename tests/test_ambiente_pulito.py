@@ -40,6 +40,15 @@ class TestAmbientePulito(unittest.TestCase):
         self.assertNotIn("NODE_COMPILE_CACHE", env)
         self.assertNotIn("NODE_COMPILE_CACHE", ambiente_pulito.VOCI_AMMESSE)
 
+    def test_per_node_toglie_la_memoria_e_tiene_il_resto(self):
+        # G14: una sola funzione per l'ambiente di Node fuori dal recinto.
+        prima = {"NODE_COMPILE_CACHE": "/tmp/x", "PATH": "/bin", "ALTRO": "a", "NODE_DISABLE_COMPILE_CACHE": "0"}
+        env = ambiente_pulito.per_node(prima)
+        self.assertNotIn("NODE_COMPILE_CACHE", env)
+        self.assertEqual(env["NODE_DISABLE_COMPILE_CACHE"], "1")
+        self.assertEqual((env["PATH"], env["ALTRO"]), ("/bin", "a"))
+        self.assertEqual(prima["NODE_COMPILE_CACHE"], "/tmp/x")  # l'ambiente di partenza non cambia
+
     def test_exit_criteria_non_passa_le_chiavi(self):
         with tempfile.TemporaryDirectory() as cartella, mock.patch.dict(os.environ, SEGRETI):
             ok, testo = exit_criteria.run_exit_criteria(cartella, ["env; exit 1"])
