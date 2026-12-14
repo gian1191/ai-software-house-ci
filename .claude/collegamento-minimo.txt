@@ -348,3 +348,5 @@ tools/recinto.py
 skills/hook-di-sicurezza.md
 # 14/12/2026: sessione L253, ordine K88
 tools/riferimento_git.py
+# 14/12/2026: sessione L249, ordine K85
+tools/mutazioni_pubbliche.py
