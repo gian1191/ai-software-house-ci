@@ -3,6 +3,8 @@
 Le prove del freno mandavano sul Mac di Titolare lo stesso avviso del freno vero (5/12). Due barriere: durante le
 prove `osascript` nel PATH è quello finto di tools/senza_notifiche (lo ereditano script shell e sottoprocessi), e
 `manda` non usa mai il vero subprocess. Un finto `esegui` passa sempre; lo impone tests/test_regola_notifica_mac.py.
+C95: con il vero subprocess.run la notifica ha un tempo massimo (TEMPO_NOTIFICA, come Telegram): se il programma non
+torna si va avanti e lo si scrive nel registro (stderr), così chi chiama non resta fermo per minuti.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ def zittisci(ambiente=os.environ) -> None:
 _NOTIFICA = "display notification "
 _CON_TITOLO = ' with title "'
 TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"
+TEMPO_NOTIFICA = 10  # secondi
 
 
 def titolo_e_testo(comando: list[str]) -> tuple[str, str] | None:
@@ -82,11 +85,17 @@ def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> None:
     """Con terminal-notifier il clic apre il testo completo in Visual Studio Code; senza, il vecchio osascript."""
     from tools import notifica_cliccabile
 
+    if esegui is subprocess.run:  # Popen non aspetta: il tempo massimo vale solo per run
+        opzioni["timeout"] = min(opzioni.get("timeout", TEMPO_NOTIFICA), TEMPO_NOTIFICA)
     nuovo = notifica_cliccabile.sostituisci(comando)
-    if nuovo:
-        try:
-            esegui(nuovo, **opzioni)
-            return
-        except OSError:
-            pass
-    esegui(comando, **opzioni)
+    try:
+        if nuovo:
+            try:
+                esegui(nuovo, **opzioni)
+                return
+            except OSError:
+                pass
+        esegui(comando, **opzioni)
+    except subprocess.TimeoutExpired as scaduto:
+        print(f"notifica: {Path(scaduto.cmd[0]).name} non è tornato entro {scaduto.timeout:g} secondi, vado avanti",
+              file=sys.stderr)
