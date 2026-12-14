@@ -45,8 +45,10 @@ CARTELLE_CHIAVI = (".ssh", ".config", ".aws", ".gnupg")
 # La cartella personale è già tutta chiusa (K42): questi divieti per nome sono la seconda difesa.
 ALTRE_CHIAVI = (".house-notify", "Library/Application Support/AiSoftwareHouse",
                 ".netrc", ".npmrc", ".pypirc", ".git-credentials")
-# Ogni file il cui nome finisce in `.env` (o `.env.qualcosa`), ovunque: `.env`, `telegram.env`, `.env.locale`.
-NOMI_CON_CHIAVI = '(regex #"\\.env(\\.[^/]*)?$")'
+# I file con le chiavi, ovunque (K83): i nomi che cominciano con `.env` (`.env`, `.env.locale`,
+# `.env.example`) e quelli che finiscono proprio in `.env` (`telegram.env`). Un file di codice con
+# `.env.` in mezzo al nome (`jest.env.js`, `config.env.ts`) invece si legge.
+NOMI_CON_CHIAVI = '(regex #"/\\.env(\\.[^/]*)?$") (regex #"\\.env$")'
 # Cartelle della cartella personale che il PATH non riapre mai (K42): le chiavi, e ~/Library
 # (portachiavi, dati dei browser e delle app).
 MAI_RIAPERTE = ("Library", *CARTELLE_CHIAVI, ".house-notify")

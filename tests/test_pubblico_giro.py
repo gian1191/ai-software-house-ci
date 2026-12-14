@@ -507,5 +507,44 @@ class TestiTest(unittest.TestCase):
         self.assertEqual(giro.sostituisci("a", "Ciao Cognomefinto", [("cognomefinto", "Utente")]), "Ciao Utente")
 
 
+class TitoloConLeParolePrivateTest(Banco):
+    """K81: il titolo che va nella copia pubblica passa dallo stesso controllo dei file, parole private comprese."""
+
+    def titolo(self, frase, predefinito="Lavoro della casa"):
+        with contextlib.redirect_stderr(io.StringIO()) as registro:
+            uscita = giro.titolo_sicuro(frase, predefinito)
+        return uscita, registro.getvalue()
+
+    def test_parola_privata_in_mezzo_con_maiuscole_o_punteggiatura_da_il_titolo_generico(self):
+        for frase in ("Per: sistemare parolafinta nel giro", "Per: sistemare PAROLAFINTA nel giro",
+                      "Per: vedere la (Retefinta), poi il resto", "Per: vedere la retefinta."):
+            titolo, registro = self.titolo(frase)
+            self.assertEqual(titolo, "Lavoro della casa", frase)
+            self.assertIn("parola-vietata", registro)
+            self.assertNotIn("parolafinta", registro.lower())
+            self.assertNotIn("retefinta", registro.lower())
+
+    def test_dato_scritto_in_privati_e_regole_dello_scanner_danno_il_titolo_generico(self):
+        (self.casa / "privati.txt").write_text("nomefinto\n", encoding="utf-8")
+        titolo, registro = self.titolo("Per: il lavoro di NomeFinto")
+        self.assertEqual((titolo, "nomefinto" in registro.lower()), ("Lavoro della casa", False))
+        self.assertIn("dato-tuo", registro)
+        self.assertEqual(self.titolo("Per: chiamare il +39 333 " + "1234567")[0], "Lavoro della casa")
+
+    def test_frase_pulita_resta_uguale_e_senza_registro(self):
+        self.assertEqual(self.titolo("Per: leggere i dati salvati dall'app"),
+                         ("Per: leggere i dati salvati dall'app", ""))
+
+    def test_la_richiesta_della_copia_non_riceve_la_parola_privata(self):
+        albero = self.scrivi_e_invia({"b.py": "x = 5\n"}, ramo="lavoro")
+        with contextlib.redirect_stderr(io.StringIO()):
+            codice, _ = self.zitto(giro.candidata, albero, "casa/prova-2", "Verde per: il lavoro di Parolafinta")
+        self.assertEqual(codice, 3)
+        creata = [c for c in self.gh.comandi if c[1:3] == ["pr", "create"]][0]
+        self.assertEqual(creata[creata.index("--title") + 1], "Verde per: un lavoro della casa")
+        messaggio = git(self.tmp / "copia.git", "log", "-1", "--format=%B", "casa/prova-2")
+        self.assertNotIn("parolafinta", messaggio.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
