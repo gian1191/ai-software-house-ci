@@ -59,14 +59,34 @@ def git(cwd, *argomenti, timeout=10):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def esegui(da_evento):
-    """Legge l'evento da stdin, chiama `da_evento` e risponde. Mai un errore: nel dubbio via libera."""
+NEL_DUBBIO = ("passa", "blocca")
+
+
+def fermo(tipo_errore):
+    """La frase di un guardiano che protegge e non è riuscito a controllare: nome e tipo d'errore, mai l'evento."""
+    nome = os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0] or "senza nome"
+    return (f"Il guardiano {nome} non è riuscito a controllare ({tipo_errore}): per sicurezza fermo. "
+            "Riprova, e se continua dillo a Titolare.")
+
+
+def esegui(da_evento, nel_dubbio="passa"):
+    """Legge l'evento da stdin, chiama `da_evento` e risponde.
+
+    Se qualcosa si rompe: con `nel_dubbio="passa"` via libera (i guardiani che danno solo consigli); con
+    `"blocca"` uscita 2 e la frase di `fermo` (i guardiani che proteggono). Un evento che il guardiano lascia
+    passare senza errori passa in tutti e due i casi.
+    """
+    if nel_dubbio not in NEL_DUBBIO:
+        raise ValueError(f"nel_dubbio deve essere uno di {NEL_DUBBIO}")
     try:
         evento = json.load(sys.stdin)
         if not isinstance(evento, dict):
             raise ValueError
         codice, out, err = rispondi(evento.get("hook_event_name"), da_evento(evento))
-    except Exception:
+    except Exception as errore:
+        if nel_dubbio == "blocca":
+            print(fermo(type(errore).__name__), file=sys.stderr)
+            sys.exit(2)
         sys.exit(0)
     if out:
         print(out)

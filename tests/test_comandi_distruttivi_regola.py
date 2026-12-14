@@ -1,6 +1,12 @@
 import unittest
 
+from tools import comandi_distruttivi_regola as regola
 from tools.comandi_distruttivi_regola import decidi
+
+
+def rete():
+    """La risposta della rete di sicurezza: nel dubbio si chiede il sì (settimo giro 945)."""
+    return ("chiedi", regola.MOTIVO_RETE)
 
 
 class ComandiDistruttiviRegolaTest(unittest.TestCase):
@@ -25,6 +31,469 @@ class ComandiDistruttiviRegolaTest(unittest.TestCase):
     def test_parola_dentro_un_testo_permessa(self):
         self.assertIsNone(decidi("grep -n 'kill' tools/a.py"))
         self.assertIsNone(decidi("echo skill"))
+
+
+class OgniPuntoDoveCominciaUnComando(unittest.TestCase):
+    """Ordine B04: il comando pericoloso è visto anche dopo la prima riga e dentro i blocchi."""
+
+    CASI = (
+        ("echo ok\ngit reset --hard HEAD~3", "git reset --hard HEAD~3"),
+        ("cd /x\ngit clean -fd", "git clean -fd"),
+        ("if true; then git reset --hard; fi", "git reset --hard"),
+        ("if x; then echo; else git clean -fdx; fi", "git clean -fdx"),
+        ("for i in 1; do pkill -f casa; done", "pkill -f casa"),
+        ("{ git reset --hard; }", "git reset --hard"),
+        ("bash -c 'git reset --hard'", "git reset --hard"),
+        ('sh -c "cd x && git clean -f"', "git clean -f"),
+        ("eval 'kill 12'", "kill 12"),
+        ("eval git reset --hard", "git reset --hard"),
+        ("echo $(git reset --hard)", "git reset --hard"),
+        ("echo `pkill casa`", "pkill casa"),
+        ("sudo git reset --hard", "git reset --hard"),
+        ("sudo -u io killall Python", "killall Python"),
+        ("ls\npwd\npkill -f orchestrator", "pkill -f orchestrator"),
+    )
+
+    def test_stessa_risposta_del_comando_da_solo(self):
+        for comando, da_solo in self.CASI:
+            with self.subTest(comando=comando):
+                atteso = decidi(da_solo)
+                self.assertIsNotNone(atteso)
+                self.assertEqual(decidi(comando), atteso)
+
+    def test_restano_liberi(self):
+        for comando in ('echo "git reset --hard"', 'grep -n "kill" file', "git status\necho reset --hard",
+                        "git commit -F - <<EOF\nNon usare git reset --hard\nEOF", "echo ok\ngit reset --soft HEAD~1",
+                        "printf 'bash -c' ; ls", "cat <<'FINE'\npkill -f casa\nFINE\nls"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+        # Settimo giro: una riga del testo che comincia con il comando vietato fa scattare la rete (chiede).
+        self.assertEqual(decidi("git commit -F - <<EOF\ngit reset --hard\nEOF"), rete())
+
+    def test_comando_spezzato_con_la_barra_rovescia(self):
+        """Giudizio 945, nota 1: un comando scritto su più righe con «\\» risponde come su una riga sola."""
+        for comando, da_solo in (("git reset \\\n--hard HEAD~1", "git reset --hard HEAD~1"),
+                                 ("git clean \\\n-fd", "git clean -fd"),
+                                 ("git \\\n  reset \\\n  --hard", "git reset --hard"),
+                                 ("echo ok\npkill \\\n-f casa", "pkill -f casa"),
+                                 ("echo \\\\\ngit reset --hard", "git reset --hard")):
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(decidi(da_solo))
+                self.assertEqual(decidi(comando), decidi(da_solo))
+
+    def test_riga_con_kill_dentro_un_testo_tra_apici_singoli(self):
+        """Giudizio 945, nota 4: dentro '…' una riga che comincia con «kill» è solo testo."""
+        self.assertIsNone(decidi("gh pr create --title x --body 'Cosa cambia:\nkill del vecchio processo, ora no'"))
+        self.assertIsNone(decidi("git commit -m 'riga uno\npkill non serve più'"))
+        # Fuori dagli apici, o con un apice lasciato aperto, si guarda ancora.
+        self.assertEqual(decidi("echo 'testo'\nkill 3")[0], "chiedi")
+        self.assertEqual(decidi("echo \"it's\"\nkill 3")[0], "chiedi")
+        self.assertEqual(decidi("echo 'aperto\nkill 3")[0], "chiedi")
+
+    def test_apostrofo_in_un_commento_non_nasconde_il_comando(self):
+        """Secondo giro 945, nota 3: «# c'è» non apre un testo tra apici fino al prossimo apostrofo."""
+        self.assertEqual(decidi("# c'è da pulire\ngit reset --hard\n# l'ultimo passo")[0], "blocca")
+        self.assertEqual(decidi("echo a # c'è\ngit clean -fd\necho l'altro'")[0], "chiedi")
+        # Un # in mezzo a una parola non è un commento: l'apice resta un apice.
+        self.assertIsNone(decidi("echo a#'b\nkill 3'"))
+
+    def test_testo_incorporato_senza_riga_di_fine_si_guarda(self):
+        self.assertEqual(decidi("gh pr create --body 'usa <<FINE'\ngit reset --hard")[0], "blocca")
+
+    def test_testo_incorporato_dato_a_una_shell_si_guarda(self):
+        self.assertEqual(decidi("bash <<EOF\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<FINE\nnulla\nFINE\nkill 3")[0], "chiedi")
+
+    def test_testo_incorporato_senza_apici_con_comandi_dentro_si_guarda(self):
+        """Terzo giro 945, nota 2: con <<EOF senza apici la shell esegue $(…) e gli accenti gravi del testo."""
+        for comando in ("git commit -F - <<EOF\nmessaggio $(git reset --hard)\nEOF",
+                        "git commit -F - <<EOF\nmessaggio `git reset --hard`\nEOF",
+                        "gh pr create --body-file - <<EOF\nCosa cambia\n$(git reset --hard HEAD)\nEOF",
+                        "git commit -F - <<-EOF\n\t$(git reset --hard)\n\tEOF",
+                        "cat <<FINE\n$(git reset --hard)\nFINE"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        self.assertEqual(decidi("git commit -F - <<EOF\n$(git clean -fdx)\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("git commit -F - <<EOF\n`kill 3`\nEOF")[0], "chiedi")
+
+    def test_testo_incorporato_pulito_resta_testo(self):
+        """Con la parola di fine tra apici, o senza $( e accenti gravi, il testo è solo testo."""
+        for comando in ("git commit -F - <<'EOF'\nmessaggio $(git status)\nEOF",
+                        "git commit -F - <<\"EOF\"\nmessaggio `git log`\nEOF",
+                        "git commit -F - <<\\EOF\nmessaggio $(date) e git reset --hard\nEOF",
+                        "git commit -F - <<EOF\nNon usare git reset --hard\nkill del vecchio processo\nEOF",
+                        "gh pr create --body-file - <<EOF\nCosta ${PREZZO} e $HOME\nniente git clean -fd\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+        # Settimo giro: se il comando vietato è all'inizio di un $(…), di un accento grave o di una riga, anche in
+        # un testo che la shell non esegue, la rete di sicurezza chiede il sì. La lettura precisa non lo ferma:
+        # altrimenti la risposta sarebbe «blocca» o avrebbe il motivo della pulizia.
+        for comando in ("git commit -F - <<'EOF'\nmessaggio $(git reset --hard)\nEOF",
+                        "git commit -F - <<\"EOF\"\nmessaggio `git reset --hard`\nEOF",
+                        "git commit -F - <<\\EOF\nmessaggio $(git reset --hard)\nEOF",
+                        "gh pr create --body-file - <<EOF\nCosta ${PREZZO} e $HOME\ngit clean -fd no\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), rete())
+
+    def test_dollaro_spezzato_con_la_barra_dentro_il_testo(self):
+        """Quarto giro 945, nota 1: bash e zsh riuniscono «$\\» + a capo + «(…)» in «$(…)» e lo eseguono."""
+        self.assertEqual(decidi("git commit -F - <<EOF\nmsg $\\\n(git reset --hard)\nEOF")[0], "blocca")
+        self.assertEqual(decidi("git commit -F - <<EOF\nmsg $\\\n(git clean -fdx)\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("cat <<EOF\n`git re\\\nset --hard`\nEOF")[0], "blocca")
+        # Fuori dal testo la shell riunisce le righe senza spazio: «re\\» + a capo + «set» è «reset».
+        self.assertEqual(decidi("git re\\\nset --hard")[0], "blocca")
+        # Con la parola di fine tra apici la barra resta una barra: per la shell è solo testo, ma la rete chiede.
+        self.assertEqual(decidi("git commit -F - <<'EOF'\nmsg $\\\n(git reset --hard)\nEOF"), rete())
+        self.assertIsNone(decidi("git commit -F - <<'EOF'\nmsg $\\\n(git status)\nEOF"))
+
+
+class ParolaDiFineDelTestoIncorporato(unittest.TestCase):
+    """Quarto giro 945, nota 2: il guardiano legge la parola di fine come la legge la shell (provato con bash e zsh)."""
+
+    def test_parola_con_trattino_o_punto(self):
+        self.assertEqual(decidi("cat <<E-OF\nx\nE-OF\ngit reset --hard\nE")[0], "blocca")
+        self.assertEqual(decidi("cat <<A.B\nx\nA.B\nkill 3\nA")[0], "chiedi")
+        self.assertEqual(decidi("cat <<E-OF\ngit reset --hard\nE-OF"), rete())  # testo vero, ma la rete chiede
+        self.assertIsNone(decidi("cat <<E-OF\nkill 3\nE-OF"))
+
+    def test_apici_o_barra_a_meta_parola(self):
+        self.assertEqual(decidi("cat <<E'OF'\nx\nEOF\ngit reset --hard\nE")[0], "blocca")
+        self.assertEqual(decidi("cat <<E\\OF\nx\nEOF\ngit reset --hard\nE")[0], "blocca")
+        # A metà parola un apice rende il testo «tra apici»: $(…) lì dentro è solo testo (ma la rete chiede).
+        self.assertEqual(decidi("git commit -F - <<E'OF'\nmsg $(git reset --hard)\nEOF"), rete())
+        self.assertIsNone(decidi("git commit -F - <<E'OF'\nmsg $(kill 3)\nEOF"))
+
+    def test_segno_dentro_virgolette_o_commento_non_apre_un_testo(self):
+        self.assertEqual(decidi("echo \"<<'EOF'\"\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("echo '<<EOF'\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("true # <<'EOF'\ngit clean -fd\nEOF")[0], "chiedi")
+        self.assertEqual(decidi("cat <<<EOF\ngit reset --hard\nEOF")[0], "blocca")
+
+    def test_barra_alla_fine_della_parola_di_fine(self):
+        """Quinto giro 945, nota 1: «<<EO\\» + a capo + «F» per la shell è «<<EOF» senza apici: $(…) si esegue."""
+        self.assertEqual(decidi("cat <<EO\\\nF\n$(git reset --hard)\nEO\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat << \\\nEOF\n$(git clean -fdx)\nEOF")[0], "chiedi")
+        # Una barra in fondo all'ultima riga non fa da parola di fine tra apici.
+        self.assertEqual(decidi("git reset --hard; cat <<EO\\")[0], "blocca")
+
+    def test_apice_della_parola_di_fine_che_non_si_chiude_sulla_riga(self):
+        """Con «<<'EOF» senza l'apice che chiude sulla riga non c'è una parola di fine: le righe dopo si guardano.
+
+        Per la shell l'apice va avanti alla riga dopo: lì «'; comando» chiude la parola e il comando parte davvero
+        (provato in bash, zsh, sh e dash con un git finto).
+        """
+        self.assertEqual(decidi("cat <<'EOF\n'; git reset --hard\nx\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<\"EOF\n\" && kill 3\nx\nEOF")[0], "chiedi")
+        # Anche a metà parola: nessuna parola di fine, quindi nel dubbio la riga dopo si guarda.
+        self.assertEqual(decidi("cat <<E'OF\ngit reset --hard\nEOF")[0], "blocca")
+
+    def test_barra_alla_fine_della_riga_con_il_segno(self):
+        """Quinto giro 945, nota 2: in «<<EOF \\» + a capo + «; comando» la seconda riga è ancora comando."""
+        self.assertEqual(decidi("cat <<EOF \\\n; git reset --hard\nx\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<'EOF' \\\n&& kill 3\nx\nEOF")[0], "chiedi")
+        # Il testo comincia dopo la riga intera: quello che c'è dentro resta testo (la rete chiede per git).
+        self.assertEqual(decidi("cat <<'EOF' \\\n> f.txt\ngit reset --hard\nEOF"), rete())
+        self.assertIsNone(decidi("cat <<'EOF' \\\n> f.txt\nkill 3\nEOF"))
+
+    def test_riga_di_fine_spezzata_dentro_un_testo_senza_apici(self):
+        """Dentro un testo senza apici «EO\\» + a capo + «F» chiude il testo per bash e zsh (anche con <<-)."""
+        self.assertEqual(decidi("cat <<EOF\nx\nEO\\\nF\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("cat <<-EOF\nx\n\tEO\\\nF\nkill 3\nEOF")[0], "chiedi")
+        # Con la parola di fine tra apici la barra resta una barra: il testo non si chiude lì (la rete chiede).
+        self.assertEqual(decidi("cat <<'EOF'\nx\nEO\\\nF\ngit reset --hard\nEOF"), rete())
+        self.assertIsNone(decidi("cat <<'EOF'\nx\nEO\\\nF\nkill 3\nEOF"))
+
+    def test_segno_che_per_la_shell_non_apre_un_testo(self):
+        """Quinto giro 945, nota 3: dentro $'…', ${…} e nei conti (anche $[…] e fra virgolette) «<<» non apre un testo.
+
+        Provato in bash, zsh, sh e dash con un git finto: tutti eseguono il comando della seconda riga.
+        """
+        for comando in ("echo $'\\' <<EOF '\ngit reset --hard\nEOF",
+                        "echo ${x:-<<EOF }\ngit reset --hard\nEOF",
+                        "echo $((1<<EOF))\ngit reset --hard\nEOF",
+                        "(( y = 1<<EOF ))\ngit reset --hard\nEOF",
+                "echo \"$((1<<EOF))\"\ngit reset --hard\nEOF",
+                "echo \"${x:-$((1<<EOF))}\"\ngit reset --hard\nEOF",
+                "echo $[1<<EOF]\ngit reset --hard\nEOF]",
+                "echo $[ a[1]<<EOF ]\ngit reset --hard\nEOF",
+                "echo ${x:-{a}<<EOF}\ngit reset --hard\nEOF}"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        # Dentro $(…) messo in un ${…} il testo si apre davvero (kill resta testo; per git la rete chiede).
+        self.assertIsNone(decidi("echo ${x:-$(cat <<'EOF'\nkill 3\nEOF\n)}"))
+        self.assertEqual(decidi("echo ${x:-$(cat <<'EOF'\ngit reset --hard\nEOF\n)}"), rete())
+
+    def test_messaggio_dentro_dollaro_e_virgolette_resta_testo(self):
+        """Il modo solito di scrivere un messaggio: «"$(cat <<'EOF' … EOF\n)"» è un testo vero."""
+        self.assertIsNone(decidi("git commit -m \"$(cat <<'EOF'\nNon usare git reset --hard\nEOF\n)\""))
+        self.assertEqual(decidi("git commit -m \"$(cat <<'EOF'\ntesto\nEOF\n)\"\ngit reset --hard")[0], "blocca")
+
+
+class SestoGiro(unittest.TestCase):
+    """Sesto giro 945: casi provati in bash, zsh, sh e dash con un git finto; la shell esegue il comando."""
+
+    def test_parentesi_tonda_dentro_un_conto(self):
+        """Nota 1: dentro un conto o un ${…} una «(» resta conto, e «<<» lì sposta i bit."""
+        for comando in ("echo $(( (1<<EOF) ))\ngit reset --hard\nEOF",
+                        "(( (y = 1<<EOF) ))\ngit reset --hard\nEOF",
+                        "echo $[ (1<<EOF) ]\ngit reset --hard\nEOF",
+                        "echo ${x:-(<<EOF)}\ngit reset --hard\nEOF",
+                        "echo $(( (1+(2<<EOF)) ))\ngit reset --hard\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+        # Dopo la «)» che chiude si è ancora nel conto, e dopo il conto un «<<» apre di nuovo un testo
+        # (kill lì resta testo; per git la rete chiede).
+        self.assertIsNone(decidi("echo $(( (1<<2) + 1 ))\ncat <<'EOF'\nkill 3\nEOF"))
+        self.assertEqual(decidi("echo $(( (1<<2) + 1 ))\ncat <<'EOF'\ngit reset --hard\nEOF"), rete())
+        # Un $( dentro la tonda del conto apre davvero un comando, e lì il testo si apre.
+        self.assertIsNone(decidi("echo $(( ($(cat <<'EOF'\nkill 3\nEOF\n)) ))"))
+        self.assertEqual(decidi("echo $(( ($(cat <<'EOF'\ngit reset --hard\nEOF\n)) ))"), rete())
+
+    def test_apostrofo_che_non_apre_un_apice(self):
+        """Nota 2: un apostrofo che per la shell non apre niente non nasconde «git» nelle righe dopo."""
+        for comando, atteso in (("cat <<EOF\nTocca `tools/x.py` e l'ordine\nEOF\ngit reset --hard\necho l'altro",
+                                 "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit reset --hard\necho l'altro", "blocca"),
+                                ("cat <<'EOF'\n EOF\nl'uomo\nEOF\ngit reset --hard\necho l'x", "blocca"),
+                                ("echo \"$(echo \"'\")\"\ngit reset --hard\necho \\'", "blocca"),
+                                ("echo \"${x:-\"'\"}\"\ngit reset --hard\necho \\'", "blocca"),
+                                ("echo $'\\''\ngit reset --hard\necho \\'", "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit clean -fdx\necho l'altro", "chiedi"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\ngit reset \\\n--hard\necho l'altro", "blocca"),
+                                ("cat <<EOF\n$(date) l'uomo\nEOF\n# nota \\\ngit reset --hard\necho l'x", "blocca")):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], atteso)
+
+    def test_kill_dentro_un_testo_tra_apici_resta_testo(self):
+        """Il trucco degli apici singoli resta per «kill», il caso per cui era nato; per git nel dubbio si ferma."""
+        self.assertIsNone(decidi("gh pr create --title x --body 'Cosa cambia:\nkill del vecchio processo'"))
+        self.assertIsNone(decidi("git commit -m \"prova l'ordine\""))
+        self.assertEqual(decidi("echo 'a\ngit reset --hard'")[0], "blocca")  # falso allarme raro: va bene
+        # Una barra doppia in fondo alla riga non lega: il comando dopo resta un comando a sé.
+        self.assertEqual(decidi("cat <<EOF\n$(date) l'uomo\nEOF\necho \\\\\ngit reset --hard\necho l'x")[0], "blocca")
+
+
+class SettimoGiroReteDiSicurezza(unittest.TestCase):
+    """Settimo giro 945: le shell non leggono sempre i testi allo stesso modo, e la lettura precisa può sbagliare.
+
+    Ogni caso pericoloso è stato fatto girare in bash 3.2, zsh, sh e dash con un git finto: il comando parte davvero
+    almeno in una shell. Il guardiano di prima lo lasciava passare; ora la rete di sicurezza chiede il sì.
+    """
+
+    SCAPPATOIE = (
+        # Nota 1: la riga di fine «quasi uguale» per la shell non chiude il testo.
+        "cat <<'EOF'\n EOF\ncat <<'FOO'\nEOF\ngit reset --hard\nFOO",
+        "cat <<'EOF'\nEOF \ncat <<'FOO'\nEOF\ngit reset --hard\nFOO",
+        "cat <<'EOF'\nEOF\r\ncat <<'FOO'\nEOF\ngit reset --hard\nFOO",
+        "cat <<'EOF'\nEOF\u00a0\ncat <<'FOO'\nEOF\ngit reset --hard\nFOO",
+        "cat <<-'EOF'\n  EOF\ncat <<'FOO'\nEOF\ngit reset --hard\nFOO",
+        # Nota 2: due testi sulla stessa riga.
+        "cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\ngit reset --hard\nC",
+        # Nota 3: virgolette e apici dentro un ${…} fra virgolette (bash e zsh/dash non sono d'accordo).
+        "echo \"${x:-\"<<EOF\"}\"\ngit reset --hard\nEOF}",
+        "echo \"${x:-\"'\"}\"\ngit reset \\\n--hard\necho \\'",
+        "echo \"${x:-'}\"\ncat <<'A'\n'}\"\ngit reset --hard\nA",
+        # Nota 4: un # dentro ${…} non apre un commento.
+        "echo ${x:- #'\n}; cat <<EOF\n'}\ngit reset --hard\nEOF",
+        # Nota 6: «((echo) )» per la shell sono due tonde, non un conto.
+        "((echo) )\ncat <<'A'\n))\ncat <<'B'\nA\ngit reset --hard\nB",
+        "echo $((echo) )\ncat <<'A'\n))\ncat <<'B'\nA\ngit reset --hard\nB",
+        # Nota 7: dash non conosce $'…'.
+        "echo $'\\''\ncat <<'A'\n'\ngit reset --hard\nA",
+    )
+
+    def test_le_scappatoie_chiedono_il_si(self):
+        for comando in self.SCAPPATOIE:
+            with self.subTest(comando=comando):
+                # G48: leggendo le parole come la shell, la lettura precisa può fermarne qualcuno da sola (blocca).
+                self.assertIn(decidi(comando), (rete(), ("blocca", regola.MOTIVO_RESET)))
+
+    def test_anche_git_clean_e_le_shell_dentro(self):
+        self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\ngit clean -fdx\nC"), rete())
+        # Un comando dato a «bash -c» e nascosto in un testo letto male.
+        self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\nbash -c 'git reset --hard'\nC"), rete())
+        self.assertEqual(decidi("cat <<'A'\nbash -c 'eval \"git clean -f\"'\nA"), rete())
+
+    def test_la_rete_guarda_le_righe_unite_e_quelle_come_sono(self):
+        # Comando spezzato con la barra: si vede solo riunendo le righe.
+        self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\ngit reset \\\n--hard\nC"), rete())
+        # Commento che finisce con la barra: per la shell la riga dopo è un comando: la rete la vede nelle righe come sono.
+        self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\n# nota \\\ngit reset --hard\nC"), rete())
+        # Una barra doppia resta una barra: «\\\\» + a capo non unisce le righe.
+        self.assertEqual(decidi("cat <<'A'\necho \\\\\ngit reset --hard\nA"), rete())
+
+    def test_kill_in_un_testo_non_fa_scattare_la_rete(self):
+        """«kill» in un messaggio è una parola comune: la rete guarda solo git reset --hard e git clean -f."""
+        self.assertIsNone(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\nkill 3\nC"))
+        self.assertIsNone(decidi("git commit -F - <<'EOF'\npkill -f casa non serve più\nEOF"))
+
+    def test_quello_che_la_lettura_precisa_ferma_resta_fermato(self):
+        """La rete scatta solo se la lettura precisa non trova niente: «blocca» resta «blocca»."""
+        self.assertEqual(decidi("cat <<'A'\nx\nA\ngit reset --hard")[0], "blocca")
+        self.assertEqual(decidi("cat <<'A'\nx\nA\ngit clean -fd"), ("chiedi", regola.MOTIVO_PULIZIA))
+
+    def test_comandi_puliti_passano(self):
+        for comando in ("git commit -m \"prova l'ordine\"",
+                        "git commit -m \"$(cat <<'EOF'\nPer: non usare git reset --hard\n\nCo-Authored-By: x\nEOF\n)\"",
+                        "gh pr create --body-file - <<'EOF'\n## Cosa cambia\nIl guardiano ferma git reset --hard.\nEOF",
+                        "git commit -F - <<EOF\nNon usare git reset --hard\nkill del vecchio processo\nEOF",
+                        "echo $((1<<2))", "a=(1 2); echo ${a[$((1<<0))]}",
+                        "cat <<-'EOF'\n\tnomina git reset --hard qui\n\tEOF",
+                        "echo \"${HOME:-\"/tmp\"}\"", "echo \"git reset --hard\"", "git reset HEAD file.py",
+                        "echo ok\ngit reset --soft HEAD~1", "git status && git log --oneline -3", "echo ${x:-(}"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+
+class SettimoGiroTondaDentroUnValore(unittest.TestCase):
+    """Settimo giro 945, nota 5: dentro un ${…} una «(» o «((» senza $ davanti è una lettera, non un conto.
+
+    Provato in bash, sh e dash con un git finto: il comando parte. La lettura precisa lo ferma (blocca).
+    """
+
+    def test_tonda_dentro_un_valore_non_lascia_dentro_un_conto(self):
+        for comando in ("echo ${x:-(}\ncat <<'A'\n)}\ncat <<'B'\nA\ngit reset --hard\nB",
+                        "echo ${x:-((}\ncat <<'A'\n))}\ncat <<'B'\nA\ngit reset --hard\nB",
+                        "echo ${x:-{(}}\ncat <<'A'\n)}}\ncat <<'B'\nA\ngit reset --hard\nB"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando)[0], "blocca")
+
+    def test_i_conti_veri_dentro_un_valore_restano_conti(self):
+        # «$((» dentro un ${…} è un conto vero: lì «<<» sposta i bit e la riga dopo è un comando.
+        self.assertEqual(decidi("echo ${x:-$(( (1<<EOF) ))}\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("echo ${a[(1<<EOF)]}\ngit reset --hard\nEOF")[0], "blocca")
+        self.assertEqual(decidi("echo $(( a[(1<<EOF)] ))\ngit reset --hard\nEOF")[0], "blocca")
+
+
+class ParolineDavantiAlComando(unittest.TestCase):
+    """Ordine G48: il comando pericoloso è visto anche con una parolina davanti o scritto in forma accorciata.
+
+    Ogni caso parte davvero: la prova sotto lo fa girare in bash e zsh (dove ci sono) con un git finto.
+    """
+
+    BLOCCA, CHIEDE = "blocca", "chiedi"
+    # (comando, risposta, shell dove parte davvero)
+    CASI = (
+        ("if git reset --hard; then :; fi", BLOCCA, ("bash", "zsh")),
+        ("while git clean -fd; do break; done", CHIEDE, ("bash", "zsh")),
+        ("until git reset --hard; do break; done", BLOCCA, ("bash", "zsh")),
+        ("command git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env -u HOME git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("env -S 'git reset --hard'", BLOCCA, ("bash", "zsh")),
+        ("env -- git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("exec -a nome git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("nice git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("nice -n 5 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("time -p git reset --hard", BLOCCA, ("bash",)),
+        ("echo HEAD | xargs git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("echo HEAD | xargs -n 1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("echo HEAD | xargs -I% git reset --hard %", BLOCCA, ("bash", "zsh")),
+        ("x=1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("A=1 B='due parole' git reset --hard", BLOCCA, ("bash", "zsh")),
+        ('A="a b" git clean -f', CHIEDE, ("bash", "zsh")),
+        (">/dev/null git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("> /dev/null git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("2>&1 git reset --hard", BLOCCA, ("bash", "zsh")),
+        ("2>/dev/null git clean -fd", CHIEDE, ("bash", "zsh")),
+        ("\\git reset --hard", BLOCCA, ("bash", "zsh")),
+        ('"git" reset --hard', BLOCCA, ("bash", "zsh")),
+        ("g''it reset --hard", BLOCCA, ("bash", "zsh")),
+        ("'git' clean -f", CHIEDE, ("bash", "zsh")),
+        ("git 'reset' --hard", BLOCCA, ("bash", "zsh")),
+        ("git reset --ha", BLOCCA, ("bash", "zsh")),
+        ("git reset --h HEAD", BLOCCA, ("bash", "zsh")),
+        ("git clean --force", CHIEDE, ("bash", "zsh")),
+        ("git clean --f -d", CHIEDE, ("bash", "zsh")),
+        ("if x=1 command git reset --hard; then :; fi", BLOCCA, ("bash", "zsh")),
+        ("true &>/dev/null git reset --hard", BLOCCA, ("dash",)),  # per dash «&» manda «true» in fondo
+    )
+
+    def test_ogni_parolina_e_fermata(self):
+        for comando, azione, _ in self.CASI:
+            with self.subTest(comando=comando):
+                risposta = decidi(comando)
+                self.assertIsNotNone(risposta)
+                self.assertEqual(risposta[0], azione)
+                self.assertNotEqual(risposta[1], regola.MOTIVO_RETE)  # la lettura precisa lo vede, non la rete
+
+    def test_command_con_il_percorso_di_sempre(self):
+        """`command -p` usa il percorso di sempre: lo stesso git (qui non si fa girare: userebbe il git vero)."""
+        self.assertEqual(decidi("command -p git clean -f")[0], "chiedi")
+
+    def test_i_casi_partono_davvero_nelle_shell(self):
+        """Ogni caso, in bash e zsh (dove ci sono), con un git finto che scrive solo in un registro."""
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as base:
+            finti, vuota = os.path.join(base, "bin"), os.path.join(base, "vuota")
+            os.mkdir(finti)
+            os.mkdir(vuota)
+            registro = os.path.join(base, "registro")
+            git_finto = os.path.join(finti, "git")
+            with open(git_finto, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\necho "$*" >> "%s"\n' % registro)
+            os.chmod(git_finto, 0o755)
+            ambiente = dict(os.environ, PATH=finti + os.pathsep + os.environ.get("PATH", ""),
+                            GIT_CEILING_DIRECTORIES=base)
+            provati = 0
+            for comando, _, shell in self.CASI:
+                for nome in shell:
+                    percorso = shutil.which(nome)
+                    if not percorso:
+                        continue
+                    with self.subTest(comando=comando, shell=nome):
+                        if os.path.exists(registro):
+                            os.remove(registro)
+                        subprocess.run([percorso, "-c", comando], cwd=vuota, env=ambiente,
+                                       capture_output=True, timeout=20, check=False)
+                        with open(registro, encoding="utf-8") as f:
+                            scritto = f.read()
+                        self.assertRegex(scritto, r"reset .*--h|clean .*(-f|--f)")
+                        provati += 1
+            if not provati:
+                self.skipTest("nessuna shell fra bash, zsh e dash")
+
+    def test_comandi_puliti_con_le_paroline_passano(self):
+        for comando in ("command -v git", "command -V git", "if git diff --quiet; then echo ok; fi",
+                        "while read riga; do echo \"$riga\"; done < elenco.txt", "x=1 git status",
+                        "env A=1 git log --oneline -3", "nice -n 5 git gc", "time -p git status",
+                        "echo a.py | xargs git add", "git status 2>&1 | tail -3", ">/dev/null git fetch",
+                        "2>/dev/null git log", "git reset --soft HEAD~1", "git reset --mixed HEAD~1",
+                        "git clean -n", "git clean --dry-run -d", "\\git status", '"git" log',
+                        "git log --h", "if [ -f x ]; then git add x; fi", "A='due parole' git commit -m \"ok\"",
+                        "git commit -m \"prova l'ordine\"", "until false; do break; done",
+                        "command -v kill", "command -V pkill", "git reset -- file.py", "git clean -n -- cartella"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+
+    def test_la_rete_capisce_le_paroline(self):
+        """Dentro un testo che le shell leggono in modo diverso, la rete vede il comando anche con le paroline."""
+        for comando in ('A="a b" git reset --hard', "git 'reset' --hard", "if x=1 command git clean --force; then :; fi"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\n" + comando + "\nC"), rete())
+
+    def test_le_parole_come_la_shell_solo_quando_servono(self):
+        """Il secondo modo di leggere le parole si usa solo con apici o barre e «git» o «kill» dentro."""
+        self.assertEqual(len(list(regola._viste("echo git reset"))), 1)
+        self.assertEqual(len(list(regola._viste("echo 'a b'"))), 1)
+        self.assertEqual(list(regola._viste("'g'it \\reset \"--hard\"")),
+                         [["'g'it", "\\reset", '"--hard"'], ["git", "reset", "--hard"]])
+
+
+class FileSenzaAvvisi(unittest.TestCase):
+    def test_python_non_avvisa_quando_legge_il_file(self):
+        """Quinto giro 945, nota 4: nessuna barra sbagliata nei testi (SyntaxWarning in Python 3.14)."""
+        import pathlib
+        import warnings
+        import tools.comandi_distruttivi_regola as modulo
+        sorgente = pathlib.Path(modulo.__file__).read_text(encoding="utf-8")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(sorgente, modulo.__file__, "exec")
 
 
 if __name__ == "__main__":
