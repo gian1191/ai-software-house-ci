@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -26,6 +27,11 @@ SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
 CASA_DAL_POSTO_FISSO = str(Path(os.sep) / "casa-di-prova")
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
                 "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
+
+
+def profilo_di(dentro):
+    """Il profilo dentro il comando pronto: dopo «-p» (prima c'è il lanciatore del gruppo, G37)."""
+    return dentro.argv[dentro.argv.index("-p") + 1]
 
 
 class ProfiloTest(unittest.TestCase):
@@ -151,8 +157,8 @@ class ProfiloTest(unittest.TestCase):
                 self.assertNotIn(riapertura, recinto.comando("true", self.lavoro, "darwin", percorso="/usr/bin",
                                                              **opzioni)[2])
                 with recinto.chiuso("true", self.lavoro, "darwin", percorso=f"{u}/altro/x/bin") as dentro:
-                    self.assertIn(f'(subpath "{u}/altro/x")', dentro.argv[2])
-                    self.assertNotIn(riapertura, dentro.argv[2])
+                    self.assertIn(f'(subpath "{u}/altro/x")', profilo_di(dentro))
+                    self.assertNotIn(riapertura, profilo_di(dentro))
         with mock.patch.dict(os.environ, clear=True):  # senza PATH: nessuna riapertura
             self.assertNotIn("attrezzi", recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
                                                               casa_utente=u, casa=self.casa))
@@ -300,6 +306,21 @@ class ProfiloTest(unittest.TestCase):
             recinto._profilo_mac(self.lavoro, self.tmp / "p", rete=True)
 
 
+def togli_voci_di_prova_rimaste(limite=50):
+    """G41: toglie dal portachiavi le voci «recinto-prova-…» lasciate da un giro fermato a metà.
+
+    Sono le sole create dalle prove: hanno tutte il nome utente «recinto-prova». Una alla volta, al
+    massimo `limite`, e mai una voce con un altro nome."""
+    for _ in range(limite):
+        trovata = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", "recinto-prova"],
+                                 capture_output=True, text=True, timeout=30)
+        servizio = re.search(r'"svce"<blob>="(recinto-prova-[^"]*)"', trovata.stdout)
+        if trovata.returncode != 0 or servizio is None:
+            return
+        subprocess.run(["/usr/bin/security", "delete-generic-password", "-s", servizio.group(1), "-a",
+                        "recinto-prova"], capture_output=True, timeout=30)
+
+
 class ProfiloIdenticoTest(unittest.TestCase):
     """S10: il profilo del Mac resta identico, lettera per lettera, a quello di prima della modifica.
 
@@ -317,11 +338,13 @@ class ProfiloIdenticoTest(unittest.TestCase):
     # sciolti con le password e ogni nome che finisce in .env.
     # K83 (sessione L246): impronte rifatte apposta, la regola dei .env torna a due regole semplici:
     # i nomi che cominciano con .env e quelli che finiscono proprio in .env (jest.env.js si legge).
+    # G41 (sessione L234): impronte rifatte apposta, semafori solo con i nomi di Python, di /opt/homebrew/etc
+    # solo certificati e openssl, e accanto al «bin» profondo di .nvm si richiudono i nomi delle chiavi.
     PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
                   "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "270064babfa52f4aa1ce1e70ff64e6f1db137be6ab920bb8b25b5c5ef0753e21",
-             SCORTA: "4b8647eca8f84b785c4916f2f6c0e625414472064da63f0db0b9d14068244072"}
+    PRIMA = {None: "6a23f328f5660851cdb98afd273ff5f67d88041b126e44a519e5b9210c4e6c72",
+             SCORTA: "28364b74f8f5a933e07a05cb37c5e62038c083b3af691c9fb86f59693e064581"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
@@ -386,7 +409,7 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
     def test_il_profilo_ha_la_provvisoria_del_comando_e_non_la_tmpdir_vera(self):
         vera = str(Path(tempfile.gettempdir()).resolve())
         with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
-            profilo = dentro.argv[2]
+            profilo = profilo_di(dentro)
             self.assertIn(f'(subpath "{dentro.provvisoria}")', profilo)
             self.assertNotIn(f'(subpath "{vera}")', profilo)
 
@@ -395,7 +418,7 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
                 recinto.chiuso("true", self.lavoro, piattaforma="darwin") as due:
             self.assertNotEqual(uno.provvisoria, due.provvisoria)
             self.assertTrue(uno.provvisoria.is_dir() and due.provvisoria.is_dir())
-            self.assertNotIn(str(uno.provvisoria), due.argv[2])
+            self.assertNotIn(str(uno.provvisoria), profilo_di(due))
 
     def test_alla_fine_la_cartella_non_c_e_piu(self):
         with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
@@ -419,7 +442,8 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
 
     def test_il_comando_riceve_tmpdir_tmp_e_temp(self):
         with recinto.chiuso(["env"], self.lavoro, piattaforma="darwin") as dentro:
-            env = dentro.argv[3:dentro.argv.index("env", 4)]
+            dopo_il_profilo = dentro.argv.index("-p") + 2  # prima c'è il lanciatore del gruppo (G37)
+            env = dentro.argv[dopo_il_profilo:dentro.argv.index("env", dopo_il_profilo + 1)]
             self.assertEqual(env[0], "/usr/bin/env")
             for nome in ("TMPDIR", "TMP", "TEMP"):
                 self.assertIn(f"{nome}={dentro.provvisoria}", env)
@@ -745,6 +769,7 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         def cerca(servizio):
             return subprocess.run(["/usr/bin/security", "find-generic-password", "-s", servizio],
                                   capture_output=True, text=True, timeout=30).returncode
+        togli_voci_di_prova_rimaste()  # G41: le voci lasciate da un giro fermato a metà
         if cerca(preferita) == 0:
             return preferita
         di_prova = f"recinto-prova-{os.getpid()}"
@@ -754,6 +779,18 @@ class RecintoVeroSulMacTest(unittest.TestCase):
                         "-w", "chiave-finta"], check=True, capture_output=True, timeout=30)
         self.assertEqual(cerca(di_prova), 0)
         return di_prova
+
+    def test_le_voci_di_prova_rimaste_si_tolgono(self):
+        # G41: se un giro si ferma a metà la sua voce resta nel portachiavi: il giro dopo la toglie.
+        vecchia = "recinto-prova-vecchia"
+        self.addCleanup(subprocess.run, ["/usr/bin/security", "delete-generic-password", "-s", vecchia],
+                        capture_output=True, timeout=30)
+        subprocess.run(["/usr/bin/security", "add-generic-password", "-U", "-s", vecchia, "-a", "recinto-prova",
+                        "-w", "chiave-finta"], check=True, capture_output=True, timeout=30)
+        self.voce_del_portachiavi()
+        rimasta = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", vecchia],
+                                 capture_output=True, timeout=30)
+        self.assertNotEqual(rimasta.returncode, 0)
 
     def test_il_portachiavi_non_risponde(self):
         # Solo il codice di uscita: la chiave non va mai stampata (niente -w). Confronto con la stessa
@@ -1239,6 +1276,475 @@ class UsciteDelRecintoTest(unittest.TestCase):
                 mock.patch.object(recinto.Path, "home", return_value=self.tmp):
             self.assertEqual(recinto._case_utente(), [self.tmp])
 
+
+# --- G37: finite le prove, il recinto spegne tutti i programmi rimasti accesi ----------------------
+
+# Un programmino che aggiunge una lettera al file «battito.txt» ogni decimo di secondo e scrive il suo
+# numero in «pid.txt». Con «scappa» prima esce dal gruppo del comando con setsid (doppio fork: resta orfano).
+# Con «testardo» non ascolta il colpo gentile (SIGTERM): si spegne solo con quello forte (SIGKILL).
+BATTITO = ("import os, signal, sys, time\n"
+           "if sys.argv[1:] == ['testardo']:\n"
+           "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+           "if sys.argv[1:] == ['scappa']:\n"
+           "    if os.fork(): sys.exit(0)\n"
+           "    os.setsid()\n"
+           "    if os.fork(): sys.exit(0)\n"
+           "open('pid.txt', 'w').write(str(os.getpid()))\n"
+           "while True:\n"
+           "    with open('battito.txt', 'a') as f: f.write('x')\n"
+           "    time.sleep(0.1)\n")
+
+
+def vivo(pid):
+    """Il programma c'è ancora (uno «zombie» che aspetta solo di essere raccolto non conta)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    stato = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(stato) and not stato.startswith("Z")
+
+
+class ProgrammiRimastiMixin:
+    """Le prove di G37 con processi veri: quello che cambia è come si lancia il comando nel recinto."""
+
+    def prepara(self, lavoro):
+        (lavoro / "battito.py").write_text(BATTITO)
+        self.addCleanup(self.spegni_per_sicurezza, lavoro)
+
+    def spegni_per_sicurezza(self, lavoro):
+        try:
+            os.kill(int((lavoro / "pid.txt").read_text()), 9)
+        except (OSError, ValueError):
+            pass
+
+    def pid_acceso(self, lavoro):
+        scadenza = time.monotonic() + 10
+        while time.monotonic() < scadenza:
+            testo = (lavoro / "pid.txt").read_text() if (lavoro / "pid.txt").exists() else ""
+            if testo.isdigit() and (lavoro / "battito.txt").exists():
+                return int(testo)
+            time.sleep(0.05)
+        self.fail("il programmino non è partito")
+
+    def controlla_spento(self, lavoro, pid):
+        self.assertFalse(vivo(pid), f"il programma {pid} è rimasto acceso")
+        prima = (lavoro / "battito.txt").stat().st_size
+        time.sleep(0.6)
+        self.assertEqual((lavoro / "battito.txt").stat().st_size, prima, "il file cambia ancora")
+
+    def comando_python(self, *argomenti):
+        return " ".join(shlex.quote(a) for a in (sys.executable, "battito.py", *argomenti))
+
+    def test_un_programma_lasciato_in_sottofondo_si_spegne(self):
+        esito = self.gira(f"{self.comando_python()} >/dev/null 2>&1 & sleep 0.5; echo fatto")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        pid = self.pid_acceso(self.lavoro)
+        self.controlla_spento(self.lavoro, pid)
+
+    def test_un_programma_scappato_con_setsid_si_spegne(self):
+        if sys.platform != "darwin":
+            self.skipTest("l'orfano scappato con setsid finisce sotto il programma numero 1 solo sul Mac: "
+                          "su Linux può andare sotto un altro «raccoglitore»; il recinto per Linux è l'ordine O05")
+        esito = self.gira(f"{self.comando_python('scappa')} </dev/null >/dev/null 2>&1; sleep 0.5")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        pid = self.pid_acceso(self.lavoro)
+        self.controlla_spento(self.lavoro, pid)
+
+    def test_con_il_tempo_scaduto_si_spegne_lo_stesso(self):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.gira(f"{self.comando_python()} >/dev/null 2>&1 & sleep 30", timeout=2)
+        pid = self.pid_acceso(self.lavoro)
+        self.controlla_spento(self.lavoro, pid)
+
+    def test_un_programma_che_non_ascolta_il_colpo_gentile_si_spegne_per_forza(self):
+        # «Prima SIGTERM, poi SIGKILL»: senza il colpo forte questo programma resterebbe acceso e il passo
+        # fallirebbe dopo SECONDI_PER_SPEGNERE. Deve sparire prima, senza errore.
+        partenza = time.monotonic()
+        esito = self.gira(f"{self.comando_python('testardo')} >/dev/null 2>&1 & sleep 0.5; echo fatto")
+        durata = time.monotonic() - partenza
+        self.assertEqual((esito.returncode, esito.stdout), (0, "fatto\n"), esito.stderr)
+        pid = self.pid_acceso(self.lavoro)
+        self.controlla_spento(self.lavoro, pid)
+        self.assertLess(durata, recinto.SECONDI_PER_SPEGNERE)
+
+    def test_un_comando_normale_si_comporta_come_prima(self):
+        esito = self.gira("echo ciao; echo attenzione >&2; exit 3")
+        self.assertEqual((esito.returncode, esito.stdout, esito.stderr), (3, "ciao\n", "attenzione\n"))
+        lista = self.gira([sys.executable, "-c", "print('lista')"])
+        self.assertEqual((lista.returncode, lista.stdout), (0, "lista\n"))
+
+
+class ProgrammiRimastiTest(ProgrammiRimastiMixin, unittest.TestCase):
+    """G37 su ogni computer: il recinto vero qui è sostituito da /bin/sh, il resto di `chiuso` è quello vero."""
+
+    def setUp(self):
+        self.lavoro = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.lavoro, ignore_errors=True)
+        self.prepara(self.lavoro)
+
+        def senza_recinto(cmd, worktree, piattaforma=sys.platform, **_):
+            return ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else list(cmd)
+
+        patcher = mock.patch.object(recinto, "comando", side_effect=senza_recinto)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def gira(self, comando, timeout=60):
+        with recinto.chiuso(comando, self.lavoro) as dentro:
+            return subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=timeout)
+
+    def test_il_comando_ha_un_gruppo_tutto_suo(self):
+        with recinto.chiuso("echo $$", self.lavoro) as dentro:
+            esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60)
+            segno = dentro.provvisoria.with_name(dentro.provvisoria.name + ".gruppo")
+            self.assertEqual(recinto._gruppi(segno), {int(esito.stdout)})
+            self.assertNotEqual(int(esito.stdout), os.getpgrp())
+        self.assertFalse(segno.exists())  # il segno se ne va con la provvisoria
+
+    def test_un_recinto_scritto_senza_cartella_si_cerca_nel_path(self):
+        # Come prima di G37: il primo pezzo del comando pronto può essere un nome solo (su Linux, nelle prove).
+        with mock.patch.object(recinto, "comando", return_value=["echo", "ciao"]), \
+                recinto.chiuso("echo ciao", self.lavoro) as dentro:
+            esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60)
+        self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "ciao"), esito.stderr)
+
+    def test_chi_chiama_con_un_gruppo_suo_va_bene_lo_stesso(self):
+        with recinto.chiuso(f"{self.comando_python()} >/dev/null 2>&1 & sleep 0.3", self.lavoro) as dentro:
+            esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60,
+                                   start_new_session=True)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.controlla_spento(self.lavoro, self.pid_acceso(self.lavoro))
+
+    def test_senza_recinto_non_si_cerca_niente(self):
+        with mock.patch.object(recinto, "comando", side_effect=recinto.RecintoMancante("manca")), \
+                mock.patch.object(recinto, "spegni_rimasti") as spegni:
+            with self.assertRaises(recinto.RecintoMancante):
+                with recinto.chiuso("true", self.lavoro):
+                    pass
+        spegni.assert_not_called()
+
+    def test_un_programma_che_non_si_spegne_fa_fallire_il_passo(self):
+        figlio = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+        self.addCleanup(figlio.wait)
+        self.addCleanup(figlio.kill)
+        with mock.patch.object(recinto.os, "kill"), mock.patch.object(recinto.os, "killpg"):
+            with self.assertRaises(recinto.ProgrammaRimastoAcceso) as errore:
+                recinto.spegni_rimasti([self.lavoro], {figlio.pid}, time.time() - 5, attesa=0.3)
+        self.assertIn(f"il lavoro ha lasciato acceso un programma che non si spegne: {figlio.pid} ",
+                      str(errore.exception))
+        self.assertIsInstance(errore.exception, recinto.RecintoMancante)  # chi chiama lo tratta già così
+        # con i segnali veri si spegne: con garbo prima, per forza poi
+        recinto.spegni_rimasti([self.lavoro], {figlio.pid}, time.time() - 5)
+        self.assertIsNotNone(figlio.wait(timeout=10))
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class ProgrammiRimastiNelRecintoVeroTest(ProgrammiRimastiMixin, unittest.TestCase):
+    """G37 con il recinto vero del Mac: il criterio di accettazione dell'ordine."""
+
+    def setUp(self):
+        self.lavoro = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.lavoro, ignore_errors=True)
+        self.prepara(self.lavoro)
+
+    def gira(self, comando, timeout=60):
+        percorso = os.environ.get("PATH", "/usr/bin:/bin")
+        with recinto.chiuso(comando, self.lavoro, percorso=percorso) as dentro:
+            env = {"PATH": percorso, "HOME": str(dentro.casa_finta)}
+            return subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=timeout,
+                                  env=env)
+
+
+def processo(pid, genitore=1, gruppo=None, utente=None, partito=100.0, stato="S", comando="prova"):
+    return recinto.Processo(pid, genitore, gruppo or pid, os.getuid() if utente is None else utente, partito,
+                            stato, comando)
+
+
+class QualiProgrammiSpegnereTest(unittest.TestCase):
+    """G37: la scelta dei programmi da spegnere, su un elenco finto (vale su ogni computer)."""
+
+    LAVORO = Path("/lavoro/runs/s1/worktree")
+    IO = 500
+
+    def scegli(self, *altri, gruppi=(), cartelle=None, inizio=50.0):
+        io = processo(self.IO, genitore=400, partito=1.0)
+        nonno = processo(400, genitore=1, partito=1.0)
+        presi = recinto._da_spegnere([nonno, io, *altri], self.IO, set(gruppi), [self.LAVORO], inizio,
+                                     lambda pids: {p: c for p, c in (cartelle or {}).items() if p in pids})
+        return [p.pid for p in presi]
+
+    def test_il_gruppo_del_comando_si_spegne_tutto(self):
+        self.assertEqual(self.scegli(processo(601, genitore=1, gruppo=600), processo(602, genitore=601, gruppo=600),
+                                     gruppi={600}), [601, 602])
+
+    def test_un_orfano_che_nomina_il_lavoro_si_spegne(self):
+        nomina = processo(701, comando=f"python {self.LAVORO}/scappa.py")
+        dentro = processo(702, comando=f"cat {self.LAVORO}")
+        fratello = processo(703, comando=f"python {self.LAVORO}-altro/x.py")  # un'altra cartella dal nome più lungo
+        self.assertEqual(self.scegli(nomina, dentro, fratello), [701, 702])
+
+    def test_un_orfano_che_lavora_nel_lavoro_si_spegne_e_i_suoi_figli_con_lui(self):
+        orfano = processo(801)
+        figlio = processo(802, genitore=801)
+        altrove = processo(803)
+        cartelle = {801: self.LAVORO / "sotto", 803: Path("/altrove")}
+        self.assertEqual(self.scegli(orfano, figlio, altrove, cartelle=cartelle), [801, 802])
+
+    def test_mai_chi_chiama_i_suoi_figli_i_vecchi_gli_altri_utenti_e_gli_zombie(self):
+        nel_lavoro = f"git -C {self.LAVORO} status"
+        figlio_di_chi_chiama = processo(901, genitore=self.IO, comando=nel_lavoro)
+        nipote = processo(902, genitore=901, comando=nel_lavoro)
+        vecchio = processo(903, partito=10.0, comando=nel_lavoro)
+        altro_utente = processo(904, utente=os.getuid() + 1, comando=nel_lavoro)
+        zombie = processo(905, stato="Z", comando=nel_lavoro)
+        figlio_di_un_vecchio = processo(906, genitore=403, comando=nel_lavoro)  # una finestra del terminale
+        terminale = processo(403, partito=10.0)
+        self.assertEqual(self.scegli(figlio_di_chi_chiama, nipote, vecchio, altro_utente, zombie,
+                                     figlio_di_un_vecchio, terminale, gruppi={self.IO}), [])
+
+    def test_il_gruppo_di_chi_chiama_non_si_spegne_mai(self):
+        stesso_gruppo = processo(1001, genitore=self.IO, gruppo=os.getpgrp())
+        self.assertEqual(self.scegli(stesso_gruppo, gruppi={os.getpgrp()}), [])
+
+    def test_senza_dubbi_non_si_guardano_le_cartelle(self):
+        guardate = []
+        recinto._da_spegnere([processo(self.IO, partito=1.0)], self.IO, set(), [self.LAVORO], 50.0,
+                             lambda pids: guardate.append(pids) or {})
+        self.assertEqual(guardate, [])
+
+    def test_un_programma_gia_spento_non_ferma_gli_altri(self):
+        # Tra la lista e il segnale un programma può spegnersi da solo: il segnale non arriva, si va avanti.
+        primo, secondo = processo(901, gruppo=900), processo(902, gruppo=900)
+        with mock.patch.object(recinto.os, "killpg", side_effect=ProcessLookupError) as killpg, \
+                mock.patch.object(recinto.os, "kill", side_effect=ProcessLookupError) as kill:
+            recinto._manda(15, [primo, secondo], {900})
+        killpg.assert_called_once_with(900, 15)
+        self.assertEqual([c.args for c in kill.call_args_list], [(901, 15), (902, 15)])
+
+
+class ElencoDeiProgrammiTest(unittest.TestCase):
+    """G37: come si leggono `ps`, /proc e `lsof` (vale su ogni computer)."""
+
+    def test_secondi_di_ps(self):
+        self.assertEqual([recinto._secondi(d) for d in ("00:05", "01:02", "01:00:00", "2-00:00:01")],
+                         [5, 62, 3600, 2 * 86400 + 1])
+
+    def test_le_righe_di_ps(self):
+        testo = (" 12  1 12 501   00:03 S    python scappa.py --via\n"
+                 "  13 12 12 501 01:00 Ss\n"
+                 "intestazione che non conta\n")
+        primo, secondo = recinto._leggi_ps(testo, 1000.0)
+        self.assertEqual(primo, recinto.Processo(12, 1, 12, 501, 997.0, "S", "python scappa.py --via"))
+        self.assertEqual((secondo.pid, secondo.partito, secondo.comando), (13, 940.0, ""))
+
+    def test_ps_vero_vede_anche_chi_chiama(self):
+        processi = recinto._processi()
+        io = next(p for p in processi if p.pid == os.getpid())
+        self.assertEqual((io.utente, io.genitore), (os.getuid(), os.getppid()))
+        self.assertLessEqual(io.partito, time.time())
+
+    def test_se_ps_non_risponde_il_passo_fallisce(self):
+        rotto = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "ps: vietato"))
+        with self.assertRaises(recinto.ProgrammaRimastoAcceso) as errore:
+            recinto._processi(esegui=rotto)
+        self.assertIn("ps: vietato", str(errore.exception))
+        with self.assertRaises(recinto.ProgrammaRimastoAcceso):
+            recinto._processi(esegui=mock.Mock(side_effect=OSError("manca")))
+
+    def test_le_cartelle_da_proc(self):
+        with tempfile.TemporaryDirectory() as finto:
+            proc = Path(finto)
+            (proc / "7").mkdir()
+            (proc / "7" / "cwd").symlink_to("/dove/lavora")
+            (proc / "self").mkdir()
+            (proc / "self" / "cwd").symlink_to(finto)
+            self.assertEqual(recinto._cartelle_di_lavoro([7, 8], proc=proc), {7: Path("/dove/lavora")})
+
+    def test_le_cartelle_da_lsof(self):
+        uscita = "p7\nfcwd\nn/dove/lavora\np8\nfcwd\nn/altrove\n"
+        finto = mock.Mock(return_value=subprocess.CompletedProcess([], 0, uscita, ""))
+        with mock.patch.object(recinto.shutil, "which", return_value="/usr/sbin/lsof"):
+            self.assertEqual(recinto._cartelle_da_lsof([7, 8], esegui=finto),
+                             {7: Path("/dove/lavora"), 8: Path("/altrove")})
+            self.assertIn("7,8", finto.call_args.args[0])
+            self.assertEqual(recinto._cartelle_da_lsof([7], esegui=mock.Mock(side_effect=OSError("no"))), {})
+        with mock.patch.object(recinto.shutil, "which", return_value=None):
+            self.assertEqual(recinto._cartelle_da_lsof([7], esegui=finto), {})
+
+    def test_senza_proc_si_usa_lsof(self):
+        with mock.patch.object(recinto, "_cartelle_da_lsof", return_value={1: Path("/x")}) as lsof:
+            self.assertEqual(recinto._cartelle_di_lavoro([1], proc=Path("/non-esiste")), {1: Path("/x")})
+        lsof.assert_called_once_with([1])
+
+    def test_lsof_vero_trova_la_cartella_di_un_programma(self):
+        if not Path("/usr/sbin/lsof").exists() and shutil.which("lsof") is None:
+            self.skipTest("lsof non installato")
+        with tempfile.TemporaryDirectory() as cartella:
+            figlio = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=cartella)
+            self.addCleanup(figlio.wait)
+            self.addCleanup(figlio.kill)
+            trovate = recinto._cartelle_da_lsof([figlio.pid])
+            self.assertEqual(trovate.get(figlio.pid), Path(cartella).resolve())
+
+    def test_il_segno_del_gruppo(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            segno = Path(cartella) / "p.gruppo"
+            self.assertEqual(recinto._gruppi(segno), set())
+            segno.write_text("123\n1\nnon-un-numero\n456\n")
+            self.assertEqual(recinto._gruppi(segno), {123, 456})
+
+
+# --- G41: quattro rifiniture al recinto chiuso ------------------------------------------------------
+
+class RifinitureDelProfiloTest(unittest.TestCase):
+    """G41: le regole nuove scritte nel profilo (si leggono su ogni computer)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.utente = self.tmp / "utente"
+        self.casa = self.tmp / "casa"
+        self.lavoro = self.casa / "runs" / "s1" / "lavoro"
+        self.lavoro.mkdir(parents=True)
+
+    def profilo(self, percorso, **opzioni):
+        with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+            return recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=self.utente, casa=self.casa,
+                                        percorso=percorso, **opzioni)
+
+    def test_accanto_a_un_bin_profondo_le_chiavi_si_richiudono(self):
+        profondo = self.utente / ".nvm" / "versions" / "node" / "v22"
+        profilo = self.profilo(f"{profondo}/bin:{self.utente}/.orbstack/bin:/opt/homebrew/bin:/usr/bin")
+        righe = [r for r in profilo.splitlines() if "credentials[^/]*" in r]
+        self.assertEqual(len(righe), 1, profilo)  # solo il «bin» profondo nella cartella personale
+        riga = righe[0]
+        self.assertIn(recinto._regex_di(profondo).replace("\\", "\\\\"), riga)  # nel profilo ogni barra all’indietro è doppia
+        for nome in (r"\\.env[^/]*", r"\\.npmrc", r"\\.netrc", r"[^/]*\\.pem", r"[^/]*\\.key",
+                     r"\\.ssh", r"\\.aws", r"\\.config/gh"):
+            self.assertIn(nome, riga)
+        self.assertTrue(riga.startswith("(deny file-read* (regex "))
+        self.assertEqual(profilo.splitlines()[-1], riga)  # in fondo: vince sulle riaperture
+
+    def test_le_regex_trattano_i_segni_speciali_come_lettere(self):
+        self.assertEqual(recinto._regex_di(Path("/a.b/c+d/(e)[f]")), r"/a\.b/c\+d/\(e\)\[f\]")
+
+    def test_di_homebrew_etc_si_leggono_solo_certificati_e_openssl(self):
+        finta = self.tmp / "hb" / "etc"
+        profilo = self.profilo(f"{self.tmp / 'hb' / 'bin'}:/usr/bin", impostazioni_homebrew=finta)
+        self.assertIn(f'(deny file-read* (subpath "{finta}"))', profilo)
+        openssl = recinto._stringa(f"^{recinto._regex_di(finta)}/(openssl)[^/]*(/|$)")
+        self.assertIn(f'(allow file-read* (subpath "{finta}/ca-certificates") (subpath "{finta}/gitconfig") '
+                      f'(regex {openssl}))', profilo)
+        # senza Homebrew nel PATH la sua cartella non è riaperta: niente regole in più
+        self.assertNotIn(str(finta), self.profilo("/usr/bin", impostazioni_homebrew=finta))
+
+    def test_i_semafori_solo_con_i_nomi_di_python(self):
+        profilo = self.profilo("/usr/bin")
+        self.assertIn('(allow ipc-posix-sem (ipc-posix-name-prefix "/mp-"))', profilo)
+        self.assertNotIn("(allow ipc-posix-sem)", profilo)
+
+    def test_una_cartella_vista_due_volte_resta_una_e_profonda(self):
+        profondo = self.utente / "attrezzi" / "pitone" / "v3"
+        with mock.patch.object(sys, "prefix", str(profondo)), mock.patch.object(sys, "base_prefix", str(profondo)):
+            trovate = recinto._strumenti_del_path(f"{profondo}/bin", [self.utente])
+        self.assertEqual(trovate, [(profondo, True)])
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class RifinitureNelRecintoVeroTest(unittest.TestCase):
+    """G41 con il recinto vero del Mac: le quattro finestre con lo spiraglio sono chiuse."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.lavoro = self.tmp / "lavoro"
+        self.lavoro.mkdir()
+        # una cartella nella cartella personale vera: lì un «bin» in fondo fa riaprire la cartella dello strumento
+        self.casa_vera = Path(tempfile.mkdtemp(prefix=".recinto-prova-", dir=Path.home())).resolve()
+        self.addCleanup(shutil.rmtree, self.casa_vera, ignore_errors=True)
+
+    def gira(self, argv, percorso, **opzioni):
+        profilo = recinto._profilo_mac(self.lavoro, self.tmp / "p", percorso=percorso, **opzioni)
+        return subprocess.run([recinto.PROGRAMMA_MAC, "-p", profilo, *argv], cwd=self.lavoro, capture_output=True,
+                              text=True, timeout=120, env={"PATH": percorso, "HOME": str(self.tmp)})
+
+    def strumento(self, *parti):
+        cartella = self.casa_vera.joinpath(*parti)
+        (cartella / "bin").mkdir(parents=True)
+        (cartella / "lib").mkdir()
+        (cartella / "lib" / "pezzo.txt").write_text("PEZZO-DELLO-STRUMENTO")
+        attrezzo = cartella / "bin" / "attrezzo"
+        attrezzo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(cartella / 'lib' / 'pezzo.txt'))}\n")
+        attrezzo.chmod(0o755)
+        return cartella
+
+    def test_le_chiavi_accanto_a_un_bin_profondo_non_si_leggono(self):
+        cartella = self.strumento("attrezzi", "v1")
+        segreti = {cartella / ".env": "SEGRETO-ENV", cartella / "chiave.pem": "SEGRETO-PEM",
+                   cartella / "lib" / "firma.key": "SEGRETO-KEY", cartella / "credentials.json": "SEGRETO-CRED",
+                   cartella / ".ssh" / "id_rsa": "SEGRETO-SSH", cartella / ".config" / "gh" / "hosts.yml": "SEGRETO-GH"}
+        for file, testo in segreti.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(testo)
+        percorso = f"{cartella / 'bin'}:/usr/bin:/bin"
+        partito = self.gira(["attrezzo"], percorso)
+        self.assertEqual((partito.returncode, partito.stdout.strip()), (0, "PEZZO-DELLO-STRUMENTO"), partito.stderr)
+        for file, testo in segreti.items():
+            with self.subTest(file=file.name):
+                esito = self.gira(["/bin/cat", str(file)], percorso)
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn(testo, esito.stdout)
+
+    def test_di_homebrew_etc_si_leggono_solo_certificati_e_openssl(self):
+        brew = self.strumento("hb")
+        etc = brew / "etc"
+        file = {etc / "altra" / "segno.txt": False, etc / "segno-sciolto.txt": False,
+                etc / "openssl@3" / "openssl.cnf": True, etc / "openssl@4" / "cert.txt": True,
+                etc / "ca-certificates" / "cert.txt": True, etc / "gitconfig": True}
+        for percorso_file in file:
+            percorso_file.parent.mkdir(parents=True, exist_ok=True)
+            percorso_file.write_text("SEGNO-HOMEBREW")
+        percorso = f"{brew / 'bin'}:/usr/bin:/bin"
+        for percorso_file, si_legge in file.items():
+            with self.subTest(file=str(percorso_file.relative_to(etc))):
+                esito = self.gira(["/bin/cat", str(percorso_file)], percorso, impostazioni_homebrew=etc)
+                self.assertEqual("SEGNO-HOMEBREW" in esito.stdout, si_legge, esito.stderr)
+        self.assertEqual(self.gira(["attrezzo"], percorso, impostazioni_homebrew=etc).returncode, 0)
+
+    def test_i_certificati_veri_di_homebrew_si_leggono(self):
+        python = Path("/opt/homebrew/bin/python3")  # solo-mac: ok (prova del recinto del Mac)
+        if not python.exists():
+            self.skipTest("Python di Homebrew non installato")
+        codice = "import ssl; p = ssl.get_default_verify_paths().openssl_cafile; open(p).read(); print('letto')"
+        esito = self.gira([str(python), "-c", codice], f"{python.parent}:/usr/bin:/bin")
+        self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "letto"), esito.stderr)
+        fuori = Path("/opt/homebrew/etc/paths")  # solo-mac: ok (prova del recinto del Mac)
+        if fuori.exists():
+            self.assertNotEqual(self.gira(["/bin/cat", str(fuori)], f"{python.parent}:/usr/bin:/bin").returncode, 0)
+
+    def test_un_semaforo_con_un_nome_qualunque_non_si_apre(self):
+        codice = ("import _multiprocessing, sys\n"
+                  "nome = sys.argv[1]\n"
+                  "try:\n    _multiprocessing.SemLock(1, 1, 1, nome, True)\n"
+                  "except OSError as e:\n    print('chiuso', e.errno)\n"
+                  "else:\n    print('aperto')\n")
+        percorso = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+        qualunque = self.gira([sys.executable, "-c", codice, f"/recinto-prova-{os.getpid()}"], percorso)
+        di_python = self.gira([sys.executable, "-c", codice, f"/mp-prova-{os.getpid()}"], percorso)
+        self.assertEqual(qualunque.stdout.split()[:1], ["chiuso"], qualunque.stderr)
+        self.assertEqual(di_python.stdout.strip(), "aperto", di_python.stderr)
+
+    def test_multiprocessing_funziona_ancora(self):
+        codice = ("import multiprocessing as m\n"
+                  "blocco = m.Lock()\n"
+                  "with blocco:\n    pass\n"
+                  "semaforo = m.Semaphore(2)\n"
+                  "print('funziona', semaforo.acquire(), semaforo.acquire(), semaforo.acquire(False))\n")
+        esito = self.gira([sys.executable, "-c", codice], f"{Path(sys.executable).parent}:/usr/bin:/bin")
+        self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "funziona True True False"), esito.stderr)
 
 if __name__ == "__main__":
     unittest.main()

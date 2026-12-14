@@ -80,6 +80,9 @@ class RevisioneLandComeProcesso(unittest.TestCase):
         subprocess.run([*git, "init", "-q"], check=True)
         subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "primo"], check=True)
         subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        # B32: commit e diff si leggono nella cartella del lavoro work/<tema>, non da dove parte il comando
+        subprocess.run([*git, "worktree", "add", "-q", "-b", "ai/tema-prova",
+                        os.path.join(self.cartella, "work", "tema-prova")], check=True)
         self.commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True,
                                      check=True).stdout.strip()
         self.chiave_file = os.path.join(self.cartella, "revisore.key")

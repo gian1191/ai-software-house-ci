@@ -18,11 +18,7 @@ class TestRevisioneLandCollega(unittest.TestCase):
     def test_da_evento_con_land_restituisce_blocco(self, mock_campo, mock_git, mock_controlla):
         """da_evento con comando contenente session_sync.sh e land restituisce il blocco dal mock."""
         mock_campo.return_value = "session_sync.sh land tema-test"
-        mock_git.side_effect = [
-            "/percorso/.git",  # rev-parse --path-format=absolute --git-common-dir
-            "abc123",          # rev-parse HEAD
-            "diff content",    # diff origin/main...HEAD
-        ]
+        mock_git.return_value = "/percorso/.git"  # rev-parse --path-format=absolute --git-common-dir
         mock_controlla.return_value = ("blocca", "messaggio di test")
 
         evento = {"cwd": "/percorso", "tool_input": {"command": "session_sync.sh land tema-test"}}
@@ -33,9 +29,9 @@ class TestRevisioneLandCollega(unittest.TestCase):
         args = mock_controlla.call_args[0]
         self.assertEqual(args[0], "session_sync.sh land tema-test")  # comando
         self.assertEqual(args[1], "/percorso")  # radice
-        self.assertEqual(args[2], "abc123")     # commit
-        self.assertEqual(args[3], "9245c9ffbfbe7d1d0edfe0a42e7d8eeafb1f1d8f8684caf062cd48cbb44eac21")  # impronta SHA256 di "diff content"
-        self.assertIn(type(args[4]), (bytes, type(None)))  # chiave: None se manca, byte se esiste sul Mac
+        self.assertTrue(callable(args[2]))      # B32: commit e diff si misurano in work/<tema>, non nella cartella corrente
+        self.assertIn(type(args[3]), (bytes, type(None)))  # chiave: None se manca, byte se esiste sul Mac
+        self.assertEqual(mock_git.call_count, 1)  # dalla cartella corrente si legge solo dove sta la casa
 
     @mock.patch("tools.hooks.revisione_land.comune.campo")
     def test_da_evento_senza_session_sync_restituisce_none(self, mock_campo):

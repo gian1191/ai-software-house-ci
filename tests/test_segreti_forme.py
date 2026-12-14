@@ -48,7 +48,28 @@ INNOCUE = [
     "PASSWORD_MIN_LENGTH = 12",
     'DB = "postgresql://utente:${DB_PASSWORD}@localhost/lg"',
     "ora = '12:30:45'",
+    'return f"postgresql://{user}:{password}@localhost:5432/{db}"',  # come in orchestrator.py
 ]
+
+# Il tipo che il controllo deve dire per ogni forma: senza una forma sua, una chiave verrebbe
+# presa da una forma più generica (sk-ant- da sk-) e nessuna prova se ne accorgerebbe.
+TIPI = {
+    "chiave OpenAI": "chiave OpenAI o simile",
+    "chiave Anthropic": "chiave Anthropic",
+    "chiave AWS": "chiave AWS",
+    "chiave Google": "chiave Google",
+    "token GitHub vecchio": "token GitHub",
+    "token GitHub nuovo": "token GitHub",
+    "token Telegram": "token Telegram",
+    "token Sonar": "token Sonar",
+    "indirizzo git con segreto": "indirizzo con dentro un segreto",
+    "indirizzo database con password": "indirizzo con dentro un segreto",
+    "chiave privata": "chiave privata",
+    "intestazione Bearer": "intestazione Bearer",
+    "riga .env senza virgolette": "valore senza virgolette dato a un nome da segreto",
+    "export senza virgolette": "valore senza virgolette dato a un nome da segreto",
+    "valore tra virgolette": "valore assegnato a un nome da segreto",
+}
 
 
 def diff_di(righe: list[str], nome: str = "tools/nuovo.py") -> str:
@@ -64,6 +85,13 @@ class FormeTest(unittest.TestCase):
                 self.assertEqual(len(trovati), 1, trovati)
                 self.assertEqual(trovati[0]["file"], "config/prod.py")
                 self.assertEqual(trovati[0]["line"], 2)
+
+    def test_ogni_forma_col_suo_tipo(self):
+        self.assertEqual(set(TIPI), {nome for nome, _, _ in FORME})
+        for nome, riga, _ in FORME:
+            with self.subTest(forma=nome):
+                trovati = find_secrets(diff_di([riga]))
+                self.assertEqual([t["kind"] for t in trovati], [TIPI[nome]])
 
     def test_la_chiave_non_esce_mai_intera(self):
         for nome, riga, chiave in FORME:

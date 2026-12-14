@@ -136,6 +136,13 @@ class MainTest(unittest.TestCase):
             self.assertEqual(lsr.main(["x", "y", "z"]), 2)  # B13: solo le prove mirate
         self.assertEqual(lsr.main([]), 1)
 
+    def test_stampa_quanti_file_ha_cambiato_la_base(self):  # B34: il land lo scrive nel registro
+        for nuovi, della_pr, codice in (({"b.py", "c.txt"}, {"a.py"}, 0), ({"a.py", "b.py"}, {"a.py"}, 1)):
+            with self.subTest(codice=codice), mock.patch.object(lsr, "file_cambiati", side_effect=[nuovi, della_pr]), \
+                    mock.patch("builtins.print") as stampa:
+                self.assertEqual(lsr.main(["x", "y", "z"]), codice)
+                stampa.assert_any_call("file cambiati: 2")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1640,7 +1640,8 @@ SECRET_PATTERNS = [
         r"\s{0,5}=\s{0,5}((?=[A-Za-z0-9_./+:=-]{0,200}\d)[A-Za-z0-9_./+:=-]{16,200})\s{0,20}(?:#.{0,500})?$")),
 ]
 # Valori finti tipici di esempi e documentazione.
-PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|your|example|esempio|changeme|placeholder")
+# {nome} è un segnaposto di una f-string o di un modello (es. f"postgresql://{user}:{password}@…"), non una chiave.
+PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|\{[^{}]{1,60}\}|your|example|esempio|changeme|placeholder")
 
 
 def _tipo_segreto(riga: str) -> str | None:
