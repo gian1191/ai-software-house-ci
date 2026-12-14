@@ -16,7 +16,21 @@ def _esiste(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    return not _zombie(pid)
+
+
+def _zombie(pid: int) -> bool:
+    # Su Linux un processo ucciso resta «zombie» (stato Z) finché qualcuno non lo raccoglie.
+    # In alcuni container il processo 1 non raccoglie gli orfani: lì lo zombie resta per sempre,
+    # ma è già spento. Sul Mac /proc non c'è: si guarda solo os.kill.
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            riga = f.read()
+    except OSError:
+        return False
+    # Il nome del processo sta fra parentesi e può contenere spazi: lo stato viene dopo l'ultima «)».
+    dopo = riga.rpartition(")")[2].split()
+    return bool(dopo) and dopo[0] == "Z"
 
 
 class LimiteTempoTest(unittest.TestCase):
