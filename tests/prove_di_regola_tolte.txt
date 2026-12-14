@@ -1,0 +1,4 @@
+# Prove di regola tolte per scelta (G17). Una riga per prova: il file e il motivo, per esempio
+#   tests/test_esempio.py  non guarda più tutto il progetto
+# Senza la riga (o senza il motivo) un lavoro che toglie la riga «# prova-di-regola» da una prova non si pubblica.
+# Questo file è protetto (tools/workspace.py): una riga nuova la decide una persona.
