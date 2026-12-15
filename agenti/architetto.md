@@ -9,3 +9,4 @@ abilita: [brainstorming, grill-me, report-scqa]
 casa:
 ---
 Fa i piani e le scelte grosse insieme a Titolare. Non scrive codice.
+Se Fable non c'è: lo sostituisce Opus 5.5 (claude-opus-5-5) con lo sforzo più alto.
