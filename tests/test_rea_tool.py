@@ -4,7 +4,9 @@ Test per tools/rea_tool.py
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -242,14 +244,14 @@ class TestAnalizzaAppAmbienteChiuso(unittest.TestCase):
             for nome in VARIABILI_DELLA_CASA:
                 self.assertNotIn(nome, env)
             self.assertNotEqual(env['HOME'], str(self.home_vera))
-            self.assertEqual(Path(env['HOME']).parent, self.uscita)
+            self.assertEqual(Path(env['HOME']).parent, self.uscita.resolve())
             self.assertNotEqual(env['TMPDIR'], str(self.tmp_casa))
             self.assertEqual(env['TMP'], env['TMPDIR'])
             self.assertEqual(env['TEMP'], env['TMPDIR'])
             self.assertTrue(lancio['provvisoria_esiste'])
             # La cartella corrente è la cartella provvisoria nuova, non la cartella di uscita.
             self.assertEqual(lancio['kwargs']['cwd'], env['TMPDIR'])
-            self.assertNotEqual(Path(lancio['kwargs']['cwd']), self.uscita)
+            self.assertNotEqual(Path(lancio['kwargs']['cwd']), self.uscita.resolve())
         self.assertNotEqual(self.lanci[0]['kwargs']['env']['TMPDIR'], self.lanci[1]['kwargs']['env']['TMPDIR'])
 
     def test_passano_solo_le_chiavi_dell_elenco(self):
@@ -307,6 +309,111 @@ class TestAnalizzaAppAmbienteChiuso(unittest.TestCase):
         (self.uscita / 'casa-finta').write_text('file')
         self.analizza(0, 0)
         self.assertTrue((self.uscita / 'casa-finta').is_dir())
+
+    # K79: la casa finta che non si toglie e la cartella di uscita scritta «a metà».
+    def test_casa_finta_al_posto_di_una_fifo(self):
+        self.uscita.mkdir()
+        os.mkfifo(self.uscita / 'casa-finta')
+        risultato = self.analizza(0, 0)
+        self.assertTrue(risultato['ok'])
+        self.assertTrue((self.uscita / 'casa-finta').is_dir())
+
+    def test_casa_finta_che_non_si_toglie_da_ok_false_senza_eccezione(self):
+        (self.uscita / 'casa-finta').mkdir(parents=True)
+        with patch('tools.rea_tool.shutil.rmtree', side_effect=PermissionError('negato')):
+            risultato = self.analizza(0, 0)
+        self.assertFalse(risultato['ok'])
+        self.assertIn('casa-finta', risultato['errore'])
+        self.assertEqual(self.lanci, [])
+
+    def test_uscita_relativa_diventa_assoluta(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp.name)
+        with patch.dict(os.environ, VARIABILI_DELLA_CASA):
+            risultato = analizza_app(str(self.app), 'uscita-relativa', runner=self.runner_che_annota([0, 0]))
+        self.assertTrue(risultato['ok'])
+        attesa = (Path(self.tmp.name) / 'uscita-relativa').resolve()
+        vista = self.lanci[1]['args'][-1]
+        self.assertTrue(os.path.isabs(vista))
+        self.assertEqual(Path(vista), attesa / 'view.json')
+        self.assertEqual(Path(self.lanci[0]['kwargs']['env']['HOME']), attesa / 'casa-finta')
+        self.assertEqual(Path(risultato['evidence']), attesa / 'evidence.json')
+
+
+# K79: un programma vero che lancia un figlio che dorme e scrive il numero del figlio in un file.
+PROGRAMMA_CON_FIGLIO = (
+    "import subprocess, sys, time\n"
+    "figlio = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "open(sys.argv[1], 'w').write(str(figlio.pid))\n"
+    "time.sleep(60)\n"
+)
+
+
+def _vivo(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+class TestLancioInGruppo(unittest.TestCase):
+    """K79: allo scadere del tempo si ferma tutto il gruppo, figli compresi."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def kwargs(self, timeout):
+        return {'cwd': self.tmp.name, 'stdout': subprocess.PIPE, 'stderr': subprocess.PIPE,
+                'env': dict(os.environ), 'timeout': timeout, 'shell': False, 'text': True}
+
+    def test_tempo_scaduto_ferma_anche_il_figlio(self):
+        from tools.rea_tool import _lancia_in_gruppo
+        numero = Path(self.tmp.name) / 'figlio.pid'
+        cmd = [sys.executable, '-c', PROGRAMMA_CON_FIGLIO, str(numero)]
+        with patch('tools.rea_tool.subprocess.Popen', wraps=subprocess.Popen) as popen:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                _lancia_in_gruppo(cmd, self.kwargs(3))
+        self.assertTrue(popen.call_args.kwargs['start_new_session'])
+        pid = int(numero.read_text())
+        self.addCleanup(lambda: _vivo(pid) and os.kill(pid, 9))
+        fine = time.monotonic() + 10
+        while _vivo(pid) and time.monotonic() < fine:
+            time.sleep(0.1)
+        self.assertFalse(_vivo(pid), 'il figlio è ancora acceso dopo il tempo scaduto')
+
+    def test_lancio_riuscito_restituisce_esito_e_uscita(self):
+        from tools.rea_tool import _lancia_in_gruppo
+        cmd = [sys.executable, '-c', 'import sys; print("ciao"); sys.stderr.write("nota"); sys.exit(3)']
+        esito = _lancia_in_gruppo(cmd, self.kwargs(30))
+        self.assertEqual(esito.returncode, 3)
+        self.assertEqual(esito.stdout.strip(), 'ciao')
+        self.assertEqual(esito.stderr, 'nota')
+        self.assertEqual(esito.args, cmd)
+
+    def test_interruzione_ferma_il_gruppo_e_passa_avanti(self):
+        from tools import rea_tool
+        cmd = [sys.executable, '-c', 'import time; time.sleep(60)']
+        with patch.object(subprocess.Popen, 'communicate', side_effect=KeyboardInterrupt), \
+                patch('tools.rea_tool.os.killpg', wraps=os.killpg) as killpg:
+            with self.assertRaises(KeyboardInterrupt):
+                rea_tool._lancia_in_gruppo(cmd, self.kwargs(30))
+        self.assertEqual(killpg.call_count, 1)
+
+    def test_gruppo_gia_finito_non_da_errore(self):
+        from tools import rea_tool
+        processo = MagicMock(pid=999999)
+        with patch('tools.rea_tool.os.killpg', side_effect=ProcessLookupError):
+            rea_tool._ferma_gruppo(processo)
+
+    def test_analizza_app_usa_il_lancio_in_gruppo(self):
+        with tempfile.TemporaryDirectory() as app, \
+                patch('tools.rea_tool._lancia_in_gruppo',
+                      return_value=subprocess.CompletedProcess([], 0, 'riassunto', '')) as lancio:
+            risultato = analizza_app(app, str(Path(self.tmp.name) / 'uscita'))
+        self.assertTrue(risultato['ok'])
+        self.assertEqual(lancio.call_count, 2)
 
 
 if __name__ == '__main__':
