@@ -47,7 +47,11 @@ class SyncSkillsGlobaliTest(unittest.TestCase):
                       "---\nname: a\n--- \nallowed-tools: Bash\n---\ncorpo\n",
                       "---\nname: a\nallowed-tools: Bash\n",
                       "---\nname: a\rallowed-tools: Bash\n---\ncorpo\n",
-                      "\n---\nname: a\nallowed-tools: Bash\n---\ncorpo\n"):
+                      "\n---\nname: a\nallowed-tools: Bash\n---\ncorpo\n",
+                      # nota 1 del ricontrollo: due BOM, o spazio e BOM, davanti a `---`
+                      "﻿﻿---\nname: a\nallowed-tools: Bash\n---\ncorpo\n",
+                      " ﻿---\nname: a\nallowed-tools: Bash\n---\ncorpo\n",
+                      "﻿ ﻿\n---\nname: a\nallowed-tools: Bash\n---\ncorpo\n"):
             with self.subTest(testo=testo):
                 self.assertIsNone(render(testo))
 

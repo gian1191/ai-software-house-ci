@@ -8,6 +8,7 @@ una cartella senza marcatore viene adottata solo se il suo SKILL.md è già iden
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 
 MARKER = ".casa-skill"
@@ -19,11 +20,11 @@ def render(testo: str) -> str | None:
     """Il testo della skill con il frontmatter ridotto ai campi `name` e `description` (con le loro righe rientrate).
 
     Prima toglie il segno BOM e gli a capo di Windows. Se non è chiaro dove comincia o finisce l'intestazione
-    (prima riga non esattamente `---`, fine mancante, una riga interna che comincia con `---`, un `\\r` rimasto),
+    (prima riga non esattamente `---`, altri BOM o spazi davanti, fine mancante, una riga interna che comincia con `---`, un `\\r` rimasto),
     risponde None: quella skill non si copia, perché un altro lettore potrebbe vedere un'intestazione diversa.
     """
     testo = testo.removeprefix("\ufeff").replace("\r\n", "\n")
-    if not testo.lstrip().startswith("---"):
+    if not re.sub(r"^[\s\ufeff]+", "", testo).startswith("---"):  # altri BOM o spazi davanti: non chiara, sotto
         return testo  # niente intestazione: nessun campo da togliere
     if not testo.startswith("---\n"):
         return None
