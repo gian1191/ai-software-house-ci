@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash): niente push forzati, niente scritture dirette su main, niente PR che partono da main."""
+import ast
 import os
 import re
 import shlex
@@ -10,7 +11,60 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
 
 PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della cartella condivisa
-NON_CANCELLABILI = ("main", "master", "sviluppo", "cartella-condivisa")
+# K61: i rami che non si cancellano e i pezzi di nome da togliere stanno in un posto solo, tools/ramo_base.py e
+# tools/rami_protetti.py. Quei due file non sono protetti, questo sì: per questo il gancio li LEGGE COME TESTO e non
+# li esegue mai (un import farebbe girare dentro il gancio ogni riga del file, anche una che lo spegne), la copia di
+# scorta qui sotto vale sempre, e i due file possono solo AGGIUNGERE rami e pezzi di nome, mai toglierne. Un nome è
+# protetto se lo è pulito in uno dei due modi (solo scorta, o scorta più progetto). tests/test_rete_rami_protetti.py
+# tiene la scorta uguale, nome per nome, agli elenchi veri, così non si dimentica di aggiornarla.
+_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+_SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
+_RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_MASSIMO = 200_000  # byte: un file più grande non si legge, resta la scorta
+
+
+def _testi_nel_file(relativo, nome):
+    """I testi assegnati a `nome` in un file del progetto del gancio (mai della cartella di lavoro); () se non si può.
+
+    Il file si legge con `ast` e si prende solo un elenco di testi non vuoti scritto per esteso: nessuna riga del file
+    viene eseguita. Qualunque cosa non vada (file che manca, che non è un file, troppo grande, rotto, un valore che
+    non è un elenco di testi) lascia solo la scorta: il gancio non deve mai fermarsi all'avvio."""
+    try:
+        percorso = os.path.join(_RADICE, *relativo.split("/"))
+        if not os.path.isfile(percorso):  # niente cartelle, code (fifo) o dispositivi: si leggerebbero all'infinito
+            return ()
+        with open(percorso, "rb") as file:
+            testo = file.read(_MASSIMO + 1)
+        trovati = []
+        for nodo in ast.parse(testo).body if len(testo) <= _MASSIMO else ():
+            if isinstance(nodo, ast.Assign) and any(isinstance(t, ast.Name) and t.id == nome for t in nodo.targets):
+                valore = ast.literal_eval(nodo.value)
+                if not isinstance(valore, (tuple, list)) or not all(isinstance(v, str) and v.strip() for v in valore):
+                    return ()
+                trovati.extend(v.lower() for v in valore)
+        return tuple(trovati)
+    except Exception:  # nel dubbio la scorta: il gancio non deve mai aprirsi
+        return ()
+
+
+# confrontati con il nome già in minuscolo: prima la scorta, poi quelli che il progetto aggiunge
+NON_CANCELLABILI = tuple(dict.fromkeys((*(n.lower() for n in _SCORTA_NON_CANCELLABILI),
+                                        *_testi_nel_file("tools/ramo_base.py", "PROTETTI"))))
+_PREFISSI_PROGETTO = tuple(dict.fromkeys((*_SCORTA_PREFISSI, *_testi_nel_file("tools/rami_protetti.py", "_PREFISSI"))))
+
+
+def _nome_semplice(ramo, prefissi):
+    """Come tools/rami_protetti.nome_semplice: toglie i pezzi in ciclo, senza badare alle maiuscole."""
+    nome = (ramo or "").strip()
+    cambiato = True
+    while cambiato:
+        cambiato = False
+        for prefisso in prefissi:
+            if nome.lower().startswith(prefisso):
+                nome, cambiato = nome[len(prefisso):].strip(), True
+    return nome
+
+
 MOTIVO_CANCELLA = "Mai cancellare main o sviluppo, per nessun motivo."
 MOTIVO_FORZA = "Mai forzare un push."
 MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, l'asterisco) e mai cambiare "
@@ -46,22 +100,21 @@ def _pr_da_protetto(parole, ramo):
 
 def _punta_a_protetto(argomento):
     """K58: anche `HEAD:heads/main`, `x:/main` e `x:HEADS/Main` scrivono in main."""
-    return _nome_ramo(argomento) in PROTETTI
+    return _tra(argomento, PROTETTI)
 
 
-_PREFISSI_RAMO = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
+def _nomi_ramo(argomento):
+    """I nomi semplici, minuscoli: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo).
+
+    Due puliture, con i soli pezzi di scorta e con quelli in più del progetto: basta che una dia un ramo protetto.
+    Così un pezzo aggiunto al progetto (per esempio «ma», che farebbe di «main» un «in») non nasconde niente."""
+    pezzo = argomento.split(":")[-1]
+    return {_nome_semplice(pezzo, _SCORTA_PREFISSI).lower(), _nome_semplice(pezzo, _PREFISSI_PROGETTO).lower()}
 
 
-def _nome_ramo(argomento):
-    """Il nome semplice, minuscolo: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo)."""
-    nome = argomento.split(":")[-1].strip().lower()
-    cambiato = True
-    while cambiato:
-        cambiato = False
-        for prefisso in _PREFISSI_RAMO:
-            if nome.startswith(prefisso):
-                nome, cambiato = nome[len(prefisso):].strip(), True
-    return nome
+def _tra(argomento, elenco):
+    """Vero se una delle due puliture del nome dà un ramo dell'elenco."""
+    return any(nome in elenco for nome in _nomi_ramo(argomento))
 
 
 def _corta(parola):
@@ -93,9 +146,9 @@ def _cancella_protetto(resto):
     if resto[0] == "push":
         parole = [p for p in resto[1:] if not p.startswith("-")][1:]
         con_delete = _ha_cancella(resto[1:])
-        return any(_nome_ramo(p) in NON_CANCELLABILI and (con_delete or p.startswith(":")) for p in parole)
+        return any(_tra(p, NON_CANCELLABILI) and (con_delete or p.startswith(":")) for p in parole)
     if resto[0] == "branch" and _ha_cancella(resto[1:], branch=True):
-        return any(_nome_ramo(p) in NON_CANCELLABILI for p in resto[1:] if not p.startswith("-"))
+        return any(_tra(p, NON_CANCELLABILI) for p in resto[1:] if not p.startswith("-"))
     return False
 
 
@@ -148,7 +201,8 @@ def _base_su_protetto(resto):
     comando, argomenti = resto[0], resto[1:]
     if comando in _BASE_SEMPRE or (comando == "subtree" and "push" in argomenti):
         return True
-    nomina = any(_nome_ramo(p) in NON_CANCELLABILI for p in argomenti if not p.startswith("-"))
+    # «HEAD» scritto così è il commit attuale, non un ramo: `git branch -f ai/x HEAD` resta libero (K61)
+    nomina = any(_tra(p, NON_CANCELLABILI) for p in argomenti if not p.startswith("-") and p != "HEAD")
     if comando in ("update-ref", "symbolic-ref"):
         return nomina or "--stdin" in argomenti
     if comando == "branch":
@@ -204,7 +258,7 @@ def _variabili_config(parole):
 def _tutti_i_rami(opzioni, refspec):
     """K59: `--mirror`, `--prune`, `--all`, `--branches` (anche accorciati), un `*` o una destinazione vuota."""
     return (any(_inizio_di(o, intera, minimo) for o in opzioni for intera, minimo in _TUTTI)
-            or any("*" in p or not _nome_ramo(p) for p in refspec))
+            or any("*" in p or "" in _nomi_ramo(p) for p in refspec))
 
 
 def _gh_api_protetto(parole):
@@ -222,12 +276,12 @@ def _gh_api_protetto(parole):
             indirizzi.append(trovato)
     metodo = metodo.upper()
     for trovato in indirizzi:
-        if trovato.group("rif") is not None and _nome_ramo(trovato.group("rif")) in NON_CANCELLABILI:
+        if trovato.group("rif") is not None and _tra(trovato.group("rif"), NON_CANCELLABILI):
             if metodo == "DELETE":
                 return MOTIVO_CANCELLA
             if metodo == "PATCH":
                 return MOTIVO_FORZA
-        if trovato.group("prot") is not None and metodo == "DELETE" and _nome_ramo(trovato.group("prot")) in NON_CANCELLABILI:
+        if trovato.group("prot") is not None and metodo == "DELETE" and _tra(trovato.group("prot"), NON_CANCELLABILI):
             return MOTIVO_CANCELLA
     return None
 

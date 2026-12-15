@@ -188,7 +188,9 @@ class Progetti(unittest.TestCase):
             ambienti.extend((Path(c[0]).name, ambiente) for c in comandi if Path(c[0]).name == "node")
             return []
 
-        voci = {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata", "PATH": os.environ.get("PATH", "")}
+        # G44: l'interruttore a «0», così la prova non conta su quello che il computer ha già acceso (il Mac sì).
+        voci = {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata", "NODE_DISABLE_COMPILE_CACHE": "0",
+                "PATH": os.environ.get("PATH", "")}
         with mock.patch.dict(os.environ, voci), mock.patch.object(ct.subprocess, "run", side_effect=finto), \
                 mock.patch.object(ct.shutil, "which", return_value="/bin/node"), \
                 mock.patch.object(ct, "file_del_progetto", return_value=["src/a.js", "tests/a.test.js"]), \
@@ -205,6 +207,7 @@ class Progetti(unittest.TestCase):
     def test_copia_dentro_un_progetto_si_carica_da_sola(self):
         # G14: la copia in un progetto (tools/copertura_totale.py) non ha accanto tools/ambiente_pulito.py della casa:
         # parte lo stesso, e la cartella sopra (quella del progetto) non viene mai letta come codice.
+        # G44: e protegge da sola, senza contare su chi la lancia (toglie la memoria, mette l'interruttore, su una copia).
         casa = Path(__file__).resolve().parents[1] / "tools" / "hooks"
         with tempfile.TemporaryDirectory() as d:
             cartella = Path(d) / "tools"
@@ -213,15 +216,22 @@ class Progetti(unittest.TestCase):
                 shutil.copyfile(casa / nome, cartella / nome)
             (Path(d) / "ambiente_pulito.py").write_text("raise SystemExit('letto il codice del progetto')\n")
             sonda = (f"import runpy; m = runpy.run_path({str(cartella / 'copertura_totale.py')!r}); "
-                     "print(m['per_node']({'NODE_COMPILE_CACHE': 'a', 'B': 'b'}))")
+                     "e = {'NODE_COMPILE_CACHE': 'a', 'NODE_DISABLE_COMPILE_CACHE': '0', 'B': 'b'}; "
+                     "print(sorted(m['per_node'](e).items())); print(sorted(e.items()))")
             uscita = subprocess.run([sys.executable, "-c", sonda], cwd=d, capture_output=True, text=True, check=False)
         self.assertNotIn("letto il codice del progetto", uscita.stdout + uscita.stderr)
-        self.assertEqual(uscita.stdout.strip(), "{'NODE_COMPILE_CACHE': 'a', 'B': 'b'}", uscita.stderr)
+        self.assertEqual(uscita.stdout.splitlines(), [
+            "[('B', 'b'), ('NODE_DISABLE_COMPILE_CACHE', '1')]",
+            "[('B', 'b'), ('NODE_COMPILE_CACHE', 'a'), ('NODE_DISABLE_COMPILE_CACHE', '0')]"], uscita.stderr)
         with tempfile.TemporaryDirectory() as d:
             for posto in ("tools/copertura_totale.py", "tools/hooks/copertura_totale.py"):  # copia; casa senza il file
                 with mock.patch.object(ct, "__file__", str(Path(d) / posto)):
-                    self.assertIs(ct._funzione_per_node(), dict, posto)
-        self.assertIsNot(ct.per_node, dict)  # nella casa la funzione vera
+                    self.assertIs(ct._funzione_per_node(), ct._per_node_della_copia, posto)
+        e = {"NODE_COMPILE_CACHE": "a", "NODE_DISABLE_COMPILE_CACHE": "0", "B": "b"}
+        self.assertEqual(ct._per_node_della_copia(e), {"B": "b", "NODE_DISABLE_COMPILE_CACHE": "1"})
+        self.assertEqual(e, {"NODE_COMPILE_CACHE": "a", "NODE_DISABLE_COMPILE_CACHE": "0", "B": "b"})
+        self.assertIsNot(ct.per_node, ct._per_node_della_copia)  # nella casa la funzione vera
+        self.assertEqual(ct.per_node.__module__, "ambiente_pulito_della_casa")
 
     def test_messaggi(self):
         for esito, atteso in (((0, []), "ok"), ((ct.ROSSO, []), "FAIL: almeno"), ((ct.SOTTO, ["x"] * 31), "e altre 1")):

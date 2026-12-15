@@ -365,8 +365,9 @@ class TestJs(Base):
             ambienti.append((argv[:2], opzioni.get("env")))
             return mock.Mock(returncode=0, stderr=b"")
 
-        with mock.patch.dict(os.environ, {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata"}), \
-                mock.patch.object(mt.subprocess, "run", side_effect=finto):
+        # G44: l'interruttore a «0», così la prova non conta su quello che il computer ha già acceso (il Mac sì).
+        voci = {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata", "NODE_DISABLE_COMPILE_CACHE": "0"}
+        with mock.patch.dict(os.environ, voci), mock.patch.object(mt.subprocess, "run", side_effect=finto):
             mt.lancia(mt.comando("templates/office/mini.js", ["tests/js/mini.test.js"]), self.d, 5)
             mt.perche_non_valido("let a = 1;\n", "x.js")
         self.assertEqual([argv for argv, _ in ambienti], [["node", "--test"], ["node", "--check"]])

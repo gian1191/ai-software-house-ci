@@ -14,6 +14,7 @@ Uso:  python -m tools.mutazioni_pubbliche lancia <file> [--ramo R]  # fa partire
 
 `lancia` e `scegli` accettano solo un file salvato in git e nell'elenco della copia pubblica
 (tools/produzione_manifesto.txt, ordine K85): il nome finisce nel titolo del giro, che chiunque può leggere.
+Niente collegamenti né sottoprogetti, e `lancia` vuole il file già nel ramo che parte, origin/<ramo> (ordine K87).
 `lancia` e `leggi` vogliono `gh` con il permesso `workflow`. `leggi` scrive il voto in tools/mutazioni_base.json
 solo in una cartella di lavoro: nella cartella condivisa (ramo cartella-condivisa) lo stampa e basta.
 """
@@ -31,6 +32,7 @@ from typing import Callable
 
 from tools import mutazioni_tutte as mt
 from tools import promuovi
+from tools import riferimento_git
 
 RADICE = mt.RADICE
 REPO_COPIA = "gian1191/ai-software-house-ci"  # lo stesso di tools/controlli_pubblici.py (lo controlla una prova)
@@ -47,6 +49,9 @@ _NOME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)
 _PREFISSO_REGISTRO = re.compile(r"^[^\t]*\t[^\t]*\t﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 _VOTO = re.compile(r"Voto: visti (\d+) su (\d+) \((\d+)%\)\. Sfuggiti: (\d+)\.")
 _TOTALE = re.compile(r"Errori finti nel file: (\d+)\.")
+# K87: i modi di git che la copia pubblica non porta, con il perché a parole
+_MODI_FUORI = {"120000": "è un collegamento (symlink), e la copia pubblica i collegamenti non li porta",
+               "160000": "è un sottoprogetto (submodule), e la copia pubblica non lo porta"}
 
 
 @dataclass(frozen=True)
@@ -64,8 +69,37 @@ def nome_valido(modulo: str, radice: Path = RADICE) -> bool:
     return bool(_NOME.fullmatch(modulo or "")) and ".." not in modulo.split("/") and (radice / modulo).is_file()
 
 
-def perche_non_pubblico(modulo: str, radice: Path = RADICE, esegui: Callable = subprocess.run) -> str:
-    """Vuoto se il file fa parte della copia pubblica: nell'elenco tools/produzione_manifesto.txt e salvato in git.
+def _git(argv: list[str], radice: Path, esegui: Callable) -> subprocess.CompletedProcess | None:
+    """Una domanda a git nel progetto; None se git non risponde."""
+    try:
+        return esegui(["git", "--literal-pathspecs", "-C", str(radice), *argv], capture_output=True, text=True,
+                      timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _risponde_si(argv: list[str], radice: Path, esegui: Callable) -> bool:
+    risposta = _git(argv, radice, esegui)
+    return risposta is not None and risposta.returncode == 0
+
+
+def _perche_non_nel_ramo(modulo: str, ramo: str, radice: Path, esegui: Callable) -> str:
+    """K87 nota B: il file deve essere già in origin/<ramo>, il ramo da cui parte il giro (non solo qui)."""
+    try:
+        riferimento = f"refs/remotes/origin/{riferimento_git.sicuro(ramo)}"
+    except ValueError:
+        return f"il nome del ramo «{ramo}» non è valido"
+    if not _risponde_si(["cat-file", "-e", f"{riferimento}^{{commit}}"], radice, esegui):
+        return f"non trovo il ramo origin/{ramo} nel progetto: prima un git fetch"
+    if not _risponde_si(["cat-file", "-e", f"{riferimento}:{modulo}"], radice, esegui):
+        return f"non è ancora nel ramo origin/{ramo}: è salvato solo qui"
+    return ""
+
+
+def perche_non_pubblico(modulo: str, radice: Path = RADICE, esegui: Callable = subprocess.run,
+                        ramo: str | None = None) -> str:
+    """Vuoto se il file fa parte della copia pubblica: nell'elenco tools/produzione_manifesto.txt, salvato in git come
+    file normale (K87: niente collegamenti né sottoprogetti) e, se si dà `ramo`, già in origin/<ramo>.
     Altrimenti il perché, da dire (K85: il nome di un file privato non va nel titolo di un giro pubblico)."""
     try:
         manifesto = (radice / promuovi.MANIFESTO).read_text(encoding="utf-8")
@@ -73,12 +107,15 @@ def perche_non_pubblico(modulo: str, radice: Path = RADICE, esegui: Callable = s
         return f"non trovo l'elenco {promuovi.MANIFESTO}"
     if not promuovi.filtra([modulo], manifesto):
         return f"non è nell'elenco {promuovi.MANIFESTO}"
-    try:
-        salvato = esegui(["git", "--literal-pathspecs", "-C", str(radice), "ls-files", "--error-unmatch", "--", modulo],
-                         capture_output=True, text=True, timeout=30, check=False).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        salvato = False
-    return "" if salvato else "non è salvato in git nel progetto"
+    risposta = _git(["ls-files", "-s", "--error-unmatch", "--", modulo], radice, esegui)
+    righe = risposta.stdout.splitlines() if risposta is not None and risposta.returncode == 0 else []
+    modi = {riga.split(" ", 1)[0] for riga in righe if riga.endswith(f"\t{modulo}")}  # «modo impronta fase\tnome»
+    if not modi:
+        return "non è salvato in git nel progetto"
+    for modo, perche in _MODI_FUORI.items():
+        if modo in modi:
+            return perche
+    return _perche_non_nel_ramo(modulo, ramo, radice, esegui) if ramo is not None else ""
 
 
 def _fuori(modulo: str, perche: str) -> str:
@@ -99,11 +136,12 @@ def _errore(risposta: subprocess.CompletedProcess) -> str:
 def lancia(modulo: str, esegui: Callable = subprocess.run, radice: Path = RADICE, ramo: str = RAMO,
            say: Callable[[str], None] = print) -> int:
     """Fa partire il giro sulla copia pubblica per il file: 0 partito, 1 gh ha detto no, 2 nome non valido,
-    3 il file non fa parte della copia pubblica (in questi ultimi due casi `gh` non si chiama)."""
+    3 il file non fa parte della copia pubblica o non è ancora in origin/<ramo> (in questi ultimi due casi `gh` non si
+    chiama)."""
     if not nome_valido(modulo, radice):
         say(f"Serve un file .py o .js del progetto, per esempio tools/ramo_base.py (non «{modulo}»).")
         return 2
-    perche = perche_non_pubblico(modulo, radice, esegui)
+    perche = perche_non_pubblico(modulo, radice, esegui, ramo=ramo)
     if perche:
         say(_fuori(modulo, perche))
         return 3

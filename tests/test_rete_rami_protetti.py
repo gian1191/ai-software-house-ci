@@ -4,6 +4,7 @@ K57: non basta che la parola della guardia compaia nel file. Il comando si costr
 che rifiuta main e sviluppo comunque siano scritti e usa il nome intero «refs/heads/…».
 """
 # prova-di-regola
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -16,6 +17,40 @@ GUARDIA = re.compile(r"\bprotetto\(")
 ESCLUSI = {"tools/rami_protetti.py", "tools/ramo_base.py", "tools/pulizia_sessioni_archivia.py"}
 # land_automatico cancella col nome intero letto un attimo prima (stesso riferimento), dopo la guardia vera (K31, K57)
 NOME_INTERO = {"tools/land_automatico.py": re.compile(r'"--delete", f"refs/heads/\{ramo\}"')}
+
+
+# K61: l'elenco dei rami che non si cancellano sta solo in tools/ramo_base.py; il gancio ne tiene una copia di scorta,
+# controllata qui nome per nome. Questi altri elenchi con main e sviluppo non proteggono niente: hanno un altro scopo.
+GANCIO = "tools/hooks/main_protetto.py"
+ALTRI_ELENCHI = {
+    # da dove si legge l'elenco dei file pubblici (main o sviluppo), non quali rami si possono cancellare
+    ("tools/controlli_pubblici.py", frozenset({"sviluppo", "main"})),
+    # i rami della promozione, che contengono tutto: non contano come lavori che si sovrappongono
+    ("tools/sovrapposizioni.py", frozenset({"main", "sviluppo"})),
+}
+
+
+def elenchi_di_rami(testo: str) -> list[frozenset[str]]:
+    """Ogni elenco scritto (tupla, lista, insieme) di soli nomi, senza opzioni «-x», che ha main e sviluppo insieme."""
+    trovati = []
+    for nodo in ast.walk(ast.parse(testo)):
+        if not isinstance(nodo, (ast.Tuple, ast.List, ast.Set)) or not nodo.elts:
+            continue
+        if all(isinstance(e, ast.Constant) and isinstance(e.value, str) and not e.value.startswith("-") for e in nodo.elts):
+            nomi = frozenset(e.value for e in nodo.elts)
+            if {"main", "sviluppo"} <= nomi:
+                trovati.append(nomi)
+    return trovati
+
+
+def scorta_del_gancio(testo: str) -> dict[str, tuple]:
+    """I valori delle due copie di scorta del gancio, letti dal testo (senza caricarlo)."""
+    valori = {}
+    for nodo in ast.parse(testo).body:
+        if isinstance(nodo, ast.Assign) and len(nodo.targets) == 1 and isinstance(nodo.targets[0], ast.Name):
+            if nodo.targets[0].id.startswith("_SCORTA_"):
+                valori[nodo.targets[0].id] = ast.literal_eval(nodo.value)
+    return valori
 
 
 def file_di_codice() -> list[Path]:
@@ -63,8 +98,35 @@ class TestReteRamiProtetti(unittest.TestCase):
 
     def test_sviluppo_e_main_sono_protetti(self):
         from tools.ramo_base import PROTETTI
-        for ramo in ("main", "sviluppo"):
+        for ramo in ("main", "sviluppo", "cartella-condivisa", "HEAD"):
             self.assertIn(ramo, PROTETTI)
+
+    def test_scorta_del_gancio_uguale_all_elenco_unico(self):
+        """K61: se uno dei due elenchi cambia e la copia del gancio no, questa prova diventa rossa."""
+        from tools import rami_protetti, ramo_base
+        scorta = scorta_del_gancio((RADICE / GANCIO).read_text(encoding="utf-8"))
+        self.assertEqual(scorta.get("_SCORTA_NON_CANCELLABILI"), tuple(ramo_base.PROTETTI))
+        self.assertEqual(scorta.get("_SCORTA_PREFISSI"), tuple(rami_protetti._PREFISSI))
+
+    def test_nessun_altro_elenco_dei_rami(self):
+        """K61: un elenco solo. Un secondo elenco con main e sviluppo sotto tools/ fa diventare rossa la prova."""
+        doppi = []
+        for percorso in sorted((RADICE / "tools").rglob("*.py")):
+            nome = percorso.relative_to(RADICE).as_posix()
+            for nomi in elenchi_di_rami(percorso.read_text(encoding="utf-8", errors="replace")):
+                if nome == "tools/ramo_base.py" or (nome, nomi) in ALTRI_ELENCHI:
+                    continue
+                if nome == GANCIO and nomi == frozenset(scorta_del_gancio(percorso.read_text(encoding="utf-8"))
+                                                        .get("_SCORTA_NON_CANCELLABILI", ())):
+                    continue
+                doppi.append(f"{nome}: {sorted(nomi)}")
+        self.assertEqual(doppi, [], "un elenco dei rami protetti scritto a parte: usare tools/ramo_base.PROTETTI")
+
+    def test_la_rete_prende_un_secondo_elenco(self):
+        self.assertEqual(elenchi_di_rami('VIETATI = ("main", "sviluppo")'), [frozenset({"main", "sviluppo"})])
+        self.assertEqual(elenchi_di_rami('if r in {"sviluppo", "main", "x"}: pass'), [frozenset({"main", "sviluppo", "x"})])
+        self.assertEqual(elenchi_di_rami('run(["git", "fetch", "-q", "origin", "main", "sviluppo"])'), [])
+        self.assertEqual(elenchi_di_rami('X = ("main", "altro")'), [])
 
 
 if __name__ == "__main__":
