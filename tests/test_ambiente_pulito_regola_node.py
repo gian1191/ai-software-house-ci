@@ -3,7 +3,8 @@
 Node tiene una memoria dei programmi già letti nella cartella provvisoria e la prende per buona chiunque
 l'abbia scritta. `per_node` gli dice di non usarla. Questa prova legge tutti i file `tools/**/*.py` e diventa
 rossa se uno lancia Node (usa `subprocess` e scrive un comando che comincia con `"node"` o con
-`shutil.which("node", …)`) senza che nello stesso file compaia `per_node`.
+`shutil.which("node", …)`) senza che nello stesso file ci sia una chiamata vera a `per_node` (G44: la parola in
+un commento o in un testo non basta).
 """
 # prova-di-regola
 from __future__ import annotations
@@ -63,8 +64,16 @@ def lanci_di_node(testo: str) -> list[int]:
                    if isinstance(lista, (ast.List, ast.Tuple)) and lista.elts and _e_node(lista.elts[0], ambito)})
 
 
+def chiama_per_node(testo: str) -> bool:
+    """Vero se il file chiama davvero `per_node(…)` o `qualcosa.per_node(…)`. Un commento, un testo o un nome che
+    non viene chiamato non contano (G44)."""
+    return any(isinstance(n, ast.Call) and ((isinstance(n.func, ast.Name) and n.func.id == FUNZIONE)
+                                            or (isinstance(n.func, ast.Attribute) and n.func.attr == FUNZIONE))
+               for n in ast.walk(ast.parse(testo)))
+
+
 def senza_protezione(radice: Path) -> list[str]:
-    """I file `tools/**/*.py` che lanciano Node e non nominano mai `per_node`, con le righe."""
+    """I file `tools/**/*.py` che lanciano Node e non chiamano mai `per_node`, con le righe."""
     trovati = []
     for percorso in sorted((radice / "tools").rglob("*.py")):
         nome = percorso.relative_to(radice).as_posix()
@@ -72,7 +81,7 @@ def senza_protezione(radice: Path) -> list[str]:
             continue
         testo = percorso.read_text(encoding="utf-8", errors="replace")
         righe = lanci_di_node(testo)
-        if righe and FUNZIONE not in testo:
+        if righe and not chiama_per_node(testo):
             trovati.append(f"{nome}: righe {', '.join(map(str, righe))}")
     return trovati
 
@@ -110,6 +119,20 @@ class TestNodeSempreProtetto(unittest.TestCase):
         }
         for testo, righe in casi.items():
             self.assertEqual(lanci_di_node(testo), righe, testo)
+
+    def test_la_parola_in_un_commento_non_basta(self):
+        # G44: prima bastava che `per_node` comparisse nel file, anche in un commento o in un testo.
+        lancio = 'import subprocess\n\n\ndef via():\n    subprocess.run(["node", "x.js"])\n'
+        finte = {"commento": "# per_node(os.environ)\n", "testo": 'NOTA = "per_node(os.environ)"\n',
+                 "nome non chiamato": "per_node = None\nx = ambiente_pulito.per_node\n",
+                 "altra funzione": "def per_node_finta(e):\n    return e\n\n\nper_node_finta({})\n"}
+        for come, aggiunta in finte.items():
+            with self.subTest(come), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "tools").mkdir()
+                (Path(d) / "tools" / "finto.py").write_text(aggiunta + lancio, encoding="utf-8")
+                self.assertEqual(senza_protezione(Path(d)), [f"tools/finto.py: righe {aggiunta.count(chr(10)) + 5}"])
+        for vera in ("import os\nper_node(os.environ)\n", "import os\nambiente_pulito.per_node(os.environ)\n"):
+            self.assertTrue(chiama_per_node(vera), vera)
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,7 +56,8 @@ class Errori(unittest.TestCase):
         self.assertIn("Inspect fallito (exit 3)", self.analizza(esito(), esito(3, err="male"))["errore"])
 
     def test_runner_predefinito_usa_subprocess(self):
-        with mock.patch.object(rea_tool.subprocess, "run", return_value=esito(1, err="x")) as run:
+        # K79: il lancio predefinito è quello in un gruppo di processi suo (non più subprocess.run)
+        with mock.patch.object(rea_tool, "_lancia_in_gruppo", return_value=esito(1, err="x")) as run:
             r = rea_tool.analizza_app(str(self.app), str(self.uscita))
         run.assert_called_once()
         self.assertIn("Comando fallito (exit 1)", r["errore"])

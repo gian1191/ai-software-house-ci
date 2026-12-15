@@ -89,7 +89,9 @@ class TestCoperturaJs(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with tempfile.TemporaryDirectory() as d, \
-                mock.patch.dict("os.environ", {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata"}), \
+                mock.patch.dict("os.environ", {"NODE_COMPILE_CACHE": "/tmp/memoria-avvelenata",
+                                               # G44: a «0», così non conta su quello che il computer ha già acceso.
+                                               "NODE_DISABLE_COMPILE_CACHE": "0"}), \
                 mock.patch.object(cj.subprocess, "run", side_effect=finto):
             (Path(d) / "tests" / "js").mkdir(parents=True)
             (Path(d) / "tests" / "js" / "a.test.js").write_text("")

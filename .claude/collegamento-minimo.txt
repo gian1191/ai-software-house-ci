@@ -426,3 +426,5 @@ tools/git-hooks/pre-push
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L236, ordine G40)
 tools/pubblico_giro.py
 tools/sentinella_sviluppo.py
+# 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L242, ordine K79)
+tools/rea_tool.py

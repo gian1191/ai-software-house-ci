@@ -5,10 +5,12 @@ Fornisce due funzioni principali:
 - percorso_da_analizzare: estrae un percorso assoluto esistente da un task se contiene parole chiave di copia
 - analizza_app: esegue l'analisi rea-agents su un percorso e restituisce evidence e riassunto
 """
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
@@ -91,12 +93,13 @@ def _ambiente() -> Dict[str, str]:
 def _casa_finta(uscita_path: Path) -> Path:
     """K65: la casa finta, nuova e vuota a ogni analisi, dentro la cartella di uscita.
 
-    Quello che c'era prima (cartella, file o collegamento) si toglie: il collegamento senza seguirlo."""
+    Quello che c'era prima si toglie: la cartella vera con tutto dentro, qualunque altra cosa (file,
+    collegamento senza seguirlo, K79: anche fifo o socket) con unlink."""
     casa = uscita_path / 'casa-finta'
-    if casa.is_symlink() or casa.is_file():
-        casa.unlink()
-    elif casa.exists():
+    if casa.is_dir() and not casa.is_symlink():
         shutil.rmtree(casa)
+    elif casa.is_symlink() or casa.exists():
+        casa.unlink()
     casa.mkdir(mode=0o700)
     return casa
 
@@ -107,6 +110,29 @@ def _ambiente_lancio(casa: Path) -> Dict[str, str]:
     env.update(ambiente_pulito.ambiente(casa))
     env.update(_ambiente())
     return env
+
+
+def _ferma_gruppo(processo: subprocess.Popen) -> None:
+    """K79: ferma tutto il gruppo del programma, figli compresi; se il gruppo è già finito, niente."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(processo.pid, signal.SIGKILL)
+
+
+def _lancia_in_gruppo(args: List[str], kwargs: Dict[str, Any]) -> subprocess.CompletedProcess:
+    """K79: come subprocess.run, ma il programma parte in un gruppo di processi suo.
+
+    Allo scadere del tempo (o a un'interruzione) si ferma tutto il gruppo, non solo il comando lanciato:
+    un figlio di npx non resta acceso. Poi si rilancia TimeoutExpired come prima."""
+    kwargs = dict(kwargs)
+    timeout = kwargs.pop('timeout', None)
+    with subprocess.Popen(args, start_new_session=True, **kwargs) as processo:
+        try:
+            stdout, stderr = processo.communicate(timeout=timeout)
+        except BaseException:
+            _ferma_gruppo(processo)
+            processo.wait()
+            raise
+    return subprocess.CompletedProcess(args, processo.returncode, stdout, stderr)
 
 
 def _lancia(runner, cmd: List[str], stdout, env: Dict[str, str], timeout: int):
@@ -157,20 +183,23 @@ def analizza_app(
     if not os.path.isabs(percorso) or not os.path.exists(percorso):
         return {'ok': False, 'errore': 'percorso non valido'}
 
-    uscita_path = Path(uscita)
+    # K79: assoluta, perché i comandi partono da un'altra cartella (la provvisoria)
+    uscita_path = Path(uscita).resolve()
     uscita_path.mkdir(parents=True, exist_ok=True)
 
     evidence_path = uscita_path / 'evidence.json'
     view_path = uscita_path / 'view.json'
 
-    # Runner di default
+    # Runner di default (K79: in un gruppo suo, fermato tutto allo scadere del tempo)
     if runner is None:
-        def default_runner(args: List[str], kwargs: Dict[str, Any]) -> subprocess.CompletedProcess:
-            return subprocess.run(args, **kwargs)
-        runner = default_runner
+        runner = _lancia_in_gruppo
 
     # Ambiente minimo, con una casa finta vuota (K65)
-    env = _ambiente_lancio(_casa_finta(uscita_path))
+    try:
+        casa = _casa_finta(uscita_path)
+    except OSError as e:
+        return {'ok': False, 'errore': f'Non riesco a preparare la cartella casa-finta in {uscita_path}: {e}'}
+    env = _ambiente_lancio(casa)
 
     # Primo comando: analizza file nativo o app JavaScript
     if os.path.isfile(percorso) and not percorso.endswith('.asar'):
