@@ -8,11 +8,14 @@ Lanciata ogni 20 minuti (mai più fitto) fa qualcosa solo se:
 Poi manda sviluppo alla copia pubblica con il portiere del progetto (tools.pubblico_giro) e legge Sonar del progetto
 copia con lo stesso blocco «non peggiorare» della promozione. Avvisa una sola volta per commit: rosso (con il motivo)
 o verde. Nel repo fa solo «git fetch»; non cambia ramo né file.
+G40: un errore del portiere è un'attesa (il giro dopo riprova) finché non è lo stesso per GIRI_FERMO giri di fila;
+da lì avvisa «Sviluppo non promuovibile: il portiere è fermo da N giri», una volta sola per errore (file `fermo`).
 Uso: python -m tools.sentinella_sviluppo [installa]
 """
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -25,6 +28,10 @@ CARTELLA = Path(os.environ.get("SENTINELLA_CARTELLA") or Path.home() / ".house-n
 REPO = Path(os.environ.get("SENTINELLA_REPO") or Path.home() / "Ai-Software-House")
 RIPROVO = "riprovo al prossimo giro"  # la stessa frase che scrive il portiere quando si ferma senza un esito
 ATTESA = ("non sono ancora finiti", RIPROVO, "Sonar non ha la PR")
+# G40: la riga che il portiere scrive accanto a RIPROVO (tools.pubblico_giro.riprovo); una prova controlla che combacino
+FERMO_DA = re.compile(r"stesso errore da (\d+) giri di fila \(impronta ([0-9a-f]+)\)")
+GIRI_FERMO = 6  # dal sesto giro con lo stesso errore non è più un'attesa
+NON_SUPERATI = "controlli sul repo copia pubblico non superati: "
 VERDE, IN_ATTESA = 0, 3  # uscite del portiere: 1 rosso o errore, 2 bloccato dallo scanner
 TEMPO_GIRO = 600
 ETICHETTA = "com.ai-software-house.sentinella-sviluppo"
@@ -64,7 +71,8 @@ def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
         return 1, "", "il portiere dice verde ma non quale commit ha controllato"
     if r.returncode not in (VERDE, IN_ATTESA) and RIPROVO in r.stdout:
         # rete caduta o elenco delle parole private mancante: non è un rosso del lavoro, il giro dopo lo ricontrolla
-        dettaglio += f" ({RIPROVO})"
+        contati = FERMO_DA.search(r.stdout)
+        dettaglio += f" ({RIPROVO}: {contati[0]})" if contati else f" ({RIPROVO})"
     return r.returncode, trovata[1] if trovata else "", dettaglio
 
 
@@ -76,7 +84,7 @@ def motivo_sviluppo(sha: str, manda=candidata) -> str | None:
     if esito == IN_ATTESA:
         return f"i controlli sul repo copia pubblico non sono ancora finiti ({dettaglio})"
     if esito != VERDE:
-        return f"controlli sul repo copia pubblico non superati: {dettaglio}"
+        return NON_SUPERATI + dettaglio
     with sonar_copertura.su_progetto(promozione_pubblica.PROGETTO):
         motivo = sonar_copertura.motivo_promozione(commit)
     sonar_segnalazioni.dopo_lettura(motivo)
@@ -97,6 +105,10 @@ def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subproce
     if leggi("ultimo") == sha:
         return f"{sha[:8]} già controllato e avvisato"
     motivo = controlla(sha)
+    fermo = FERMO_DA.search(motivo or "")
+    if fermo and int(fermo[1]) >= GIRI_FERMO:
+        return portiere_fermo(sha, motivo, int(fermo[1]), fermo[2], avvisa)
+    (CARTELLA / "fermo").unlink(missing_ok=True)  # il portiere non è fermo (o ha ricominciato a contare)
     if motivo and any(p in motivo for p in ATTESA):
         return f"{sha[:8]} in attesa: {motivo}"
     if motivo is None:
@@ -106,6 +118,18 @@ def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subproce
     CARTELLA.mkdir(parents=True, exist_ok=True)
     (CARTELLA / "ultimo").write_text(sha + "\n", encoding="utf-8")
     return f"avvisato su {sha[:8]}: {motivo or 'verde'}"
+
+
+def portiere_fermo(sha: str, motivo: str, giri: int, impronta: str, avvisa) -> str:
+    """G40: lo stesso errore da troppi giri non è più un'attesa. Un avviso per errore; il commit si ricontrolla."""
+    if leggi("fermo") == impronta:
+        return f"{sha[:8]} in attesa: il portiere è fermo da {giri} giri, già avvisato"
+    errore = motivo.split(f" ({RIPROVO}")[0].removeprefix(NON_SUPERATI)
+    avvisa("Sviluppo non promuovibile", f"{sha[:8]}: il portiere è fermo da {giri} giri ({errore})\n"
+           "Tu: questo errore non passa da solo, guarda stato.txt del portiere")
+    CARTELLA.mkdir(parents=True, exist_ok=True)
+    (CARTELLA / "fermo").write_text(impronta + "\n", encoding="utf-8")
+    return f"avvisato su {sha[:8]}: il portiere è fermo da {giri} giri"
 
 
 # ---------------------------------------------------------------- installazione del lavoro programmato
