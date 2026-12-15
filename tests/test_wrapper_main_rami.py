@@ -87,7 +87,8 @@ class TestMiratiLand(unittest.TestCase):
 class SyncSkill(unittest.TestCase):
     def test_testo_senza_frontmatter_chiuso(self):
         self.assertEqual(sync_skills_globali.render("niente"), "niente")
-        self.assertEqual(sync_skills_globali.render("---\nname: x\n"), "---\nname: x\n")
+        # K05: un'intestazione aperta e mai chiusa non è chiara, quindi la skill non si copia
+        self.assertIsNone(sync_skills_globali.render("---\nname: x\n"))
 
     def test_main_con_skill_saltata(self):
         with tempfile.TemporaryDirectory() as tmp, stampa() as out:

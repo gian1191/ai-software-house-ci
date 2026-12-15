@@ -37,16 +37,25 @@ import copertura_mutazioni  # noqa: E402
 import copertura_shell  # noqa: E402  (sta accanto a questo file, anche nella copia dentro il progetto)
 
 
+def _per_node_della_copia(env):
+    """Le stesse due cose di `per_node` della casa, scritte qui per la copia dentro un progetto (G44): una copia di
+    `env` senza NODE_COMPILE_CACHE e con NODE_DISABLE_COMPILE_CACHE=1. Così la protezione la mettiamo noi, non
+    chi lancia il controllo."""
+    pulito = {nome: valore for nome, valore in env.items() if nome != "NODE_COMPILE_CACHE"}
+    pulito["NODE_DISABLE_COMPILE_CACHE"] = "1"
+    return pulito
+
+
 def _funzione_per_node():
     """`per_node` di tools/ambiente_pulito.py: l'ambiente di Node senza la memoria della cartella provvisoria (G14).
 
     Si carica solo nella casa, dove questo file sta in tools/hooks/ e la funzione una cartella sopra. La copia
     dentro un progetto (tools/copertura_totale.py) non ce l'ha: lì la cartella sopra è quella del progetto, il cui
-    codice non si carica mai qui dentro, e l'ambiente resta com'è (una copia)."""
+    codice non si carica mai qui dentro, e si usa `_per_node_della_copia`, scritta in questo file."""
     qui = Path(__file__).resolve().parent
     file = qui.parent / "ambiente_pulito.py"
     if qui.name != "hooks" or not file.is_file():
-        return dict
+        return _per_node_della_copia
     spec = importlib.util.spec_from_file_location("ambiente_pulito_della_casa", file)
     modulo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modulo)

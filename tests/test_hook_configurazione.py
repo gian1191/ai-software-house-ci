@@ -26,8 +26,11 @@ class TestConfigurazioneHook(unittest.TestCase):
         self.assertGreaterEqual(trovati, 12)
 
     def test_script_mancante_non_blocca(self):
+        # K05: solo i guardiani che proteggono fermano se il loro file manca (tests/test_hook_nel_dubbio_ferma.py)
+        fermano = ("main_protetto", "revisione_land", "land_verde_pubblico", "dati_privati", "sonar_falsi_positivi")
         for comando in self.comandi():
-            self.assertIn("|| exit 0", comando)
+            nome = re.search(r"tools/hooks/(\w+)\.py", comando).group(1)
+            self.assertIn("|| exit 2" if nome in fermano else "|| exit 0", comando)
 
 
 if __name__ == "__main__":
