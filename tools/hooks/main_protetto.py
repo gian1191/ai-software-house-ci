@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +87,13 @@ MOTIVO_RETE = ("Questo comando contiene un programma che esegue un testo come co
                "python, perl, …) e, da qualche parte, un comando di git vietato. Il guardiano non sa dire se quel testo "
                "diventa davvero un comando: nel dubbio si ferma. Se è solo un testo (un messaggio, una nota), scrivilo "
                "in un file con lo strumento di scrittura, non dentro il comando.")
+MOTIVO_LUCCHETTO_TESTO = ("Questo comando nomina il lucchetto di git (no-verify, hooksPath, git-hooks) e ha anche una "
+                          "barra |, un < o un pezzo che può far diventare comando un testo (read, ., source, eval, $x). "
+                          "Nel dubbio il guardiano si ferma. Per leggere un file del lucchetto usa lo strumento di "
+                          "lettura, oppure scrivi il comando senza barra e senza <.")
+MOTIVO_GIT_SENZA_NOME = ("Dopo git il nome del comando (push, config, …) arriva da un testo ($(…), apici inversi, $x, "
+                         "\"$@\") o da xargs git senza nome: il guardiano non sa cosa farà git e si ferma. "
+                         "Scrivi il comando di git per intero, per esempio git push origin ai/x.")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
              "Per portare main in sviluppo c'è tools/promozione_allinea.py; altrimenti parti da un ramo tuo.")
 
@@ -422,7 +430,7 @@ _INGRESSO = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
 _ASSEGNA = re.compile(r"[A-Za-z_]\w*=", re.S)
 _VARIABILE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 # le variabili che vengono dall'ambiente e non dal comando: si sa dove puntano
-_AMBIENTE = {"HOME": "~", "XDG_CONFIG_HOME": "~/.config", "TMPDIR": "/tmp/"}
+_AMBIENTE = {"HOME": "~", "XDG_CONFIG_HOME": "~/.config"}  # `$TMPDIR`: la cartella provvisoria vera, vedi _risolvi
 # parole che stanno davanti al comando vero, e quelle che aprono o chiudono un blocco
 _DAVANTI = {"env", "command", "nohup", "exec", "time", "!", "builtin", "nice", "sudo", "timeout", "then", "do",
             "else", "elif", "if", "while", "until", "{", "}", "fi", "done", "export", "local", "declare", "readonly",
@@ -439,8 +447,16 @@ _SHELL_CON_VALORE = ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
 _ESECUTORI = {"eval", "source", "xargs", "script", "expect", "parallel", "watch", "su", "sudo"}
 _INGRESSO_NEL_TESTO = re.compile(r"/dev/+(\./+)*(stdin|fd/)|/proc/[^\s]*fd")
 _RETE_GIT = re.compile(r"(?<![\w.-])(git|gh)(?![\w.-])[^;&|\n<>]*")
-_SPEGNE_LUCCHETTO = re.compile(r"no-verify|hookspath|git-hooks", re.I)
-_TESTO_IN_COMANDO = re.compile(r"[|<]|(?:^|[;&(){}\n]|\b(?:do|then|else)\s)\s*(?:(?:command|builtin)\s+)*(?:(?:read|awk|source|eval|trap|\.)(?:\s|$)|\$)")
+_SPEGNE_LUCCHETTO = re.compile(r"no-veri|hookspath|git-hooks", re.I)  # git accetta `--no-veri` per `--no-verify`
+# `||` non è una barra: dopo `||` conta solo un testo eseguito (`|| $x`, `|| . f`), come dopo `;`
+_TESTO_IN_COMANDO = re.compile(r"(?<!\|)\|(?!\|)|<|(?:^|[;&(){}\n]|\|\||\b(?:do|then|else)\s)\s*(?:(?:command|builtin)\s+)*(?:(?:read|awk|source|eval|trap|\.)(?:\s|$)|\$)")
+# `git` con le sue opzioni (quelle con un valore a parte: `-C x`, `-c a=b`, `--git-dir x`, …)
+_GIT_E_OPZIONI = (r"(?<![\w.-])git(?:\s+(?:(?:-[Cc]|--(?:git-dir|work-tree|namespace|config-env))\s+\S+"
+                  r"|--?(?!(?:[Cc]|-(?:git-dir|work-tree|namespace|config-env))\s)[\w-]+(?:=\S+)?))*")
+# il nome del comando di git arriva da un testo (`git $(…)`, `` git `…` ``, `git "$@"`) o da `xargs git` senza nome
+_GIT_SENZA_NOME = re.compile(_GIT_E_OPZIONI + r"\s+[\"']?[$`]"
+                             r"|\bxargs\b[^;&|\n]*?" + _GIT_E_OPZIONI + r"(?:\s*(?:$|[;&|)\n])|\s+(?![a-z-]))",
+                             re.I)
 _INTERPRETE = re.compile(r"(python|pypy|perl|ruby|node|nodejs)[\d.]*|osascript")  # solo-mac: ok
 _OPZIONE_CODICE = re.compile(r"-[A-Za-z]*[ceE]|--eval|--print|-p")
 _CODICE_GANCI = re.compile(r"git-hooks|\.git\b.{0,200}?\bhooks\b|hookspath", re.I | re.S)
@@ -570,13 +586,15 @@ def _risolvi(parola, variabili, annidati, flussi=True):
             return variabili[nome]
         if nome in _AMBIENTE:
             return _AMBIENTE[nome]
+        if nome == "TMPDIR":
+            return tempfile.gettempdir()
         numero = re.fullmatch(r"__annidato(\d+)__", nome)
         if numero and int(numero.group(1)) >= len(annidati):  # un segnaposto che non viene da questo comando
             return trovato.group(0)
         if numero and flussi and isinstance(annidati[int(numero.group(1))], _Flusso):
             return "/dev/fd/63"
         if numero and "mktemp" in annidati[int(numero.group(1))]:
-            return "/tmp/provvisoria"
+            return os.path.join(tempfile.gettempdir(), "provvisoria")
         return trovato.group(0)
 
     for _ in range(3):
@@ -866,7 +884,7 @@ def _bersagli(nome, argomenti):
     elif nome == "dd":
         scritti = [p[3:] for p in argomenti if p.startswith("of=")]
     elif nome in ("sed", "perl", "gsed") and any(
-            p.startswith("--in-place") or (re.fullmatch(r"-[A-Za-z]*i\S*", p) is not None) for p in argomenti):
+            p.startswith("--in-place") or (re.fullmatch(r"-[A-Za-hj-z]*i\S*", p) is not None) for p in argomenti):
         scritti = nomi
     if nome in _TOCCA_GANCI:
         toccati = nomi
@@ -1110,6 +1128,22 @@ def decidi(comando, ramo_corrente, ramo_di=None):
     return _decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
 
 
+def _senza_virgolette(comando):
+    """Toglie virgolette e `\\` come fa la shell (`"git"`, `g''it`, `gi\\t` → `git`); gli spazi tra virgolette
+    diventano `_`, così `-C "a b"` resta una parola sola."""
+    fuori, dentro = [], None
+    for c in comando:
+        if dentro is None and c in "\"'":
+            dentro = c
+        elif c == dentro:
+            dentro = None
+        elif dentro is None and c == "\\":
+            continue
+        else:
+            fuori.append("_" if dentro is not None and c.isspace() else c)
+    return "".join(fuori)
+
+
 def _rete_di_sicurezza(comando, ramo, ramo_di):
     """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
     programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
@@ -1117,7 +1151,9 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
     scritto da solo. Così non serve sapere per quale strada il testo diventa comando: basta che lo possa diventare."""
     pulito = re.sub(r"[\"'\\]", "", comando)
     if _SPEGNE_LUCCHETTO.search(pulito) and _TESTO_IN_COMANDO.search(pulito):
-        return ("blocca", MOTIVO_RETE)  # il lucchetto spento e un testo che può diventare comando (`read`, `.`, `$x`)
+        return ("blocca", MOTIVO_LUCCHETTO_TESTO)  # il lucchetto e un testo che può diventare comando (`|`, `.`, `$x`)
+    if _GIT_SENZA_NOME.search(comando) or _GIT_SENZA_NOME.search(_senza_virgolette(comando)):
+        return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if not _ha_esecutore(pulito):
         return None
     for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):

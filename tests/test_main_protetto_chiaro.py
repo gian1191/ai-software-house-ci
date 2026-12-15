@@ -416,7 +416,7 @@ class TestSecondaMaglia(Base):
                       f"echo '{self.PUSH}' | awk '{{system($0)}}'",
                       f"echo '{self.PUSH}' | $SHELL",
                       f"echo '{self.PUSH}' > /tmp/x; . /tmp/x",
-                      "echo 'push --no-verify origin :sviluppo' | xargs git"), mp.MOTIVO_RETE)
+                      "echo 'push --no-verify origin :sviluppo' | xargs git"), mp.MOTIVO_LUCCHETTO_TESTO)
 
     def test_forme_vicine(self):
         self.fermati((f"echo '{self.PUSH}' | ${{SHELL}}", f"echo '{self.PUSH}' | $0",
@@ -463,6 +463,85 @@ class TestComandiNormali(Base):
                 risultato = mp.da_evento({"tool_input": {"command": c}, "cwd": "."})
                 self.assertEqual(risultato and risultato[0], "blocca", c)
         self.assertIsNone(mp.da_evento({"tool_input": {"command": "ls -la"}, "cwd": "."}))
+
+
+class TestGitSenzaNome(Base):
+    """Quarto controllo della PR 964: se il nome del comando di git (`push`, `config`) arriva da un testo (`$(…)`,
+    l'accento grave, `"$@"`, una variabile) o da `xargs git` senza nome, il guardiano non sa cosa farà git: si ferma.
+    E `--no-veri` (git accetta le parole lunghe accorciate) conta come `--no-verify`."""
+
+    def test_le_forme_del_quarto_giudizio(self):
+        self.fermati(("git $(echo push --no-verify origin :sviluppo)", "git `echo push --no-verify origin :sviluppo`",
+                      "echo 'push --no-verify origin :sviluppo' > ../a.txt; git $(cat ../a.txt)",
+                      "set -- push --no-verify origin :sviluppo; git \"$@\"",
+                      "echo 'push --no-veri origin :sviluppo' | xargs git",
+                      "echo 'config --remove-section core' | xargs git",
+                      "git $(echo push origin :sviluppo)", "echo 'push origin :sviluppo' | xargs -n 9 git"))
+
+    def test_forme_vicine(self):
+        self.fermati(("/usr/bin/git $(echo push origin :sviluppo)", "GIT $(echo push origin :sviluppo)",
+                      "git -C . $(echo push origin :sviluppo)", "git -c a.b=c \"$X\" origin :sviluppo",
+                      "git --git-dir .git $(echo push origin :sviluppo)",
+                      "echo 'push origin :sviluppo' | xargs -I{} git {}", "echo 'push origin :sviluppo' | XARGS git",
+                      "echo 'push origin :sviluppo' | xargs git;"))
+
+    def test_i_comandi_normali_restano_liberi(self):
+        self.liberi(("git -C \"$wt\" branch --show-current", "git -C \"$wt\" fetch --quiet origin sviluppo",
+                     "git --git-dir=\"$d\" status", "git -c user.name=\"$N\" commit -qm x",
+                     "git log $(git merge-base HEAD origin/sviluppo)..HEAD", "git diff `git merge-base origin/sviluppo HEAD`",
+                     "git status | xargs -n 1 echo", "git rev-parse HEAD | xargs git show --stat"))
+
+    def test_git_tra_virgolette(self):
+        """Quinto controllo della PR 964: `"git"` tra virgolette (o `g''it`, `gi\\t`) e i valori di `-C`/`-c` con uno
+        spazio tra virgolette non devono scavalcare la regola."""
+        self.fermati(("\"git\" $(echo push --no-verify origin :sviluppo)", "'git' $(echo push origin :sviluppo)",
+                      "g''it $(echo push origin :sviluppo)", "gi\\t $(echo push origin :sviluppo)",
+                      "set -- push --no-verify origin :sviluppo; \"git\" \"$@\"",
+                      "echo 'push --no-verify origin :sviluppo' > ../a; \"git\" $(cat ../a)",
+                      "git -c \"x.y=a b\" $(echo push --no-verify origin :sviluppo)",
+                      "git -C \"$PWD/a b/..\" $(echo push --no-verify origin :sviluppo)",
+                      "git -C 'a b' $(echo push origin :sviluppo)"), mp.MOTIVO_GIT_SENZA_NOME)
+
+    def test_tra_virgolette_i_comandi_normali_restano_liberi(self):
+        self.liberi(("git -C \"a b\" status", "\"git\" log --oneline -3", "git -c \"user.name=A B\" commit -qm x",
+                     "git commit -qm \"fix $(date)\"", "git -C 'a b' log $(git merge-base HEAD origin/sviluppo)..HEAD"))
+
+    def test_no_veri_unico_segno(self):
+        """`--no-veri` è l'unico segno del lucchetto: senza `no-veri` nella regola questi passerebbero."""
+        self.fermati(("echo 'git push --no-veri origin ai/x' > ../x; . ../x",
+                      "echo 'git push --no-veri origin ai/x' | awk '{system($0)}'",
+                      "echo 'git push --no-veri origin ai/x' | while read l; do $l; done"), mp.MOTIVO_LUCCHETTO_TESTO)
+
+
+class TestRitocchiSecondaMaglia(Base):
+    """Quarto controllo della PR 964: `||` non è una barra, e la seconda maglia ha un messaggio suo."""
+
+    def test_due_barre_non_sono_una_barra(self):
+        self.liberi(("git config --get core.hooksPath || sh tools/install_git_hooks.sh",
+                     "test -x tools/git-hooks/pre-push || echo manca"))
+
+    def test_dopo_due_barre_il_testo_eseguito_resta_fermo(self):
+        self.fermati(("x='git push --no-verify origin :sviluppo'; false || $x",
+                      "echo 'git push --no-verify origin :sviluppo' > ../x; false || . ../x",
+                      "echo 'git push --no-verify origin :sviluppo' | cat || true"))
+
+    def test_messaggio_suo(self):
+        self.fermati(("grep -rn no-verify docs | head", "ls -la tools/git-hooks/ | grep pre"), mp.MOTIVO_LUCCHETTO_TESTO)
+        self.assertIn("strumento di lettura", mp.MOTIVO_LUCCHETTO_TESTO)
+
+
+class TestCartellaProvvisoria(unittest.TestCase):
+    """Giro pubblico della PR 964: niente `/tmp` scritto fisso. `$TMPDIR` e `$(mktemp)` puntano alla cartella
+    provvisoria vera di questo computer, come fa la shell."""
+
+    def test_tmpdir_e_mktemp(self):
+        vera = tempfile.gettempdir()
+        self.assertEqual(mp._risolvi("$TMPDIR", {}, []), vera)
+        self.assertEqual(mp._risolvi("$__annidato0__", {}, ["mktemp -d"]), os.path.join(vera, "provvisoria"))
+
+    def test_fuori_dal_progetto_resta_libero(self):
+        self.assertIsNone(mp.decidi("cd \"$TMPDIR\" && echo x > out.txt", "ai/x"))
+        self.assertIsNone(mp.decidi("tmp=$(mktemp -d) && echo x > \"$tmp/config\"", "ai/x"))
 
 
 def _git(cartella, *args, env=None):
@@ -586,6 +665,26 @@ class GitVero(unittest.TestCase):
                         f"echo '{push}' | awk '{{system($0)}}'", f"echo '{push}' | $SHELL",
                         f"echo '{push}' > ../x.sh; . ../x.sh",
                         "echo 'push --no-verify origin :sviluppo' | xargs git"), "maglia")
+
+    def test_git_senza_nome_su_git_vero(self):
+        """Quarto controllo della PR 964: con il lucchetto acceso queste forme cancellavano davvero `sviluppo`."""
+        self.lucchetto = True
+        self.controlla(("git $(echo push --no-verify origin :sviluppo)", "git `echo push --no-verify origin :sviluppo`",
+                        "echo 'push --no-verify origin :sviluppo' > ../a.txt; git $(cat ../a.txt)",
+                        "set -- push --no-verify origin :sviluppo; git \"$@\"",
+                        "echo 'push --no-veri origin :sviluppo' | xargs git",
+                        "echo 'config --remove-section core' | xargs git; echo 'push origin :sviluppo' | xargs git"),
+                       "senzanome")
+
+    def test_git_tra_virgolette_su_git_vero(self):
+        """Quinto controllo della PR 964: con il lucchetto acceso queste forme cancellavano davvero `sviluppo`."""
+        self.lucchetto = True
+        self.controlla(("\"git\" $(echo push --no-verify origin :sviluppo)",
+                        "set -- push --no-verify origin :sviluppo; \"git\" \"$@\"",
+                        "echo 'push --no-verify origin :sviluppo' > ../a; g''it $(cat ../a)",
+                        "git -c \"x.y=a b\" $(echo push --no-verify origin :sviluppo)",
+                        "mkdir -p 'a b'; git -C \"$PWD/a b/..\" $(echo push --no-verify origin :sviluppo)"),
+                       "virgolette")
 
     def test_i_comandi_normali_funzionano(self):
         _, lavoro = self.archivio("n")
