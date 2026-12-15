@@ -78,6 +78,7 @@ class Base(unittest.TestCase):
         (self.radice / "tools" / "produzione_manifesto.txt").write_text("# elenco finto\ntools/\n", encoding="utf-8")
         self.git("init", "-q")
         self.git("add", "tools")
+        self.salva_nel_ramo()  # K87: i file sono anche nel ramo che parte (origin/sviluppo), come dopo un fetch
         self.cartella = self.d / "stato"
         self.base = self.d / "base.json"
         self.detti: list[str] = []
@@ -87,6 +88,12 @@ class Base(unittest.TestCase):
 
     def git(self, *argomenti):
         subprocess.run(["git", "-C", str(self.radice), *argomenti], capture_output=True, text=True, check=True)
+
+    def salva_nel_ramo(self, ramo="sviluppo"):
+        """Un commit di quello che c'è nell'indice, messo anche in origin/<ramo> come dopo un `git fetch`."""
+        self.git("-c", "user.name=prova", "-c", "user.email=prova@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "--allow-empty", "-m", "prova")
+        self.git("update-ref", f"refs/remotes/origin/{ramo}", "HEAD")
 
     def file_vero(self, nome, salva=True):
         """Un file vero nella copia finta; con `salva` anche salvato in git."""
@@ -106,11 +113,14 @@ class LanciaTest(Base):
                                         "--ref", "sviluppo", "-f", f"file={FILE}"]])
         self.assertEqual(gh.opzioni, [{"capture_output": True, "text": True, "timeout": 120, "check": False}])
         self.assertIn("leggi tools/ramo_base.py", self.detti[-1])
-        self.assertEqual(len(gh.git), 1)  # una sola domanda a git, sul file soltanto (il resto lo provano i file veri)
-        self.assertEqual(gh.git[0][:4], ["git", "--literal-pathspecs", "-C", str(self.radice)])
-        self.assertEqual(gh.git[0][-3:], ["--error-unmatch", "--", FILE])
+        # tre domande a git, sul file e sul ramo soltanto (il resto lo provano i file veri)
+        self.assertEqual([c[:4] for c in gh.git], [["git", "--literal-pathspecs", "-C", str(self.radice)]] * 3)
+        self.assertEqual([" ".join(c[4:]) for c in gh.git], [f"ls-files -s --error-unmatch -- {FILE}",
+                                                            "cat-file -e refs/remotes/origin/sviluppo^{commit}",
+                                                            f"cat-file -e refs/remotes/origin/sviluppo:{FILE}"])
 
     def test_un_altro_ramo_si_puo_scegliere(self):
+        self.salva_nel_ramo("casa/claude-l185-lavoro")
         gh = GhFinto()
         mp.lancia(FILE, esegui=gh, radice=self.radice, ramo="casa/claude-l185-lavoro", say=self.say)
         self.assertIn("casa/claude-l185-lavoro", gh.chiamate[0])
@@ -174,6 +184,67 @@ class LanciaTest(Base):
             return subprocess.CompletedProcess(argv, 0, "", "")
         self.assertEqual(mp.lancia(FILE, esegui=senza_git, radice=self.radice, say=self.say), 3)
         self.assertEqual([c[0] for c in chiamate], ["git"])
+
+    def test_un_collegamento_salvato_non_parte(self):
+        """K87 nota A: un collegamento (symlink) salvato in git e già nel ramo: la copia pubblica non lo porta."""
+        (self.radice / "tools" / "collegamento.py").symlink_to("ramo_base.py")
+        self.git("add", "--", "tools/collegamento.py")
+        self.salva_nel_ramo()
+        gh = GhFinto()
+        self.assertEqual(mp.lancia("tools/collegamento.py", esegui=gh, radice=self.radice, say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+        self.assertIn("non fa parte della copia pubblica", self.detti[-1])
+        self.assertIn("collegamento", self.detti[-1])
+
+    def test_un_sottoprogetto_salvato_non_parte(self):
+        """K87: un sottoprogetto (submodule) salvato in git, anche se sul disco al suo posto c'è un file."""
+        commit = subprocess.run(["git", "-C", str(self.radice), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                check=True).stdout.strip()
+        self.file_vero("tools/sotto.py", salva=False)
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{commit},tools/sotto.py")
+        self.salva_nel_ramo()
+        gh = GhFinto()
+        self.assertEqual(mp.lancia("tools/sotto.py", esegui=gh, radice=self.radice, say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+        self.assertIn("sottoprogetto", self.detti[-1])
+
+    def test_un_file_solo_nell_indice_o_solo_qui_non_parte(self):
+        """K87 nota B: aggiunto con `git add`, o salvato solo su un ramo di qui: in origin/sviluppo non c'è."""
+        nuovo = self.file_vero("tools/nuovo.py")
+        locale = self.file_vero("tools/locale.py")
+        self.git("-c", "user.name=prova", "-c", "user.email=prova@example.invalid", "-c", "commit.gpgsign=false",
+                 "-c", "core.hooksPath=/dev/null", "commit", "-q", "--no-verify", "-m", "solo qui", "--", locale)
+        for nome in (nuovo, locale):
+            with self.subTest(nome=nome):
+                gh = GhFinto()
+                self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 3)
+                self.assertEqual(gh.chiamate, [])
+                self.assertIn("non fa parte della copia pubblica", self.detti[-1])
+                self.assertIn("origin/sviluppo", self.detti[-1])
+
+    def test_un_file_nuovo_che_e_nel_ramo_parte(self):
+        """K87: lo stesso file nuovo, appena arriva in origin/sviluppo, si può misurare."""
+        nome = self.file_vero("tools/nuovo.py")
+        self.salva_nel_ramo()
+        gh = GhFinto()
+        self.assertEqual(mp.lancia(nome, esegui=gh, radice=self.radice, say=self.say), 0)
+        self.assertEqual(len(gh.chiamate), 1)
+
+    def test_senza_il_ramo_non_parte(self):
+        """K87: se origin/<ramo> qui non c'è, lo dice e non lancia (il file potrebbe non esserci)."""
+        gh = GhFinto()
+        self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, ramo="ramo-che-non-c-e", say=self.say), 3)
+        self.assertEqual(gh.chiamate, [])
+        self.assertIn("non trovo il ramo origin/ramo-che-non-c-e", self.detti[-1])
+
+    def test_un_ramo_dal_nome_strano_non_parte(self):
+        for ramo in ("-x", "a b", "a;b", ""):
+            with self.subTest(ramo=ramo):
+                gh = GhFinto()
+                self.assertEqual(mp.lancia(FILE, esegui=gh, radice=self.radice, ramo=ramo, say=self.say), 3)
+                self.assertEqual(gh.chiamate, [])
+                self.assertEqual(len(gh.git), 1)  # sul ramo git non si interroga
+                self.assertIn("nome del ramo", self.detti[-1])
 
     def test_gh_che_rifiuta_lo_dice(self):
         gh = GhFinto(rotto="workflow")
@@ -533,7 +604,7 @@ class MainTest(Base):
         def git_finto(argv, **kw):
             domande.append(argv)
             salvato = argv[:2] == ["git", "--literal-pathspecs"] and argv[-3:] == ["--error-unmatch", "--", FILE]
-            return subprocess.CompletedProcess(argv, 0 if salvato else 1, "", "")
+            return subprocess.CompletedProcess(argv, 0 if salvato else 1, f"100644 {'0' * 40} 0\t{FILE}\n", "")
 
         uscita = io.StringIO()
         with mock.patch.object(sys, "argv", ["mutazioni_pubbliche", "scegli", FILE]), redirect_stdout(uscita), \

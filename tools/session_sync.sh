@@ -112,10 +112,12 @@ sync_main() {
 }
 
 # Allinea le skill globali di Claude Code (~/.claude/skills) a skills/ di origin/main; non blocca mai il land.
+# K05: le skill vengono solo da origin/main (già promosso), mai da origin/$BASE; il programma che le copia è quello
+# della cartella condivisa, che segue origin/main, mai una copia presa dal lavoro.
 sync_skills() {
   local d; d="$(mktemp -d)" || return 0
-  if git -C "$ROOT" archive origin/$BASE skills tools/sync_skills_globali.py 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
-    "$PY" "$d/tools/sync_skills_globali.py" --src "$d/skills" 2>&1 || echo "Skill globali: sincronizzazione non riuscita (non blocca)."
+  if git -C "$ROOT" archive origin/main skills 2>/dev/null | tar -x -C "$d" 2>/dev/null; then
+    "$PY" "$ROOT/tools/sync_skills_globali.py" --src "$d/skills" 2>&1 || echo "Skill globali: sincronizzazione non riuscita (non blocca)."
   fi
   rm -rf "$d"
 }
@@ -312,6 +314,6 @@ case "$cmd" in
     [[ ! -f "$HERE/tools/sovrapposizioni.py" ]] || (cd "$HERE" && "$PY" -m tools.sovrapposizioni --base "$BASE" --radice "$ROOT") || true  # solo avviso
     ;;
   sync-main) lock; sync_main ;;
-  sync-skills) git -C "$ROOT" fetch --quiet origin "$BASE"; sync_skills ;;
+  sync-skills) git -C "$ROOT" fetch --quiet origin main; sync_skills ;;
   *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
