@@ -428,3 +428,9 @@ tools/pubblico_giro.py
 tools/sentinella_sviluppo.py
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L242, ordine K79)
 tools/rea_tool.py
+# 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L268, ordine K95)
+tools/session_sync.sh
+# 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L183, ordine B77)
+tools/hooks/cartella_condivisa.py
+.claude/settings.json
+tools/hooks/settings.esempio.json

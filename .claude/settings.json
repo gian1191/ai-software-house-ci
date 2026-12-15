@@ -84,6 +84,10 @@
           },
           {
             "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/cartella_condivisa.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          },
+          {
+            "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/non_peggiorare.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           },
           {
