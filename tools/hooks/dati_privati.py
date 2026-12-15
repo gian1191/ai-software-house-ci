@@ -25,4 +25,4 @@ def da_evento(evento):
 
 
 if __name__ == "__main__":
-    comune.esegui(da_evento)
+    comune.esegui(da_evento, nel_dubbio="blocca")  # K05: nel dubbio ferma

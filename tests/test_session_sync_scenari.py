@@ -171,6 +171,24 @@ class TestSessionSyncScenari(unittest.TestCase):
         r = self.sync("sync-skills")
         self.assertIn("skill sincronizzate", r.stdout)
 
+    def test_skill_solo_da_main_con_il_programma_della_casa(self):
+        # K05: con la base su sviluppo le skill vengono da origin/main e il programma è quello della cartella condivisa
+        (self.root / "tools" / "sync_skills_globali.py").write_text(
+            'import sys; print("programma della casa:", open(sys.argv[2] + "/a.txt").read().strip())\n',
+            encoding="utf-8")
+        git(self.root, "commit", "-qam", "programma della casa")
+        git(self.root, "push", "-q", "origin", "HEAD:main")
+        git(self.root, "switch", "-q", "-c", "lavoro")
+        (self.root / "tools" / "sync_skills_globali.py").write_text('print("programma del lavoro")\n', encoding="utf-8")
+        (self.root / "skills" / "a.txt").write_text("regola del lavoro\n", encoding="utf-8")
+        git(self.root, "commit", "-qam", "lavoro non promosso")
+        git(self.root, "push", "-q", "origin", "HEAD:sviluppo")
+        git(self.root, "switch", "-q", "main")
+        r = self.sync("sync-skills", env={**self.env, "RAMO_BASE": "sviluppo"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("programma della casa: x", r.stdout)
+        self.assertNotIn("del lavoro", r.stdout)
+
     def test_skill_non_sincronizzabili_non_bloccano(self):
         (self.root / "tools" / "sync_skills_globali.py").write_text("import sys; sys.exit(3)\n")
         git(self.root, "commit", "-qam", "skill rotte")
