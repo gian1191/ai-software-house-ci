@@ -12,11 +12,16 @@ Non cambia la visibilità di nessun repo, non forza mai un push, non stampa toke
 Il blocco è uno solo (.blocco). C95: chi lo trova preso riceve «un altro giro è già in corso»; la promozione
 (--promozione) lascia il file promozione-in-attesa.txt e, finché è fresco, gli altri cedono il turno a lei. Chi prende e
 lascia il blocco è scritto in blocco.log. Dopo un errore il blocco si lascia prima di mandare l'avviso.
+G40: accanto a «riprovo al prossimo giro» c'è l'impronta dell'errore e da quanti giri di fila è lo stesso
+(errori-di-fila.txt): così la sentinella capisce quando un errore non passa da solo. Ogni chiamante (giro di main,
+candidata di un ramo, promozione) ha il suo conto: un giro riuscito azzera solo il conto di chi l'ha fatto.
+Quando lo scanner blocca, l'avviso dice quanti casi, dove sta l'elenco e i primi tre (file e riga, mai il valore).
 """
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -49,9 +54,14 @@ PROMOZIONE = "--promozione"  # chi chiede è la promozione in main: ha la preced
 IN_ATTESA = "promozione-in-attesa.txt"
 SCADENZA_ATTESA = 10 * 60  # secondi: una promozione che ha smesso di aspettare non ferma gli altri per sempre
 REGISTRO_BLOCCO = "blocco.log"
+FILE_ERRORI = "errori-di-fila.txt"  # G40: una riga «chiamante<TAB>impronta<TAB>giri» per ogni chiamante fermo
+CONTI_TENUTI = 50  # G40: i chiamanti fermi ricordati al massimo (i rami casa/… che non tornano non lo fanno crescere)
+CASI_AVVISO = 3  # G40: quanti casi dello scanner finiscono nell'avviso
 RIGHE_REGISTRO = 500
 
 PROVA = False  # --prova: nessun commit e nessun invio (lo decide main)
+ERRORE_DEL_GIRO = None  # G40: impronta dell'errore di questo giro (None: il giro non si è fermato su un errore)
+CHI = "giro di main"  # G40: chi usa il portiere in questo giro (lo decide main); ognuno ha il suo conto degli errori
 RAMO = re.compile(r"sviluppo|casa/[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -78,6 +88,66 @@ def stato(righe):
     testo = "\n".join([testa, *righe])
     scrivi("stato.txt", testo)
     print(testo)
+
+
+def impronta_errore(testo):
+    """Uguale per lo stesso errore anche se cambiano numeri, commit e cartelle temporanee."""
+    pulito = re.sub(r"pubblico-(?:giro|candidata)-\S*", "pubblico-tmp", str(testo))
+    pulito = re.sub(r"\b[0-9a-f]{7,64}\b|\d+", "0", pulito)
+    return hashlib.sha256(pulito.encode("utf-8")).hexdigest()[:12]
+
+
+def riprovo(errore):
+    """La riga «riprovo al prossimo giro» con l'impronta dell'errore e da quanti giri di fila è lo stesso (G40).
+
+    La legge la sentinella (tools/sentinella_sviluppo.py, FERMO_DA). Con --prova il conto non si tocca.
+    """
+    global ERRORE_DEL_GIRO
+    impronta = impronta_errore(errore)
+    conti = conti_errori()
+    vecchia, giri = conti.pop(CHI, ("", 0))
+    giri = giri + 1 if vecchia == impronta else 1
+    if not PROVA:
+        conti[CHI] = (impronta, giri)
+        scrivi_conti(conti)
+    ERRORE_DEL_GIRO = impronta
+    return f"{RIPROVO}: stesso errore da {giri} giri di fila (impronta {impronta})"
+
+
+def conti_errori():
+    """{chiamante: (impronta, giri)} da FILE_ERRORI; le righe che non hanno la forma giusta si lasciano cadere."""
+    conti = {}
+    for riga in leggi(FILE_ERRORI).splitlines():
+        parti = riga.split("\t")
+        if len(parti) == 3 and parti[2].isdigit():
+            conti[parti[0]] = (parti[1], int(parti[2]))
+    return conti
+
+
+def scrivi_conti(conti):
+    righe = [f"{chi}\t{impronta}\t{giri}" for chi, (impronta, giri) in conti.items()][-CONTI_TENUTI:]
+    if righe:
+        scrivi(FILE_ERRORI, "\n".join(righe))
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(p(FILE_ERRORI))
+
+
+def azzera_errori():
+    """Un giro arrivato in fondo senza fermarsi su un errore: riparte da zero solo il conto di chi l'ha fatto."""
+    if not PROVA:
+        conti = conti_errori()
+        conti.pop(CHI, None)
+        scrivi_conti(conti)
+
+
+def primi_casi(trovati, quanti=CASI_AVVISO):
+    """I primi casi dello scanner come «file:riga (tipo)», mai il valore trovato: l'avviso va anche fuori dal Mac.
+
+    Un caso alla riga 0 riguarda il nome o il tipo del file: il nome potrebbe essere proprio il dato, non si mostra.
+    """
+    return ", ".join(f"{rel}:{riga} ({tipo})" if riga else f"nel nome o nel tipo di un file ({tipo})"
+                     for tipo, rel, riga, _valore, _impronta in trovati[:quanti])
 
 
 def avvisa(chiave, messaggio, esegui=None):
@@ -155,7 +225,7 @@ def fermo_senza_parole():
         return None
     frase = (f"FERMO, niente invio: in {FILE_PAROLE} servono almeno {MINIMO_PAROLE} parole private, "
              f"ne ho trovate {quante}")
-    stato([frase, "il file sta nella cartella del portiere: " + p(FILE_PAROLE), RIPROVO])
+    stato([frase, "il file sta nella cartella del portiere: " + p(FILE_PAROLE), riprovo(frase)])
     avvisa(f"fermo {FILE_PAROLE} {quante}",
            f"Perché: sul Mac manca l'elenco delle parole private ({FILE_PAROLE})\n"
            "Tu: scrivilo, poi riparto da solo. Intanto non mando niente alla copia pubblica")
@@ -289,7 +359,8 @@ def giro():
                           + ", ".join(f"{k}: {n}" for k, n in sorted(conta.items())) + ")",
                           "elenco completo: " + p("scansione.txt"), *elenco[:15]])
             avvisa("blocco " + scanner.impronta("blocco", "", "".join(sorted(t[4] for t in trovati))),
-                   f"Copia NON pubblicata: {len(trovati)} casi sospetti, vedi scansione.txt")
+                   f"Copia NON pubblicata: {len(trovati)} casi sospetti. Primi: {primi_casi(trovati)}. "
+                   "Elenco: scansione.txt")
             return 2
 
         esegui(["git", "clone", "--quiet", "--depth", "1", URL, copia])
@@ -365,8 +436,8 @@ def candidata(rev, ramo="sviluppo", titolo=""):
         if trovati:
             scrivi("scansione-candidata.txt",
                    "\n".join(f"{c}\t{rel}:{riga}\t{v}\timpronta {k}" for c, rel, riga, v, k in trovati))
-            return rispondi(2, f"NON inviato: lo scanner ha trovato {len(trovati)} casi, "
-                            f"elenco in {p('scansione-candidata.txt')}")
+            return rispondi(2, f"NON inviato: lo scanner ha trovato {len(trovati)} casi, primi: "
+                            f"{primi_casi(trovati)}; elenco in {p('scansione-candidata.txt')}")
         esegui(["git", "clone", "--quiet", URL, copia])
         principale = esegui(["git", "rev-parse", "origin/main"], cwd=copia)
         rami = esegui(["git", "for-each-ref", "--format=%(objectname)", f"refs/remotes/origin/{ramo}"], cwd=copia)
@@ -424,9 +495,10 @@ def dopo(argv, opzione):
 
 
 def main(argv=None):
-    global PROVA
+    global PROVA, ERRORE_DEL_GIRO, CHI
     argv = sys.argv[1:] if argv is None else argv
     PROVA = "--prova" in argv
+    ERRORE_DEL_GIRO = None
     if sistema.nome() == "mac":  # come faceva sync_pubblico.sh: gh di Homebrew anche sotto launchd
         parti = os.environ.get("PATH", "").split(os.pathsep)
         os.environ["PATH"] = os.pathsep.join([p_ for p_ in parti if p_] + [p_ for p_ in PERCORSO_MAC.split(":") if p_ not in parti])
@@ -439,7 +511,7 @@ def main(argv=None):
         if PROVA:
             return rispondi(1, "--candidata non si usa con --prova")
     promozione = PROMOZIONE in argv
-    chi = chiamante(scelta, ramo, promozione)
+    chi = CHI = chiamante(scelta, ramo, promozione)  # G40: riprovo arriva solo dopo il controllo con RAMO
     if not promozione and promozione_in_attesa():
         print(OCCUPATO)  # cede il turno alla promozione: chi chiede riprova da solo
         return 0 if scelta is None else 3
@@ -455,13 +527,17 @@ def main(argv=None):
             togli_attesa()
         registro("preso", chi)
         try:
-            return giro() if scelta is None else candidata(scelta, ramo, titolo)
+            codice = giro() if scelta is None else candidata(scelta, ramo, titolo)
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as errore:
-            stato([f"ERRORE: {errore}", RIPROVO])
+            stato([f"ERRORE: {errore}", riprovo(errore)])
             print(f"giro non riuscito (dettaglio tecnico): {errore}".replace("\n", " "))
             if scelta is not None:
                 print(f"errore: {errore}".replace("\n", " "))
             fallito = errore
+        else:
+            if ERRORE_DEL_GIRO is None:  # G40: il giro è arrivato in fondo, anche se rosso o bloccato dallo scanner
+                azzera_errori()
+            return codice
         finally:
             registro("lasciato", chi)
     avvisa("errore " + str(fallito)[:80], spiega(fallito))  # a blocco libero: la notifica può metterci tanto

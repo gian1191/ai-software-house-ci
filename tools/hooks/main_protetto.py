@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash): niente push forzati, niente scritture dirette su main, niente PR che partono da main."""
+import ast
 import os
 import re
 import shlex
@@ -11,48 +12,59 @@ import comune
 
 PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della cartella condivisa
 # K61: i rami che non si cancellano e i pezzi di nome da togliere stanno in un posto solo, tools/ramo_base.py e
-# tools/rami_protetti.py. Quei due file non sono protetti, questo sì: per questo la copia di scorta qui sotto vale
-# sempre, e l'elenco del progetto può solo AGGIUNGERE rami, mai toglierne. Un nome è protetto se lo è pulito in uno
-# dei due modi (scorta o progetto). tests/test_rete_rami_protetti.py tiene la scorta uguale, nome per nome, agli
-# elenchi veri, così non si dimentica di aggiornarla.
+# tools/rami_protetti.py. Quei due file non sono protetti, questo sì: per questo il gancio li LEGGE COME TESTO e non
+# li esegue mai (un import farebbe girare dentro il gancio ogni riga del file, anche una che lo spegne), la copia di
+# scorta qui sotto vale sempre, e i due file possono solo AGGIUNGERE rami e pezzi di nome, mai toglierne. Un nome è
+# protetto se lo è pulito in uno dei due modi (solo scorta, o scorta più progetto). tests/test_rete_rami_protetti.py
+# tiene la scorta uguale, nome per nome, agli elenchi veri, così non si dimentica di aggiornarla.
 _SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
 _SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 _RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_MASSIMO = 200_000  # byte: un file più grande non si legge, resta la scorta
 
 
-def _nome_semplice_scorta(ramo):
-    """Come tools/rami_protetti.nome_semplice, con i prefissi di scorta: vale sempre, anche se l'import riesce."""
+def _testi_nel_file(relativo, nome):
+    """I testi assegnati a `nome` in un file del progetto del gancio (mai della cartella di lavoro); () se non si può.
+
+    Il file si legge con `ast` e si prende solo un elenco di testi non vuoti scritto per esteso: nessuna riga del file
+    viene eseguita. Qualunque cosa non vada (file che manca, che non è un file, troppo grande, rotto, un valore che
+    non è un elenco di testi) lascia solo la scorta: il gancio non deve mai fermarsi all'avvio."""
+    try:
+        percorso = os.path.join(_RADICE, *relativo.split("/"))
+        if not os.path.isfile(percorso):  # niente cartelle, code (fifo) o dispositivi: si leggerebbero all'infinito
+            return ()
+        with open(percorso, "rb") as file:
+            testo = file.read(_MASSIMO + 1)
+        trovati = []
+        for nodo in ast.parse(testo).body if len(testo) <= _MASSIMO else ():
+            if isinstance(nodo, ast.Assign) and any(isinstance(t, ast.Name) and t.id == nome for t in nodo.targets):
+                valore = ast.literal_eval(nodo.value)
+                if not isinstance(valore, (tuple, list)) or not all(isinstance(v, str) and v.strip() for v in valore):
+                    return ()
+                trovati.extend(v.lower() for v in valore)
+        return tuple(trovati)
+    except Exception:  # nel dubbio la scorta: il gancio non deve mai aprirsi
+        return ()
+
+
+# confrontati con il nome già in minuscolo: prima la scorta, poi quelli che il progetto aggiunge
+NON_CANCELLABILI = tuple(dict.fromkeys((*(n.lower() for n in _SCORTA_NON_CANCELLABILI),
+                                        *_testi_nel_file("tools/ramo_base.py", "PROTETTI"))))
+_PREFISSI_PROGETTO = tuple(dict.fromkeys((*_SCORTA_PREFISSI, *_testi_nel_file("tools/rami_protetti.py", "_PREFISSI"))))
+
+
+def _nome_semplice(ramo, prefissi):
+    """Come tools/rami_protetti.nome_semplice: toglie i pezzi in ciclo, senza badare alle maiuscole."""
     nome = (ramo or "").strip()
     cambiato = True
     while cambiato:
         cambiato = False
-        for prefisso in _SCORTA_PREFISSI:
+        for prefisso in prefissi:
             if nome.lower().startswith(prefisso):
                 nome, cambiato = nome[len(prefisso):].strip(), True
     return nome
 
 
-def _elenchi_del_progetto():
-    """(rami in più in minuscolo, nome_semplice) presi dal progetto del gancio, mai dalla cartella di lavoro; None se non si può.
-
-    La cartella va in fondo a `sys.path`: un file del progetto non prende il posto di un modulo di Python. Un
-    pacchetto «tools» che non sta nel progetto del gancio non conta. Tutto il calcolo sta dentro il `try`: il
-    gancio non deve mai fermarsi all'avvio, perché un gancio fermo lascia passare il comando."""
-    if _RADICE not in sys.path:
-        sys.path.append(_RADICE)
-    try:
-        from tools import rami_protetti, ramo_base
-        dentro = all(os.path.dirname(os.path.dirname(os.path.abspath(m.__file__))) == _RADICE
-                     for m in (ramo_base, rami_protetti))
-        return (tuple(nome.lower() for nome in ramo_base.PROTETTI), rami_protetti.nome_semplice) if dentro else None
-    except Exception:  # nel dubbio la scorta: il gancio non deve mai aprirsi
-        return None
-
-
-_PROGETTO = _elenchi_del_progetto() or ((), None)
-_nome_semplice_progetto = _PROGETTO[1]
-# confrontati con il nome già in minuscolo: prima la scorta, poi quelli che il progetto aggiunge
-NON_CANCELLABILI = tuple(dict.fromkeys((*(n.lower() for n in _SCORTA_NON_CANCELLABILI), *_PROGETTO[0])))
 MOTIVO_CANCELLA = "Mai cancellare main o sviluppo, per nessun motivo."
 MOTIVO_FORZA = "Mai forzare un push."
 MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, l'asterisco) e mai cambiare "
@@ -94,15 +106,10 @@ def _punta_a_protetto(argomento):
 def _nomi_ramo(argomento):
     """I nomi semplici, minuscoli: «heads/main», «/main», «HEADS/Main» diventano «main» (K57: git completa da solo).
 
-    Due puliture, quella di scorta e quella del progetto: basta che una dia un ramo protetto. Se quella del
-    progetto si rompe, resta quella di scorta."""
+    Due puliture, con i soli pezzi di scorta e con quelli in più del progetto: basta che una dia un ramo protetto.
+    Così un pezzo aggiunto al progetto (per esempio «ma», che farebbe di «main» un «in») non nasconde niente."""
     pezzo = argomento.split(":")[-1]
-    nomi = {_nome_semplice_scorta(pezzo).lower()}
-    try:
-        nomi.add(_nome_semplice_progetto(pezzo).lower())
-    except Exception:  # anche quando manca (None): resta la pulitura di scorta
-        pass
-    return nomi
+    return {_nome_semplice(pezzo, _SCORTA_PREFISSI).lower(), _nome_semplice(pezzo, _PREFISSI_PROGETTO).lower()}
 
 
 def _tra(argomento, elenco):
