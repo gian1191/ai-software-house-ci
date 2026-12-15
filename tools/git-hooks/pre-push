@@ -1,13 +1,21 @@
 #!/bin/sh
 # Rifiuta cancellazione e force push (non fast-forward) di main e di sviluppo (K08: i due rami principali).
 # Il fast-forward di `session_sync.sh land` passa senza problemi.
+# K68: git passa qui i rami veri che stanno per partire, quindi un invio camuffato (alias, variabili, `sh -c`,
+# destinazioni nelle impostazioni) non cambia niente. Un invio tocca al massimo un ramo protetto alla volta.
 zero=0000000000000000000000000000000000000000
+protetti=0
 while read -r local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main) ramo=main ;;
     refs/heads/sviluppo) ramo=sviluppo ;;
     *) continue ;;
   esac
+  protetti=$((protetti + 1))
+  if [ "$protetti" -gt 1 ]; then
+    echo "pre-push: un invio che tocca più di un ramo protetto insieme (main e sviluppo) non è permesso." >&2
+    exit 1
+  fi
   if [ "$local_sha" = "$zero" ]; then
     echo "pre-push: cancellare $ramo non è permesso." >&2
     exit 1
