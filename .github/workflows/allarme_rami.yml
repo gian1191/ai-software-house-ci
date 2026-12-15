@@ -1,0 +1,59 @@
+# K08: un campanello, non una serratura. Quando qualcuno scrive in main o sviluppo senza passare da una richiesta
+# unita, apre un avviso «Scrittura diretta su <ramo>» con autore e commit. Non legge il codice (niente checkout).
+# Tacciono anche i commit della promozione («Promozione da sviluppo …» su main, «Unisce main in sviluppo …» su
+# sviluppo): si riconoscono solo dal titolo (l'autore non aiuta: spesso è lo stesso di un commit a mano), quindi un
+# commit scritto a mano con quel titolo non suona.
+# Un push forzato suona sempre. Nel dubbio suona: se la domanda a GitHub fallisce, l'avviso parte lo stesso.
+# Nella copia pubblica (…-ci) non parte: lì scrive solo il giro dei controlli.
+name: Allarme rami
+
+on:
+  push:
+    branches: [main, sviluppo]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  allarme:
+    if: ${{ !endsWith(github.repository, '-ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Suona se la scrittura non viene da una richiesta unita
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RAMO: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          AUTORE: ${{ github.actor }}
+          CANCELLATO: ${{ github.event.deleted }}
+          FORZATO: ${{ github.event.forced }}
+          MESSAGGIO: ${{ github.event.head_commit.message }}
+        run: |
+          set -eu
+          if [ "$CANCELLATO" = true ]; then
+            gh issue create --repo "$REPO" --title "Scrittura diretta su $RAMO" \
+              --body "Il ramo $RAMO è stato cancellato da $AUTORE."
+            exit 0
+          fi
+          if [ "$FORZATO" = true ]; then
+            gh issue create --repo "$REPO" --title "Scrittura diretta su $RAMO" \
+              --body "Push forzato di $AUTORE (commit $COMMIT): riscrive la storia, controlla che sia voluto."
+            exit 0
+          fi
+          # tace solo se il commit viene da una richiesta unita proprio in questo ramo; se GitHub non risponde, suona
+          dubbio=""
+          basi="$(gh api "repos/$REPO/commits/$COMMIT/pulls" --jq '.[] | select(.merged_at != null) | .base.ref')" \
+            || { basi=""; dubbio=" (non ho potuto chiedere a GitHub se viene da una richiesta unita)"; }
+          if printf '%s\n' "$basi" | grep -qxF "$RAMO"; then
+            exit 0
+          fi
+          titolo="$(printf '%s\n' "$MESSAGGIO" | head -n 1)"
+          case "$RAMO:$titolo" in
+            "main:Promozione da sviluppo "*|"sviluppo:Unisce main in sviluppo"*) exit 0 ;;
+          esac
+          gh issue create --repo "$REPO" --title "Scrittura diretta su $RAMO" \
+            --body "Autore: $AUTORE. Commit: $COMMIT. Non viene da una richiesta unita$dubbio: controlla se è voluto."
