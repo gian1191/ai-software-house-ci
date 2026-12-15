@@ -6,7 +6,9 @@ letture e il lavoro nelle cartelle `work/<tema>` passano. Le prove del criterio 
 guardiano come processo, come fa Claude Code, con una casa finta: `HOME` è una cartella provvisoria e
 `~/Ai-Software-House` è un progetto git con `tools/session_sync.sh` e un worktree `work/tema`.
 """
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -119,6 +121,30 @@ class ComeProcesso(unittest.TestCase):
         esito = lancia(sys.executable, "cartella_condivisa.py", evento, str(self.tema), {"HOME": str(self.casa)})
         self.assertEqual(esito.returncode, 2)
 
+    def test_se_la_regola_dei_comandi_e_rotta_il_guardiano_ferma_lo_stesso(self):
+        """tools/comandi_distruttivi_regola.py rotto: le modifiche ai file restano ferme e i comandi pure (uscita 2)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copia = Path(os.path.realpath(tmp))
+            (copia / "tools" / "hooks").mkdir(parents=True)
+            for nome in ("cartella_condivisa.py", "comune.py"):
+                shutil.copy(RADICE / "tools" / "hooks" / nome, copia / "tools" / "hooks" / nome)
+            (copia / "tools" / "__init__.py").write_text("", encoding="utf-8")
+            (copia / "tools" / "comandi_distruttivi_regola.py").write_text("rotto(\n", encoding="utf-8")
+            guardiano_rotto = str(copia / "tools" / "hooks" / "cartella_condivisa.py")
+            scrivi = {"hook_event_name": "PreToolUse", "tool_name": "Write",
+                      "tool_input": {"file_path": str(self.condivisa / "tools" / "x.py")}}
+            for evento in (scrivi, evento_bash("rm -rf ~/Ai-Software-House", self.tema)):
+                with self.subTest(strumento=evento["tool_name"]):
+                    esito = subprocess.run([sys.executable, guardiano_rotto], input=json.dumps(evento),
+                                           cwd=str(self.tema), env={"PATH": os.environ.get("PATH", ""),
+                                                                   "HOME": str(self.casa)},
+                                           capture_output=True, text=True, timeout=60, check=False)
+                    self.assertEqual(esito.returncode, 2, esito.stderr)
+            esito = subprocess.run([sys.executable, guardiano_rotto], input=json.dumps(scrivi), cwd=str(self.tema),
+                                   env={"PATH": os.environ.get("PATH", ""), "HOME": str(self.casa)},
+                                   capture_output=True, text=True, timeout=60, check=False)
+            self.assertIn("Questa è la cartella condivisa", esito.stderr)
+
 
 RADICE_FINTA = "/casa/Ai-Software-House"
 VARIABILI = {"HOME": "/casa", "TMPDIR": "/tmp/prove"}
@@ -159,10 +185,13 @@ class LetturaDelComando(unittest.TestCase):
     def test_scrivere_con_redirezioni_e_tee(self):
         for comando in ("echo x > ~/Ai-Software-House/README.md", "echo x >>~/Ai-Software-House/a",
                         "echo x>~/Ai-Software-House/a", "echo x 2> ~/Ai-Software-House/a",
-                        "echo x | tee -a ~/Ai-Software-House/a"):
+                        "echo x | tee -a ~/Ai-Software-House/a", "echo x >| ~/Ai-Software-House/a",
+                        "echo x >|~/Ai-Software-House/a", "echo x 2>| ~/Ai-Software-House/a",
+                        'bash -c "echo x >| ~/Ai-Software-House/a"'):
             self.fermato(comando)
         for comando in ("echo x > /tmp/a", "git log 2>&1 | tee /tmp/a", "echo 'a > ~/Ai-Software-House/x'",
-                        "echo x >&2", "echo x > ~/Ai-Software-House/runs/a.log"):
+                        "echo x >&2", "echo x > ~/Ai-Software-House/runs/a.log", "echo x >| /tmp/a",
+                        "echo x >| ~/Ai-Software-House/runs/a.log"):
             self.libero(comando)
 
     def test_git_sulla_cartella(self):
@@ -175,6 +204,18 @@ class LetturaDelComando(unittest.TestCase):
         for comando in ("git -C ~/Ai-Software-House pull --ff-only", "git -C ~/Ai-Software-House stash list",
                         "git -C ~/Ai-Software-House fetch", "git -C ~/Ai-Software-House/work/tema commit -m x",
                         "git commit -m x", "git -C ~/Ai-Software-House", "git --version"):
+            self.libero(comando)
+
+    def test_maiuscole_e_minuscole_non_contano(self):
+        # sul Mac `~/ai-software-house` è la stessa cartella di `~/Ai-Software-House`
+        for comando in ("rm -rf ~/ai-software-house", "rm -rf ~/AI-SOFTWARE-HOUSE/tools", "rm -rf /CASA",
+                        "mv ~/ai-software-house /tmp/x", "echo x > ~/ai-software-house/README.md",
+                        "git -C ~/ai-software-house checkout .", "cd ~/ai-software-house && git reset --hard",
+                        "rm -rf ~/ai-software-house/WORK", "git -C ~/ai-software-house/Work/tema commit -m x"):
+            self.fermato(comando)
+        self.fermato("rm -f x", cwd="/casa/ai-software-house")
+        for comando in ("rm -rf ~/ai-software-house/work/tema/x", "ls ~/ai-software-house",
+                        "git -C ~/ai-software-house/work/tema commit -m x", "rm -rf ~/ai-software-house-vecchia"):
             self.libero(comando)
 
     def test_cd_cambia_la_cartella_corrente(self):

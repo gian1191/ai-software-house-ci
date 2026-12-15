@@ -9,10 +9,16 @@ cartella corrente). Per git conta solo `work/<tema>`: da `runs/` git cambia la c
 
 La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi incorporati, `bash -c`, virgolette,
 `env`, `sudo`, variabili davanti al comando), senza copiarli. `~`, `$HOME` e le variabili scritte nella riga o
-nell'ambiente si sciolgono; `$(…)` e gli accenti gravi si guardano anche dentro. La cartella condivisa si trova
-con git (`--git-common-dir`) partendo da questo file e dalla cartella corrente, mai da un percorso scritto a mano.
+nell'ambiente si sciolgono; `$(…)` e gli accenti gravi si guardano anche dentro; `>|` vale come `>`. La
+cartella condivisa si trova con git (`--git-common-dir`) partendo da questo file e dalla cartella corrente, mai da
+un percorso scritto a mano.
 Nel dubbio (un percorso o una cartella che non si legge) si ferma se si è nella cartella condivisa o se la riga la
 nomina; un percorso letto solo all'inizio (`~/$X`, `~/Ai-*`) conta per tutto quello che può esserci dentro.
+Maiuscole e minuscole non contano per dire se un percorso è nella cartella condivisa (sul Mac `~/ai-software-house`
+è la stessa cartella); per `work/` e `runs/` invece contano, così nel dubbio si ferma.
+
+tools/comandi_distruttivi_regola.py si carica solo quando arriva un comando: se è rotto, le modifiche ai file
+restano controllate e il comando è fermato con la frase di `comune.fermo` (uscita 2), mai lasciato passare.
 """
 import os
 import re
@@ -22,7 +28,8 @@ _QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _QUI)
 sys.path.insert(0, os.path.dirname(os.path.dirname(_QUI)))
 import comune
-from tools import comandi_distruttivi_regola as regola
+
+regola = None  # tools/comandi_distruttivi_regola.py, caricato da _carica_regola() solo per i comandi
 
 MOTIVO = ("Questa è la cartella condivisa: non si modifica. Crea la tua cartella di lavoro con "
           "tools/session_sync.sh start <tema> e lavora lì.")
@@ -49,7 +56,16 @@ def decidi(percorso_relativo, e_worktree_collegato, ha_session_sync):
     return ("blocca", MOTIVO)
 
 
+def _carica_regola():
+    global regola
+    if regola is None:
+        from tools import comandi_distruttivi_regola
+        regola = comandi_distruttivi_regola
+    return regola
+
+
 def _dentro(percorso, radice):
+    percorso, radice = percorso.casefold(), radice.casefold()
     return percorso == radice or percorso.startswith(radice.rstrip(os.sep) + os.sep)
 
 
@@ -63,7 +79,7 @@ def _protetto(luogo, radice, liberi=FILE_LIBERI, anche_sopra=False):
         return True
     if not _dentro(percorso, radice):
         return False
-    parti = os.path.relpath(percorso, radice).split(os.sep)
+    parti = percorso.split(os.sep)[radice.rstrip(os.sep).count(os.sep) + 1:] or ["."]
     return parti[0] not in liberi or (len(parti) == 1 and not figli)
 
 
@@ -162,7 +178,7 @@ def _git(parole, cwd, variabili):
 def _testi(comando):
     """Il comando e i comandi dentro `$(…)` e gli accenti gravi; al loro posto resta una parola che non si legge."""
     testi, prima = [], None
-    comando = re.sub(r"\$\{(\w+)\}", r"$\1", regola._senza_testi_incorporati(comando or ""))
+    comando = re.sub(r"\$\{(\w+)\}", r"$\1", regola._senza_testi_incorporati(comando or "")).replace(">|", "> ")
     while prima != comando:
         prima = comando
         comando = _SOSTITUZIONE.sub(lambda t: testi.append(t.group(1) or t.group(2) or "") or SCONOSCIUTO, comando)
@@ -177,6 +193,7 @@ def _pezzi(testo):
 
 def decidi_comando(comando, cwd, radice, variabili):
     """("blocca", MOTIVO_COMANDO) se il comando tocca la cartella condivisa `radice`, altrimenti None."""
+    _carica_regola()
     radice, variabili = os.path.realpath(radice), dict(variabili)
     incerti, nominata = False, False
     for testo in _testi(comando):
