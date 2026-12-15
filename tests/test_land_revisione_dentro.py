@@ -3,6 +3,11 @@
 Git vero in una cartella temporanea: una casa finta (origin, cartella condivisa, work/<tema>) con lo script di land
 e gli attrezzi veri. Il land guarda la revisione firmata di work/<tema> prima del rebase, comunque sia scritto il
 comando che lo lancia e da qualunque cartella parta. Con l'interruttore spento scrive solo un avviso nel registro.
+
+K95: la chiave è sempre quella della casa (nella cartella di casa dell'utente): la variabile REVISORE_CHIAVE di chi
+lancia il comando non conta. Per questo le prove danno al land una cartella di casa finta (HOME) con la chiave
+dentro. Subito prima del push il land rifà la verifica sul commit che sta per pubblicare, e l'interruttore si legge
+senza badare a maiuscole e spazi.
 """
 from __future__ import annotations
 
@@ -19,6 +24,7 @@ sys.path.insert(0, str(REPO))
 from tools import revisione_firma, revisione_land_firmata  # noqa: E402
 
 CHIAVE = b"k" * 32
+FALSA = b"f" * 32  # una chiave portata da fuori, non quella della casa
 ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py", "percorso_sicuro.py",
             "revisione_land_firmata.py", "revisione_firma.py")
 
@@ -49,7 +55,9 @@ class LandConRevisione(unittest.TestCase):
         # K07: i comandi finti valgono solo con il foglio di emergenza recente; la revisione no (B32)
         (self.root / "runs" / "cotti-ordini" / "EMERGENZA.txt").write_text("prova\n")
         self.interruttore("acceso")
-        self.chiave = self.tmp / "revisore.key"
+        self.casa = self.tmp / "casa"  # la cartella di casa finta: la chiave del Revisore sta lì, come sul Mac
+        self.chiave = self.casa / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")
+        self.chiave.parent.mkdir(parents=True)
         self.chiave.write_bytes(CHIAVE)
         self.segni = self.tmp / "partiti.txt"  # ogni controllo partito lascia una riga: prima del rebase non ce n'è
         self.segni.write_text("")
@@ -70,18 +78,21 @@ class LandConRevisione(unittest.TestCase):
         git(self.wt, "commit", "-q", "-m", f"lavoro {nome}")
         return git(self.wt, "rev-parse", "HEAD").strip()
 
-    def firma(self, approvato=True, commit=None):
+    def firma(self, approvato=True, commit=None, chiave=CHIAVE):
         """La revisione come la scrive il Revisore (tools/revisore.py diff_del_ramo): commit e diff del ramo."""
         commit = commit or git(self.wt, "rev-parse", "HEAD").strip()
         diff = git(self.root, "diff", f"origin/main...{commit}")
         revisione_firma.scrivi(str(self.root), "tema", commit, revisione_firma.impronta(diff),
-                               {"approvato": approvato}, CHIAVE)
+                               {"approvato": approvato}, chiave)
 
-    def land(self, comando=None, cwd=None, chiave=None):
-        env = {**os.environ, "REVISORE_CHIAVE": str(chiave or self.chiave), "RAMO_BASE": "main",
-               "DOC_CMD": f"echo doc >> {self.segni}", "CHECK_CMD": f"echo controlli >> {self.segni}",
-               "TEST_CMD": f"echo prove >> {self.segni}", "REGOLE_CMD": "true",
-               "SONAR_CORREZIONE": "1"}  # nella casa finta Sonar dopo il land non c'è: non conta qui
+    def land(self, comando=None, cwd=None, casa=None, **altre):
+        """Il land della casa finta; `altre` aggiunge variabili all'ambiente di chi lo lancia (anche REVISORE_CHIAVE)."""
+        env = {k: v for k, v in os.environ.items() if k != "REVISORE_CHIAVE"}
+        env.update({"HOME": str(casa or self.casa), "RAMO_BASE": "main",
+                    "DOC_CMD": f"echo doc >> {self.segni}", "CHECK_CMD": f"echo controlli >> {self.segni}",
+                    "TEST_CMD": f"echo prove >> {self.segni}", "REGOLE_CMD": "true",
+                    "SONAR_CORREZIONE": "1"})  # nella casa finta Sonar dopo il land non c'è: non conta qui
+        env.update(altre)
         argomenti = ["bash", "-c", comando] if comando else [str(self.sync), "land", "tema"]
         return subprocess.run(argomenti, capture_output=True, text=True, cwd=str(cwd or self.wt), env=env, timeout=120)
 
@@ -126,11 +137,93 @@ class LandConRevisione(unittest.TestCase):
 
     def test_chiave_illeggibile_o_assente_si_ferma(self):
         self.firma()
-        cartella = self.tmp / "chiave-cartella"  # una cartella al posto della chiave: leggerla dà errore
-        cartella.mkdir()
-        for chiave in (cartella, self.tmp / "non-esiste.key"):
-            with self.subTest(chiave=chiave.name):
-                self.si_ferma(self.land(chiave=chiave), "manca la chiave del Revisore")
+        illeggibile = self.tmp / "casa-illeggibile"  # una cartella al posto della chiave: leggerla dà errore
+        (illeggibile / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")).mkdir(parents=True)
+        for casa in (illeggibile, self.tmp / "casa-senza-chiave"):
+            with self.subTest(casa=casa.name):
+                self.si_ferma(self.land(casa=casa), "manca la chiave del Revisore")
+
+    def test_chiave_portata_da_fuori_non_conta(self):
+        """K95 (nota 1): foglio firmato con una chiave falsa e REVISORE_CHIAVE puntata su quella: non si pubblica."""
+        falsa = self.tmp / "falsa.key"
+        falsa.write_bytes(FALSA)
+        self.firma(chiave=FALSA)
+        self.si_ferma(self.land(REVISORE_CHIAVE=str(falsa)), "la firma non coincide")
+        self.si_ferma(self.land("tools/session_sync.s? land tema", cwd=self.root, REVISORE_CHIAVE=str(falsa)),
+                      "la firma non coincide")
+
+    def test_la_variabile_non_toglie_la_chiave_della_casa(self):
+        """REVISORE_CHIAVE verso un file che non c'è: vale lo stesso la chiave della casa, e la firma vera passa."""
+        self.firma()
+        esito = self.land(REVISORE_CHIAVE=str(self.tmp / "non-esiste.key"))
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertTrue(self.pubblicato())
+
+    def si_ferma_prima_del_push(self, esito, frase):
+        """Fermato dalla verifica rifatta subito prima del push: i controlli sono partiti, ma niente è pubblicato."""
+        self.assertNotEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertIn(f"Revisione firmata non valida per 'tema': {frase}", esito.stderr)
+        self.assertFalse(self.pubblicato(), "il commit da pubblicare non è quello rivisto")
+        self.assertIn("controlli", self.segni.read_text())
+        self.assertIn("NON pubblicato: Revisione firmata non valida per 'tema'", self.registro())
+
+    def test_commit_aggiunto_durante_le_prove_non_si_pubblica(self):
+        """K95 (nota 3): un commit entrato in work/<tema> mentre girano i controlli non passa con la firma di prima."""
+        self.firma()
+        aggiungi = (f"echo controlli >> {self.segni} && echo dopo > {self.wt}/dopo.txt && git -C {self.wt} add -A "
+                    f"&& git -C {self.wt} -c user.name=t -c user.email=t@t commit -q -m dopo")
+        self.si_ferma_prima_del_push(self.land(CHECK_CMD=aggiungi), "il codice è cambiato dopo la revisione")
+
+    def test_commit_aggiunto_dopo_il_rebase_non_si_pubblica(self):
+        """Come sopra, ma con il ramo base mosso: il commit firmato è già stato rimesso in cima con il rebase."""
+        self.firma()
+        self.sposta_la_base()
+        aggiungi = (f"echo controlli >> {self.segni} && echo dopo > {self.wt}/dopo.txt && git -C {self.wt} add -A "
+                    f"&& git -C {self.wt} -c user.name=t -c user.email=t@t commit -q -m dopo")
+        self.si_ferma_prima_del_push(self.land(CHECK_CMD=aggiungi), "il codice è cambiato dopo la revisione")
+
+    def sposta_la_base(self):
+        """Un altro lavoro entra in main dopo la revisione: il rebase del land cambierà il commit."""
+        altro = self.tmp / "altro"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(altro)], check=True, capture_output=True)
+        (altro / "altro.txt").write_text("altro\n")
+        git(altro, "add", "-A")
+        git(altro, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "altro lavoro")
+        git(altro, "push", "-q", "origin", "HEAD:main")
+        self.base = git(altro, "rev-parse", "HEAD").strip()  # «pubblicato» vuol dire: main va oltre questo
+
+    def test_revisione_tolta_durante_le_prove_non_si_pubblica(self):
+        """K95 (nota 3): subito prima del push la verifica si rifà davvero, non si fida di quella di minuti prima."""
+        self.firma()
+        foglio = self.root / revisione_firma.CARTELLA / "tema.json"
+        self.si_ferma_prima_del_push(self.land(CHECK_CMD=f"echo controlli >> {self.segni} && rm {foglio}"),
+                                     "manca la revisione del Revisore")
+
+    def test_ramo_base_mosso_prima_del_land_pubblica_lo_stesso(self):
+        """Dopo il rebase il commit cambia, ma è il lavoro rivisto rimesso in cima: la casa continua a pubblicare."""
+        self.firma()
+        self.sposta_la_base()
+        rivisto = git(self.wt, "rev-parse", "HEAD").strip()
+        esito = self.land()
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertTrue(self.pubblicato())
+        self.assertNotEqual(git(self.wt, "rev-parse", "HEAD").strip(), rivisto, "il rebase ha cambiato il commit")
+        self.assertNotIn("Revisione firmata non valida", esito.stderr)
+
+    def test_interruttore_senza_badare_a_maiuscole_e_spazi(self):
+        """K95 (nota 4): «Acceso», «ACCESO» e « acceso » valgono acceso."""
+        for testo in ("Acceso", "ACCESO", "  acceso  \n"):
+            with self.subTest(interruttore=testo):
+                self.interruttore(testo)
+                self.si_ferma(self.land(), "manca la revisione del Revisore per 'tema'")
+
+    def test_interruttore_con_parola_sconosciuta_vale_spento_e_lo_dice(self):
+        self.interruttore("Accesissimo")
+        esito = self.land()
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertTrue(self.pubblicato())
+        self.assertIn("interruttore con una parola che non conosco: accesissimo, lo considero spento", self.registro())
+        self.assertIn("controllo spento", self.registro())
 
     def test_cinque_comandi_contorti_non_pubblicano(self):
         """Le cinque forme della nota del controllore (richiesta 859), lanciate davvero da una shell."""
@@ -169,6 +262,7 @@ class LandConRevisione(unittest.TestCase):
                 self.assertIn("AVVISO: Revisione firmata non valida per 'tema'", esito.stderr)
                 self.assertIn("avviso, revisione: Revisione firmata non valida per 'tema'", self.registro())
                 self.assertIn("controllo spento", self.registro())
+                self.assertNotIn("parola che non conosco", self.registro())
         self.assertTrue(self.pubblicato())
 
     def test_senza_file_interruttore_e_spento(self):
