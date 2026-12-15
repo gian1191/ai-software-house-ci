@@ -119,6 +119,39 @@ class GiroTest(unittest.TestCase):
                 self.assertIn(ultima, self.avvisi[0][1])
                 self.assertEqual((self.cartella / "sentinella" / "ultimo").read_text().strip(), SHA)
 
+    def fermo(self, giri, impronta="abc123", errore="gh run list non riuscito: timed out"):
+        """Un giro con il portiere che si ferma sullo stesso errore da `giri` giri di fila."""
+        uscita = (f"09/12/2026 10:00:00\nERRORE: {errore}\nriprovo al prossimo giro: stesso errore da {giri} "
+                  f"giri di fila (impronta {impronta})\ngiro non riuscito (dettaglio tecnico): {errore}\n"
+                  f"errore: {errore}\n")
+        return self.portiere(1, uscita)
+
+    def test_portiere_fermo_cinque_giri_attesa_il_sesto_avvisa_una_volta(self):
+        """G40: cinque giri con lo stesso errore sono un'attesa; dal sesto «non promuovibile», una volta sola."""
+        self.accendi()
+        for giri in range(1, 6):
+            self.assertIn("in attesa", self.fermo(giri))
+        self.assertEqual(self.avvisi, [])
+        self.assertIn("avvisato", self.fermo(6))
+        self.assertEqual(self.avvisi, [("Sviluppo non promuovibile",
+                                        f"{SHA[:8]}: il portiere è fermo da 6 giri (errore: gh run list non riuscito: "
+                                        "timed out)\nTu: questo errore non passa da solo, guarda stato.txt del portiere")])
+        self.assertEqual(len(self.avvisi[0][1].splitlines()) + 1, 3)  # titolo più due righe
+        self.assertIn("già avvisato", self.fermo(7))
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertFalse((self.cartella / "sentinella" / "ultimo").exists())  # il commit si ricontrolla
+
+    def test_errore_diverso_o_giro_riuscito_ripartono_da_capo(self):
+        self.accendi()
+        self.fermo(6)
+        self.assertIn("avvisato", self.fermo(6, impronta="def456", errore="git push non riuscito"))
+        self.assertEqual(len(self.avvisi), 2)
+        self.assertIn("git push non riuscito", self.avvisi[1][1])
+        self.assertIn("in attesa", self.fermo(1))  # il portiere ha ricominciato a contare: il segno si toglie
+        self.assertFalse((self.cartella / "sentinella" / "fermo").exists())
+        self.assertIn("avvisato", self.fermo(6, impronta="def456", errore="git push non riuscito"))
+        self.assertEqual(len(self.avvisi), 3)
+
     def test_portiere_in_corso_aspetta(self):
         self.accendi()
         self.assertIn("in attesa", self.portiere(3, f"candidata: {'e' * 40}\nCI della copia IN CORSO: giro-4\n"))
@@ -168,6 +201,10 @@ class CandidataTest(unittest.TestCase):
         self.assertEqual(sentinella.candidata("a" * 40, rosso), (1, "", "errore: rete"))
         riprova = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "riprovo al prossimo giro\nerrore: rete\n", ""))
         self.assertEqual(sentinella.candidata("a" * 40, riprova), (1, "", "errore: rete (riprovo al prossimo giro)"))
+        contato = subprocess.CompletedProcess(
+            [], 1, "riprovo al prossimo giro: stesso errore da 4 giri di fila (impronta 0a1b)\nerrore: rete\n", "")
+        self.assertEqual(sentinella.candidata("a" * 40, mock.Mock(return_value=contato)),
+                         (1, "", "errore: rete (riprovo al prossimo giro: stesso errore da 4 giri di fila (impronta 0a1b))"))
         # la frase conta solo quando il portiere non ha dato un esito: un «in corso» o un verde restano quelli che sono
         for codice in (0, 3):
             r = subprocess.CompletedProcess([], codice, f"riprovo al prossimo giro\ncandidata: {'e' * 40}\nCI: x\n", "")
