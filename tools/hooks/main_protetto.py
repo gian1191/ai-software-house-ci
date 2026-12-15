@@ -82,6 +82,10 @@ MOTIVO_CHIARO = ("Scrivi il comando in chiaro, senza variabili e senza comandi a
 MOTIVO_BASE = ("Mai usare i comandi di base di git che scrivono i rami (send-pack, update-ref, fast-import, "
                "subtree push, branch -f/-m) su main o sviluppo. Pubblica il tuo ramo con git push, per nome.")
 MOTIVO_MAIN = "Mai scrivere direttamente su main: usa il tuo ramo e tools/session_sync.sh land."
+MOTIVO_RETE = ("Questo comando contiene un programma che esegue un testo come comando (una shell, eval, xargs, "
+               "python, perl, …) e, da qualche parte, un comando di git vietato. Il guardiano non sa dire se quel testo "
+               "diventa davvero un comando: nel dubbio si ferma. Se è solo un testo (un messaggio, una nota), scrivilo "
+               "in un file con lo strumento di scrittura, non dentro il comando.")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
              "Per portare main in sviluppo c'è tools/promozione_allinea.py; altrimenti parti da un ramo tuo.")
 
@@ -255,11 +259,12 @@ def _tocca_ganci(parola):
 def _git_config(resto):
     """`git config alias.p '…'`, `config set push.default …`, `--add remote.origin.push …`: scrivere è vietato.
     Leggere (`git config remote.origin.push`, `--get`) e togliere (`--unset`) restano liberi, tranne togliere
-    `core.hooksPath` (K68). `git config -e` è sempre vietato (K66): l'editor può scrivere qualunque cosa.
+    `core.hooksPath` (K68). `git config -e` è sempre vietato (K66): l'editor può scrivere qualunque cosa. Anche
+    con le lettere corte unite: git legge `-ze` come `-z -e`.
     Ritorna il motivo, o None."""
     if resto[0] != "config":
         return None
-    if any(p in ("-e", "edit") or _inizio_di(p, "--edit", "--ed") for p in resto[1:]):
+    if any(p in ("-e", "edit") or _inizio_di(p, "--edit", "--ed") or (_corta(p) and "e" in p[1:]) for p in resto[1:]):
         return MOTIVO_TUTTI
     if any(p in _CONFIG_LEGGE for p in resto[1:]):
         toglie = any(p in _CONFIG_TOGLIE for p in resto[1:])
@@ -407,9 +412,13 @@ def _senza_testi_incorporati(comando):
 # prima, che resta com'era: basta che una delle due fermi il comando.
 # ---------------------------------------------------------------------------------------------------------------
 _PROFONDITA = 6  # comandi uno dentro l'altro: oltre, nel dubbio fermo
+_LUNGHEZZA = 20000  # un comando riletto con i valori delle variabili: oltre, nel dubbio fermo
 _PUNTEGGIATURA = "();<>|&\n"
 _DINAMICO = re.compile(r"[$`*?\[{]")
 _SEGNAPOSTO = "$__annidato{}__"
+_SEGNAPOSTO_TROVA = re.compile(r"\$__annidato(\d+)__")
+# dove una shell legge i comandi dall'ingresso (la barra `|`)
+_INGRESSO = ("-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
 _ASSEGNA = re.compile(r"[A-Za-z_]\w*=", re.S)
 _VARIABILE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 # le variabili che vengono dall'ambiente e non dal comando: si sa dove puntano
@@ -417,11 +426,22 @@ _AMBIENTE = {"HOME": "~", "XDG_CONFIG_HOME": "~/.config", "TMPDIR": "/tmp/"}
 # parole che stanno davanti al comando vero, e quelle che aprono o chiudono un blocco
 _DAVANTI = {"env", "command", "nohup", "exec", "time", "!", "builtin", "nice", "sudo", "timeout", "then", "do",
             "else", "elif", "if", "while", "until", "{", "}", "fi", "done", "export", "local", "declare", "readonly",
-            "typeset"}
+            "typeset", "busybox"}
 _DAVANTI_CON_VALORE = {"-u", "-C", "-P", "-n", "-g", "-s", "-k", "--unset", "--chdir", "--signal", "--kill-after",
                        "--adjustment", "--user", "--group"}
 _SHELL = {"sh", "bash", "zsh", "dash", "ksh"}
-_INTERPRETE = re.compile(r"(python|pypy|perl|ruby|node|nodejs)[\d.]*|osascript")
+# secondo controllo della PR 964: tutte le shell, anche quelle del Mac fuori dall'elenco (`csh`, `tcsh`) e i nomi
+# con il numero (`ksh93`, `bash5.2`)
+_NOME_SHELL = re.compile(r"(?:ba|z|da|k|c|tc|a|mk|y|rba|pdk|ok|po)?sh[\d.]*|fish[\d.]*")
+# opzioni di una shell che prendono un valore: il valore non è il file da eseguire
+_SHELL_CON_VALORE = ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
+# programmi che eseguono un testo come comando: con uno di questi nel comando vale la rete di sicurezza
+_ESECUTORI = {"eval", "source", "xargs", "script", "expect", "parallel", "watch", "su", "sudo"}
+_INGRESSO_NEL_TESTO = re.compile(r"/dev/+(\./+)*(stdin|fd/)|/proc/[^\s]*fd")
+_RETE_GIT = re.compile(r"(?<![\w.-])(git|gh)(?![\w.-])[^;&|\n<>]*")
+_SPEGNE_LUCCHETTO = re.compile(r"no-verify|hookspath|git-hooks", re.I)
+_TESTO_IN_COMANDO = re.compile(r"[|<]|(?:^|[;&(){}\n]|\b(?:do|then|else)\s)\s*(?:(?:command|builtin)\s+)*(?:(?:read|awk|source|eval|trap|\.)(?:\s|$)|\$)")
+_INTERPRETE = re.compile(r"(python|pypy|perl|ruby|node|nodejs)[\d.]*|osascript")  # solo-mac: ok
 _OPZIONE_CODICE = re.compile(r"-[A-Za-z]*[ceE]|--eval|--print|-p")
 _CODICE_GANCI = re.compile(r"git-hooks|\.git\b.{0,200}?\bhooks\b|hookspath", re.I | re.S)
 _CODICE_CONFIG = re.compile(r"gitconfig|config\.worktree|git/config|\.git\b.{0,200}?\bconfig\b", re.I | re.S)
@@ -466,9 +486,14 @@ def _chiusura(testo, inizio):
     return len(testo)
 
 
+class _Flusso(str):
+    """Il comando dentro `<(…)` o `>(…)`: al suo posto la shell mette un nome di file come `/dev/fd/63`."""
+
+
 def _annidati(testo):
-    """Toglie `$(…)` e gli apici inversi (non quelli tra apici semplici): ritorna (testo con un segnaposto al loro
-    posto, comandi che c'erano dentro). Il segnaposto comincia con `$`: per il guardiano è un pezzo da non fidarsi."""
+    """Toglie `$(…)`, gli apici inversi, `<(…)` e `>(…)` (non quelli tra apici): ritorna (testo con un segnaposto al
+    loro posto, comandi che c'erano dentro). Il segnaposto comincia con `$`: per il guardiano è un pezzo da non
+    fidarsi."""
     fuori, dentro, i, singolo, doppio = [], [], 0, False, False
     while i < len(testo):
         c = testo[i]
@@ -480,9 +505,12 @@ def _annidati(testo):
             singolo = not singolo
         elif c == '"' and not singolo:
             doppio = not doppio
-        elif not singolo and (testo.startswith("$(", i) or c == "`"):
+        elif not singolo and (testo.startswith("$(", i) or c == "`" or (
+                not doppio and testo.startswith(("<(", ">("), i))):
             fine = _chiusura(testo, i)
-            dentro.append(testo[i + (2 if c == "$" else 1):fine])
+            interno = testo[i + (1 if c == "`" else 2):fine]
+            # `tee >(sh)`: quello che sta dentro `>(…)` legge da un altro comando, come dopo una barra
+            dentro.append(_Flusso(f"cat | {interno}" if c == ">" else interno) if c in "<>" else interno)
             fuori.append(_SEGNAPOSTO.format(len(dentro) - 1))
             i = fine + 1
             continue
@@ -532,9 +560,10 @@ def _segmenti(testo):
     return segmenti
 
 
-def _risolvi(parola, variabili, annidati):
+def _risolvi(parola, variabili, annidati, flussi=True):
     """Mette al posto di `$NOME` quello che il comando stesso ci ha scritto (`D=.git`), dove punta una variabile
-    dell'ambiente (`$HOME`) o, per `$(mktemp …)`, una cartella provvisoria. Il resto resta com'è."""
+    dell'ambiente (`$HOME`), per `$(mktemp …)` una cartella provvisoria e, con `flussi`, per `<(…)` e `>(…)` il file
+    che la shell ci mette. Il resto resta com'è."""
     def sostituisci(trovato):
         nome = trovato.group(1) or trovato.group(2)
         if nome in variabili:
@@ -542,6 +571,10 @@ def _risolvi(parola, variabili, annidati):
         if nome in _AMBIENTE:
             return _AMBIENTE[nome]
         numero = re.fullmatch(r"__annidato(\d+)__", nome)
+        if numero and int(numero.group(1)) >= len(annidati):  # un segnaposto che non viene da questo comando
+            return trovato.group(0)
+        if numero and flussi and isinstance(annidati[int(numero.group(1))], _Flusso):
+            return "/dev/fd/63"
         if numero and "mktemp" in annidati[int(numero.group(1))]:
             return "/tmp/provvisoria"
         return trovato.group(0)
@@ -625,12 +658,30 @@ def _opzioni_e_resto(argomenti, con_valore):
     return opzioni, i
 
 
+def _e_shell(nome):
+    """`sh`, `bash`, `zsh`, `csh`, `tcsh`, `fish`, `ksh93`, …: il nome (già senza percorso e in minuscolo) è una shell."""
+    return nome in _SHELL or _NOME_SHELL.fullmatch(nome) is not None
+
+
+def _e_esecutore(parola):
+    """Una parola che esegue un testo come comando: una shell, `eval`, `xargs`, un interprete, `/dev/stdin`."""
+    nome = os.path.basename(parola).lower()
+    return (_e_shell(nome) or nome in _ESECUTORI or _INTERPRETE.fullmatch(nome) is not None
+            or _INGRESSO_NEL_TESTO.search(parola) is not None)
+
+
+def _ha_esecutore(testo):
+    """Vero se nel testo (virgolette e barre rovesce tolte) c'è una parola che esegue un testo come comando."""
+    pulito = re.sub(r"[\"'\\]", "", testo or "")
+    return any(_e_esecutore(p) for p in re.split(r"[\s;|&()<>`$={}]+", pulito) if p)
+
+
 def _comando_della_shell(argomenti):
     """`sh -c 'testo'`, `bash -lc 'testo'`, `bash -o pipefail -c 'testo'`: il testo, o None."""
     con_c, i = False, 0
     while i < len(argomenti):
         parola = argomenti[i]
-        if parola in ("-o", "+o"):
+        if parola in _SHELL_CON_VALORE:
             i += 2
             continue
         if not parola.startswith(("-", "+")):
@@ -638,6 +689,153 @@ def _comando_della_shell(argomenti):
         con_c = con_c or ("c" in parola[1:] and not parola.startswith("--"))
         i += 1
     return None
+
+
+def _script_della_shell(argomenti):
+    """`bash x.sh`: il file che la shell esegue; None se legge i comandi dall'ingresso (`bash`, `bash -s …`)."""
+    i = 0
+    while i < len(argomenti):
+        parola = argomenti[i]
+        if parola in _SHELL_CON_VALORE:
+            i += 2
+            continue
+        if parola == "--":
+            return argomenti[i + 1] if i + 1 < len(argomenti) else None
+        if parola == "-" or not parola.startswith(("-", "+")):
+            return parola
+        if not parola.startswith("--") and "s" in parola[1:]:
+            return None
+        i += 1
+    return None
+
+
+def _legge_comandi(nome, argomenti):
+    """Il file che `bash`, `source` o `.` eseguono: `-` se li legge dall'ingresso (la barra `|`), None se il comando
+    non esegue un file (`sh -c 'testo'`, ogni altro comando)."""
+    if nome in ("source", "."):
+        script = argomenti[0] if argomenti else None
+    elif _e_shell(nome) and _comando_della_shell(argomenti) is None:
+        script = _script_della_shell(argomenti) or "-"
+    else:
+        return None
+    return "-" if script in _INGRESSO else script
+
+
+def _esegue_l_ingresso(nome, argomenti):
+    """Secondo controllo della PR 964: la shell (o `source`) può eseguire il testo che riceve dalla barra, da `<<EOF`
+    o da `<<<`. Vero per ogni shell senza `-c`, qualunque cosa venga dopo il suo nome (`bash /dev/./stdin`,
+    `bash -O extglob`, `bash x.sh`), e per `sh -c` il cui comando esegue a sua volta un testo (`sh -c sh`)."""
+    if nome in ("source", "."):
+        return True
+    if not _e_shell(nome):
+        return False
+    dentro = _comando_della_shell(argomenti)
+    return dentro is None or _ha_esecutore(dentro)
+
+
+def _senza_escape(testo):
+    """`\\n` e `\\t` si sanno leggere; ogni altra barra rovescia (`\\x75`, `\\165`) no: None."""
+    testo = testo.replace("\\n", "\n").replace("\\t", "\t")
+    return None if "\\" in testo else testo
+
+
+def _stampa_printf(argomenti):
+    """Quello che stampa `printf formato valori…` con `%s`, `%b` e `%%`; None se c'è altro (`%d`, `-v NOME`)."""
+    if argomenti[:1] == ["--"]:
+        argomenti = argomenti[1:]
+    if not argomenti or argomenti[0].startswith("-"):
+        return None
+    pezzi, valori = re.split(r"(%%|%[sb]|%)", argomenti[0]), argomenti[1:]
+    if "%" in pezzi:
+        return None
+    stampa, usati, segnaposti = [], 0, sum(p in ("%s", "%b") for p in pezzi)
+    while True:
+        for pezzo in pezzi:
+            if pezzo in ("%s", "%b"):
+                valore = valori[usati] if usati < len(valori) else ""
+                usati += 1
+                pezzo = _senza_escape(valore) if pezzo == "%b" else valore
+            else:
+                pezzo = "%" if pezzo == "%%" else _senza_escape(pezzo)
+            if pezzo is None:
+                return None
+            stampa.append(pezzo)
+        if not segnaposti or usati >= len(valori):  # printf ripete il formato finché ci sono valori
+            return "".join(stampa)
+
+
+def _stampa(parole):
+    """Quello che stampano `echo` e `printf`: è il testo che una shell riceve dalla barra `|` o da `$(…)`. None per
+    ogni altro comando (`cat file`, `curl`, un blocco tra parentesi): quel testo non si sa leggere."""
+    parole, _ = _senza_davanti(list(parole), {"variabili": {}})
+    nome = os.path.basename(parole[0]).lower() if parole else ""
+    if nome == "printf":
+        return _stampa_printf(parole[1:])
+    if nome != "echo":
+        return None
+    inizio = 1
+    while inizio < len(parole) and re.fullmatch(r"-[neE]+", parole[inizio]):
+        inizio += 1
+    return _senza_escape(" ".join(parole[inizio:]))
+
+
+def _stampa_annidata(indice, stato):
+    """Quello che stampa il comando annidato numero `indice` (`$(echo …)`); None se non si sa leggere."""
+    if indice >= len(stato["annidati"]):
+        return None
+    comando = stato["annidati"][indice]
+    try:
+        segmenti = [] if re.search(r"\$\(|`|[<>]\(", comando) else _segmenti(comando)
+    except ValueError:
+        segmenti = []
+    return _stampa(segmenti[0]["parole"]) if len(segmenti) == 1 else None
+
+
+def _con_le_stampe(testo, stato):
+    """Mette al posto di ogni `$(…)` già tolto quello che stampa; None se uno non si sa leggere (o se la stampa
+    contiene a sua volta un segnaposto)."""
+    stampe = [_stampa_annidata(int(n), stato) for n in _SEGNAPOSTO_TROVA.findall(testo)]
+    if None in stampe:
+        return None
+    testo = _SEGNAPOSTO_TROVA.sub(lambda _: stampe.pop(0), testo)
+    return None if stampe or _SEGNAPOSTO_TROVA.search(testo) else testo
+
+
+def _esegui_testo(testo, stato, profondita):
+    """Un testo che una shell esegue come comando (`sh -c`, `eval`, la barra `|`, `bash <(…)`): al posto delle
+    variabili scritte nel comando e di `$(…)` si mette il loro valore, poi si giudica con le stesse regole. Dentro,
+    un comando che è una variabile che non si conosce si ferma: può essere qualunque cosa."""
+    testo = _con_le_stampe(_risolvi(testo, stato["variabili"], stato["annidati"], False), stato)
+    if testo is None:
+        return ("blocca", MOTIVO_CHIARO)
+    prima, stato["eseguito"] = stato.get("eseguito", False), True
+    try:
+        return _decidi(testo, stato, profondita + 1)
+    finally:
+        stato["eseguito"] = prima
+
+
+def _parole_lette(parole, stato, profondita):
+    """`C='git push …'; $C`: una parola con una variabile scritta nel comando diventa il suo valore, e la shell la
+    spezza in più parole. Se cambia qualcosa, si giudica di nuovo il comando con i valori; `$(…)` come nome del
+    comando diventa quello che stampa. Ritorna ("blocca", motivo), "uguale" se non c'è niente da rileggere, o None."""
+    risolte = [_risolvi(p, stato["variabili"], stato["annidati"]) for p in parole]
+    cambiate = [r != p and (i == 0 or any(c.isspace() for c in r)) for i, (p, r) in enumerate(zip(parole, risolte))]
+    if _SEGNAPOSTO_TROVA.fullmatch(risolte[0]):
+        risolte[0] = _con_le_stampe(risolte[0], stato)
+        if risolte[0] is None:
+            return ("blocca", MOTIVO_CHIARO)
+        cambiate[0] = True
+    elif stato.get("eseguito") and _VARIABILE.search(risolte[0]):
+        return ("blocca", MOTIVO_CHIARO)
+    if not any(cambiate):
+        return "uguale"
+    # senza virgolette la shell spezza il valore in più parole, con le virgolette no: si giudicano tutte e due
+    spezzate = " ".join(r if cambiata else shlex.quote(r) for r, cambiata in zip(risolte, cambiate))
+    if len(spezzate) > _LUNGHEZZA:  # `C='$C $C'; $C`: il testo cresce a ogni giro
+        return ("blocca", MOTIVO_CHIARO)
+    intere = " ".join([risolte[0] if cambiate[0] else shlex.quote(risolte[0]), *map(shlex.quote, risolte[1:])])
+    return _decidi(spezzate, stato, profondita + 1) or _decidi(intere, stato, profondita + 1)
 
 
 def _codice_vietato(argomenti, testi):
@@ -748,9 +946,11 @@ def _cambia_cartella(argomenti, stato):
 
 def _testi_annidati(nome, argomenti, testi):
     """I testi che il comando esegue come comandi: `sh -c`, i testi dati a una shell, `eval`, `alias`."""
-    if nome in _SHELL:
+    if _e_shell(nome):
         dentro = _comando_della_shell(argomenti)
-        return [dentro] if dentro is not None else testi
+        return ([dentro] if dentro is not None else []) + (testi if _esegue_l_ingresso(nome, argomenti) else [])
+    if nome in ("source", "."):
+        return testi
     if nome == "eval":
         return [" ".join(argomenti)]
     if nome == "alias":
@@ -758,11 +958,28 @@ def _testi_annidati(nome, argomenti, testi):
     return []
 
 
+def _segno_di_xargs(opzioni):
+    """Il segno che `xargs -I{}`, `-I {}`, `-i`, `--replace`, `-J %` sostituisce con ogni riga; None se non c'è."""
+    segno = None
+    for i, parola in enumerate(opzioni):
+        if parola in ("-I", "-J") and i + 1 < len(opzioni):
+            segno = opzioni[i + 1]
+        elif parola.startswith(("-I", "-J")) and len(parola) > 2:
+            segno = parola[2:]
+        elif parola in ("-i", "--replace"):
+            segno = "{}"
+        elif parola.startswith(("-i", "--replace=")):
+            segno = parola.removeprefix("--replace=").removeprefix("-i")
+    return segno or None
+
+
 def _comandi_lanciati(nome, argomenti):
     """I comandi che `xargs` e `find -exec` lanciano con nomi che il guardiano non vede."""
     if nome == "xargs":
-        _, inizio = _opzioni_e_resto(argomenti, ("-I", "-n", "-L", "-P", "-s", "-E", "-d", "-J", "-R", "-S"))
-        return [argomenti[inizio:]]
+        opzioni, inizio = _opzioni_e_resto(argomenti, ("-I", "-n", "-L", "-P", "-s", "-E", "-d", "-J", "-R", "-S"))
+        segno = _segno_di_xargs(argomenti[:inizio])
+        # il segno diventa un pezzo che non si conosce: `xargs -I{} sh -c {}` esegue un testo che non si sa leggere
+        return [[p.replace(segno, "$__xargs__") if segno else p for p in argomenti[inizio:]]]
     if nome != "find":
         return []
     lanciati = []
@@ -787,6 +1004,22 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
     return motivo
 
 
+def _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs):
+    """Controllo della PR 964: il testo che una shell riceve dalla barra (`echo '…' | bash`), il file che esegue
+    (`bash <(echo …)`, `source <(…)`) e i comandi che `xargs` le passa (`… | xargs sh -c`)."""
+    script = _legge_comandi(nome, argomenti)
+    script = script and _risolvi(script, stato["variabili"], stato["annidati"], False)
+    if da_xargs and (nome in ("eval", "source", ".") or (_e_shell(nome) and script is not None)
+                     or (_e_shell(nome) and not (_comando_della_shell(argomenti) or "").strip())):
+        return ("blocca", MOTIVO_CHIARO)
+    if segmento["da_pipe"] and _esegue_l_ingresso(nome, argomenti):
+        stampa = _stampa(stato["prima"])  # giudicato sempre, qualunque cosa venga dopo il nome della shell
+        return _esegui_testo(stampa, stato, profondita) if stampa is not None else ("blocca", MOTIVO_CHIARO)
+    if script and _SEGNAPOSTO_TROVA.fullmatch(script):
+        return _esegui_testo(script, stato, profondita)
+    return None
+
+
 def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
     """Giudica un pezzo del comando pulito: ritorna ("blocca", motivo) o None."""
     if _variabili_config(segmento["parole"]):
@@ -798,15 +1031,20 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
         risultato = risultato or (("blocca", motivo) if motivo else None)
     if risultato or not parole:
         return risultato
+    riletto = _parole_lette(parole, stato, profondita)
+    if riletto != "uguale":
+        return riletto
     nome, argomenti = os.path.basename(parole[0]).lower(), parole[1:]
     if _DINAMICO.search(parole[0]) and any(p.lower() in _SOTTO_PERICOLOSI for p in argomenti):
         return ("blocca", MOTIVO_CHIARO)
     if nome in ("cd", "pushd"):
         return _cambia_cartella(argomenti, stato)
     testi = list(segmento["ingressi"]) + (stato["corpi"] if segmento["testo_incorporato"] else [])
+    risultato = _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs)
     if segmento["da_pipe"] and stato["prima"]:
-        testi.append(" ".join(stato["prima"]))
-    risultato = _primo_fermo(_testi_annidati(nome, argomenti, testi), stato, profondita)
+        testi.append(" ".join(stato["prima"]))  # per il codice in riga (`python3`), che lo legge come testo
+    for testo in _testi_annidati(nome, argomenti, testi):
+        risultato = risultato or _esegui_testo(testo, stato, profondita)
     for lanciato in _comandi_lanciati(nome, argomenti):
         risultato = risultato or _giudica_pulito({**_nuovo_segmento(False), "parole": lanciato}, stato,
                                                  profondita + 1, True)
@@ -869,7 +1107,23 @@ def decidi(comando, ramo_corrente, ramo_di=None):
             return risultato
     stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo_corrente, "ramo_di": ramo_di,
              "dove": {"git": False, "ganci": False}}
-    return _decidi(comando or "", stato, 0)
+    return _decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
+
+
+def _rete_di_sicurezza(comando, ramo, ramo_di):
+    """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
+    programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
+    con `git` o `gh`, ovunque stia (tra virgolette, dentro un codice in riga, in un `<<EOF`), si giudica come se fosse
+    scritto da solo. Così non serve sapere per quale strada il testo diventa comando: basta che lo possa diventare."""
+    pulito = re.sub(r"[\"'\\]", "", comando)
+    if _SPEGNE_LUCCHETTO.search(pulito) and _TESTO_IN_COMANDO.search(pulito):
+        return ("blocca", MOTIVO_RETE)  # il lucchetto spento e un testo che può diventare comando (`read`, `.`, `$x`)
+    if not _ha_esecutore(pulito):
+        return None
+    for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):
+        if _segmento(pezzo.group(0).split(), ramo, ramo_di):
+            return ("blocca", MOTIVO_RETE)
+    return None
 
 
 def _forse_interessa(comando):

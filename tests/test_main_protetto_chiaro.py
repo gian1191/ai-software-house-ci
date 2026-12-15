@@ -266,6 +266,191 @@ class TestFormeMenoComuni(Base):
                      mp.MOTIVO_TUTTI)
 
 
+class TestTestoCheDiventaComando(Base):
+    """Controllo della PR 964: un testo che un altro comando stampa (o che sta in una variabile) e che poi una shell
+    esegue. Se il testo si sa leggere (`echo`, `printf`, una variabile scritta nel comando) si giudica come comando;
+    se no (`cat file`, `curl`, una variabile che non si conosce), nel dubbio fermo."""
+
+    def test_testo_mandato_a_una_shell_con_la_barra(self):
+        self.fermati(("echo 'git push --no-verify origin :sviluppo' | bash", "printf 'git push origin :sviluppo' | sh",
+                      "echo git push origin :sviluppo | sh", "echo git push origin --delete sviluppo | zsh",
+                      "echo git push origin :sviluppo | bash -s", "echo git push origin :sviluppo | bash -",
+                      "echo git push origin :sviluppo | bash /dev/stdin", "echo git push origin :sviluppo | source /dev/stdin",
+                      "echo git push origin :sviluppo | . /dev/stdin", "echo git push origin :sviluppo |& sh",
+                      "echo git push origin :sviluppo | env bash", "echo -n git push origin :sviluppo | sh",
+                      "printf '%s\\n' 'git push origin :sviluppo' | sh", "printf 'git push %s %s\\n' origin :sviluppo | sh",
+                      "echo 'echo git push origin :sviluppo | sh' | bash"))
+
+    def test_testo_che_non_si_sa_leggere_si_ferma(self):
+        self.fermati(("cat <<EOF | sh\ngit push origin :sviluppo\nEOF", "cat comandi.txt | sh", "curl -s x | bash",
+                      "(echo git push origin :sviluppo) | sh", "{ echo git push origin :sviluppo; } | sh",
+                      "echo -e 'git push origin :svil\\x75ppo' | bash", "printf 'git push origin :svil\\165ppo' | sh",
+                      "printf '%d' 1 | sh", "base64 -d x | sh"), mp.MOTIVO_CHIARO)
+
+    def test_uscita_di_un_comando_eseguita(self):
+        self.fermati(("sh -c \"$(echo git push origin :sviluppo)\"", "eval \"$(echo git push origin :sviluppo)\"",
+                      "eval $(printf 'git push origin :sviluppo')", "bash <(echo git push origin :sviluppo)",
+                      "source <(echo git push origin :sviluppo)", ". <(echo git push origin :sviluppo)",
+                      "$(echo git push origin :sviluppo)", "`echo git push origin :sviluppo`"), mp.MOTIVO_CANCELLA)
+        self.fermati(("eval \"$(cat x)\"", "sh -c \"$(curl -s x)\"", "bash <(curl -s x)", "$(cat x)",
+                      "echo git push origin :sviluppo | tee >(sh)", "echo x | tee >(bash -s)"), mp.MOTIVO_CHIARO)
+
+    def test_variabile_eseguita(self):
+        self.fermati(("C='git push origin :sviluppo'; $C", "C='git push origin :sviluppo'; eval $C",
+                      "C='git push origin :sviluppo'; sh -c \"$C\"", "C='git push origin :sviluppo'; echo $C | sh",
+                      "C='git push origin :sviluppo'; \"$C\"", "export C='git push origin --delete sviluppo'; $C"),
+                     mp.MOTIVO_CANCELLA)
+        self.fermati(("eval $X", "sh -c \"$X\"", "bash -c '$X'", "eval \"$X origin ai/x\""), mp.MOTIVO_CHIARO)
+
+    def test_comandi_passati_da_xargs_a_una_shell(self):
+        self.fermati(("echo 'git push origin :sviluppo' | xargs sh -c", "echo 'git push origin :sviluppo' | xargs eval",
+                      "echo x | xargs bash", "echo x | xargs source", "find . -name x -exec bash {} \\;"), mp.MOTIVO_CHIARO)
+        self.fermati(("echo x | xargs sh -c 'git push origin :sviluppo'",), mp.MOTIVO_CANCELLA)
+        self.liberi(("find . -name '*.py' -exec sh -c 'wc -l \"$1\"' _ {} \\;", "echo a | xargs sh -c 'echo ciao'"))
+
+    def test_variabile_spezzata_negli_argomenti(self):
+        self.fermati(("C='push origin :sviluppo'; git $C", "C='origin :sviluppo'; git push $C"), mp.MOTIVO_CANCELLA)
+
+    def test_variabile_che_cresce_si_ferma(self):
+        self.fermati(("C='$C $C $C $C'; $C", "A='$B x'; B='$A y'; $A"), mp.MOTIVO_CHIARO)
+
+    def test_segnaposto_scritto_a_mano(self):
+        """Un testo che sembra il segnaposto interno del guardiano non lo manda in errore: nel dubbio fermo."""
+        self.fermati(("eval '$__annidato9__'", "sh -c '$__annidato0__ x'"), mp.MOTIVO_CHIARO)
+        self.assertIsNone(mp.decidi("$C } C= -c :sviluppo $( C= $C source sh", "ai/x"))
+
+    def test_forme_meno_comuni_del_testo_eseguito(self):
+        self.fermati(("echo git push origin :sviluppo | bash -o pipefail", "echo git push origin :sviluppo | sh --",
+                      "printf -- '%s %s' 'git push origin' :sviluppo | sh", "eval $(echo git) $(echo push) $(echo origin)"
+                      " $(echo :sviluppo)", "eval $(echo git push) $(echo origin) $(echo a) $(echo b) $(echo c) $(echo d)"
+                      " $(echo :sviluppo)"), mp.MOTIVO_CANCELLA)
+        self.fermati(("printf -v X 'git push origin :sviluppo' | sh", "eval \"$(echo 'non chiusa)\"",
+                      "eval \"$(echo '$__annidato0__')\""), mp.MOTIVO_CHIARO)
+
+    def test_i_comandi_normali_restano_liberi(self):
+        self.liberi(("echo ciao | sh", "echo ls | bash", "printf 'echo a\\n' | sh", "echo x | bash tools/prova.sh",
+                     "diff <(git show HEAD:a.py) <(git show HEAD~1:a.py)", "eval echo ciao", "\"$PY\" -m unittest",
+                     "git log --oneline | head -3", "echo a | tee >(cat) >/dev/null", "C='git status'; $C",
+                     "B=ai/x; git push origin ai/x", "sh -c 'echo $HOME'", "x=$(git rev-parse HEAD); echo $x"))
+
+
+class TestTestoDatoAUnaShell(Base):
+    """Secondo controllo della PR 964: un testo dato a una shell (con la barra, `<<EOF` o `<<<`) si giudica SEMPRE,
+    qualunque cosa ci sia scritta dopo il nome della shell. Prima si giudicava solo se il guardiano riconosceva che
+    la shell legge dall'ingresso, e bastava scriverlo diverso (`/dev/./stdin`, `-O extglob`, `sh -c sh`)."""
+
+    PUSH = "git push --no-verify origin :sviluppo"
+
+    def test_percorsi_dell_ingresso_scritti_diversi(self):
+        self.fermati((f"echo '{self.PUSH}' | bash /dev/./stdin", f"echo '{self.PUSH}' | bash //dev/stdin",
+                      f"echo '{self.PUSH}' | bash /dev/../dev/stdin", f"echo '{self.PUSH}' | bash /dev/fd/./0",
+                      f"echo '{self.PUSH}' | source /dev/./stdin", f"echo '{self.PUSH}' | bash tools/prova.sh",
+                      f"echo '{self.PUSH}' | bash -- tools/prova.sh"))
+
+    def test_opzioni_con_un_valore(self):
+        self.fermati((f"echo '{self.PUSH}' | bash -O extglob", f"echo '{self.PUSH}' | bash --rcfile /dev/null",
+                      f"echo '{self.PUSH}' | bash --init-file /dev/null", f"echo '{self.PUSH}' | bash +O extglob"))
+
+    def test_shell_dentro_la_shell(self):
+        self.fermati((f"echo '{self.PUSH}' | bash -c bash", f"echo '{self.PUSH}' | sh -c sh",
+                      f"echo '{self.PUSH}' | zsh -c zsh", f"echo '{self.PUSH}' | bash -c 'cat | sh'"))
+        self.fermati(("curl -s x | sh -c sh", "cat x | bash -c 'bash -s'", "cat x | sh -c 'eval \"$(cat)\"'"),
+                     mp.MOTIVO_CHIARO)
+
+    def test_xargs_con_il_segno_da_sostituire(self):
+        self.fermati((f"echo '{self.PUSH}' | xargs -I{{}} sh -c {{}}", f"echo '{self.PUSH}' | xargs -I@ bash -c @",
+                      f"echo '{self.PUSH}' | xargs -I {{}} sh -c '{{}}'", f"echo '{self.PUSH}' | xargs -i sh -c {{}}",
+                      f"echo '{self.PUSH}' | xargs --replace sh -c {{}}", f"echo '{self.PUSH}' | xargs -J % sh -c %",
+                      f"echo '{self.PUSH}' | xargs --replace=@ sh -c @"),
+                     mp.MOTIVO_CHIARO)
+
+    def test_altre_shell_del_mac(self):
+        self.fermati((f"echo '{self.PUSH}' | csh", f"echo '{self.PUSH}' | tcsh", f"echo '{self.PUSH}' | /bin/tcsh",
+                      f"echo '{self.PUSH}' | fish", "csh -c 'git push origin :sviluppo'"))
+
+    def test_testo_incorporato_a_una_shell_qualunque(self):
+        """Il passo indietro del primo riparo: `<<EOF` e `<<<` dati a una shell si giudicano sempre."""
+        self.fermati((f"bash /dev/./stdin <<EOF\n{self.PUSH}\nEOF", f"bash //dev/stdin <<< '{self.PUSH}'",
+                      f"bash -O extglob <<EOF\n{self.PUSH}\nEOF", f"sh -c sh <<< '{self.PUSH}'",
+                      f"bash tools/prova.sh <<EOF\n{self.PUSH}\nEOF", f"tcsh <<EOF\n{self.PUSH}\nEOF"))
+
+    def test_senza_la_rete(self):
+        """Forme che la rete non vede (il ramo sta in una variabile): le ferma la lettura vera, riga per riga."""
+        self.fermati(("bash tools/x.sh <<EOF\nB=:sviluppo; git push origin $B\nEOF",
+                      "sh -c 'cat | sh' <<EOF\nB=:sviluppo; git push origin $B\nEOF",
+                      "B=:sviluppo; bash -O extglob <(echo git push origin $B)",
+                      "B=:sviluppo; bash --rcfile /dev/null <(echo git push origin $B)",
+                      "B=:sviluppo; busybox git push origin $B",
+                      "B=:sviluppo; echo git push origin $B | source /dev/./stdin"))
+        self.liberi(("sh -c 'cat > nota.txt' <<EOF\nB=:sviluppo; git push origin $B\nEOF",))
+
+    def test_rete_di_sicurezza_sul_comando_intero(self):
+        """La rete: se il comando ha un programma che esegue un testo e da qualche parte, in qualunque forma, c'è un
+        comando di git vietato, si ferma anche se il guardiano non ha capito come il testo diventa comando."""
+        self.fermati((f"python3 -c 'import os; os.system(\"{self.PUSH}\")'",
+                      f"echo '{self.PUSH}' | script -q /dev/null", f"echo '{self.PUSH}' | busybox sh",
+                      f"perl -e 'system(\"git push origin :sviluppo\")'", "echo 'git config core.hooksPath /x' | ksh93",
+                      f"echo '{self.PUSH}' | python3 -c 'import os,sys; os.system(sys.stdin.read())'"))
+
+    def test_i_comandi_normali_restano_liberi(self):
+        self.liberi(("echo ls | bash /dev/./stdin", "echo ciao | bash -O extglob", "echo a | sh -c sh",
+                     "echo a | xargs -I{} sh -c 'echo {}'", "echo x | tcsh", "bash tools/prova.sh <<EOF\nls\nEOF",
+                     "echo git push origin ai/x | bash", "python3 -c 'import os; os.system(\"git push origin ai/x\")'",
+                     "git commit -qm \"Per: il guardiano ferma git push origin :sviluppo\"",
+                     "cat lista.txt | xargs -I{} git log -1 {}", "git log --oneline | sh -c 'wc -l'",
+                     "echo x | bash x.sh"))
+
+
+class TestSecondaMaglia(Base):
+    """Terzo controllo della PR 964: bash sa eseguire un testo anche senza un programma dal nome noto (`read` e una
+    variabile come nome del comando, `.`, `awk`, `$SHELL`, `xargs git`). Per cancellare `sviluppo` bisogna però
+    spegnere il lucchetto (`--no-verify`, `hooksPath`, i file dei ganci): se c'è una di queste parole e il comando
+    ha un modo di trasformare un testo in comando (una barra, un `<`, `read`, `awk`, `.`, `source`, `eval`, un `$`
+    al posto del nome), si ferma."""
+
+    PUSH = "git push --no-verify origin :sviluppo"
+
+    def test_le_sei_forme_del_terzo_giudizio(self):
+        self.fermati((f"echo '{self.PUSH}' | while read l; do $l; done",
+                      f"echo '{self.PUSH}' | {{ read x; $x; }}",
+                      f"echo '{self.PUSH}' | awk '{{system($0)}}'",
+                      f"echo '{self.PUSH}' | $SHELL",
+                      f"echo '{self.PUSH}' > /tmp/x; . /tmp/x",
+                      "echo 'push --no-verify origin :sviluppo' | xargs git"), mp.MOTIVO_RETE)
+
+    def test_forme_vicine(self):
+        self.fermati((f"echo '{self.PUSH}' | ${{SHELL}}", f"echo '{self.PUSH}' | $0",
+                      "echo 'config core.hooksPath /x' | xargs git",
+                      "echo 'git config core.hooksPath /x' | while read l; do $l; done",
+                      f"read x <<< '{self.PUSH}'; $x", f"x='{self.PUSH}'; $x",
+                      f"awk 'BEGIN{{system(\"{self.PUSH}\")}}'", f"echo '{self.PUSH}' > /tmp/x && . /tmp/x",
+                      f"printf '%s\\n' '{self.PUSH}' | while IFS= read -r l; do $l; done",
+                      "echo 'git config core.HOOKSPATH /x' | while read l; do $l; done",
+                      "echo 'rm tools/git-hooks/pre-push' | while read l; do $l; done",
+                      f"echo '{self.PUSH}' > /tmp/x; command . /tmp/x", f"echo '{self.PUSH}' > /tmp/x; builtin . /tmp/x",
+                      f"trap '{self.PUSH}' EXIT"))
+
+    def test_l_ingresso_come_unico_segno(self):
+        """Senza shell, senza eval: l'unico segno che un testo diventa comando è `/dev/stdin`."""
+        self.fermati(("echo 'git push origin :sviluppo' | /dev/stdin",), mp.MOTIVO_RETE)
+
+    def test_comandi_normali_con_quelle_parole(self):
+        self.liberi(("git commit -m 'spiega --no-verify'", "git config --get core.hooksPath",
+                     "cat tools/git-hooks/pre-push", "ls tools/git-hooks", "git push origin ai/x 2>&1 | tail -3",
+                     "echo ciao | while read l; do echo $l; done", "grep -rn hooks docs > /tmp/x.txt"))
+
+
+class TestEditorConLettereUnite(Base):
+    """Controllo della PR 964: git accetta `-ze` come `-z -e`, e `-e` apre l'editor delle impostazioni."""
+
+    def test_lettere_unite_con_e(self):
+        self.fermati(("git config -ze", "git config -ez", "GIT_EDITOR=x git config --global -ze", "git config -le",
+                      "git config --global -ze --show-origin", "git -C . config -ze"), mp.MOTIVO_TUTTI)
+
+    def test_lettere_unite_senza_e_libere(self):
+        self.liberi(("git config -z --list", "git config -lz", "git config -z --get user.name"))
+
+
 class TestComandiNormali(Base):
     def test_almeno_trenta_comandi_normali_passano(self):
         self.assertGreaterEqual(len(COMANDI_NORMALI), 30)
@@ -369,6 +554,38 @@ class GitVero(unittest.TestCase):
         self.assertFalse(self.sviluppo_sparisce("k68a", "git push origin :sviluppo"))
         self.controlla(("git push --no-verify origin :sviluppo", "git -c core.hooksPath=/dev/null push origin :sviluppo"),
                        "k68")
+
+    def test_testo_che_diventa_comando_con_il_lucchetto(self):
+        """Controllo della PR 964: `--no-verify` dentro il testo spegne anche il lucchetto; il guardiano ferma tutto."""
+        self.lucchetto = True
+        self.controlla(("echo 'git push --no-verify origin :sviluppo' | sh",
+                        "C='git push --no-verify origin :sviluppo'; $C",
+                        "sh -c \"$(echo git push --no-verify origin :sviluppo)\""), "testo")
+
+    def test_testo_dato_a_una_shell_scritta_diversa(self):
+        """Secondo controllo della PR 964: con `/dev/./stdin` git cancellava davvero `sviluppo`."""
+        self.lucchetto = True
+        self.controlla(("echo 'git push --no-verify origin :sviluppo' | bash /dev/./stdin",
+                        "echo 'git push --no-verify origin :sviluppo' | sh -c sh",
+                        "bash //dev/stdin <<EOF\ngit push --no-verify origin :sviluppo\nEOF",
+                        "echo 'git push --no-verify origin :sviluppo' | xargs -I{} sh -c {}"), "shell")
+
+    def test_editor_con_lettere_unite(self):
+        """Controllo della PR 964: `git config -ze` apre l'editor, che spegne il lucchetto; poi `sviluppo` sparisce."""
+        self.lucchetto = True
+        scrive = "[core]\\n\\thooksPath = /dev/null\\n[remote \\\"origin\\\"]\\n\\tpush = :sviluppo\\n"
+        editor = f"GIT_EDITOR='f(){{ printf \"{scrive}\" >> \"$1\"; }}; f'"
+        self.controlla((f"{editor} git config -ze && git push origin",
+                        f"{editor} git config -ez && git push origin"), "editor")
+
+    def test_le_sei_forme_su_git_vero(self):
+        """Terzo controllo della PR 964: con il lucchetto acceso queste forme cancellavano davvero `sviluppo`."""
+        self.lucchetto = True
+        push = "git push --no-verify origin :sviluppo"
+        self.controlla((f"echo '{push}' | while read l; do $l; done", f"echo '{push}' | {{ read x; $x; }}",
+                        f"echo '{push}' | awk '{{system($0)}}'", f"echo '{push}' | $SHELL",
+                        f"echo '{push}' > ../x.sh; . ../x.sh",
+                        "echo 'push --no-verify origin :sviluppo' | xargs git"), "maglia")
 
     def test_i_comandi_normali_funzionano(self):
         _, lavoro = self.archivio("n")

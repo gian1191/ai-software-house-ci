@@ -22,6 +22,7 @@
 # G16: anche gli attrezzi piccoli del land (sovrapposizioni, avvisi, Sonar dopo il land, attesa del lucchetto) girano con
 # i tools/ già approvati, mai con quelli del lavoro; e il land si lancia solo con lo script della casa, non con quello di un worktree.
 # B32: prima del rebase land chiede da sé la revisione firmata di work/<tema> (interruttore runs/revisione-land.txt).
+# K95: sempre con la chiave della casa (REVISORE_CHIAVE di chi lancia non conta), e di nuovo subito prima del push.
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
@@ -181,19 +182,47 @@ copia_fidata() {
 # riga «REVISIONE FIRMATA VALIDA» con uscita 0: ogni altro esito (errore, file rotto, chiave illeggibile) è un no.
 # Interruttore runs/revisione-land.txt: «acceso» ferma il land; altrimenti scrive solo un avviso nel registro.
 revisione_firmata() {
-  local verifica uscita="" motivo
+  local verifica uscita="" motivo prima
   verifica="$(mktemp -d "${TMPDIR:-/tmp}/revisione-land.XXXXXX")" || die "non riesco a preparare la verifica della revisione: non pubblico"
+  prima="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
+  # K95: senza REVISORE_CHIAVE di chi lancia il comando: vale sempre la chiave predefinita della casa.
   if copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
-     && uscita="$(cd "$ROOT" && env PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
+     && uscita="$(cd "$ROOT" && env -u REVISORE_CHIAVE PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
      && [[ "$(tail -n 1 <<< "$uscita")" == "REVISIONE FIRMATA VALIDA" ]]; then
-    rm -rf "$verifica"; return 0
+    rm -rf "$verifica"; firmato="$prima" rivisto="$prima"; return 0
   fi
-  rm -rf "$verifica"
+  rm -rf "$verifica"; firmato="" rivisto=""
   motivo="$(tail -n 1 <<< "$uscita")"
   [[ "$motivo" == "Revisione firmata non valida per "* ]] || motivo="Revisione firmata non valida per '$tema': non riesco a verificarla. Rilancia il Revisore."
-  [[ "$(tr -d '[:space:]' < "$ROOT/runs/revisione-land.txt" 2>/dev/null)" != acceso ]] || die "$motivo"
-  echo "AVVISO: $motivo (controllo spento: runs/revisione-land.txt non dice «acceso»)" >&2
-  esito_land "avviso, revisione: $motivo (controllo spento)"
+  revisione_negata "$motivo"
+}
+
+# K95 (nota 4): l'interruttore si legge senza badare a maiuscole e spazi; una parola sconosciuta vale spento, e lo dice.
+interruttore_revisione() {
+  local parola
+  parola="$(tr -d '[:space:]' 2>/dev/null < "$ROOT/runs/revisione-land.txt" | LC_ALL=C tr -cd '[:print:]' | tr '[:upper:]' '[:lower:]' || true)"
+  case "$parola" in
+    acceso) revisione_accesa=1 ;;
+    spento|"") revisione_accesa=0 ;;
+    *) revisione_accesa=0
+       echo "AVVISO: runs/revisione-land.txt dice «${parola:0:40}»: interruttore con una parola che non conosco, lo considero spento" >&2
+       esito_land "interruttore con una parola che non conosco: ${parola:0:40}, lo considero spento" ;;
+  esac
+}
+
+# Acceso: il land si ferma con il motivo. Spento: solo un avviso, a voce e nel registro.
+revisione_negata() {
+  [[ "${revisione_accesa:-0}" != 1 ]] || die "$1"
+  echo "AVVISO: $1 (controllo spento: runs/revisione-land.txt non dice «acceso»)" >&2
+  esito_land "avviso, revisione: $1 (controllo spento)"
+}
+
+# K95 (nota 3): il commit da pubblicare deve essere quello rivisto (o la sua copia dopo il rebase), anche dopo minuti
+# di controlli. Senza una revisione valida all'inizio (solo da spento) non c'è niente da riguardare: l'avviso c'è già.
+lavoro_rivisto() {
+  [[ -n "${rivisto:-}" ]] || return 0
+  [[ "$(git -C "$wt" rev-parse HEAD)" == "$rivisto" ]] \
+    || { revisione_negata "Revisione firmata non valida per '$tema': il codice è cambiato dopo la revisione. Rilancia il Revisore."; rivisto=""; }
 }
 
 # K68: il lucchetto di git (tools/git-hooks/pre-push) vale solo se core.hooksPath punta lì. Lo si dice, sull'errore
@@ -238,6 +267,7 @@ case "$cmd" in
     fi
     lock
     trap 'rm -rf "$LOCK" "${FIDATA:-}" "${IMPORT:-}"' EXIT  # K04: anche la copia fidata, a ogni uscita
+    interruttore_revisione  # K95: letto una volta, all'inizio del land
     revisione_firmata  # B32: prima del rebase, sul commit di work/<tema>
     if [[ -n "$COMANDI_IGNORATI" ]]; then
       echo "Comandi dati nell'ambiente ignorati (${COMANDI_IGNORATI% }): valgono solo con $EMERGENZA di meno di 1 ora. Girano i controlli veri." >&2
@@ -247,7 +277,9 @@ case "$cmd" in
     provata=""  # main su cui sono già passati controlli e suite in un giro precedente
     for _ in 1 2 3; do
       git -C "$wt" fetch --quiet origin "$BASE"
+      lavoro_rivisto  # K95: si rimette in cima solo il commit rivisto
       git -C "$wt" rebase origin/$BASE >/dev/null 2>&1 || { conf="$(git -C "$wt" diff --name-only --diff-filter=U | head -5 | tr '\n' ' ')"; git -C "$wt" rebase --abort 2>/dev/null || true; die "conflitto vero nel rebase su origin/$BASE (file: ${conf:-?}): risolvilo in $wt con 'git rebase origin/$BASE', poi rilancia land"; }
+      [[ -z "${rivisto:-}" ]] || rivisto="$(git -C "$wt" rev-parse HEAD)"  # K95: la copia del commit rivisto dopo il rebase
       copia_fidata
       if [[ -z "${sovrapposizioni_dette:-}" ]]; then  # G16: solo avviso, una volta, con l'attrezzo della copia fidata
         sovrapposizioni_dette=1
@@ -287,6 +319,9 @@ case "$cmd" in
       # K07: il verde pubblico lo chiede il comando stesso, per il commit che sta per pubblicare (copia fidata, -P).
       (cd "$wt" && PYTHONPATH="$IMPORT" "$PY" -P -m tools.verde_pubblico_prova controlla "$tema" "$(git -C "$wt" rev-parse HEAD)") \
         || die "manca il verde dei controlli pubblici per questo commit: non pubblico"
+      # K95 (nota 3): subito prima del push si riguarda il commit; se è proprio quello firmato, la verifica si rifà intera.
+      lavoro_rivisto
+      [[ -z "${rivisto:-}" || "$rivisto" != "$firmato" ]] || revisione_firmata
       if git -C "$wt" push --quiet origin HEAD:$BASE 2>/dev/null; then
         echo "Pubblicato su origin/$BASE: $(git -C "$wt" rev-parse --short HEAD)."
         esito_land "pubblicato $(git -C "$wt" rev-parse --short HEAD)"
