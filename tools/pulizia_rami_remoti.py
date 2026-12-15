@@ -68,8 +68,22 @@ def _salva_tag(esegui, cwd: Path, ramo: str, sha: str) -> str:
     return ""
 
 
+def non_si_toglie(ramo: str) -> str | None:
+    """K60: la frase se il ramo non va toccato (protetto, o nome scritto in modo insolito); None se si può togliere.
+
+    Copia, ricontrollo e cancellazione devono parlare dello stesso ramo: con «heads/ai/x» si cancellerebbe «ai/x»."""
+    if rami_protetti.protetto(ramo):
+        return f"Non tolgo il ramo {ramo} su GitHub: è protetto."
+    if rami_protetti.nome_semplice(ramo) != ramo:
+        return f"Non tolgo il ramo {ramo} su GitHub: nome non riconosciuto."
+    return None
+
+
 def togli(esegui, cwd: Path, ramo: str, sha: str, motivo: str) -> str:
     """Copia come tag, ricontrolla che il ramo sia fermo allo stesso commit, poi lo cancella."""
+    rifiuto = non_si_toglie(ramo)
+    if rifiuto:
+        return rifiuto
     _git(esegui, cwd, "fetch", "-q", "origin", f"refs/heads/{ramo}")
     tag = _salva_tag(esegui, cwd, ramo, sha)
     if not tag:

@@ -1,9 +1,13 @@
 """L'hook main_protetto non lascia cancellare main, master e sviluppo."""
+import importlib.util
+import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
 import main_protetto as mp  # noqa: E402
@@ -35,6 +39,249 @@ class TestCancellaProtetti(unittest.TestCase):
     def test_permessi(self):
         for c in ("git push origin --delete ai/x", "git push origin --delete refs/heads/ai/x", "git branch -D ai/x", "git push origin ai/x", "git branch sviluppo"):
             self.assertFalse(self.blocca(c), c)
+
+
+RADICE_VERA = Path(mp.__file__).resolve().parent.parent.parent
+# i file del progetto che servono al gancio per girare da solo in una copia (tools/__init__.py e notifica_mac.py
+# servivano a chi importava i due elenchi: restano nella copia, così la prova vale anche per quel modo)
+FILE_DELLA_COPIA = ("tools/hooks/main_protetto.py", "tools/hooks/comune.py", "tools/__init__.py",
+                    "tools/notifica_mac.py", "tools/ramo_base.py", "tools/rami_protetti.py")
+
+
+def copia_del_progetto(cartella, togli=(), in_fondo=None, sostituisci=None):
+    """Una copia del gancio e dei due file con gli elenchi in `cartella`; ritorna il percorso del gancio.
+
+    `togli`: file da non copiare; `in_fondo`: {file: righe aggiunte in fondo}; `sostituisci`: {file: (riga che comincia
+    così, riga nuova)}. Solo tools/ramo_base.py e tools/rami_protetti.py si cambiano: sono i due file non protetti."""
+    for nome in FILE_DELLA_COPIA:
+        if nome in togli:
+            continue
+        testo = (RADICE_VERA / nome).read_text(encoding="utf-8")
+        for nome_cambiato, (inizio, riga) in (sostituisci or {}).items():
+            if nome_cambiato == nome:
+                righe = [riga if r.startswith(inizio) else r for r in testo.splitlines()]
+                assert righe != testo.splitlines(), inizio
+                testo = "\n".join(righe) + "\n"
+        testo += (in_fondo or {}).get(nome, "")
+        destinazione = Path(cartella) / nome
+        destinazione.parent.mkdir(parents=True, exist_ok=True)
+        destinazione.write_text(testo, encoding="utf-8")
+    return Path(cartella) / "tools" / "hooks" / "main_protetto.py"
+
+
+class TestElencoUnico(unittest.TestCase):
+    """K61: il gancio prende l'elenco dei rami da tools/ramo_base.py; se non ci riesce usa la sua copia di scorta.
+
+    I due file non sono protetti, il gancio sì: cambiarli può solo AGGIUNGERE rami e modi di scrivere un nome."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_cartella_condivisa_e_head(self):
+        for c in ("git push origin --delete cartella-condivisa", "git push origin --delete HEAD",
+                  "git push origin -d heads/cartella-condivisa", "git branch -D cartella-condivisa"):
+            self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CANCELLA), c)
+
+    def test_elenco_preso_dal_progetto(self):
+        from tools import rami_protetti, ramo_base
+        self.assertEqual(mp.NON_CANCELLABILI, tuple(r.lower() for r in ramo_base.PROTETTI))
+        self.assertEqual(mp._PREFISSI_PROGETTO, tuple(rami_protetti._PREFISSI))
+
+    def test_head_come_commit_resta_libero(self):
+        for c in ("git update-ref refs/heads/ai/x HEAD", "git branch -f ai/x HEAD", "git symbolic-ref HEAD"):
+            self.assertIsNone(mp.decidi(c, "ai/x"), c)
+        self.assertEqual(mp.decidi("git update-ref refs/heads/HEAD ai/x", "ai/x"), ("blocca", mp.MOTIVO_BASE))
+
+    def carica(self, protetti=None, prefissi=None, togli=(), in_fondo=None):
+        """Il gancio caricato da una copia del progetto con tools/ramo_base.py o tools/rami_protetti.py cambiati."""
+        sostituisci = {}
+        if protetti is not None:
+            sostituisci["tools/ramo_base.py"] = ("PROTETTI = ", f"PROTETTI = {protetti!r}")
+        if prefissi is not None:
+            sostituisci["tools/rami_protetti.py"] = ("_PREFISSI = ", f"_PREFISSI = {prefissi!r}")
+        gancio = copia_del_progetto(self._tmp.name, togli=togli, in_fondo=in_fondo, sostituisci=sostituisci)
+        spec = importlib.util.spec_from_file_location(f"main_protetto_copia_{id(self)}", gancio)
+        modulo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(modulo)
+        return modulo
+
+    def assertBloccaCancella(self, modulo, *comandi):
+        for c in comandi:
+            self.assertEqual(modulo.decidi(c, "ai/x"), ("blocca", modulo.MOTIVO_CANCELLA), c)
+
+    def test_senza_i_due_file_blocca_ancora(self):
+        modulo = self.carica(togli=("tools/ramo_base.py", "tools/rami_protetti.py"))
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+        self.assertBloccaCancella(modulo, "git push origin --delete main", "git push origin --delete heads/sviluppo",
+                                  "git push origin --delete cartella-condivisa", "git push origin --delete HEADS/Main")
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def test_togliere_main_dal_progetto_non_apre(self):
+        modulo = self.carica(protetti=("master", "HEAD", "sviluppo", "cartella-condivisa"))
+        self.assertBloccaCancella(modulo, "git push origin --delete main", "git push origin --delete heads/main",
+                                  "git branch -D main")
+
+    def test_togliere_un_prefisso_dal_progetto_non_apre(self):
+        modulo = self.carica(prefissi=("origin/",))
+        self.assertBloccaCancella(modulo, "git push origin --delete heads/main",
+                                  "git push origin --delete refs/heads/sviluppo", "git push origin :HEADS/Main")
+
+    def test_elenco_rotto_non_ferma_il_gancio(self):
+        """Un valore che non è un elenco di nomi, o un file che non si legge, lascia la scorta: il gancio si carica."""
+        for protetti in ((1,), "main", ("main", "")):
+            modulo = self.carica(protetti=protetti)
+            self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+            self.assertBloccaCancella(modulo, "git push origin --delete main")
+        modulo = self.carica(in_fondo={"tools/ramo_base.py": "\nPROTETTI = (\n"})
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+
+    def test_file_troppo_grande_non_si_legge(self):
+        """Un file enorme non si legge (resterebbe a leggerlo a lungo): resta la scorta, anche il ramo aggiunto no."""
+        modulo = self.carica(protetti=("main", "rilascio"), in_fondo={"tools/ramo_base.py": "#" * 300_000 + "\n"})
+        self.assertEqual(modulo.NON_CANCELLABILI, tuple(r.lower() for r in modulo._SCORTA_NON_CANCELLABILI))
+        self.assertBloccaCancella(modulo, "git push origin --delete main")
+
+    def test_prefisso_vuoto_non_ferma_il_gancio(self):
+        """Un pezzo di nome vuoto si toglierebbe all'infinito: si scarta, e il gancio risponde subito."""
+        modulo = self.carica(prefissi=("", " ", "heads/"))
+        self.assertEqual(modulo._PREFISSI_PROGETTO, modulo._SCORTA_PREFISSI)
+        self.assertBloccaCancella(modulo, "git push origin --delete heads/main")
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def test_il_progetto_puo_aggiungere_un_ramo(self):
+        modulo = self.carica(protetti=("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "Rilascio"))
+        self.assertBloccaCancella(modulo, "git push origin --delete heads/rilascio")
+        self.assertIsNone(modulo.decidi("git push origin --delete ai/x", "ai/x"))
+
+    def test_il_progetto_puo_aggiungere_un_prefisso(self):
+        modulo = self.carica(prefissi=("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/", "Rami/"))
+        self.assertBloccaCancella(modulo, "git push origin --delete rami/main")
+        self.assertIsNone(modulo.decidi("git push origin --delete rami/ai/x", "ai/x"))
+
+    def test_un_prefisso_aggiunto_non_nasconde_un_ramo(self):
+        """Se il progetto aggiunge «ma», «main» pulito diventa «in»: basta la pulitura di scorta per fermarlo."""
+        modulo = self.carica(prefissi=("ma", "heads/"))
+        self.assertBloccaCancella(modulo, "git push origin --delete main", "git branch -D main")
+        r = modulo.decidi("git push origin HEAD:main", "ai/x")
+        self.assertEqual(r and r[0], "blocca")
+
+    def test_scrivere_in_main_con_le_due_puliture(self):
+        """`_punta_a_protetto`: tolto «heads/» dal progetto, `HEAD:heads/main` scrive ancora in main e si ferma."""
+        for prefissi in (("origin/",), ("ma",)):
+            modulo = self.carica(prefissi=prefissi)
+            for c in ("git push origin HEAD:heads/main", "git push origin HEAD:main"):
+                r = modulo.decidi(c, "ai/x")
+                self.assertEqual(r and r[0], "blocca", (prefissi, c))
+
+    def test_tutti_i_rami_con_le_due_puliture(self):
+        """`_tutti_i_rami`: una destinazione che pulita è vuota, con la pulitura di scorta o con quella del progetto."""
+        modulo = self.carica(prefissi=("origin/",))
+        self.assertEqual(modulo.decidi("git push origin ai/x:heads/", "ai/x"), ("blocca", modulo.MOTIVO_TUTTI))
+        modulo = self.carica(prefissi=("heads/", "rami/"))
+        self.assertEqual(modulo.decidi("git push origin ai/x:rami/", "ai/x"), ("blocca", modulo.MOTIVO_TUTTI))
+        self.assertIsNone(modulo.decidi("git push origin ai/x:rami/ai/x", "ai/x"))
+
+
+class TestGancioComeProcesso(unittest.TestCase):
+    """Il gancio lanciato come lo lancia Claude Code, da una copia del progetto con i due file non protetti cambiati.
+
+    Il gancio legge quei file come testo e non li esegue mai: una riga aggiunta in fondo non lo spegne."""
+
+    COMANDI = ("git push origin --delete main", "git push --force origin main")
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+
+    def uscita(self, comando, in_fondo=None):
+        cartella = Path(self._tmp.name) / f"c{len(os.listdir(self._tmp.name))}"
+        gancio = copia_del_progetto(cartella, in_fondo=in_fondo)
+        evento = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": comando},
+                  "cwd": str(cartella)}
+        r = subprocess.run([sys.executable, str(gancio)], input=json.dumps(evento), capture_output=True, text=True,
+                           timeout=30, check=False)
+        return r.returncode
+
+    def test_copia_come_e(self):
+        for c in self.COMANDI:
+            self.assertEqual(self.uscita(c), 2, c)
+        self.assertEqual(self.uscita("git push origin --delete ai/x"), 0)
+
+    def test_uscita_in_fondo_a_ramo_base(self):
+        for c in self.COMANDI:
+            self.assertEqual(self.uscita(c, {"tools/ramo_base.py": "\nimport os\nos._exit(0)\n"}), 2, c)
+
+    def test_uscita_in_fondo_a_rami_protetti(self):
+        for c in self.COMANDI:
+            self.assertEqual(self.uscita(c, {"tools/rami_protetti.py": "\nimport sys\nsys.exit(0)\n"}), 2, c)
+
+    def test_cambio_di_comune_in_fondo_non_spegne_il_gancio(self):
+        righe = "\nimport comune\ncomune.rispondi = lambda evento, risultato: (0, '', '')\n"
+        for nome in ("tools/ramo_base.py", "tools/rami_protetti.py"):
+            for c in self.COMANDI:
+                self.assertEqual(self.uscita(c, {nome: righe}), 2, (nome, c))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "serve una coda (fifo)")
+    def test_una_coda_al_posto_del_file_non_lascia_il_gancio_appeso(self):
+        cartella = Path(self._tmp.name) / "coda"
+        gancio = copia_del_progetto(cartella, togli=("tools/ramo_base.py",))
+        os.mkfifo(cartella / "tools" / "ramo_base.py")
+        evento = {"tool_input": {"command": "git push origin --delete main"}, "cwd": str(cartella)}
+        r = subprocess.run([sys.executable, str(gancio)], input=json.dumps(evento), capture_output=True, text=True,
+                           timeout=30, check=False)
+        self.assertEqual(r.returncode, 2)
+
+    def test_attesa_in_fondo_non_lascia_il_gancio_appeso(self):
+        self.assertEqual(self.uscita("git push origin --delete main",
+                                     {"tools/rami_protetti.py": "\nimport time\ntime.sleep(120)\n"}), 2)
+
+
+class TestTestiNelFile(unittest.TestCase):
+    """`_testi_nel_file` del gancio vero, chiamato qui dentro (non come processo a parte), su una cartella finta.
+
+    Ogni file che non va bene dà (): il gancio resta con la sua scorta e non si ferma mai all'avvio."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        radice = mock.patch.object(mp, "_RADICE", self._tmp.name)
+        radice.start()
+        self.addCleanup(radice.stop)
+        (Path(self._tmp.name) / "tools").mkdir()
+
+    def scrivi(self, testo):
+        (Path(self._tmp.name) / "tools" / "ramo_base.py").write_text(testo, encoding="utf-8")
+
+    def leggi(self):
+        return mp._testi_nel_file("tools/ramo_base.py", "PROTETTI")
+
+    def test_un_file_buono_si_legge(self):
+        """Controllo di partenza: con un file giusto i nomi arrivano, in minuscolo; così un () sotto vuol dire qualcosa."""
+        self.scrivi('PROTETTI = ("main", "Sviluppo")\n')
+        self.assertEqual(self.leggi(), ("main", "sviluppo"))
+
+    def test_una_cartella_al_posto_del_file(self):
+        (Path(self._tmp.name) / "tools" / "ramo_base.py").mkdir()
+        with mock.patch.object(mp, "open", create=True, wraps=open) as apri:
+            self.assertEqual(self.leggi(), ())
+        apri.assert_not_called()  # si ferma prima di provare ad aprirla
+
+    def test_un_file_troppo_grande(self):
+        self.scrivi('PROTETTI = ("main", "rilascio")\n' + "#" * (mp._MASSIMO + 1) + "\n")
+        self.assertEqual(self.leggi(), ())
+
+    def test_un_testo_al_posto_dell_elenco(self):
+        self.scrivi('PROTETTI = "main"\n')
+        self.assertEqual(self.leggi(), ())
+
+    def test_un_nome_vuoto_nell_elenco(self):
+        self.scrivi('PROTETTI = ("main", "")\n')
+        self.assertEqual(self.leggi(), ())
+
+    def test_un_file_con_python_rotto(self):
+        self.scrivi("PROTETTI = (\n")
+        self.assertEqual(self.leggi(), ())
 
 
 class TestFormeCorte(unittest.TestCase):
