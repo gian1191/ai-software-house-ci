@@ -412,6 +412,15 @@ tools/hooks/copertura_notte.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L84, ordini K56 e K55)
 tools/controlli_qui.py
 tools/limite_tempo.py
+# 14/12/2026: sessione L33, ordini K05 e K08; il sì viene dal thread del 7/12 («crea le sessioni per effettuare questi ordini tu senza passare dalla casa»)
+tools/install_git_hooks.sh
+tools/session_sync.sh
+tools/sync_skills_globali.py
+.claude/settings.json
+tools/hooks/land_verde_pubblico.py
+tools/hooks/sonar_falsi_positivi.py
+tools/git-hooks/pre-push
+.github/workflows/allarme_rami.yml
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L236, ordine G40)
 tools/pubblico_giro.py
 tools/sentinella_sviluppo.py
