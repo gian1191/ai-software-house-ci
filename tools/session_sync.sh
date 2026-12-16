@@ -225,6 +225,14 @@ lavoro_rivisto() {
     || { revisione_negata "Revisione firmata non valida per '$tema': il codice è cambiato dopo la revisione. Rilancia il Revisore."; rivisto=""; }
 }
 
+# K68: il lucchetto di git (tools/git-hooks/pre-push) vale solo se core.hooksPath punta lì. Lo si dice, sull'errore
+# (chi legge il percorso della cartella dall'uscita normale lo trova da solo), ma non lo si cambia da soli.
+controlla_lucchetto() {
+  if [[ "$(git -C "$1" config --get core.hooksPath 2>/dev/null)" != "tools/git-hooks" ]]; then
+    echo "ATTENZIONE: il lucchetto di git è spento (core.hooksPath non è tools/git-hooks). Per riaccenderlo: $ROOT/tools/install_git_hooks.sh" >&2
+  fi
+}
+
 cmd="${1:-}"; tema="${2:-}"
 case "$cmd" in
   start)
@@ -232,7 +240,7 @@ case "$cmd" in
     wt="$ROOT/work/$tema"
     if [[ -e "$wt/.git" ]]; then
       # cartella rimasta da una vecchia sessione e non più registrata in git: si sposta da parte, non si riusa
-      if git -C "$wt" rev-parse --git-dir >/dev/null 2>&1; then echo "$wt"; exit 0; fi
+      if git -C "$wt" rev-parse --git-dir >/dev/null 2>&1; then controlla_lucchetto "$wt"; echo "$wt"; exit 0; fi
       mv "$wt" "$wt.vecchia-$(date +%s)"
     fi
     git -C "$ROOT" fetch --quiet origin "$BASE"
@@ -242,6 +250,7 @@ case "$cmd" in
     if [[ -f "$wt/tools/registro_temi.py" ]]; then
       (cd "$wt" && "$PY" -m tools.registro_temi scrivi "$tema" "${@:3}" && "$PY" -m tools.sovrapposizioni --tema "$tema" --base "$BASE" --radice "$ROOT") >&2 || true
     fi
+    controlla_lucchetto "$wt"
     echo "$wt"
     ;;
   land)
