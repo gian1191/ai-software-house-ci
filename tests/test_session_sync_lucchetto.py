@@ -22,7 +22,7 @@ class TestLucchettoAllAvvio(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.TemporaryDirectory()
         self.addCleanup(self.d.cleanup)
-        base = Path(self.d.name)
+        base = Path(self.d.name).resolve()  # sul Mac la cartella provvisoria /var è un collegamento a /private/var
         remoto, self.root = base / "remoto.git", base / "casa"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remoto)], check=True)
         subprocess.run(["git", "clone", "-q", str(remoto), str(self.root)], check=True, capture_output=True)
