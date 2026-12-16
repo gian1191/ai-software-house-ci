@@ -7,6 +7,7 @@ nel salvataggio, e git parte comunque senza ganci, senza chiavi e senza entrare 
 """
 # prova-di-regola
 import contextlib
+import functools
 import io
 import os
 import shutil
@@ -26,6 +27,47 @@ def _git(cartella: Path, *argomenti: str) -> str:
     """Git «nudo», come lo lancerebbe chiunque: senza le difese della casa."""
     return subprocess.run(["git", "-C", str(cartella), "-c", "user.name=t", "-c", "user.email=t@t", *argomenti],
                           check=True, capture_output=True, text=True).stdout
+
+
+@functools.cache
+def _git_nudo_lancia(gesto: str) -> bool:
+    """Il git di questa macchina, lanciato «nudo», esegue davvero il programma di un deposito?
+
+    Una prova a parte, in un deposito piccolo e pulito: `gesto` è «fsmonitor» (il gancio) o «filtro».
+    Su alcune macchine il «git» che si trova per primo non è git, ma un guardiano che lo lancia
+    togliendo ganci e filtri a `git status` (succede nel cloud di Claude). Lì la premessa delle prove
+    qui sotto non si può mostrare: le prove si saltano con il motivo, non passano per finta.
+    """
+    with tempfile.TemporaryDirectory(prefix="b86-sonda-") as cartella:
+        base = Path(cartella).resolve()
+        spia = base / "spia.txt"
+        attrezzo = base / "attrezzo.sh"
+        attrezzo.write_text(f"#!/bin/sh\ntouch '{spia}'\n", encoding="utf-8")
+        attrezzo.chmod(0o755)
+        deposito = base / "deposito"
+        deposito.mkdir()
+        _git(deposito, "init", "-q")
+        (deposito / "f.txt").write_text("1\n", encoding="utf-8")
+        _git(deposito, "add", "f.txt")
+        _git(deposito, "commit", "-q", "-m", "x")
+        if gesto == "fsmonitor":
+            _git(deposito, "config", "core.fsmonitor", str(attrezzo))
+        else:
+            _git(deposito, "config", "filter.spia.clean", str(attrezzo))
+            (deposito / ".git" / "info").mkdir(exist_ok=True)
+            (deposito / ".git" / "info" / "attributes").write_text("* filter=spia\n", encoding="utf-8")
+            (deposito / "f.txt").write_text("2\n", encoding="utf-8")
+        subprocess.run(["git", "status", "--porcelain"], cwd=deposito, capture_output=True)
+        return spia.exists()
+
+
+def _premessa_possibile(prova: unittest.TestCase, gesto: str) -> None:
+    """Salta la prova se il git di questa macchina non esegue mai quel programma (vedi `_git_nudo_lancia`)."""
+    if not _git_nudo_lancia(gesto):
+        prova.skipTest(f"premessa impossibile qui: il «git» di questa macchina non esegue il {gesto} "
+                       "di un deposito nemmeno senza le difese della casa (per esempio un guardiano davanti "
+                       "a git, come nel cloud di Claude). Le difese sono state controllate; la premessa "
+                       "si controlla sul Mac e nella copia pubblica.")
 
 
 class Cantiere(unittest.TestCase):
@@ -250,6 +292,7 @@ class TestGitSenzaGanci(Cantiere):
         workspace.reset_to(self.lavoro, self.partenza)
         self.assertFalse(self.spia.exists(), "il gancio fsmonitor è stato eseguito")
         # Premessa: lo stesso gesto con git «nudo» lo esegue davvero, altrimenti questa prova non dice niente.
+        _premessa_possibile(self, "fsmonitor")
         subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
         self.assertTrue(self.spia.exists(), "premessa: senza difese git esegue il gancio")
 
@@ -266,6 +309,7 @@ class TestGitSenzaGanci(Cantiere):
             self.assertIsNotNone(self.salva())
             self.assertEqual(workspace.file_non_salvati(self.lavoro), [])
         self.assertFalse(self.spia.exists(), "il gancio del deposito nascosto è stato eseguito")
+        _premessa_possibile(self, "fsmonitor")
         subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
         self.assertTrue(self.spia.exists(), "premessa: senza difese git esegue il gancio")
 
@@ -281,6 +325,7 @@ class TestGitSenzaGanci(Cantiere):
             workspace.git(self.lavoro, "diff", "HEAD")
             workspace.review_diff(self.lavoro, self.partenza)
         self.assertFalse(self.spia.exists(), "il filtro del deposito nascosto è stato eseguito")
+        _premessa_possibile(self, "filtro")
         subprocess.run(["git", "status", "--porcelain"], cwd=self.lavoro, capture_output=True)
         self.assertTrue(self.spia.exists(), "premessa: senza difese git entra nel deposito e lancia il filtro")
 
