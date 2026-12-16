@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 
 CARTELLA = "runs/revisioni"
@@ -70,6 +71,25 @@ VERSIONE = 2
 ROTTO = "il file della revisione è rotto"
 
 
+_TEMA_BUONO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _file_del_tema(radice: str, tema: str) -> Path | None:
+    """Il file <tema>.json dentro Path(radice)/CARTELLA, oppure None se il tema non è un nome semplice.
+
+    Il tema arriva da chi lancia il comando: con «/», «..» o caratteri strani potrebbe far leggere o scrivere
+    un file fuori dalla cartella delle revisioni (Sonar pythonsecurity:S2083). Si accetta solo un nome semplice
+    e si ricontrolla che il file stia davvero dentro la cartella.
+    """
+    if not isinstance(tema, str) or not _TEMA_BUONO.fullmatch(tema) or os.path.basename(tema) != tema:
+        return None
+    cartella = os.path.realpath(os.path.join(radice, CARTELLA))
+    percorso = os.path.realpath(os.path.join(cartella, os.path.basename(tema) + ".json"))
+    if os.path.dirname(percorso) != cartella:
+        return None
+    return Path(percorso)
+
+
 def _forma_fissa(esito: dict) -> str:
     """L'esito come testo sempre uguale (chiavi in ordine, niente spazi): è questo che si firma."""
     return json.dumps(esito, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -97,8 +117,10 @@ def scrivi(radice: str, tema: str, commit: str, impronta_diff: str, esito: dict,
     Returns:
         Il percorso del file creato.
     """
-    cartella = Path(radice) / CARTELLA
-    cartella.mkdir(parents=True, exist_ok=True)
+    percorso_file = _file_del_tema(radice, tema)
+    if percorso_file is None:
+        raise ValueError(f"tema non valido per una revisione: {tema!r}")
+    percorso_file.parent.mkdir(parents=True, exist_ok=True)
 
     dati = {
         "versione": VERSIONE,
@@ -109,7 +131,6 @@ def scrivi(radice: str, tema: str, commit: str, impronta_diff: str, esito: dict,
         "firma": firma(chiave, tema, commit, impronta_diff, esito),
     }
 
-    percorso_file = cartella / f"{tema}.json"
     percorso_file.write_text(json.dumps(dati, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return percorso_file
@@ -159,7 +180,9 @@ def _verifica(radice: str, tema: str, commit: str, impronta_diff: str, chiave: b
     if chiave is None:
         return (False, "manca la chiave del Revisore")
 
-    percorso_file = Path(radice) / CARTELLA / f"{tema}.json"
+    percorso_file = _file_del_tema(radice, tema)
+    if percorso_file is None:
+        return (False, f"tema non valido per una revisione: {tema!r}")
     if not percorso_file.exists():
         return (False, f"manca la revisione del Revisore per '{tema}': lancia python -m tools.revisore {tema}")
 
