@@ -15,6 +15,8 @@ from unittest import mock
 
 from tools import ramo_base
 
+_GIT_ALTROVE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+
 
 def _risposta(stdout: str = "/repo/.git\n") -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(args=["git"], returncode=0, stdout=stdout, stderr="")
@@ -34,7 +36,9 @@ class CartellaDiGitTest(unittest.TestCase):
         self.assertEqual(self._cwd_usata(None), Path(ramo_base.__file__).resolve().parent)
 
     def test_con_un_vero_git_trova_il_foglio_della_cartella_data(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # niente GIT_DIR & co. ereditati (per esempio se le prove girano dentro un gancio di git)
+        pulito = {k: v for k, v in os.environ.items() if k not in _GIT_ALTROVE}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, pulito, clear=True):
             casa = Path(tmp).resolve() / "casa"
             casa.mkdir()
             env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
