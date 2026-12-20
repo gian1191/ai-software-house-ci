@@ -438,3 +438,5 @@ tools/hooks/settings.esempio.json
 tools/hooks/main_protetto.py
 tools/git-hooks/pre-push
 tools/session_sync.sh
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L281, ordine G55)
+tools/land_automatico.py
