@@ -90,7 +90,7 @@ class TestInviiConAsterisco(Base):
         self.liberi(("git push origin 'refs/heads/ai/*:refs/heads/ai/*'", "git push origin 'refs/heads/ai/*'",
                      "git push --prune origin 'refs/heads/ai/*:refs/heads/ai/*'", "git push --prune origin ai/x",
                      "git push --prune origin ai/x:refs/heads/ai/y", "git push --prune origin ai/x ai/y",
-                     "git push origin \"refs/heads/ai/*:refs/heads/ai/*\"", "git push origin refs/heads/ai/\\*",
+                     "git push origin \"refs/heads/ai/*:refs/heads/ai/*\"",
                      "git push origin 'refs/heads/ai/*' && ls '*'"))
 
     def test_fuori_da_ai_fermi(self):
@@ -104,44 +104,108 @@ class TestInviiConAsterisco(Base):
 
 
 class TestAsteriscoSenzaApici(Base):
-    """Giudizio della PR 979: senza apici l'asterisco lo allarga la shell prima di git, con i nomi dei file della
+    """Giudizi della PR 979: senza apici l'asterisco lo allarga la shell prima di git, con i nomi dei file della
     cartella. Un file chiamato `refs/heads/ai/x:main` fa diventare l'invio `refs/heads/ai/x:main`: dritto in main.
-    L'asterisco è libero solo tra apici (o con `\\` davanti); senza, si scrive il comando in chiaro."""
+
+    Rimedio prudente (giudizio bis): l'asterisco di un invio è libero solo nel caso stretto che chiede K71. Il comando
+    è una riga sola, non ha nessun `#` e ogni `*` sta in una parola scritta tutta fra apici (`'refs/heads/ai/*'`).
+    In ogni altro caso è fermo, con il motivo «scrivi il comando in chiaro»: niente conto degli apici, che i commenti
+    possono ingannare."""
 
     NUDI = ("git push origin refs/heads/ai/*", "git push --prune origin refs/heads/ai/*",
             "git push origin refs/heads/ai/x*", "git push origin refs/heads/ai/*:refs/heads/ai/*",
             "git push --prune origin refs/heads/ai/*:refs/heads/ai/*", "git push origin \"refs/heads/ai/\"*",
             "git push origin 'refs/heads/ai/'*", "git push origin ai/x; git push origin refs/heads/ai/*",
             "ls *.txt; git push origin 'refs/heads/ai/*'", "sh -c \"git push origin refs/heads/ai/*\"",
-            "C='git push origin refs/heads/ai/*'; $C", "git push origin 'refs/heads/ai/*' refs/heads/ai/*")
+            "C='git push origin refs/heads/ai/*'; $C", "git push origin 'refs/heads/ai/*' refs/heads/ai/*",
+            # le quattro righe della tabella del giudizio bis: un apostrofo in un commento prima e uno dopo
+            "# carico l'ultimo lavoro\ngit push origin refs/heads/ai/*\n# fatto, è l'ultimo",
+            "git fetch # l'ultimo\ngit push origin refs/heads/ai/*\ngit status # com'è",
+            "echo a #\"\ngit push origin refs/heads/ai/*\n#\"",
+            "true # x'\ngit push origin refs/heads/ai/x*\ntrue # '")
+
+    # fuori dal caso stretto anche l'asterisco tra apici è fermo: più righe, un `#`, apici a metà parola, `\\`,
+    # un testo annidato (`sh -c`, `eval`)
+    FUORI_DAL_CASO_STRETTO = (
+        "git fetch\ngit push origin 'refs/heads/ai/*'", "git push origin 'refs/heads/ai/*'\n",
+        "git push origin 'refs/heads/ai/*'\r", "git push origin 'refs/heads/ai/*' # nota",
+        "git push origin 'refs/heads/ai/#*'", "echo a#b; git push origin 'refs/heads/ai/*'",
+        "git push origin refs/heads/ai/\\*", "git push origin refs/heads/ai/'*'", "git push origin 'refs/heads/ai/'*''",
+        "git push origin 'refs/heads/ai/*';", "git push origin x'refs/heads/ai/*'",
+        "echo \\' 'refs/heads/ai/*' \\'; git push origin 'refs/heads/ai/*'",
+        "echo 'a b' && git push origin 'refs/heads/ai/*'", "git push origin \"refs/heads/ai/*$X\"",
+        "git push origin \"refs/heads/ai/*\\\"\"", "sh -c \"git push origin 'refs/heads/ai/*'\"",
+        "eval \"git push origin 'refs/heads/ai/*'\"", "bash -c 'git push origin \"refs/heads/ai/*\"'")
+
+    # gli stessi commenti che ingannano la lettura pulita nascondevano anche `$`, `?` e `{` (fermi solo da qui)
+    COMMENTI_CON_ALTRI_PEZZI = ("# l'\nC=:main; git push origin ai/x$C\n# '", "# l'\ngit push origin ai/x$C\n# '",
+                                "# l'\ngit push origin refs/heads/ai/x?main\n# '",
+                                "# l'\ngit push origin refs/heads/ai/x[:]main\n# '",
+                                "# l'\ngit push origin refs/heads/ai/x{:main,}\n# '",
+                                "# l'\n(git push origin refs/heads/ai/*)\n# '",
+                                "# l'\ngit -C . push origin refs/heads/ai/*\n# '",
+                                "sh <<EOF\n# l'\ngit push origin refs/heads/ai/*\n# '\nEOF")
 
     def test_senza_apici_fermo_con_il_motivo_chiaro(self):
-        for c in self.NUDI:
+        for c in self.NUDI + self.COMMENTI_CON_ALTRI_PEZZI:
             with self.subTest(c):
                 self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CHIARO), c)
 
-    def test_tra_apici_dentro_sh_passa(self):
-        self.liberi(("sh -c \"git push origin 'refs/heads/ai/*'\"", "git push origin 'refs/heads/ai/*'"))
+    def test_fuori_dal_caso_stretto_fermo(self):
+        # quasi sempre con il motivo «scrivi il comando in chiaro»; due (`# nota` e `x'…'`) li ferma prima, come su
+        # sviluppo, il motivo «mai pubblicare tutti i rami», perché `#` e `xrefs/…` non sono destinazioni sotto ai/
+        self.fermati(self.FUORI_DAL_CASO_STRETTO)
+        chiari = [c for c in self.FUORI_DAL_CASO_STRETTO if mp.decidi(c, "ai/x")[1] == mp.MOTIVO_CHIARO]
+        self.assertEqual(len(chiari), len(self.FUORI_DAL_CASO_STRETTO) - 2)
+
+    def test_il_caso_stretto_passa(self):
+        self.liberi(("git push origin 'refs/heads/ai/*'", "git push origin \"refs/heads/ai/*\"",
+                     "git push origin 'refs/heads/ai/*:refs/heads/ai/*'", "git push origin 'refs/heads/ai/x*'",
+                     "git fetch && git push origin 'refs/heads/ai/*'", "git push origin 'refs/heads/ai/*' && ls '*'"))
+
+    def test_finito_un_testo_annidato_si_torna_al_giudizio_di_prima(self):
+        # dentro un testo annidato (`eval`, `sh -c`, `$(…)`) l'asterisco è sempre fermo; finito il testo annidato,
+        # il comando di fuori torna libero. Se il `finally` di `_decidi` non rimettesse il valore di prima, l'invio
+        # dopo resterebbe fermo
+        self.liberi(("eval true; git push origin 'refs/heads/ai/*'", "sh -c true && git push origin 'refs/heads/ai/*'",
+                     "echo $(date) && git push origin 'refs/heads/ai/*'"))
+        self.fermati(("eval git push origin 'refs/heads/ai/*'", "eval true; eval git push origin 'refs/heads/ai/*'"))
+        stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": "ai/x", "ramo_di": None,
+                 "dove": {"git": False, "ganci": False}, "stella_nuda": False}
+        self.assertIsNone(mp._decidi("true", stato, 1))
+        self.assertIs(stato["stella_nuda"], False)
+        self.assertEqual(mp._decidi("git push origin 'refs/heads/ai/*'", stato, 1), ("blocca", mp.MOTIVO_CHIARO))
+        self.assertIs(stato["stella_nuda"], False)
 
     def test_la_shell_allarga_l_asterisco_con_il_nome_del_file(self):
         # quello che il guardiano vuole evitare, visto davvero: la shell trasforma l'asterisco nel nome con i due
-        # punti, e git lo leggerebbe «da ai/x verso main»
+        # punti, e git lo leggerebbe «da ai/x verso main». Anche con gli apostrofi nei commenti (giudizio bis)
         with tempfile.TemporaryDirectory() as finta:
             os.makedirs(os.path.join(finta, "refs", "heads", "ai"))
             Path(finta, "refs", "heads", "ai", "x:main").write_text("")
             nudo = subprocess.run(["sh", "-c", "echo refs/heads/ai/*"], cwd=finta, capture_output=True, text=True)
+            commenti = subprocess.run(["sh", "-c", "# carico l'ultimo lavoro\necho refs/heads/ai/*\n# è l'ultimo"],
+                                      cwd=finta, capture_output=True, text=True)
             tra_apici = subprocess.run(["sh", "-c", "echo 'refs/heads/ai/*'"], cwd=finta, capture_output=True,
                                        text=True)
             self.assertEqual(nudo.stdout.strip(), "refs/heads/ai/x:main")
+            self.assertEqual(commenti.stdout.strip(), "refs/heads/ai/x:main")
             self.assertEqual(tra_apici.stdout.strip(), "refs/heads/ai/*")
-            evento = {"tool_input": {"command": "git push origin refs/heads/ai/*"}, "cwd": finta}
-            self.assertEqual(mp.da_evento(evento), ("blocca", mp.MOTIVO_CHIARO))
+            for comando in ("git push origin refs/heads/ai/*",
+                            "# carico l'ultimo lavoro\ngit push origin refs/heads/ai/*\n# è l'ultimo"):
+                evento = {"tool_input": {"command": comando}, "cwd": finta}
+                self.assertEqual(mp.da_evento(evento), ("blocca", mp.MOTIVO_CHIARO))
 
-    def test_stella_nuda(self):
-        self.assertTrue(mp._stella_nuda("git push origin refs/heads/ai/*"))
-        self.assertTrue(mp._stella_nuda("echo 'a' * \"b\""))
-        self.assertFalse(mp._stella_nuda("git push origin 'refs/heads/ai/*' \"x*\" \\*"))
-        self.assertFalse(mp._stella_nuda("echo \"it's *\""))
+    def test_stella_libera(self):
+        self.assertTrue(mp._stella_libera("git push origin 'refs/heads/ai/*' \"x*\""))
+        self.assertTrue(mp._stella_libera("git status"))
+        self.assertFalse(mp._stella_libera("git push origin refs/heads/ai/*"))
+        self.assertFalse(mp._stella_libera("echo 'a' * \"b\""))
+        self.assertFalse(mp._stella_libera("git push origin \\*"))
+        self.assertFalse(mp._stella_libera("echo \"it's *\""))
+        self.assertFalse(mp._stella_libera("# l'\ngit push origin 'refs/heads/ai/*'"))
+        self.assertFalse(mp._stella_libera("git push origin 'refs/heads/ai/*' #"))
+        self.assertFalse(mp._stella_libera(None))
 
     def test_stella_sicura_solo_senza_asterischi_nudi(self):
         self.assertTrue(mp._stella_sicura("refs/heads/ai/*", stella_nuda=False))

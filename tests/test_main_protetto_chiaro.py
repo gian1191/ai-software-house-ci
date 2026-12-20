@@ -382,7 +382,10 @@ class TestTestoDatoAUnaShell(Base):
                       "B=:sviluppo; bash --rcfile /dev/null <(echo git push origin $B)",
                       "B=:sviluppo; busybox git push origin $B",
                       "B=:sviluppo; echo git push origin $B | source /dev/./stdin"))
-        self.liberi(("sh -c 'cat > nota.txt' <<EOF\nB=:sviluppo; git push origin $B\nEOF",))
+        # su più righe, nel dubbio, un invio scritto con un pezzo che cambia ($, *, ?) è fermo anche dentro un testo
+        # che va solo in un file (giudizio bis della PR 979: un commento può nascondere l'invio alla lettura pulita)
+        self.fermati(("sh -c 'cat > nota.txt' <<EOF\nB=:sviluppo; git push origin $B\nEOF",), mp.MOTIVO_CHIARO)
+        self.liberi(("sh -c 'cat > nota.txt' <<EOF\nB=:sviluppo; git push origin ai/x\nEOF",))
 
     def test_rete_di_sicurezza_sul_comando_intero(self):
         """La rete: se il comando ha un programma che esegue un testo e da qualche parte, in qualunque forma, c'è un

@@ -5,9 +5,13 @@ e gli attrezzi veri. Il land guarda la revisione firmata di work/<tema> prima de
 comando che lo lancia e da qualunque cartella parta. Con l'interruttore spento scrive solo un avviso nel registro.
 
 K95: la chiave è sempre quella della casa (nella cartella di casa dell'utente): la variabile REVISORE_CHIAVE di chi
-lancia il comando non conta. Per questo le prove danno al land una cartella di casa finta (HOME) con la chiave
-dentro. Subito prima del push il land rifà la verifica sul commit che sta per pubblicare, e l'interruttore si legge
-senza badare a maiuscole e spazi.
+lancia il comando non conta. Subito prima del push il land rifà la verifica sul commit che sta per pubblicare, e
+l'interruttore si legge senza badare a maiuscole e spazi.
+
+G58: la cartella di casa dove sta la chiave la dice il sistema (l'utente vero), non la variabile HOME di chi lancia il
+comando. Per questo le prove danno alla casa finta il suo «Python della casa» (.venv/bin/python): risponde alla sola
+domanda «qual è la cartella di casa vera?» con una cartella finta (scritta in casa-vera.txt) e passa ogni altro
+comando al Python vero, così com'è.
 """
 from __future__ import annotations
 
@@ -28,6 +32,21 @@ CHIAVE = b"k" * 32
 FALSA = b"f" * 32  # una chiave portata da fuori, non quella della casa
 ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py", "percorso_sicuro.py",
             "revisione_land_firmata.py", "revisione_firma.py")
+
+
+# Il Python finto della casa (G58). Alla domanda sulla cartella di casa vera risponde con casa-vera.txt; se c'è
+# durante.sh lo lancia una volta, subito dopo la prima verifica della revisione (nota 2 del giudizio della 966).
+PYTHON_FINTO = """#!/bin/sh
+if [ "$1" = "-I" ] && [ "$2" = "-c" ]; then
+  case "$3" in *getpwuid*) cat "{tmp}/casa-vera.txt"; exit $? ;; esac
+fi
+if [ "$3" = "tools.revisione_land_firmata" ] && [ -f "{tmp}/durante.sh" ] && [ ! -f "{tmp}/durante.fatto" ]; then
+  uscita="$("{python}" "$@")"; codice=$?
+  : > "{tmp}/durante.fatto"; sh "{tmp}/durante.sh"
+  printf '%s\\n' "$uscita"; exit $codice
+fi
+exec "{python}" "$@"
+"""
 
 
 def git(cwd, *args) -> str:
@@ -56,10 +75,17 @@ class LandConRevisione(unittest.TestCase):
         # K07: i comandi finti valgono solo con il foglio di emergenza recente; la revisione no (B32)
         (self.root / "runs" / "cotti-ordini" / "EMERGENZA.txt").write_text("prova\n")
         self.interruttore("acceso")
-        self.casa = self.tmp / "casa"  # la cartella di casa finta: la chiave del Revisore sta lì, come sul Mac
+        python = self.root / ".venv" / "bin" / "python"  # G58: il Python della casa, con la casa vera finta
+        python.parent.mkdir(parents=True)
+        python.write_text(PYTHON_FINTO.format(tmp=self.tmp, python=sys.executable))
+        python.chmod(0o755)
+        self.casa = self.tmp / "casa"  # la cartella di casa vera (per il sistema): la chiave del Revisore sta lì
+        self.casa_vera(self.casa)
         self.chiave = self.casa / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")
         self.chiave.parent.mkdir(parents=True)
         self.chiave.write_bytes(CHIAVE)
+        self.fuori = self.tmp / "fuori"  # la cartella di casa (HOME) di chi lancia il comando: per il land non conta
+        self.fuori.mkdir()
         self.segni = self.tmp / "partiti.txt"  # ogni controllo partito lascia una riga: prima del rebase non ce n'è
         self.segni.write_text("")
         self.sync = self.root / "tools" / "session_sync.sh"
@@ -68,6 +94,10 @@ class LandConRevisione(unittest.TestCase):
         for cfg in (("user.email", "t@t"), ("user.name", "t")):
             git(self.wt, "config", *cfg)
         self.commit_nel_lavoro("pr.txt")
+
+    def casa_vera(self, cartella):
+        """La cartella di casa dell'utente vero, come la dice il sistema (qui: il Python finto della casa)."""
+        (self.tmp / "casa-vera.txt").write_text(f"{cartella}\n" if cartella else "")
 
     def interruttore(self, testo):
         (self.root / "runs" / "revisione-land.txt").write_text(f"{testo}\n")
@@ -89,7 +119,7 @@ class LandConRevisione(unittest.TestCase):
     def land(self, comando=None, cwd=None, casa=None, **altre):
         """Il land della casa finta; `altre` aggiunge variabili all'ambiente di chi lo lancia (anche REVISORE_CHIAVE)."""
         env = {k: v for k, v in senza_claude().items() if k != "REVISORE_CHIAVE"}
-        env.update({"HOME": str(casa or self.casa), "RAMO_BASE": "main",
+        env.update({"HOME": str(casa or self.fuori), "RAMO_BASE": "main",
                     "DOC_CMD": f"echo doc >> {self.segni}", "CHECK_CMD": f"echo controlli >> {self.segni}",
                     "TEST_CMD": f"echo prove >> {self.segni}", "REGOLE_CMD": "true",
                     "SONAR_CORREZIONE": "1"})  # nella casa finta Sonar dopo il land non c'è: non conta qui
@@ -142,7 +172,33 @@ class LandConRevisione(unittest.TestCase):
         (illeggibile / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")).mkdir(parents=True)
         for casa in (illeggibile, self.tmp / "casa-senza-chiave"):
             with self.subTest(casa=casa.name):
-                self.si_ferma(self.land(casa=casa), "manca la chiave del Revisore")
+                self.casa_vera(casa)
+                self.si_ferma(self.land(casa=self.casa), "manca la chiave del Revisore")
+
+    def test_casa_portata_da_fuori_con_chiave_falsa_si_ferma(self):
+        """G58: HOME verso una cartella con una chiave falsa, foglio firmato con quella: vale la chiave della casa vera."""
+        falsa = self.fuori / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")
+        falsa.parent.mkdir(parents=True)
+        falsa.write_bytes(FALSA)
+        self.firma(chiave=FALSA)
+        self.si_ferma(self.land(), "la firma non coincide")
+        self.si_ferma(self.land("tools/session_sync.s? land tema", cwd=self.root), "la firma non coincide")
+
+    def test_con_la_chiave_vera_passa_da_qualunque_casa(self):
+        """G58: chi lancia il comando ha un'altra HOME (anche senza chiave): la firma vera della casa passa lo stesso."""
+        self.firma()
+        esito = self.land()
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertTrue(self.pubblicato())
+        self.assertNotIn("Revisione firmata non valida", esito.stderr)
+
+    def test_casa_vera_che_non_si_legge_si_ferma(self):
+        """G58: se il sistema non dice una cartella di casa vera (vuota o non assoluta), nel dubbio è un no."""
+        self.firma()
+        for cartella in ("", "casa-relativa"):
+            with self.subTest(casa_vera=cartella or "vuota"):
+                self.casa_vera(cartella)
+                self.si_ferma(self.land(casa=self.casa), "non riesco a verificarla")
 
     def test_chiave_portata_da_fuori_non_conta(self):
         """K95 (nota 1): foglio firmato con una chiave falsa e REVISORE_CHIAVE puntata su quella: non si pubblica."""
@@ -182,6 +238,17 @@ class LandConRevisione(unittest.TestCase):
         aggiungi = (f"echo controlli >> {self.segni} && echo dopo > {self.wt}/dopo.txt && git -C {self.wt} add -A "
                     f"&& git -C {self.wt} -c user.name=t -c user.email=t@t commit -q -m dopo")
         self.si_ferma_prima_del_push(self.land(CHECK_CMD=aggiungi), "il codice è cambiato dopo la revisione")
+
+    def test_commit_aggiunto_durante_la_prima_verifica_non_si_pubblica(self):
+        """Nota 2 (giudizio della 966): il commit di partenza si legge PRIMA della verifica. Un commit entrato mentre
+        la prima verifica gira, con la base mossa, non passa: il land si ferma prima del rebase."""
+        self.firma()
+        self.sposta_la_base()
+        (self.tmp / "durante.sh").write_text(
+            f"echo dopo > {self.wt}/dopo.txt && git -C {self.wt} add -A "
+            f"&& git -C {self.wt} -c user.name=t -c user.email=t@t commit -q -m dopo\n")
+        self.si_ferma(self.land(), "il codice è cambiato dopo la revisione")
+        self.assertTrue((self.tmp / "durante.fatto").exists(), "il commit è entrato durante la prima verifica")
 
     def sposta_la_base(self):
         """Un altro lavoro entra in main dopo la revisione: il rebase del land cambierà il commit."""

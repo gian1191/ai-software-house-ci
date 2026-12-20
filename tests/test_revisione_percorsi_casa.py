@@ -29,9 +29,13 @@ ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py"
             "revisione_land_firmata.py", "revisione_firma.py", "rami_locali_pubblica.sh")
 # Il Python finto della casa: per il Revisore e per l'elenco dei rami usa gli attrezzi veri del progetto, con la sola
 # risposta del modello finta (FINTO_VERDETTO); ogni altro comando lo passa al Python vero, così com'è.
+# G58: alla domanda «qual è la cartella di casa vera?» del land risponde con la casa finta della prova (HOME).
 FINTO = textwrap.dedent(f"""\
     import os, runpy, sys
     argomenti = sys.argv[1:]
+    if argomenti[:2] == ["-I", "-c"] and "getpwuid" in argomenti[2]:
+        print(os.environ["HOME"])
+        sys.exit(0)
     senza_p = [a for a in argomenti if a != "-P"]
     if senza_p[:1] != ["-m"] or senza_p[1] not in ("tools.revisore_cli", "tools.rami_locali"):
         os.execv(sys.executable, [sys.executable, *argomenti])

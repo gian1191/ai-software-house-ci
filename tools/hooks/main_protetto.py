@@ -406,28 +406,24 @@ def _tutti_i_rami(opzioni, refspec):
 
 def _stella_sicura(parola, stella_nuda=True):
     """K71: un `*` in un invio che resta sotto `refs/heads/ai/` (e senza altri pezzi che non si sanno leggere), solo
-    se nel comando ogni `*` sta tra apici: lì la shell non lo tocca e lo legge git. Senza apici lo allarga la shell
+    nel caso stretto di `_stella_libera`: lì la shell non lo tocca e lo legge git. Senza apici lo allarga la shell
     con i nomi dei file della cartella, e un nome di file può contenere i due punti (`refs/heads/ai/x:main`)."""
     return (not stella_nuda and "*" in parola and not _DINAMICO.search(parola.replace("*", ""))
             and _sotto_ai(parola))
 
 
-def _stella_nuda(testo):
-    """C'è un `*` fuori dagli apici e senza `\\` davanti: la shell lo allarga con i nomi dei file."""
-    singolo, doppio, i = False, False, 0
-    while i < len(testo):
-        c = testo[i]
-        if c == "\\" and not singolo:
-            i += 2
-            continue
-        if c == "'" and not doppio:
-            singolo = not singolo
-        elif c == '"' and not singolo:
-            doppio = not doppio
-        elif c == "*" and not singolo and not doppio:
-            return True
-        i += 1
-    return False
+# una parola scritta tutta fra apici: `'…'` senza altri apici dentro, o `"…"` senza apici, `$`, apici inversi, `\`, `!`
+_PAROLA_TRA_APICI = re.compile(r"'[^']*'|\"[^\"$`\\!]*\"")
+
+
+def _stella_libera(comando):
+    """Giudizio bis della PR 979: il caso stretto in cui l'asterisco di un invio è libero. Il comando è una riga sola,
+    non ha nessun `#` (un commento può ingannare chi conta gli apici) e ogni parola con un `*` o con un apice è
+    scritta tutta fra apici. Niente conto degli apici: in ogni altro caso l'asterisco è fermo."""
+    if not comando or "\n" in comando or "\r" in comando or "#" in comando:
+        return False
+    return all(_PAROLA_TRA_APICI.fullmatch(parola) for parola in re.split(r"[ \t]+", comando)
+               if "*" in parola or "'" in parola or '"' in parola)
 
 
 def _gh_api_protetto(parole):
@@ -1384,7 +1380,22 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
 
 
 def _decidi(comando, stato, profondita):
-    """La lettura pulita (K67), anche dei comandi annidati, con lo stesso `stato` (variabili, cartella, ramo)."""
+    """La lettura pulita (K67), anche dei comandi annidati, con lo stesso `stato` (variabili, cartella, ramo).
+
+    K71, giudizio bis della PR 979: dentro un testo annidato (`sh -c "…"`, `eval`, `$C`, `$(…)`) l'asterisco di un
+    invio è sempre fermo. Finito il testo annidato, si rimette il valore di prima (il `finally`), così un `eval true`
+    non cambia il giudizio sul resto del comando."""
+    prima_stella = stato.get("stella_nuda", True)
+    if profondita:
+        stato["stella_nuda"] = True
+    try:
+        return _decidi_testo(comando, stato, profondita)
+    finally:
+        stato["stella_nuda"] = prima_stella
+
+
+def _decidi_testo(comando, stato, profondita):
+    """Il giudizio di un testo: prima i `$(…)` dentro, poi un pezzo alla volta."""
     if profondita > _PROFONDITA:
         return ("blocca", MOTIVO_CHIARO)
     senza_blocchi, corpi = _testi_incorporati(comando)
@@ -1404,24 +1415,17 @@ def _decidi(comando, stato, profondita):
         return ("blocca", MOTIVO_CHIARO) if _PAROLE_PERICOLOSE.search(pulito) else None
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo
         _senza_davanti(segmento["parole"], {"variabili": stato["variabili"]})
-    # K71: l'asterisco di un invio è libero solo se in questo testo ogni `*` sta tra apici; i testi annidati
-    # (`sh -c "…"`, `$C`) si giudicano con il loro, e dopo si torna a questo
-    prima_stella, nuda = stato.get("stella_nuda", True), _stella_nuda(testo)
-    try:
-        for segmento in segmenti:
-            stato["stella_nuda"] = nuda
-            risultato = _giudica_pulito(segmento, stato, profondita)
-            stato["prima"] = segmento["parole"]
-            if risultato:
-                return risultato
-        return None
-    finally:
-        stato["stella_nuda"] = prima_stella
+    for segmento in segmenti:
+        risultato = _giudica_pulito(segmento, stato, profondita)
+        stato["prima"] = segmento["parole"]
+        if risultato:
+            return risultato
+    return None
 
 
 def decidi(comando, ramo_corrente, ramo_di=None):
     """`ramo_di(cartella)` dà il ramo di una cartella: serve per `cd x && git commit` e `git -C x`."""
-    ramo, dentro_git = ramo_corrente, False
+    ramo, dentro_git, libera = ramo_corrente, False, _stella_libera(comando)
     for pezzo in re.split(r"&&|\|\||;|\||\n", _senza_testi_incorporati(comando)):
         try:
             parole = shlex.split(pezzo)
@@ -1438,9 +1442,27 @@ def decidi(comando, ramo_corrente, ramo_di=None):
             return risultato
     if _chiede_la_chiave(comando or ""):
         return ("blocca", MOTIVO_TOKEN)
+    # K71: l'asterisco di un invio è libero solo nel caso stretto (una riga, nessun `#`, parola tutta fra apici)
     stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo_corrente, "ramo_di": ramo_di,
-             "dove": {"git": False, "ganci": False}}
-    return _decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
+             "dove": {"git": False, "ganci": False}, "stella_nuda": not libera}
+    return (_decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
+            or (None if libera else _invio_da_allargare(comando)))
+
+
+def _invio_da_allargare(comando):
+    """Giudizio bis della PR 979: fuori dal caso stretto di `_stella_libera` (più righe, un `#`, apici a metà),
+    ogni `git push` scritto nel comando, ovunque stia, è fermo se ha un pezzo che la shell allarga o cambia (`*`,
+    `?`, `[`, `{`, `$`, apici inversi). Serve quando la lettura pulita non vede l'invio: un apostrofo in un commento
+    la inganna (la shell salta il commento, la lettura no) e l'invio sparisce dentro un finto testo fra apici."""
+    for pezzo in _RETE_GIT.finditer(re.sub(r"[()]", " ", comando or "")):
+        parole = _senza_virgolette(pezzo.group(0)).split()
+        if os.path.basename(parole[0]) != "git":
+            continue
+        _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
+        resto = parole[1 + inizio:]
+        if resto and resto[0].lower() in _SOTTO_INVIO and any(_DINAMICO.search(p) for p in resto[1:]):
+            return ("blocca", MOTIVO_CHIARO)
+    return None
 
 
 def _senza_virgolette(comando):
