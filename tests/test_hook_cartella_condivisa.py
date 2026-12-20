@@ -673,6 +673,77 @@ class ProveCheMancavano(unittest.TestCase):
         self.assertIsNone(decidi("echo x 1>&2 2>&1", cwd=RADICE_FINTA))
 
 
+class TerzoRiparo(unittest.TestCase):
+    """Ordine G56, riparo dopo il terzo giudizio della richiesta 981: `cd`, `pushd` e `popd` spostano la cartella
+    solo se la shell li fa davvero, nella stessa shell. Le prove partono dalla cartella condivisa: dove il `cd` non
+    sposta, `rm -rf tools` e git che scrive restano fermati, come su `sviluppo`. Ognuna diventa rossa togliendo il
+    suo pezzo."""
+
+    def fermati(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando, cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def liberi(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=RADICE_FINTA))
+
+    def test_famiglia_a_variabile_che_non_si_legge_davanti(self):
+        self.fermati("X=$(echo echo); $X cd /tmp; rm -rf tools", "X=`echo echo`; $X cd /tmp; rm -rf tools",
+                     "${X:-$(echo echo)} cd /tmp; rm -rf tools", "X=$(echo echo); $X pushd /tmp; rm -rf tools",
+                     "X=$(echo echo); $X cd -P /tmp && git checkout .",
+                     "X=$(echo echo); $X cd /tmp; git reset --hard", "$X cd /tmp; rm -rf tools",
+                     "X=echo; $X cd /tmp; rm -rf tools")
+
+    def test_famiglia_a_variabile_vuota_solo_in_apparenza(self):
+        self.fermati("read X; ${X:-} cd /tmp; rm -rf tools", "for X in echo; do ${X:-} cd /tmp; done; rm -rf tools",
+                     "source f; ${X:-} cd /tmp; rm -rf tools", ". f; $X cd /tmp; rm -rf tools")
+
+    def test_famiglia_b_variabile_fra_virgolette(self):
+        self.fermati('"$X" cd /tmp; rm -rf tools', '"${X}" cd /tmp; rm -rf tools', '"$X" pushd /tmp; rm -rf tools',
+                     '"${X}" cd -P /tmp; rm -rf tools', 'X=; "$X" cd /tmp; rm -rf tools')
+
+    def test_famiglia_c_timeout(self):
+        self.fermati("timeout 5 cd /tmp; rm -rf tools", "timeout 5 pushd /tmp; rm -rf tools",
+                     "timeout 5 cd -P /tmp && git checkout .", "timeout 5 cd /tmp; git reset --hard",
+                     "timeout -s KILL 5 cd /tmp; rm -rf tools")
+
+    def test_famiglia_d_altro_processo(self):
+        self.fermati("env cd -P /tmp; rm -rf tools", "nice cd /tmp; rm -rf tools", "nohup cd /tmp; rm -rf tools",
+                     "xargs cd /tmp; rm -rf tools", "sudo cd /tmp; rm -rf tools", "sudo -s cd /tmp; rm -rf tools",
+                     "sudo -i cd /tmp; rm -rf tools", "command cd /tmp; rm -rf tools", "exec cd /tmp; rm -rf tools",
+                     '"time" cd /tmp; rm -rf tools', "\\if cd /tmp; then rm -rf tools; fi")
+
+    def test_nel_dubbio_conta_anche_la_cartella_del_cd(self):
+        for cartella in (RADICE_FINTA + "/work/tema", "/tmp"):
+            for comando in ("nice cd ~/Ai-Software-House && rm -rf tools",
+                            "timeout 5 cd ~/Ai-Software-House && git checkout .", '"$X" pushd /casa/Ai-Software-House; rm x'):
+                with self.subTest(comando=comando, cartella=cartella):
+                    self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_i_cd_voluti_restano_liberi(self):
+        self.liberi("builtin cd /tmp; rm -rf tools", "cd -P /tmp; rm -rf tools", "X=; $X cd /tmp; rm -rf tools",
+                    '"builtin" cd /tmp; rm -rf tools')
+
+    def test_ogni_parola_che_lascia_il_cd_nella_shell(self):
+        self.liberi("A=1 cd /tmp; rm -rf tools", "2>/dev/null cd /tmp; rm -rf tools",
+                    "2> /dev/null pushd /tmp; rm -rf tools", "if cd /tmp; then rm -rf tools; fi",
+                    "time cd /tmp; rm -rf tools", "! cd /tmp; rm -rf tools", "eval cd /tmp; rm -rf tools",
+                    "${X:-} cd /tmp; rm -rf tools")
+
+    def test_sudo_che_passa_la_riga_a_una_shell(self):
+        for cartella in (RADICE_FINTA + "/work/tema", "/tmp"):
+            for comando in ("sudo -s git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                            "sudo -i git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                            "sudo -u io -s git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                            "sudo --login git commit -m 'nota; rm -rf ~/Ai-Software-House'"):
+                with self.subTest(comando=comando, cartella=cartella):
+                    self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertIsNone(decidi("sudo git commit -m 'nota; rm -rf ~/Ai-Software-House'"))
+        self.assertIsNone(decidi("xargs -s 9 git commit -m 'nota; rm -rf ~/Ai-Software-House'"))
+
+
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
         with tempfile.TemporaryDirectory() as tmp:

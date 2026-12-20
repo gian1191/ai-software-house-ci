@@ -17,13 +17,17 @@ La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi 
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
-Il messaggio si guarda lo stesso, nel dubbio, se davanti a git c'è `eval` o una variabile (rileggono la riga), se nel
-pezzo resta un `$(…)` o un accento grave che non si legge, o se prima del comando di git c'è un'opzione sconosciuta.
+Il messaggio si guarda lo stesso, nel dubbio, se davanti a git c'è `eval`, `sudo -s`, `sudo -i` o una variabile
+(rileggono la riga), se nel pezzo resta un `$(…)` o un accento grave che non si legge, o se prima del comando di git
+c'è un'opzione sconosciuta.
 Una parola iniziale che è solo una variabile vuota o che non si legge sparisce, come fa la shell (`${X:-} rm …`).
-`~`, `~utente`, `~+`, `~-`, `$HOME`, `${X:-riserva}` e le variabili scritte nella riga o nell'ambiente si sciolgono
-(`$PWD` e `$OLDPWD` seguono `cd`); `$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli
-accenti gravi si guardano anche dentro; `>|` vale come `>`. La cartella condivisa si trova con git
-(`--git-common-dir`) partendo da questo file e dalla cartella corrente, mai da un percorso scritto a mano.
+`~`, `~utente`, `~+`, `~-`, `$HOME`, `${X:-riserva}` e le variabili scritte nella riga o nell'ambiente si sciolgono.
+`cd`, `pushd` e `popd` spostano la cartella (e `$PWD`, `$OLDPWD`) solo se davanti hanno parole che li lasciano nella
+stessa shell: assegnazioni, rinvii, `builtin`, `eval`, parole della shell, variabili vuote di certo. Dopo `timeout`,
+`env`, `sudo`, `"$X"` e simili il `cd` gira in un altro processo, o nel dubbio: si resta nella cartella di prima.
+`$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli accenti gravi si guardano anche
+dentro; `>|` vale come `>`. La cartella condivisa si trova con git (`--git-common-dir`) partendo da questo file e
+dalla cartella corrente, mai da un percorso scritto a mano.
 Nel dubbio (un percorso o una cartella che non si legge) si ferma se si è nella cartella condivisa o se la riga la
 nomina; un percorso letto solo all'inizio (`~/$X`, `~/Ai-*`) conta per tutto quello che può esserci dentro. Una
 variabile che non ha valore da nessuna parte, usata da sola dopo `>`, non è un dubbio: lì la shell non scrive niente.
@@ -83,6 +87,8 @@ _SOLO_VARIABILE = re.compile(r"\$([A-Za-z]\w*)")
 _UNA_VARIABILE = re.compile(r"\$(?:__g\d+g|[A-Za-z_]\w*)")
 _NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
+_SUDO_SHELL = re.compile(r"-[a-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
+_PAROLE_SHELL = {"then", "do", "else", "elif", "!", "if", "while", "until", "time"}  # solo senza virgolette
 _TIMEOUT_CON_VALORE = ("-s", "-k", "--signal", "--kill-after")
 _CON_VALORE = {"touch": {"-t", "-r", "-d", "-A"}, "truncate": {"-s", "-r", "--size", "--reference"},
                "sed": {"-e", "-f", "-l", "--expression", "--file"}}
@@ -465,6 +471,36 @@ def _vuota(parola, variabili):
     return valore == "" or "$" in valore
 
 
+def _vuota_di_certo(parola, variabili, comando):
+    """Vero se la parola, scritta senza virgolette, è solo una variabile che vale vuoto con certezza: il valore letto
+    è vuoto, la riga non prende variabili da fuori (`source`, `.`, `eval`) e i suoi nomi nella riga compaiono solo
+    come `$NOME`, `${NOME…}` o `NOME=` (non `read NOME`, `for NOME in`). Fra virgolette (`"$X"`) non è mai vuota."""
+    if _UNA_VARIABILE.fullmatch(parola) is None or _espandi(parola, variabili) != "" or _CARICA.search(comando):
+        return False
+    nomi = re.findall(r"[A-Za-z_]\w*", variabili.get(_GRAFFE, {}).get(parola[1:], parola[1:]))
+    return not any(re.search(r"(?<![$\w{])" + nome + r"(?![\w=])", comando) for nome in nomi)
+
+
+def _stessa_shell(pezzo, quante, variabili, comando):
+    """Vero se le parole davanti alle ultime `quante` del pezzo lasciano il comando nella shell di adesso (così un
+    `cd` cambia davvero la cartella): assegnazioni, rinvii, `builtin`, `eval`, le parole della shell scritte senza
+    virgolette e le variabili vuote con certezza. Con altro davanti (`timeout`, `env`, `nice`, `sudo`, `command`,
+    `"$X"`, una variabile che non si legge) il `cd` gira in un altro processo, o nel dubbio: si resta dove si era."""
+    grezze = [trovata.group() for trovata in regola.PAROLA.finditer(pezzo)]
+    davanti, i = grezze[:len(grezze) - quante], 0
+    while i < len(davanti):
+        parola = davanti[i]
+        if regola.REDIREZIONE.match(parola):
+            i += 2 if regola.SOLO_REDIREZIONE.fullmatch(parola) else 1
+            continue
+        if not (parola in _PAROLE_SHELL or regola.ASSEGNAZIONE.match(parola)
+                or regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, parola) in ("builtin", "eval")
+                or _vuota_di_certo(parola, variabili, comando)):
+            return False
+        i += 1
+    return True
+
+
 def _comando_vero(parole, variabili=None):
     """(parole del comando che parte davvero, se i suoi argomenti arrivano da `xargs`): oltre a quello che toglie
     la regola dei comandi distruttivi, anche `builtin`, `timeout` con le sue opzioni e la durata, e una variabile
@@ -635,10 +671,11 @@ def _posto_comando(parole):
 
 
 def _nel_dubbio(pezzo, vere, parole):
-    """Vero se la shell può leggere il pezzo in un altro modo: davanti al comando c'è `eval` o una variabile (la riga
-    si rilegge), o resta un `$(…)` o un accento grave che `_testi` non ha saputo tirare fuori."""
+    """Vero se la shell può leggere il pezzo in un altro modo: davanti al comando c'è `eval`, `sudo -s`, `sudo -i` o una
+    variabile (la riga si rilegge), o resta un `$(…)` o un accento grave che `_testi` non ha saputo tirare fuori."""
     davanti = vere[:len(vere) - len(parole)]
     return ("eval" in davanti or any(_UNA_VARIABILE.fullmatch(parola) for parola in davanti)
+            or "sudo" in davanti and any(_SUDO_SHELL.fullmatch(parola) for parola in davanti)
             or _NON_LETTO.search(pezzo) is not None)
 
 
@@ -688,8 +725,16 @@ def _pezzi(testo):
 
 
 def decidi_comando(comando, cwd, radice, variabili):
-    """("blocca", MOTIVO_COMANDO) se il comando tocca la cartella condivisa `radice`, altrimenti None."""
+    """("blocca", MOTIVO_COMANDO) se il comando tocca la cartella condivisa `radice`, altrimenti None.
+
+    Un `cd` con davanti parole che non lo lasciano di certo nella stessa shell (`timeout`, `nice`, `"$X"`…) nel dubbio
+    vale in tutti e due i modi: la riga si guarda una volta restando nella cartella di prima e una volta seguendo il
+    `cd`, e si ferma se la ferma una delle due."""
     _carica_regola()
+    return _decidi(comando, cwd, radice, variabili, False) or _decidi(comando, cwd, radice, variabili, True)
+
+
+def _decidi(comando, cwd, radice, variabili, segui_sempre):
     radice, cwd, variabili = os.path.realpath(radice), os.path.realpath(cwd), dict(variabili)
     graffe, prima = {}, variabili.get("OLDPWD", SCONOSCIUTO)
     variabili[_GRAFFE] = graffe
@@ -706,7 +751,8 @@ def decidi_comando(comando, cwd, radice, variabili):
             luoghi = _scritture(pezzo, dove, variabili, comando or "")
             nome = os.path.basename(parole[0]) if parole else ""
             if parole and parole[0] in ("cd", "pushd", "popd"):
-                dove = _sposta(parole, dove, variabili, pila)
+                if segui_sempre or _stessa_shell(pezzo, len(parole), variabili, comando or ""):
+                    dove = _sposta(parole, dove, variabili, pila)
             elif nome == "git":
                 luoghi += [(luogo, "git") for luogo in _git(parole, dove, variabili)]
             elif nome.startswith("python"):
