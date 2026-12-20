@@ -18,7 +18,7 @@ PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della
 # scorta qui sotto vale sempre, e i due file possono solo AGGIUNGERE rami e pezzi di nome, mai toglierne. Un nome è
 # protetto se lo è pulito in uno dei due modi (solo scorta, o scorta più progetto). tests/test_rete_rami_protetti.py
 # tiene la scorta uguale, nome per nome, agli elenchi veri, così non si dimentica di aggiornarla.
-_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "cervello")
 _SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 _RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MASSIMO = 200_000  # byte: un file più grande non si legge, resta la scorta
@@ -1500,11 +1500,16 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if not _ha_esecutore(pulito):
         return None
+    # G80: con un esecutore, un invio con un pezzo che la shell allarga (`{`, `$`, apici rovesciati, `*`, …) è
+    # sempre fermo. Va guardato qui, PRIMA di togliere `{}`, `$`, apici rovesciati e parentesi: dopo non si vedono
+    # più, e `ai/x{:main,}` letto da una shell diventa due invii, uno dei quali va in main
+    if _invio_da_allargare(pulito):
+        return ("blocca", MOTIVO_CHIARO)
     for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):
         if _segmento(pezzo.group(0).split(), ramo, ramo_di):
             return ("blocca", MOTIVO_RETE)
-        # giudizio ter: qui gli apici sono già tolti, quindi un invio con un pezzo che la shell allarga è sempre fermo
-        # (un file scritto con `echo` e letto da una shell, `watch`), come su `sviluppo`
+        # giudizio ter: qui gli apici sono già tolti; con la riga G80 sopra, un invio con un pezzo che la shell
+        # allarga è sempre fermo (un file scritto con `echo` e letto da una shell, `watch`), come su `sviluppo`
         if _invio_da_allargare(pezzo.group(0)):
             return ("blocca", MOTIVO_CHIARO)
     return None
