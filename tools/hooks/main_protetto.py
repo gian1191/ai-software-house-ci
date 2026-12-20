@@ -404,10 +404,30 @@ def _tutti_i_rami(opzioni, refspec):
     return any("" in _nomi_ramo(p) for p in refspec)
 
 
-def _stella_sicura(parola):
-    """K71: un `*` in un invio che resta sotto `refs/heads/ai/` (e senza altri pezzi che non si sanno leggere): anche
-    se la shell lo allarga, ne escono solo nomi sotto `refs/heads/ai/`."""
-    return "*" in parola and not _DINAMICO.search(parola.replace("*", "")) and _sotto_ai(parola)
+def _stella_sicura(parola, stella_nuda=True):
+    """K71: un `*` in un invio che resta sotto `refs/heads/ai/` (e senza altri pezzi che non si sanno leggere), solo
+    se nel comando ogni `*` sta tra apici: lì la shell non lo tocca e lo legge git. Senza apici lo allarga la shell
+    con i nomi dei file della cartella, e un nome di file può contenere i due punti (`refs/heads/ai/x:main`)."""
+    return (not stella_nuda and "*" in parola and not _DINAMICO.search(parola.replace("*", ""))
+            and _sotto_ai(parola))
+
+
+def _stella_nuda(testo):
+    """C'è un `*` fuori dagli apici e senza `\\` davanti: la shell lo allarga con i nomi dei file."""
+    singolo, doppio, i = False, False, 0
+    while i < len(testo):
+        c = testo[i]
+        if c == "\\" and not singolo:
+            i += 2
+            continue
+        if c == "'" and not doppio:
+            singolo = not singolo
+        elif c == '"' and not singolo:
+            doppio = not doppio
+        elif c == "*" and not singolo and not doppio:
+            return True
+        i += 1
+    return False
 
 
 def _gh_api_protetto(parole):
@@ -1178,7 +1198,7 @@ def _bersagli(nome, argomenti):
     return scritti, toccati
 
 
-def _giudica_git(argomenti, da_xargs):
+def _giudica_git(argomenti, da_xargs, stella_nuda=True):
     """K67: un invio o una scrittura di impostazioni con un pezzo che il guardiano non sa leggere."""
     _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
     if inizio >= len(argomenti):
@@ -1186,7 +1206,8 @@ def _giudica_git(argomenti, da_xargs):
     sotto = argomenti[inizio].lower()
     if da_xargs and sotto in _SOTTO_PERICOLOSI:
         return MOTIVO_CHIARO
-    if sotto in _SOTTO_INVIO and any(_DINAMICO.search(p) and not _stella_sicura(p) for p in argomenti):
+    if sotto in _SOTTO_INVIO and any(_DINAMICO.search(p) and not _stella_sicura(p, stella_nuda)
+                                     for p in argomenti):
         return MOTIVO_CHIARO
     if sotto == "config" and not any(p in _CONFIG_LEGGE for p in argomenti[inizio + 1:]):
         _, chiave = _opzioni_e_resto(argomenti[inizio + 1:], _CONFIG_CON_VALORE)
@@ -1301,7 +1322,7 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
         motivo = motivo or _giudica_bersaglio(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
                                               stato["dove"], config)
     if nome == "git":
-        motivo = motivo or _giudica_git(argomenti, da_xargs)
+        motivo = motivo or _giudica_git(argomenti, da_xargs, stato.get("stella_nuda", True))
     elif nome == "gh":
         motivo = motivo or _giudica_gh(argomenti, da_xargs)
     return motivo
@@ -1383,12 +1404,19 @@ def _decidi(comando, stato, profondita):
         return ("blocca", MOTIVO_CHIARO) if _PAROLE_PERICOLOSE.search(pulito) else None
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo
         _senza_davanti(segmento["parole"], {"variabili": stato["variabili"]})
-    for segmento in segmenti:
-        risultato = _giudica_pulito(segmento, stato, profondita)
-        stato["prima"] = segmento["parole"]
-        if risultato:
-            return risultato
-    return None
+    # K71: l'asterisco di un invio è libero solo se in questo testo ogni `*` sta tra apici; i testi annidati
+    # (`sh -c "…"`, `$C`) si giudicano con il loro, e dopo si torna a questo
+    prima_stella, nuda = stato.get("stella_nuda", True), _stella_nuda(testo)
+    try:
+        for segmento in segmenti:
+            stato["stella_nuda"] = nuda
+            risultato = _giudica_pulito(segmento, stato, profondita)
+            stato["prima"] = segmento["parole"]
+            if risultato:
+                return risultato
+        return None
+    finally:
+        stato["stella_nuda"] = prima_stella
 
 
 def decidi(comando, ramo_corrente, ramo_di=None):

@@ -90,7 +90,8 @@ class TestInviiConAsterisco(Base):
         self.liberi(("git push origin 'refs/heads/ai/*:refs/heads/ai/*'", "git push origin 'refs/heads/ai/*'",
                      "git push --prune origin 'refs/heads/ai/*:refs/heads/ai/*'", "git push --prune origin ai/x",
                      "git push --prune origin ai/x:refs/heads/ai/y", "git push --prune origin ai/x ai/y",
-                     "git push origin \"refs/heads/ai/*:refs/heads/ai/*\"", "git push origin refs/heads/ai/*:refs/heads/ai/*"))
+                     "git push origin \"refs/heads/ai/*:refs/heads/ai/*\"", "git push origin refs/heads/ai/\\*",
+                     "git push origin 'refs/heads/ai/*' && ls '*'"))
 
     def test_fuori_da_ai_fermi(self):
         self.fermati(("git push origin 'refs/heads/*:refs/heads/*'", "git push origin 'refs/heads/ai/*:refs/heads/*'",
@@ -100,6 +101,52 @@ class TestInviiConAsterisco(Base):
                       "git push --prune origin HEAD", "git push origin 'refs/heads/ai/*:refs/heads/ai/*' main",
                       "git push --mirror origin 'refs/heads/ai/*'", "git push --all origin",
                       "git push origin 'refs/heads/ai/?:refs/heads/ai/?'", "git push origin 'refs/heads/ai/$X'"))
+
+
+class TestAsteriscoSenzaApici(Base):
+    """Giudizio della PR 979: senza apici l'asterisco lo allarga la shell prima di git, con i nomi dei file della
+    cartella. Un file chiamato `refs/heads/ai/x:main` fa diventare l'invio `refs/heads/ai/x:main`: dritto in main.
+    L'asterisco è libero solo tra apici (o con `\\` davanti); senza, si scrive il comando in chiaro."""
+
+    NUDI = ("git push origin refs/heads/ai/*", "git push --prune origin refs/heads/ai/*",
+            "git push origin refs/heads/ai/x*", "git push origin refs/heads/ai/*:refs/heads/ai/*",
+            "git push --prune origin refs/heads/ai/*:refs/heads/ai/*", "git push origin \"refs/heads/ai/\"*",
+            "git push origin 'refs/heads/ai/'*", "git push origin ai/x; git push origin refs/heads/ai/*",
+            "ls *.txt; git push origin 'refs/heads/ai/*'", "sh -c \"git push origin refs/heads/ai/*\"",
+            "C='git push origin refs/heads/ai/*'; $C", "git push origin 'refs/heads/ai/*' refs/heads/ai/*")
+
+    def test_senza_apici_fermo_con_il_motivo_chiaro(self):
+        for c in self.NUDI:
+            with self.subTest(c):
+                self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_CHIARO), c)
+
+    def test_tra_apici_dentro_sh_passa(self):
+        self.liberi(("sh -c \"git push origin 'refs/heads/ai/*'\"", "git push origin 'refs/heads/ai/*'"))
+
+    def test_la_shell_allarga_l_asterisco_con_il_nome_del_file(self):
+        # quello che il guardiano vuole evitare, visto davvero: la shell trasforma l'asterisco nel nome con i due
+        # punti, e git lo leggerebbe «da ai/x verso main»
+        with tempfile.TemporaryDirectory() as finta:
+            os.makedirs(os.path.join(finta, "refs", "heads", "ai"))
+            Path(finta, "refs", "heads", "ai", "x:main").write_text("")
+            nudo = subprocess.run(["sh", "-c", "echo refs/heads/ai/*"], cwd=finta, capture_output=True, text=True)
+            tra_apici = subprocess.run(["sh", "-c", "echo 'refs/heads/ai/*'"], cwd=finta, capture_output=True,
+                                       text=True)
+            self.assertEqual(nudo.stdout.strip(), "refs/heads/ai/x:main")
+            self.assertEqual(tra_apici.stdout.strip(), "refs/heads/ai/*")
+            evento = {"tool_input": {"command": "git push origin refs/heads/ai/*"}, "cwd": finta}
+            self.assertEqual(mp.da_evento(evento), ("blocca", mp.MOTIVO_CHIARO))
+
+    def test_stella_nuda(self):
+        self.assertTrue(mp._stella_nuda("git push origin refs/heads/ai/*"))
+        self.assertTrue(mp._stella_nuda("echo 'a' * \"b\""))
+        self.assertFalse(mp._stella_nuda("git push origin 'refs/heads/ai/*' \"x*\" \\*"))
+        self.assertFalse(mp._stella_nuda("echo \"it's *\""))
+
+    def test_stella_sicura_solo_senza_asterischi_nudi(self):
+        self.assertTrue(mp._stella_sicura("refs/heads/ai/*", stella_nuda=False))
+        self.assertFalse(mp._stella_sicura("refs/heads/ai/*", stella_nuda=True))
+        self.assertFalse(mp._stella_sicura("refs/heads/ai/*"))
 
 
 class TestFileSorvegliato(Base):
