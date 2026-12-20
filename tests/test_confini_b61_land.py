@@ -13,6 +13,7 @@ from pathlib import Path
 from tests import test_controlli_da_copia_fidata as k04
 from tests import test_land_prove_obbligatorie as k07
 from tests import test_session_sync_senza_rifare as base
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 
 class CancelloDiEmergenza(base.LandSenzaRifareTest):
@@ -35,7 +36,7 @@ class CancelloDiEmergenza(base.LandSenzaRifareTest):
         suite = self.tmp / "suite.sh"
         suite.write_text(f"#!/usr/bin/env bash\necho giro >> {self.conta}\n")
         suite.chmod(0o755)
-        env = {**os.environ, "TEST_CMD": str(suite), "CHECK_CMD": "true", "DOC_CMD": "true", "SKIP_TESTS": "1"}
+        env = {**senza_claude(), "TEST_CMD": str(suite), "CHECK_CMD": "true", "DOC_CMD": "true", "SKIP_TESTS": "1"}
         esito = subprocess.run([str(sync), "land", "tema"], capture_output=True, text=True, cwd=wt, env=env)
         self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
         self.assertEqual(len(self.conta.read_text().splitlines()), 0)
