@@ -302,6 +302,7 @@ class ScrittureStrane(unittest.TestCase):
         self.fermato("pushd /tmp && pushd /var && pushd -0 && rm -rf x", cwd=RADICE_FINTA)
         self.libero("pushd /tmp && pushd /var && pushd +1 && rm -rf x", cwd=RADICE_FINTA)
         self.fermato("pushd x && pushd +5; rm -rf y", cwd=RADICE_FINTA)
+        self.libero("pushd /tmp && pushd +5; rm -rf y")
         self.fermato("pushd /tmp && popd +0 && rm -rf x", cwd=RADICE_FINTA)
         self.libero("pushd /tmp && popd +1 && rm -rf x", cwd=RADICE_FINTA)
         # `popd -n` toglie una cartella dalla pila senza cambiare cartella: qui non si legge, non è un `popd`
@@ -514,7 +515,8 @@ class FalsiAllarmi(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
         self.assertEqual(decidi('git log > "$OUT"', cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
-        self.assertIsNone(decidi('cd $Y && git log > "$OUT"', cwd=RADICE_FINTA))
+        # quinto riparo: `cd $Y` non ha una meta scritta in chiaro, si resta nella cartella condivisa
+        self.assertEqual(decidi('cd $Y && git log > "$OUT"', cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
         self.assertEqual(decidi('git -C ~/Ai-Software-House log > "$OUT"',
                                 variabili=dict(VARIABILI, OUT="/casa/Ai-Software-House/a")),
                          ("blocca", guardiano.MOTIVO_COMANDO))
@@ -668,7 +670,8 @@ class ProveCheMancavano(unittest.TestCase):
     def test_cd_meno_e_rinvio_su_un_altro_canale(self):
         self.assertEqual(decidi("cd - && git checkout .", cwd=RADICE_FINTA + "/work/tema",
                                 variabili=dict(VARIABILI, OLDPWD=RADICE_FINTA)), ("blocca", guardiano.MOTIVO_COMANDO))
-        self.assertIsNone(decidi("cd - && rm -rf tools", cwd=RADICE_FINTA))
+        # quinto riparo: `cd -` non ha una meta scritta in chiaro, si resta nella cartella condivisa
+        self.assertEqual(decidi("cd - && rm -rf tools", cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
         self.assertIsNone(decidi("echo x >&2", cwd=RADICE_FINTA))
         self.assertIsNone(decidi("echo x 1>&2 2>&1", cwd=RADICE_FINTA))
 
@@ -723,18 +726,21 @@ class TerzoRiparo(unittest.TestCase):
                     self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
 
     def test_i_cd_voluti_restano_liberi(self):
-        self.liberi("builtin cd /tmp; rm -rf tools", "cd -P /tmp; rm -rf tools", "X=; $X cd /tmp; rm -rf tools",
-                    '"builtin" cd /tmp; rm -rf tools')
+        self.liberi("builtin cd /tmp; rm -rf tools", "cd -P /tmp; rm -rf tools", "cd -- /tmp; rm -rf tools")
 
-    def test_ogni_parola_che_lascia_il_cd_nella_shell(self):
-        self.liberi("A=1 cd /tmp; rm -rf tools", "2>/dev/null cd /tmp; rm -rf tools",
-                    "2> /dev/null pushd /tmp; rm -rf tools", "if cd /tmp; then rm -rf tools; fi",
-                    "time cd /tmp; rm -rf tools", "! cd /tmp; rm -rf tools", "eval cd /tmp; rm -rf tools",
-                    "${X:-} cd /tmp; rm -rf tools")
+    def test_con_qualcosa_davanti_si_resta(self):
+        # quinto riparo: davanti al cd non va bene niente, nemmeno quello che lo lascia nella shell; nel dubbio si
+        # resta nella cartella condivisa (falso allarme voluto, dalla parte sicura)
+        self.fermati("A=1 cd /tmp; rm -rf tools", "2>/dev/null cd /tmp; rm -rf tools",
+                     "2> /dev/null pushd /tmp; rm -rf tools", "if cd /tmp; then rm -rf tools; fi",
+                     "time cd /tmp; rm -rf tools", "! cd /tmp; rm -rf tools", "eval cd /tmp; rm -rf tools",
+                     "${X:-} cd /tmp; rm -rf tools", "X=; $X cd /tmp; rm -rf tools", '"builtin" cd /tmp; rm -rf tools')
 
     def test_sudo_che_passa_la_riga_a_una_shell(self):
         for cartella in (RADICE_FINTA + "/work/tema", "/tmp"):
             for comando in ("sudo -s git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                            "sudo -Es git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                            "sudo -sE git commit -m 'nota; rm -rf ~/Ai-Software-House'",
                             "sudo -i git commit -m 'nota; rm -rf ~/Ai-Software-House'",
                             "sudo -u io -s git commit -m 'nota; rm -rf ~/Ai-Software-House'",
                             "sudo --login git commit -m 'nota; rm -rf ~/Ai-Software-House'"):
@@ -742,6 +748,131 @@ class TerzoRiparo(unittest.TestCase):
                     self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
         self.assertIsNone(decidi("sudo git commit -m 'nota; rm -rf ~/Ai-Software-House'"))
         self.assertIsNone(decidi("xargs -s 9 git commit -m 'nota; rm -rf ~/Ai-Software-House'"))
+
+
+class QuintoRiparo(unittest.TestCase):
+    """Ordine G56, riparo dopo il quarto giudizio della richiesta 981 (tabelle 1, 2 e 3). Restando nella cartella di
+    prima, il guardiano segue un `cd` solo nel caso buono (`_cd_sicuro`, quando prima nella riga ci sono solo altri
+    `cd` buoni): ogni altro `cd` lascia la riga nella cartella condivisa, dove `rm -rf tools` e git che scrive sono
+    fermati. Ognuna diventa rossa togliendo il suo pezzo."""
+
+    def fermati(self, *comandi, cwd=RADICE_FINTA, variabili=None):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando, cwd=cwd, variabili=variabili), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def liberi(self, *comandi, cwd=RADICE_FINTA, variabili=None):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=cwd, variabili=variabili))
+
+    def test_tabella_1_variabile_che_sembrava_vuota(self):
+        self.fermati("X=(echo); $X cd /tmp; rm -rf tools", "X=; declare X=echo; $X cd /tmp; rm -rf tools",
+                     "X=; typeset X=echo; $X cd /tmp; rm -rf tools", "X=; readonly X=echo; $X cd /tmp; rm -rf tools",
+                     "X=; local X=echo; $X cd /tmp; rm -rf tools", "X=; let X=0; $X cd /tmp; rm -rf tools",
+                     "X=; : ${X:=echo}; $X cd /tmp; rm -rf tools", "X=; builtin export X=echo; $X cd /tmp; rm -rf tools",
+                     "X=; command export X=echo; $X cd /tmp; rm -rf tools", "X=(echo); $X pushd /tmp; rm -rf tools",
+                     "X=(echo); $X cd -P /tmp && git checkout .", "X=(echo); $X cd -- /tmp; git reset --hard",
+                     "X=(echo); $X cd /tmp\nrm -rf tools", "X=(echo); $X cd /tmp 2>/dev/null; rm -rf tools")
+
+    def test_tabella_1_niente_prima_nella_riga(self):
+        # anche senza niente prima nella riga, una variabile davanti al cd non è il caso buono
+        self.fermati("$X cd /tmp; rm -rf tools", "${X} cd -P /tmp; rm -rf tools", "${X:-} pushd /tmp; rm -rf tools",
+                     variabili=dict(VARIABILI, X="echo"))
+
+    def test_tabella_2_cd_in_un_processo_a_parte(self):
+        self.fermati("(cd -P /tmp); rm -rf tools", "(cd -- /tmp); rm -rf tools", "(builtin cd /tmp); rm -rf tools",
+                     "(X=; $X cd /tmp); rm -rf tools", "(${X:-} cd -P /tmp); rm -rf tools",
+                     "(eval cd -P /tmp); rm -rf tools", "(time cd -P /tmp); rm -rf tools", "(! cd -P /tmp); rm -rf tools",
+                     "(X=1 cd -P /tmp); rm -rf tools", "(2>/dev/null cd -P /tmp); rm -rf tools",
+                     "cd -P /tmp | true; rm -rf tools", "builtin cd /tmp | true; rm -rf tools",
+                     "X=; $X cd /tmp | true; rm -rf tools", "cd -P /tmp & rm -rf tools", "builtin cd /tmp & rm -rf tools",
+                     "X=; $X cd /tmp & rm -rf tools")
+
+    def test_processo_a_parte_caso_vecchio(self):
+        self.fermati("(cd /tmp); rm -rf tools", "(cd /tmp) && rm -rf tools", "cd /tmp | true; rm -rf tools",
+                     "cd /tmp & rm -rf tools", "cd /tmp &\nrm -rf tools", "true | cd /tmp; rm -rf tools",
+                     "{ cd /tmp; } | true; rm -rf tools", "{\ncd /tmp\n} | true; rm -rf tools",
+                     "cd /tmp |& true; rm -rf tools", "coproc cd /tmp; rm -rf tools", "echo $(cd /tmp); rm -rf tools",
+                     "cd /tmp || rm -rf tools", "false && cd /tmp; rm -rf tools", "{ cd /tmp; }; rm -rf tools",
+                     "bash -c 'cd /tmp'; rm -rf tools", "echo 'a; cd /tmp; b'; rm -rf tools")
+
+    def test_dentro_un_comando_composto(self):
+        self.fermati("if true; then\ncd /tmp\nfi\nrm -rf tools", "while false; do\ncd /tmp\ndone\nrm -rf tools",
+                     "case x in x) cd /tmp;; esac; rm -rf tools", "for x in a; do cd /tmp; done; rm -rf tools")
+
+    def test_tabella_3_cd_che_non_riesce(self):
+        self.fermati("</nonesiste cd -P /tmp; rm -rf tools", "</nonesiste cd -- /tmp; rm -rf tools",
+                     "cd /tmp </nonesiste; rm -rf tools", "cd /nonesiste-di-certo; rm -rf tools",
+                     "pushd nonesiste-di-certo; rm -rf tools")
+
+    def test_meta_non_scritta_in_chiaro(self):
+        self.fermati("cd; rm -rf tools", "cd /tmp /usr; rm -rf tools", "cd -e /tmp; rm -rf tools", "popd; rm -rf tools",
+                     "cd ~; rm -rf tools", "cd $HOME; rm -rf tools", "cd '/tmp'; rm -rf tools", "\\cd /tmp; rm -rf tools",
+                     "cd /tm*; rm -rf tools", "pushd +1; rm -rf tools", "cd /tmp/../tmp; rm -rf tools")
+
+    def test_meta_che_la_shell_legge_in_un_altro_modo(self):
+        # la cartella `$X` c'è davvero, ma la shell va in `nonesiste`, non ci riesce e resta nella cartella condivisa
+        with tempfile.TemporaryDirectory() as tmp:
+            for nome in ("$X", "~", "a*"):
+                os.mkdir(os.path.join(tmp, nome))
+            self.fermati("cd %s/$X; rm -rf tools" % tmp, "cd %s/~; rm -rf tools" % tmp, "cd %s/a*; rm -rf tools" % tmp,
+                         variabili=dict(VARIABILI, X="nonesiste"))
+
+    def test_cd_in_un_testo_dato_alla_shell(self):
+        self.fermati("bash -c 'cd /tmp'; bash -c 'rm -rf tools'", "eval 'cd /tmp'; rm -rf tools",
+                     "echo $(cd /tmp); rm -rf tools")
+        self.liberi("echo $(cd /tmp; rm -rf tools)")
+
+    def test_prima_del_cd_solo_altri_cd_buoni(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.fermati("rm -rf %s; cd %s; rm -rf tools" % (tmp, tmp), "true; cd /tmp; rm -rf tools",
+                         "(true); cd /tmp; rm -rf tools", "cd /nonesiste-di-certo; cd /tmp; rm -rf tools",
+                         "cd $Y; cd tmp; rm -rf tools", "X=1; cd /tmp; rm -rf tools", "mv /tmp/a /tmp/b; cd /tmp; rm -rf tools")
+
+    def test_cd_ridefinito_nella_riga(self):
+        self.fermati("cd() { :; }; cd /tmp; rm -rf tools", "function cd { :; }; cd /tmp; rm -rf tools",
+                     "alias cd=true; cd /tmp; rm -rf tools", "enable -n cd; cd /tmp; rm -rf tools",
+                     "disable cd; cd /tmp; rm -rf tools", "eval 'c\\d() { :; }'; cd /tmp; rm -rf tools",
+                     "cd /tmp; rm -rf tools; cd() { :; }")
+
+    def test_cd_funzione_esportata(self):
+        for nome in ("BASH_FUNC_cd%%", "BASH_FUNC_pushd%%", "BASH_FUNC_builtin()"):
+            self.fermati("builtin cd /tmp; rm -rf tools", "pushd /tmp; rm -rf tools",
+                         variabili=dict(VARIABILI, **{nome: "() {  :\n}"}))
+        self.liberi("cd /tmp; rm -rf tools", variabili=dict(VARIABILI, **{"BASH_FUNC_altro%%": "() {  :\n}"}))
+
+    def test_meta_sul_disco(self):
+        """Con una cartella condivisa vera: la meta deve esserci, senza `..` e, con `CDPATH`, solo se comincia con `/`."""
+        with CasaFinta() as (casa, condivisa, tema):
+            def decidi_qui(comando, **altre):
+                return guardiano.decidi_comando(comando, str(condivisa), str(condivisa), dict(HOME=str(casa), **altre))
+
+            for comando in ("cd work/tema; git checkout .", "cd ./work/tema && git checkout .",
+                            "cd %s; git checkout ." % tema, "cd work && cd tema && git checkout .",
+                            "cd work\n\ncd tema; git checkout ."):
+                with self.subTest(comando=comando):
+                    self.assertIsNone(decidi_qui(comando))
+            for comando in ("cd work/nonesiste; git checkout .", "cd work/tema/../tema; git checkout .",
+                            "CDPATH=/tmp; cd work/tema; git checkout .", "cd work/tema | true; git checkout ."):
+                with self.subTest(comando=comando):
+                    self.assertEqual(decidi_qui(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+            self.assertEqual(decidi_qui("cd work/tema; git checkout .", CDPATH="/tmp"),
+                             ("blocca", guardiano.MOTIVO_COMANDO))
+            self.assertIsNone(decidi_qui("cd %s; git checkout ." % tema, CDPATH="/tmp"))
+
+    def test_i_cd_buoni_restano_liberi(self):
+        self.liberi("builtin cd /tmp; rm -rf tools", "cd -P /tmp; rm -rf tools", "cd -- /tmp; rm -rf tools",
+                    "cd -L /tmp; rm -rf tools", "cd /tmp && rm -rf tools", "cd /tmp\nrm -rf tools",
+                    "pushd /tmp; rm -rf tools", "cd /tmp; cd /usr && cd bin; rm -rf tools",
+                    "cd /tmp && git checkout . && cd /usr; rm -rf tools", "builtin cd -P -- /tmp; rm -rf tools")
+        self.liberi("cd usr; rm -rf tools", "cd ./usr && cd bin; rm -rf tools", cwd="/")
+
+    def test_sudo_con_opzioni_attaccate(self):
+        for cartella in (RADICE_FINTA + "/work/tema", "/tmp"):
+            self.fermati("sudo -Es git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                         "sudo -sE git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                         "sudo -Ei git commit -m 'nota; rm -rf ~/Ai-Software-House'", cwd=cartella)
 
 
 class DaEvento(unittest.TestCase):

@@ -22,9 +22,14 @@ Il messaggio si guarda lo stesso, nel dubbio, se davanti a git c'è `eval`, `sud
 c'è un'opzione sconosciuta.
 Una parola iniziale che è solo una variabile vuota o che non si legge sparisce, come fa la shell (`${X:-} rm …`).
 `~`, `~utente`, `~+`, `~-`, `$HOME`, `${X:-riserva}` e le variabili scritte nella riga o nell'ambiente si sciolgono.
-`cd`, `pushd` e `popd` spostano la cartella (e `$PWD`, `$OLDPWD`) solo se davanti hanno parole che li lasciano nella
-stessa shell: assegnazioni, rinvii, `builtin`, `eval`, parole della shell, variabili vuote di certo. Dopo `timeout`,
-`env`, `sudo`, `"$X"` e simili il `cd` gira in un altro processo, o nel dubbio: si resta nella cartella di prima.
+La riga si guarda due volte e si ferma se una delle due ferma: una volta seguendo ogni `cd`, `pushd` e `popd` (con
+`$PWD` e `$OLDPWD`), e una volta restando nella cartella di prima. Restando, si segue un `cd` solo nel caso buono, in
+cui la shell lo fa di certo (ordine G56, quinto riparo, `_cd_sicuro`): il pezzo è da solo `cd` o `pushd`, al più con
+`builtin` davanti e `-P`, `-L`, `--`, e una sola meta scritta in chiaro che c'è sul disco; niente davanti (variabili,
+assegnazioni, rinvii, `eval`, parole della shell); sta al primo livello della riga, fra l'inizio, `;`, `&&` o a capo e
+`;`, `&&`, a capo o la fine (non fra tonde o graffe, non accanto a `|`, `||`, `|&`, non prima di un `&` solo); prima di
+lui nella riga ci sono solo altri `cd` del caso buono; nessuno chiama `cd`, `pushd`, `popd` o `builtin` una funzione o
+un alias. In ogni altro caso si resta dove si era.
 `$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli accenti gravi si guardano anche
 dentro; `>|` vale come `>`. La cartella condivisa si trova con git (`--git-common-dir`) partendo da questo file e
 dalla cartella corrente, mai da un percorso scritto a mano.
@@ -88,7 +93,14 @@ _UNA_VARIABILE = re.compile(r"\$(?:__g\d+g|[A-Za-z_]\w*)")
 _NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
 _SUDO_SHELL = re.compile(r"-[a-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
-_PAROLE_SHELL = {"then", "do", "else", "elif", "!", "if", "while", "until", "time"}  # solo senza virgolette
+_CD_OPZIONI = {"-P", "-L", "--"}
+_IN_CHIARO = re.compile(r"[\w./@,:][\w./@,:+-]*")  # niente `$`, `~`, `*`, virgolette, barre, graffe
+_PRIMA_BUONA = ("", ";", "\n", "&&")  # il segno prima di un `cd` del caso buono
+_DOPO_BUONA = ("", ";", "\n", "&&")
+_DOPPI = ("&&", "||", "|&", "&|", ";;", ";&", ";|")
+_RIDEFINISCE = re.compile(r"\balias\b|(?:^|[\s;&|({])(?:function\s+)?(?:cd|pushd|popd|builtin)\s*\(\s*\)"
+                          r"|\bfunction\s+(?:cd|pushd|popd|builtin)\b")
+_FUNZIONE_ESPORTATA = re.compile(r"BASH_FUNC_(?:cd|pushd|popd|builtin)(?:%%|\(\))")
 _TIMEOUT_CON_VALORE = ("-s", "-k", "--signal", "--kill-after")
 _CON_VALORE = {"touch": {"-t", "-r", "-d", "-A"}, "truncate": {"-s", "-r", "--size", "--reference"},
                "sed": {"-e", "-f", "-l", "--expression", "--file"}}
@@ -471,34 +483,31 @@ def _vuota(parola, variabili):
     return valore == "" or "$" in valore
 
 
-def _vuota_di_certo(parola, variabili, comando):
-    """Vero se la parola, scritta senza virgolette, è solo una variabile che vale vuoto con certezza: il valore letto
-    è vuoto, la riga non prende variabili da fuori (`source`, `.`, `eval`) e i suoi nomi nella riga compaiono solo
-    come `$NOME`, `${NOME…}` o `NOME=` (non `read NOME`, `for NOME in`). Fra virgolette (`"$X"`) non è mai vuota."""
-    if _UNA_VARIABILE.fullmatch(parola) is None or _espandi(parola, variabili) != "" or _CARICA.search(comando):
-        return False
-    nomi = re.findall(r"[A-Za-z_]\w*", variabili.get(_GRAFFE, {}).get(parola[1:], parola[1:]))
-    return not any(re.search(r"(?<![$\w{])" + nome + r"(?![\w=])", comando) for nome in nomi)
+def _cd_ridefinito(comando, variabili):
+    """Vero se nella riga o nell'ambiente `cd`, `pushd`, `popd` o `builtin` possono essere una funzione o un alias
+    (`cd() { :; }`, `function cd`, `alias`, una funzione esportata `BASH_FUNC_cd%%`): allora non si sa cosa fanno."""
+    return (_RIDEFINISCE.search(comando) is not None
+            or any(_FUNZIONE_ESPORTATA.fullmatch(nome) for nome in variabili if isinstance(nome, str)))
 
 
-def _stessa_shell(pezzo, quante, variabili, comando):
-    """Vero se le parole davanti alle ultime `quante` del pezzo lasciano il comando nella shell di adesso (così un
-    `cd` cambia davvero la cartella): assegnazioni, rinvii, `builtin`, `eval`, le parole della shell scritte senza
-    virgolette e le variabili vuote con certezza. Con altro davanti (`timeout`, `env`, `nice`, `sudo`, `command`,
-    `"$X"`, una variabile che non si legge) il `cd` gira in un altro processo, o nel dubbio: si resta dove si era."""
+def _cd_sicuro(pezzo, contorno, dove, variabili, comando):
+    """Vero solo nel caso buono, in cui la shell fa il `cd` di certo e nella shell di adesso (ordine G56, quinto
+    riparo): il pezzo, scritto così, è da solo `cd` o `pushd`, al più con `builtin` davanti e `-P`, `-L`, `--`, e una
+    sola meta scritta in chiaro, senza `..`, che c'è sul disco e si può aprire. `contorno` sono i segni prima e dopo
+    il pezzo (None se non si sanno): devono essere l'inizio, `;`, `&&`, a capo o la fine. Con `CDPATH` una meta che
+    non comincia con `/` non si legge."""
     grezze = [trovata.group() for trovata in regola.PAROLA.finditer(pezzo)]
-    davanti, i = grezze[:len(grezze) - quante], 0
-    while i < len(davanti):
-        parola = davanti[i]
-        if regola.REDIREZIONE.match(parola):
-            i += 2 if regola.SOLO_REDIREZIONE.fullmatch(parola) else 1
-            continue
-        if not (parola in _PAROLE_SHELL or regola.ASSEGNAZIONE.match(parola)
-                or regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, parola) in ("builtin", "eval")
-                or _vuota_di_certo(parola, variabili, comando)):
-            return False
-        i += 1
-    return True
+    grezze = grezze[1:] if grezze[:1] == ["builtin"] else grezze
+    if (contorno is None or contorno[0] not in _PRIMA_BUONA or contorno[1] not in _DOPO_BUONA or dove is None
+            or len(grezze) < 2 or grezze[0] not in ("cd", "pushd")
+            or any(parola not in _CD_OPZIONI for parola in grezze[1:-1])):
+        return False
+    meta = grezze[-1]
+    if (not _IN_CHIARO.fullmatch(meta) or ".." in meta.split("/") or _cd_ridefinito(comando, variabili)
+            or variabili.get("CDPATH") and not meta.startswith("/")):
+        return False
+    nuova = os.path.realpath(os.path.join(dove, meta))
+    return os.path.isdir(nuova) and os.access(nuova, os.X_OK)
 
 
 def _comando_vero(parole, variabili=None):
@@ -630,12 +639,13 @@ def _con_barra(pezzo):
     return (len(prima) - len(prima.rstrip("\\"))) % 2 == 1
 
 
-def _spezza(testo):
-    """I comandi del testo, spezzati a `;`, `|`, `&`, `(`, `)`, `$(`, a capo e accento grave solo fuori dalle
-    virgolette e dalle barre (un `;` o una `(` in un messaggio di commit non apre un comando); `{` e `}` solo quando
+def _taglia(testo):
+    """(pezzi, segni): i comandi del testo e i segni che li separano, uno fra ogni due pezzi (`$(` per `$(`); segni
+    None se un apice resta aperto. I comandi sono spezzati a `;`, `|`, `&`, `(`, `)`, `$(`, a capo e accento grave
+    solo fuori dalle virgolette e dalle barre (un `;` o una `(` in un messaggio di commit non apre un comando); `{` e `}` solo quando
     sono parole da sole. Un `#` all'inizio di una parola apre un commento fino all'a capo (non dopo uno spazio con la
     barra davanti). Se un apice resta aperto, nel dubbio si spezza come prima, senza guardare le virgolette."""
-    pezzi, pezzo, apice, i = [], "", None, 0
+    pezzi, segni, pezzo, apice, i = [], [], "", None, 0
     while i < len(testo):
         c = testo[i]
         if c == "\\" and apice != "'":
@@ -651,11 +661,12 @@ def _spezza(testo):
             continue
         elif _separa(testo, i, pezzo):
             pezzi.append(pezzo)
+            segni.append("$(" if c == "$" else c)
             pezzo, i = "", i + (2 if c == "$" else 1)
             continue
         pezzo += c
         i += 1
-    return regola.SEPARATORI.split(testo) if apice else pezzi + [pezzo]
+    return (regola.SEPARATORI.split(testo), None) if apice else (pezzi + [pezzo], segni)
 
 
 def _posto_comando(parole):
@@ -707,29 +718,51 @@ def _senza_messaggio(pezzo):
     return pezzo
 
 
+def _segno(pezzi, segni, j):
+    """Il segno fra il pezzo `j` e il pezzo `j + 1`: due segni con in mezzo un pezzo vuoto sono uno solo (`&&`, `||`,
+    `|&`)."""
+    if j + 1 < len(segni) and pezzi[j + 1] == "" and segni[j] + segni[j + 1] in _DOPPI:
+        return segni[j] + segni[j + 1]
+    if j > 0 and pezzi[j] == "" and segni[j - 1] + segni[j] in _DOPPI:
+        return segni[j - 1] + segni[j]
+    return segni[j]
+
+
+def _contorni(pezzi, segni):
+    """Per ogni pezzo i segni (prima, dopo): `""` all'inizio e alla fine; None per tutti se un apice resta aperto."""
+    if segni is None:
+        return [None] * len(pezzi)
+    return [("" if k == 0 else _segno(pezzi, segni, k - 1), "" if k == len(segni) else _segno(pezzi, segni, k))
+            for k in range(len(pezzi))]
+
+
 def _pezzi(testo):
     """I comandi del testo. Un comando che non è `cd` si guarda anche spezzato senza guardare le virgolette: un
     testo fra apici dato a un programma (`su -c '…'`, `ssh casa '…'`, `git rebase -x '…'`) nel dubbio può essere un
     comando. Per git prima si toglie solo il testo del messaggio (`_senza_messaggio`). Anche `cd` si guarda spezzato
-    quando la shell può rileggerlo (`eval cd '…'`, un `$(…)` che non si legge)."""
+    quando la shell può rileggerlo (`eval cd '…'`, un `$(…)` che non si legge).
+    Dà (pezzo, contorno): i segni prima e dopo il pezzo (`_contorni`); None per i pezzi spezzati dentro le
+    virgolette. I testi di `bash -c` vengono dopo la riga che li contiene: lì la catena di `_decidi` è già rotta."""
     for interno, per_tutti in regola._testi(testo):
         if per_tutti:
-            for pezzo in _spezza(interno):
-                yield pezzo
+            pezzi, segni = _taglia(interno)
+            contorni = _contorni(pezzi, segni)
+            for pezzo, contorno in zip(pezzi, contorni):
+                yield pezzo, contorno
                 sotto = regola.SEPARATORI.split(_senza_messaggio(pezzo))
                 vere = regola._parole_vere(pezzo)
                 parole = _comando_vero(vere)[0]
                 if len(sotto) > 1 and ((parole or [""])[0] not in ("cd", "pushd", "popd")
                                        or _nel_dubbio(pezzo, vere, parole)):
-                    yield from sotto
+                    yield from ((pezzetto, None) for pezzetto in sotto)
 
 
 def decidi_comando(comando, cwd, radice, variabili):
     """("blocca", MOTIVO_COMANDO) se il comando tocca la cartella condivisa `radice`, altrimenti None.
 
-    Un `cd` con davanti parole che non lo lasciano di certo nella stessa shell (`timeout`, `nice`, `"$X"`…) nel dubbio
-    vale in tutti e due i modi: la riga si guarda una volta restando nella cartella di prima e una volta seguendo il
-    `cd`, e si ferma se la ferma una delle due."""
+    Ogni `cd` nel dubbio vale in tutti e due i modi: la riga si guarda una volta restando nella cartella di prima
+    (tranne il caso buono, `_cd_sicuro`, quando prima di lui ci sono solo altri `cd` del caso buono) e una volta
+    seguendo ogni `cd`, e si ferma se la ferma una delle due."""
     _carica_regola()
     return _decidi(comando, cwd, radice, variabili, False) or _decidi(comando, cwd, radice, variabili, True)
 
@@ -740,18 +773,22 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre):
     variabili[_GRAFFE] = graffe
     incerti, nominata = False, False
     for testo in _testi(comando, graffe):
-        dove, pila = cwd, []
+        dove, pila, catena = cwd, [], True
         variabili["PWD"], variabili["OLDPWD"] = cwd, prima
-        for pezzo in _pezzi(testo):
+        for pezzo, contorno in _pezzi(testo):
             parole = regola._parole_vere(pezzo)
+            vuoto = not parole and contorno is not None and contorno[0] in _PRIMA_BUONA
             _ricorda(parole, variabili)
             letti = [_luogo(parola, dove, variabili) for parola in parole if parola.startswith(("/", "~", "$"))]
             nominata = nominata or any(luogo and not luogo[1] and _protetto(luogo, radice) for luogo in letti)
             parole, da_xargs = _comando_vero(parole, variabili)
             luoghi = _scritture(pezzo, dove, variabili, comando or "")
             nome = os.path.basename(parole[0]) if parole else ""
+            sicuro = catena and parole[:1] in (["cd"], ["pushd"]) and _cd_sicuro(pezzo, contorno, dove, variabili,
+                                                                             comando or "")
+            catena = catena and (sicuro or vuoto)
             if parole and parole[0] in ("cd", "pushd", "popd"):
-                if segui_sempre or _stessa_shell(pezzo, len(parole), variabili, comando or ""):
+                if segui_sempre or sicuro:
                     dove = _sposta(parole, dove, variabili, pila)
             elif nome == "git":
                 luoghi += [(luogo, "git") for luogo in _git(parole, dove, variabili)]

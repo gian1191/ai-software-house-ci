@@ -440,9 +440,13 @@ tools/git-hooks/pre-push
 tools/session_sync.sh
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L282, ordine G56)
 tools/hooks/cartella_condivisa.py
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L97, ordini K70, K69 e K71)
+tools/hooks/main_protetto.py
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L281, ordine G55)
 tools/land_automatico.py
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e il 20/12 alle 15:14 ha scritto «sì» nel thread della sessione per questa riga (sessione L258, ordine K92)
 scripts/import_project.sh
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L284, ordine G58)
 tools/session_sync.sh
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L303, ordine G80)
+tools/hooks/main_protetto.py
