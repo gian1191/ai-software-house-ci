@@ -93,6 +93,13 @@ MOTIVO_RETE = ("Questo comando contiene un programma che esegue un testo come co
                "python, perl, …) e, da qualche parte, un comando di git vietato. Il guardiano non sa dire se quel testo "
                "diventa davvero un comando: nel dubbio si ferma. Se è solo un testo (un messaggio, una nota), scrivilo "
                "in un file con lo strumento di scrittura, non dentro il comando.")
+# G81, nota 1 del giudizio della richiesta 988: quando la rete ferma un invio in un ramo principale, l'avviso lo dice
+MOTIVO_RETE_MAIN = ("Questo comando contiene un programma che esegue un testo come comando (una shell, eval, xargs, "
+                    "watch, un comando di git che ne fa partire un altro, …) e, dentro, un invio diretto in un ramo "
+                    "principale. " + MOTIVO_MAIN)
+MOTIVO_PROGRAMMA = ("Mai scrivere nelle impostazioni di git un programma da far partire (core.editor, core.pager, "
+                    "sequence.editor, core.sshCommand, diff.external, credential.helper, …): git lo farebbe partire "
+                    "più tardi, da solo, e il guardiano non lo vedrebbe. Se serve davvero, lo fa Titolare a mano.")
 MOTIVO_LUCCHETTO_TESTO = ("Questo comando nomina il lucchetto di git (no-verify, hooksPath, git-hooks) e ha anche una "
                           "barra |, un < o un pezzo che può far diventare comando un testo (read, ., source, eval, $x). "
                           "Nel dubbio il guardiano si ferma. Per leggere un file del lucchetto usa lo strumento di "
@@ -211,6 +218,13 @@ _CHIAVE_TUTTI = re.compile(r"(remote|push|alias|branch|url|include|includeif)\.|
 _CHIAVI_APERTE = re.compile(r"push\.autosetupremote|branch\..+\.description", re.I)
 # K68: la chiave che dice a git dove sta il lucchetto
 _CHIAVE_GANCI = re.compile(r"core\.hookspath\b", re.I)
+# G81: le impostazioni che nominano un programma che git fa partire da solo (con una shell, quasi sempre)
+_CHIAVE_PROGRAMMA = re.compile(
+    r"core\.(pager|editor|sshcommand|askpass|fsmonitor|gitproxy|alternaterefscommand)|sequence\.editor|pager\..+"
+    r"|diff\.(external|.+\.(command|textconv))|(difftool|mergetool)\..+\.(cmd|path)|merge\..+\.driver"
+    r"|filter\..+\.(clean|smudge|process)|credential\.(.+\.)?helper|gpg\.(.+\.)?program|interactive\.difffilter"
+    r"|uploadpack\.packobjectshook|sendemail\.(.+\.)?(tocmd|cccmd|headercmd|smtpserver)|web\.browser"
+    r"|(browser|man|guitool|trailer)\..+\.(cmd|command|path)|instaweb\.httpd|submodule\..+\.update|hook\..+", re.I)
 _CONFIG_TOGLIE = ("--unset", "--unset-all", "unset", "--remove-section", "remove-section")
 _CONFIG_LEGGE = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "get", "-l", "--list", "list",
                  *_CONFIG_TOGLIE)
@@ -368,6 +382,8 @@ def _git_config(resto):
     scrive = len(argomenti) >= 2 or any(p in _CONFIG_SCRIVE for p in resto[1:])
     if scrive and any(_tocca_ganci(p) for p in argomenti):
         return MOTIVO_GANCI
+    if scrive and argomenti and _CHIAVE_PROGRAMMA.fullmatch(argomenti[0].split("=", 1)[0]):
+        return MOTIVO_PROGRAMMA  # G81: git farebbe partire quel programma più tardi, senza il guardiano
     # K71: solo la chiave scritta (la prima parola) può essere una delle due aperte; rinominare sezioni mai
     rinomina = any(p in ("--rename-section", "rename-section") for p in resto[1:])
     vietata = [_chiave_vietata(p) if i == 0 and not rinomina else _CHIAVE_TUTTI.match(p) is not None
@@ -753,6 +769,31 @@ _SHELL_CON_VALORE = ("-o", "+o", "-O", "+O", "--rcfile", "--init-file")
 _ESECUTORI = {"eval", "source", "xargs", "script", "expect", "parallel", "watch", "su", "sudo"}
 _INGRESSO_NEL_TESTO = re.compile(r"/dev/+(\./+)*(stdin|fd/)|/proc/[^\s]*fd")
 _RETE_GIT = re.compile(r"(?<![\w.-])(git|gh)(?![\w.-])[^;&|\n<>]*")
+# G81: la stessa ricerca senza consumare il testo: un secondo `git` nello stesso pezzo si trova anche lui
+_RETE_GIT_DENTRO = re.compile(r"(?<![\w.-])(?=((?:git|gh)(?![\w.-])[^;&|\n<>]*))")
+# G81: le variabili dell'ambiente che nominano un programma che git (o il suo impaginatore) fa partire
+_AMBIENTE_PROGRAMMA = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "PAGER", "EDITOR", "VISUAL",
+                       "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "SSH_ASKPASS",
+                       "GIT_PROXY_COMMAND", "LESSOPEN", "LESSCLOSE"}
+_ASSEGNA_PROGRAMMA = re.compile(r"(?<![\w$])(" + "|".join(sorted(_AMBIENTE_PROGRAMMA)) + r")=")
+# G81: i sottocomandi di git con un'opzione che vuole un comando da far partire: (opzioni lunghe, lettere corte,
+# lettere che vogliono il valore attaccato). `bisect run` e `submodule foreach` a parte: il comando è tutto il resto.
+_OPZIONI_PROGRAMMA = {
+    "rebase": (("--exec",), "x", ""),
+    "difftool": (("--extcmd",), "x", ""),
+    "fetch": (("--upload-pack",), "", ""),
+    "pull": (("--upload-pack",), "", ""),
+    "clone": (("--upload-pack",), "u", ""),
+    "ls-remote": (("--upload-pack",), "", ""),
+    "push": (("--receive-pack", "--exec"), "", ""),
+    "archive": (("--exec",), "", ""),
+    "send-email": (("--to-cmd", "--cc-cmd", "--header-cmd", "--smtp-server"), "", ""),
+    "grep": (("--open-files-in-pager",), "", "O"),
+    "instaweb": (("--httpd", "--browser"), "db", ""),
+    "filter-branch": (("--setup", "--env-filter", "--tree-filter", "--index-filter", "--parent-filter",
+                       "--msg-filter", "--commit-filter", "--tag-name-filter"), "", ""),
+}
+_TESTO_IGNOTO = "$__programma_ignoto__"  # un programma che arriva dall'ambiente: non si sa leggere
 _SPEGNE_LUCCHETTO = re.compile(r"no-veri|hookspath|git-hooks", re.I)  # git accetta `--no-veri` per `--no-verify`
 # `||` non è una barra: dopo `||` conta solo un testo eseguito (`|| $x`, `|| . f`), come dopo `;`
 _TESTO_IN_COMANDO = re.compile(r"(?<!\|)\|(?!\|)|<|(?:^|[;&(){}\n]|\|\||\b(?:do|then|else)\s)\s*(?:(?:command|builtin)\s+)*(?:(?:read|awk|source|eval|trap|\.)(?:\s|$)|\$)")
@@ -996,10 +1037,79 @@ def _e_esecutore(parola):
             or _INGRESSO_NEL_TESTO.search(parola) is not None)
 
 
+def _programmi_nelle_impostazioni(opzioni, parole):
+    """G81: i programmi scritti nelle impostazioni passate a git sulla riga (`-c core.pager=…`, `--config-env=…`)."""
+    testi = []
+    for i, parola in enumerate(opzioni):
+        prossima = parole[i + 1] if i + 1 < len(parole) else ""
+        if parola == "-c" or parola.startswith("-c") and "=" in parola:
+            chiave, uguale, valore = (prossima if parola == "-c" else parola[2:]).partition("=")
+            if uguale and _CHIAVE_PROGRAMMA.fullmatch(chiave):
+                testi.append(valore.removeprefix("!"))
+        elif parola == "--config-env" or parola.startswith("--config-env="):
+            chiave = (prossima if parola == "--config-env" else parola.split("=", 1)[1]).split("=", 1)[0]
+            if _CHIAVE_PROGRAMMA.fullmatch(chiave):
+                testi.append(_TESTO_IGNOTO)
+    return testi
+
+
+def _valori_delle_opzioni(argomenti, lunghe, corte, attaccate):
+    """G81: i valori delle opzioni che vogliono un comando. Anche le forme accorciate (`--exe`), con `=` o staccate,
+    e le lettere corte unite (`-ix cmd`, `-xcmd`): nel dubbio si prende il valore."""
+    valori = []
+    for i, parola in enumerate(argomenti):
+        prossima = argomenti[i + 1] if i + 1 < len(argomenti) else ""
+        if parola.startswith("--"):
+            nome, uguale, valore = parola.partition("=")
+            if len(nome) >= 3 and any(intera.startswith(nome) for intera in lunghe):
+                valori.append(valore if uguale else prossima)
+        elif re.fullmatch(r"-[A-Za-z].*", parola, re.S):
+            for j, lettera in enumerate(parola[1:], start=2):
+                if lettera in corte or (lettera in attaccate and parola[j:]):
+                    valori.append(parola[j:] or prossima)
+                    break
+    return valori
+
+
+def _testi_di_git(argomenti):
+    """G81: i testi che git fa partire come comandi: le opzioni che vogliono un comando (`rebase --exec`, `difftool -x`,
+    `filter-branch --tree-filter`, …), `bisect run …`, `submodule foreach …` e i programmi delle impostazioni passate
+    sulla riga. `argomenti` sono le parole dopo `git`."""
+    _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
+    testi = _programmi_nelle_impostazioni(argomenti[:inizio], argomenti)
+    if inizio >= len(argomenti):
+        return testi
+    sotto, resto = argomenti[inizio].lower(), argomenti[inizio + 1:]
+    if sotto == "bisect" and resto[:1] == ["run"]:
+        testi.append(shlex.join(resto[1:]))
+    elif sotto == "submodule" and "foreach" in resto:
+        dopo = resto[resto.index("foreach") + 1:]
+        _, salta = _opzioni_e_resto(dopo, ())
+        testi.append(" ".join(dopo[salta:]))
+    elif sotto in _OPZIONI_PROGRAMMA:
+        testi += _valori_delle_opzioni(resto, *_OPZIONI_PROGRAMMA[sotto])
+    return testi
+
+
+def _pezzi_git(testo):
+    """G81: ogni pezzo che comincia con `git` o `gh`, fino al separatore, anche quando sta dentro un altro pezzo
+    (`git rebase -x git push …` dà due pezzi: il secondo si giudica da solo)."""
+    return [trovato.group(1) for trovato in _RETE_GIT_DENTRO.finditer(testo)]
+
+
+def _git_esegue(pulito):
+    """G81: nel testo (virgolette tolte) git fa partire un altro comando, o un programma scritto nell'ambiente."""
+    if _ASSEGNA_PROGRAMMA.search(pulito):
+        return True
+    return any(parole[0] == "git" and _testi_di_git(parole[1:])
+               for parole in (pezzo.split() for pezzo in _pezzi_git(pulito)))
+
+
 def _ha_esecutore(testo):
-    """Vero se nel testo (virgolette e barre rovesce tolte) c'è una parola che esegue un testo come comando."""
+    """Vero se nel testo (virgolette e barre rovesce tolte) c'è una parola che esegue un testo come comando.
+    G81: vale anche un comando di git che ne fa partire un altro (`rebase --exec`, `-c core.pager=…`, …)."""
     pulito = re.sub(r"[\"'\\]", "", testo or "")
-    return any(_e_esecutore(p) for p in re.split(r"[\s;|&()<>`$={}]+", pulito) if p)
+    return any(_e_esecutore(p) for p in re.split(r"[\s;|&()<>`$={}]+", pulito) if p) or _git_esegue(pulito)
 
 
 def _comando_della_shell(argomenti):
@@ -1282,6 +1392,8 @@ def _testi_annidati(nome, argomenti, testi):
         return [" ".join(argomenti)]
     if nome == "alias":
         return [p.split("=", 1)[1] for p in argomenti if "=" in p]
+    if nome == "git":
+        return _testi_di_git(argomenti)  # G81: `rebase --exec`, `-c core.pager=…`, `bisect run`, …
     return []
 
 
@@ -1352,7 +1464,12 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
     if _variabili_config(segmento["parole"]):
         return ("blocca", MOTIVO_TUTTI)
     parole, interni = _senza_davanti(segmento["parole"], stato)
+    # G81: `GIT_EDITOR='…' git commit`, `export GIT_PAGER=…`: il programma scritto davanti è un testo eseguito
+    programmi = [p.split("=", 1)[1] for p in segmento["parole"][:len(segmento["parole"]) - len(parole)]
+                 if p.split("=", 1)[0] in _AMBIENTE_PROGRAMMA and "=" in p]
     risultato = _primo_fermo(interni, stato, profondita)
+    for programma in programmi:
+        risultato = risultato or _esegui_testo(programma, stato, profondita)
     for bersaglio in segmento["scritture"]:
         motivo = _giudica_bersaglio(_risolvi(bersaglio, stato["variabili"], stato["annidati"]), stato["dove"])
         risultato = risultato or (("blocca", motivo) if motivo else None)
@@ -1456,13 +1573,16 @@ def decidi(comando, ramo_corrente, ramo_di=None):
             or (None if libera else _invio_da_allargare(comando)))
 
 
-def _invio_da_allargare(comando):
+def _invio_da_allargare(comando, dentro=False):
     """Giudizio bis della PR 979: fuori dal caso stretto di `_stella_libera` (più righe, un `#`, apici a metà),
     ogni `git push` scritto nel comando, ovunque stia, è fermo se ha un pezzo che la shell allarga o cambia (`*`,
     `?`, `[`, `{`, `$`, apici inversi). Serve quando la lettura pulita non vede l'invio: un apostrofo in un commento
-    la inganna (la shell salta il commento, la lettura no) e l'invio sparisce dentro un finto testo fra apici."""
-    for pezzo in _RETE_GIT.finditer(re.sub(r"[()]", " ", comando or "")):
-        parole = _senza_virgolette(pezzo.group(0)).split()
+    la inganna (la shell salta il commento, la lettura no) e l'invio sparisce dentro un finto testo fra apici.
+    G81: con `dentro` (la rete di sicurezza) si guarda anche un `git push` dentro un pezzo già trovato."""
+    testo = re.sub(r"[()]", " ", comando or "")
+    pezzi = _pezzi_git(testo) if dentro else [pezzo.group(0) for pezzo in _RETE_GIT.finditer(testo)]
+    for pezzo in pezzi:
+        parole = _senza_virgolette(pezzo).split()
         if os.path.basename(parole[0]) != "git":
             continue
         _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
@@ -1500,13 +1620,18 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if not _ha_esecutore(pulito):
         return None
-    for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):
-        if _segmento(pezzo.group(0).split(), ramo, ramo_di):
-            return ("blocca", MOTIVO_RETE)
-        # giudizio ter: qui gli apici sono già tolti, quindi un invio con un pezzo che la shell allarga è sempre fermo
-        # (un file scritto con `echo` e letto da una shell, `watch`), come su `sviluppo`
-        if _invio_da_allargare(pezzo.group(0)):
-            return ("blocca", MOTIVO_CHIARO)
+    # G81: ogni `git` e `gh`, anche dentro un pezzo già trovato (`git rebase -x 'git push …'`): si giudica da solo
+    vietati = [_segmento(pezzo.split(), ramo, ramo_di) for pezzo in _pezzi_git(re.sub(r"[(){}`$]", " ", pulito))]
+    vietati = [motivo for _, motivo in filter(None, vietati)]
+    # G81, nota 1 del giudizio della 988: un invio in un ramo principale lo dice anche nell'avviso
+    nel_ramo = MOTIVO_MAIN in vietati
+    # G80: con un esecutore, un invio con un pezzo che la shell allarga (`{`, `$`, apici rovesciati, `*`, …) è
+    # sempre fermo. Va guardato qui, PRIMA di togliere `{}`, `$`, apici rovesciati e parentesi: dopo non si vedono
+    # più, e `ai/x{:main,}` letto da una shell diventa due invii, uno dei quali va in main
+    if _invio_da_allargare(pulito, dentro=True):
+        return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_CHIARO)
+    if vietati:
+        return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_RETE)
     return None
 
 
