@@ -387,8 +387,11 @@ def _variabili_config(parole):
 
 def _sotto_ai(spec):
     """K71: la destinazione dell'invio resta tra i rami `ai/`: `refs/heads/ai/…` scritto per intero (con l'asterisco
-    git vuole il nome intero), oppure `ai/…` senza asterisco, che git completa in `refs/heads/ai/…`."""
+    git vuole il nome intero), oppure `ai/…` senza asterisco, che git completa in `refs/heads/ai/…`.
+    Giudizio ter: una destinazione con `..` non è mai sotto `ai/` (`refs/heads/ai/../main` esce dalla cartella)."""
     destinazione = spec.split(":")[-1]
+    if ".." in destinazione:
+        return False
     if "*" in destinazione:
         return destinazione.startswith("refs/heads/ai/")
     return destinazione.startswith(("refs/heads/ai/", "ai/"))
@@ -396,8 +399,12 @@ def _sotto_ai(spec):
 
 def _tutti_i_rami(opzioni, refspec):
     """K59: `--mirror`, `--prune`, `--all`, `--branches` (anche accorciati), un `*` o una destinazione vuota.
-    K71: `--prune` e l'asterisco sono liberi quando c'è almeno un nome e ogni destinazione resta sotto `refs/heads/ai/`."""
+    K71: `--prune` e l'asterisco sono liberi quando c'è almeno un nome e ogni destinazione resta sotto `refs/heads/ai/`.
+    Giudizio ter: l'asterisco non è mai libero con la sinistra vuota (`:refs/heads/ai/*`) o con `--delete`/`-d`:
+    lì resta fermo come su `sviluppo`."""
     if any(_inizio_di(o, intera, minimo) for o in opzioni for intera, minimo in _TUTTI if intera != "--prune"):
+        return True
+    if any("*" in p for p in refspec) and (_ha_cancella(opzioni) or any(p.startswith(":") for p in refspec)):
         return True
     if any(_inizio_di(o, "--prune", "--pr") for o in opzioni) or any("*" in p for p in refspec):
         return not refspec or not all(_sotto_ai(p) for p in refspec)
@@ -1496,6 +1503,10 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
     for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):
         if _segmento(pezzo.group(0).split(), ramo, ramo_di):
             return ("blocca", MOTIVO_RETE)
+        # giudizio ter: qui gli apici sono già tolti, quindi un invio con un pezzo che la shell allarga è sempre fermo
+        # (un file scritto con `echo` e letto da una shell, `watch`), come su `sviluppo`
+        if _invio_da_allargare(pezzo.group(0)):
+            return ("blocca", MOTIVO_CHIARO)
     return None
 
 

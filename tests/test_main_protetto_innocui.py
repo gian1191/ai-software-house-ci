@@ -167,15 +167,49 @@ class TestAsteriscoSenzaApici(Base):
         # dentro un testo annidato (`eval`, `sh -c`, `$(…)`) l'asterisco è sempre fermo; finito il testo annidato,
         # il comando di fuori torna libero. Se il `finally` di `_decidi` non rimettesse il valore di prima, l'invio
         # dopo resterebbe fermo
-        self.liberi(("eval true; git push origin 'refs/heads/ai/*'", "sh -c true && git push origin 'refs/heads/ai/*'",
-                     "echo $(date) && git push origin 'refs/heads/ai/*'"))
-        self.fermati(("eval git push origin 'refs/heads/ai/*'", "eval true; eval git push origin 'refs/heads/ai/*'"))
+        self.liberi(("echo $(date) && git push origin 'refs/heads/ai/*'",))
+        # giudizio ter: con un esecutore nel comando (`eval`, `sh -c`) la rete di sicurezza ferma l'invio nel dubbio
+        self.fermati(("eval git push origin 'refs/heads/ai/*'", "eval true; eval git push origin 'refs/heads/ai/*'",
+                      "eval true; git push origin 'refs/heads/ai/*'",
+                      "sh -c true && git push origin 'refs/heads/ai/*'"))
         stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": "ai/x", "ramo_di": None,
                  "dove": {"git": False, "ganci": False}, "stella_nuda": False}
         self.assertIsNone(mp._decidi("true", stato, 1))
         self.assertIs(stato["stella_nuda"], False)
         self.assertEqual(mp._decidi("git push origin 'refs/heads/ai/*'", stato, 1), ("blocca", mp.MOTIVO_CHIARO))
         self.assertIs(stato["stella_nuda"], False)
+
+    def test_un_testo_ricopiato_in_un_file_resta_fermo(self):
+        # giudizio ter: `echo` e `printf` tolgono gli apici quando scrivono il file; la shell che lo legge (o `watch`,
+        # che usa `sh -c`) allarga l'asterisco. Su `sviluppo` sono fermi, e lo restano
+        self.fermati(("echo git push origin 'refs/heads/ai/*' > p.sh && sh p.sh",
+                      "echo git push origin 'refs/heads/ai/*' > p.sh && bash p.sh",
+                      "echo git push origin 'refs/heads/ai/*' > p.sh && zsh p.sh",
+                      "echo git push origin 'refs/heads/ai/*' > p.sh && sh < p.sh",
+                      "echo git push origin 'refs/heads/ai/*' >> p.sh && sh p.sh",
+                      "echo git push origin 'refs/heads/ai/*' > p.sh; source p.sh",
+                      "printf %s git\\ push\\ origin\\ 'refs/heads/ai/*' > p.sh && sh p.sh",
+                      "watch git push origin 'refs/heads/ai/*'",
+                      "watch -n 1 git push origin 'refs/heads/ai/*'",
+                      "git push origin 'refs/heads/ai/*' && echo git push origin 'refs/heads/ai/*' > p.sh && sh p.sh",
+                      "echo git push origin ai/x:main > p.sh && sh p.sh"))
+        # il caso stretto di K71, senza nessun esecutore, passa ancora
+        self.liberi(("git push origin 'refs/heads/ai/*'", "git push origin 'refs/heads/ai/*:refs/heads/ai/*'"))
+
+    def test_due_punti_di_fila_non_sono_sotto_ai(self):
+        # giudizio ter, nota 2: `..` esce dalla cartella `ai/`
+        self.assertFalse(mp._sotto_ai("refs/heads/ai/*:refs/heads/ai/../main"))
+        self.assertFalse(mp._sotto_ai("refs/heads/ai/../*"))
+        self.assertTrue(mp._sotto_ai("refs/heads/ai/*:refs/heads/ai/*"))
+        self.fermati(("git push origin 'refs/heads/ai/*:refs/heads/ai/../main'", "git push origin 'refs/heads/ai/../*'",
+                      "git push --prune origin ai/x:ai/../main"))
+
+    def test_asterisco_fermo_con_sinistra_vuota_o_cancella(self):
+        # giudizio ter, nota 3: con la sinistra vuota o con `--delete`/`-d` l'asterisco resta fermo come su `sviluppo`
+        self.fermati(("git push origin ':refs/heads/ai/*'", "git push --delete origin 'refs/heads/ai/*'",
+                      "git push -d origin 'refs/heads/ai/*'", "git push origin --delete 'refs/heads/ai/*'",
+                      "git push --del origin 'refs/heads/ai/x*'"))
+        self.liberi(("git push --delete origin ai/x", "git push origin :ai/x"))
 
     def test_la_shell_allarga_l_asterisco_con_il_nome_del_file(self):
         # quello che il guardiano vuole evitare, visto davvero: la shell trasforma l'asterisco nel nome con i due
