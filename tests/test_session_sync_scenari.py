@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "session_sync.sh"
 
@@ -41,7 +42,7 @@ class TestSessionSyncScenari(unittest.TestCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "base")
         git(self.root, "push", "-q", "origin", "HEAD:main")
-        self.env = {**os.environ, "DOC_CMD": "true", "CHECK_CMD": "true", "TEST_CMD": "true", "REGOLE_CMD": "true", "HOME": self.d.name}
+        self.env = {**senza_claude(), "DOC_CMD": "true", "CHECK_CMD": "true", "TEST_CMD": "true", "REGOLE_CMD": "true", "HOME": self.d.name}
         self.env.pop("RAMO_BASE", None)
 
     def tearDown(self):
