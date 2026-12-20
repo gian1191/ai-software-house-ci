@@ -17,6 +17,9 @@ La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi 
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
+Il messaggio si guarda lo stesso, nel dubbio, se davanti a git c'è `eval` o una variabile (rileggono la riga), se nel
+pezzo resta un `$(…)` o un accento grave che non si legge, o se prima del comando di git c'è un'opzione sconosciuta.
+Una parola iniziale che è solo una variabile vuota o che non si legge sparisce, come fa la shell (`${X:-} rm …`).
 `~`, `~utente`, `~+`, `~-`, `$HOME`, `${X:-riserva}` e le variabili scritte nella riga o nell'ambiente si sciolgono
 (`$PWD` e `$OLDPWD` seguono `cd`); `$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli
 accenti gravi si guardano anche dentro; `>|` vale come `>`. La cartella condivisa si trova con git
@@ -51,7 +54,12 @@ FILE_LIBERI = ("work", "runs")
 GIT_LIBERI = ("work",)
 GIT_CHE_SCRIVE = {"checkout", "reset", "clean", "stash", "commit", "merge", "rebase", "restore", "switch", "pull",
                   "rm", "mv", "cherry-pick", "revert", "am"}
-_GIT_CON_VALORE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+_GIT_CON_VALORE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                   "--shallow-file", "--super-prefix"}
+_GIT_SENZA_VALORE = {"-p", "-P", "--paginate", "--no-pager", "--bare", "--no-replace-objects", "--no-lazy-fetch",
+                     "--no-optional-locks", "--no-advice", "--literal-pathspecs", "--glob-pathspecs",
+                     "--noglob-pathspecs", "--icase-pathspecs", "--exec-path"}
+_GIT_CON_UGUALE = _GIT_CON_VALORE | {"--exec-path", "--list-cmds"}
 _GIT_SOLO_GUARDA = {"--check", "--stat", "--numstat", "--summary"}
 _GIT_CON_MESSAGGIO = {"commit", "merge", "tag", "stash", "notes"}
 _MESSAGGIO_DOPO = re.compile(r"--message|-[a-zA-Z]*m")
@@ -72,6 +80,8 @@ _ESCAPE_SEMPLICI = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "
 _SOLA = " \t\n;&|()"
 _PILA = re.compile(r"[+-]\d+")
 _SOLO_VARIABILE = re.compile(r"\$([A-Za-z]\w*)")
+_UNA_VARIABILE = re.compile(r"\$(?:__g\d+g|[A-Za-z_]\w*)")
+_NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
 _TIMEOUT_CON_VALORE = ("-s", "-k", "--signal", "--kill-after")
 _CON_VALORE = {"touch": {"-t", "-r", "-d", "-A"}, "truncate": {"-s", "-r", "--size", "--reference"},
@@ -446,15 +456,27 @@ def _dopo_timeout(argomenti):
     return argomenti[i + 1:]
 
 
-def _comando_vero(parole):
+def _vuota(parola, variabili):
+    """Vero se la parola è solo una variabile (`$X`, `${X:-}`) che vale vuoto o non si legge: la shell la toglie e
+    parte la parola dopo. Senza le variabili della riga (None) nel dubbio vale vuota."""
+    if _UNA_VARIABILE.fullmatch(parola) is None:
+        return False
+    valore = "" if variabili is None else _espandi(parola, variabili)
+    return valore == "" or "$" in valore
+
+
+def _comando_vero(parole, variabili=None):
     """(parole del comando che parte davvero, se i suoi argomenti arrivano da `xargs`): oltre a quello che toglie
-    la regola dei comandi distruttivi, anche `builtin` e `timeout` con le sue opzioni e la durata."""
+    la regola dei comandi distruttivi, anche `builtin`, `timeout` con le sue opzioni e la durata, e una variabile
+    vuota o che non si legge."""
     da_xargs = False
     while True:
         vere = regola._senza_prefissi(parole)
         da_xargs = da_xargs or "xargs" in parole[:len(parole) - len(vere)]
         nome = os.path.basename(vere[0]) if vere else ""
-        if nome == "builtin":
+        if vere and _vuota(vere[0], variabili):
+            parole = vere[1:]
+        elif nome == "builtin":
             parole = vere[1:]
         elif nome in ("timeout", "gtimeout"):
             parole = _dopo_timeout(vere[1:])
@@ -520,7 +542,8 @@ def _allarga(trovato):
     prima, dentro, dopo = trovato.groups()
     if "," not in dentro:
         return prima + "*" + dopo  # `{a..z}`: una serie, che vale come un asterisco
-    return " ".join(prima + parte + dopo for parte in dentro.split(","))
+    # `{a,#b}` diventa `a #b`, ma per la shell quel `#` non apre un commento: con la barra davanti resta un `#`
+    return " ".join((prima + parte + dopo).replace("#", "\\#") for parte in dentro.split(","))
 
 
 def _nuova_graffa(trovato, graffe):
@@ -564,11 +587,18 @@ def _separa(testo, i, pezzo):
             or c == "$" and testo[i + 1:i + 2] == "(")
 
 
+def _con_barra(pezzo):
+    """Vero se l'ultimo carattere del pezzo ha davanti una barra che lo protegge: in `a\\ #` lo spazio è della parola
+    e il `#` non apre un commento; in `a\\\\ #` le due barre sono una barra vera e lo spazio separa."""
+    prima = pezzo[:-1]
+    return (len(prima) - len(prima.rstrip("\\"))) % 2 == 1
+
+
 def _spezza(testo):
     """I comandi del testo, spezzati a `;`, `|`, `&`, `(`, `)`, `$(`, a capo e accento grave solo fuori dalle
     virgolette e dalle barre (un `;` o una `(` in un messaggio di commit non apre un comando); `{` e `}` solo quando
-    sono parole da sole. Un `#` all'inizio di una parola apre un commento fino all'a capo. Se un apice resta aperto,
-    nel dubbio si spezza come prima, senza guardare le virgolette."""
+    sono parole da sole. Un `#` all'inizio di una parola apre un commento fino all'a capo (non dopo uno spazio con la
+    barra davanti). Se un apice resta aperto, nel dubbio si spezza come prima, senza guardare le virgolette."""
     pezzi, pezzo, apice, i = [], "", None, 0
     while i < len(testo):
         c = testo[i]
@@ -579,7 +609,7 @@ def _spezza(testo):
             apice = None if c == apice else apice
         elif c in "'\"":
             apice = c
-        elif c == "#" and pezzo[-1:] in ("", " ", "\t"):
+        elif c == "#" and pezzo[-1:] in ("", " ", "\t") and not _con_barra(pezzo):
             fine = testo.find("\n", i)
             i = len(testo) if fine < 0 else fine
             continue
@@ -593,11 +623,23 @@ def _spezza(testo):
 
 
 def _posto_comando(parole):
-    """Dove sta il comando di git (`commit`, `rebase`…) dopo le opzioni generali (`-C x`, `-c y=z`)."""
+    """Dove sta il comando di git (`commit`, `rebase`…) dopo le opzioni generali (`-C x`, `-c y=z`); None se prima
+    c'è un'opzione che il guardiano non conosce (nel dubbio non si sa quale parola è il comando)."""
     i = 1
     while i < len(parole) and parole[i].startswith("-"):
+        nome, uguale, _ = parole[i].partition("=")
+        if not (parole[i] in _GIT_CON_VALORE | _GIT_SENZA_VALORE or uguale and nome in _GIT_CON_UGUALE):
+            return None
         i += 2 if parole[i] in _GIT_CON_VALORE else 1
     return i
+
+
+def _nel_dubbio(pezzo, vere, parole):
+    """Vero se la shell può leggere il pezzo in un altro modo: davanti al comando c'è `eval` o una variabile (la riga
+    si rilegge), o resta un `$(…)` o un accento grave che `_testi` non ha saputo tirare fuori."""
+    davanti = vere[:len(vere) - len(parole)]
+    return ("eval" in davanti or any(_UNA_VARIABILE.fullmatch(parola) for parola in davanti)
+            or _NON_LETTO.search(pezzo) is not None)
 
 
 def _senza_messaggio(pezzo):
@@ -607,9 +649,12 @@ def _senza_messaggio(pezzo):
     trovate = list(regola.PAROLA.finditer(pezzo))
     vere = [regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, trovata.group()) for trovata in trovate]
     parole = _comando_vero(vere)[0]
-    if not parole or os.path.basename(parole[0]) != "git":
+    if not parole or os.path.basename(parole[0]) != "git" or _nel_dubbio(pezzo, vere, parole):
         return pezzo
-    i = len(vere) - len(parole) + _posto_comando(parole)
+    posto = _posto_comando(parole)
+    if posto is None:
+        return pezzo
+    i = len(vere) - len(parole) + posto
     if i >= len(vere) or vere[i] not in _GIT_CON_MESSAGGIO:
         return pezzo
     nascoste, i = [], i + 1
@@ -628,14 +673,17 @@ def _senza_messaggio(pezzo):
 def _pezzi(testo):
     """I comandi del testo. Un comando che non è `cd` si guarda anche spezzato senza guardare le virgolette: un
     testo fra apici dato a un programma (`su -c '…'`, `ssh casa '…'`, `git rebase -x '…'`) nel dubbio può essere un
-    comando. Per git prima si toglie solo il testo del messaggio (`_senza_messaggio`)."""
+    comando. Per git prima si toglie solo il testo del messaggio (`_senza_messaggio`). Anche `cd` si guarda spezzato
+    quando la shell può rileggerlo (`eval cd '…'`, un `$(…)` che non si legge)."""
     for interno, per_tutti in regola._testi(testo):
         if per_tutti:
             for pezzo in _spezza(interno):
                 yield pezzo
                 sotto = regola.SEPARATORI.split(_senza_messaggio(pezzo))
-                primo = (_comando_vero(regola._parole_vere(pezzo))[0] or [""])[0]
-                if len(sotto) > 1 and primo not in ("cd", "pushd", "popd"):
+                vere = regola._parole_vere(pezzo)
+                parole = _comando_vero(vere)[0]
+                if len(sotto) > 1 and ((parole or [""])[0] not in ("cd", "pushd", "popd")
+                                       or _nel_dubbio(pezzo, vere, parole)):
                     yield from sotto
 
 
@@ -654,7 +702,7 @@ def decidi_comando(comando, cwd, radice, variabili):
             _ricorda(parole, variabili)
             letti = [_luogo(parola, dove, variabili) for parola in parole if parola.startswith(("/", "~", "$"))]
             nominata = nominata or any(luogo and not luogo[1] and _protetto(luogo, radice) for luogo in letti)
-            parole, da_xargs = _comando_vero(parole)
+            parole, da_xargs = _comando_vero(parole, variabili)
             luoghi = _scritture(pezzo, dove, variabili, comando or "")
             nome = os.path.basename(parole[0]) if parole else ""
             if parole and parole[0] in ("cd", "pushd", "popd"):

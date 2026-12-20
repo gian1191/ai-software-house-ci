@@ -86,20 +86,7 @@ for pat in '.env' '.env.*' '*.sqlite' '*.sqlite3' '*.db'; do
   }
 done
 
-# 4. Commit
-echo "4/5 Commit"
-git add -A
-if git diff --cached --quiet; then
-  echo "   Niente da committare"
-else
-  git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo Ai-Software-House)}" \
-      -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo noreply@localhost)}" \
-      commit -q -m "Import in Ai-Software-House"
-fi
-
-# Chiavi nei salvataggi: toglierle adesso non basta, una spinta porta su GitHub anche quelli vecchi.
-# Si guarda tutta la storia vera (anche altri rami, etichette, unioni e cambi di nome), anche con --no-github:
-# chi poi spinge a mano deve saperlo.
+# Gli attrezzi per riconoscere le chiavi: servono prima del salvataggio dello script e poi per la storia.
 e_chiave() {  # vero se il nome del file (senza cartella) è uno di NOMI_CHIAVE, maiuscole o minuscole
   local nome="${1##*/}" schema esito=1
   shopt -s nocasematch
@@ -110,7 +97,8 @@ e_chiave() {  # vero se il nome del file (senza cartella) è uno di NOMI_CHIAVE,
   return $esito
 }
 git_vero() {  # GIT_GRAFT_FILE=/dev/null e niente «replace»: nessun trucco del computer nasconde un salvataggio
-  GIT_GRAFT_FILE=/dev/null git --no-replace-objects "$@"
+  # (e niente avviso di 8 righe sui «grafts» a ogni chiamata, che seppellirebbe il messaggio vero)
+  GIT_GRAFT_FILE=/dev/null git -c advice.graftFileDeprecated=false --no-replace-objects "$@"
 }
 leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (nomi separati da NUL)
   local file
@@ -122,9 +110,34 @@ leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (no
   done
   exec 3<&-
 }
+ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
+trap 'rm -f "$ELENCO" "$ELENCO.tipi"' EXIT  # gli elenchi spariscono anche se lo script si ferma a metà
+
+# 4. Commit
+echo "4/5 Commit"
+git add -A
+# Una chiave che sta solo sul disco non entra mai nel salvataggio dello script, anche se una sottocartella la
+# riaccende nel suo .gitignore o se era già messa da parte con «git add»: esce dall'indice e resta sul disco.
+git_vero diff --cached --name-only --diff-filter=A --no-renames -z > "$ELENCO"
+leggi_chiavi
+for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
+  git --literal-pathspecs rm -q --cached -- "$file"
+  echo "   l'ho trovata sul disco: non la salvo: $file"
+done
+if git diff --cached --quiet; then
+  echo "   Niente da committare"
+else
+  git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo Ai-Software-House)}" \
+      -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo noreply@localhost)}" \
+      commit -q -m "Import in Ai-Software-House"
+fi
+
+# Chiavi nei salvataggi: toglierle adesso non basta, una spinta porta su GitHub anche quelli vecchi.
+# Si guarda tutta la storia vera (anche altri rami, etichette, unioni e cambi di nome), anche con --no-github:
+# chi poi spinge a mano deve saperlo.
 chiavi_nei_salvataggi() {  # i file delle chiavi entrati in uno dei salvataggi indicati (--all, un ramo...)
   git_vero log "$@" --root --diff-merges=separate --no-renames --no-show-signature \
-    --diff-filter=A --name-only --format= -z -- > "$ELENCO"
+    --diff-filter=A --name-only --format= -z -- > "$ELENCO" || return 1
   leggi_chiavi
 }
 luogo() {  # dove sta un riferimento, in parole
@@ -152,38 +165,64 @@ elenca() {  # una riga per file, con dove sta; con «spinta» dice anche se part
     printf '   %s: %s (%s)\n' "$riga" "${CHIAVI[$i]}" "$luoghi"
   done
   for i in ${ILLEGGIBILI[@]+"${ILLEGGIBILI[@]}"}; do
-    printf '   %s: punta dritta a un file senza nome, non so leggerlo: guardalo a mano\n' "$(luogo "$i")"
+    printf '   %s: punta dritta a un file senza nome, non so leggerlo: guardalo a mano\n' "$i"
   done
 }
 
-ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-trap 'rm -f "$ELENCO"' EXIT  # l'elenco sparisce anche se lo script si ferma a metà
-chiavi_nei_salvataggi --all  # si ferma qui se un ramo è rotto
-CHIAVI=(${TROVATE[@]+"${TROVATE[@]}"}) DOVE_FILE=() DOVE_LUOGO=() ILLEGGIBILI=() RIFERIMENTI=()
+if ! chiavi_nei_salvataggi --all; then
+  echo "Errore: un ramo è rotto, non posso controllare la storia. Non ho spinto niente su GitHub." >&2
+  exit 1
+fi
+CHIAVI=(${TROVATE[@]+"${TROVATE[@]}"}) DOVE_FILE=() DOVE_LUOGO=() ILLEGGIBILI=() RIFERIMENTI=() TIPI=() POSTI=()
 ATTUALE="$(luogo "$(git symbolic-ref -q HEAD || echo HEAD)")"  # il ramo che parte con la spinta dello script
+# Tutti i riferimenti in un colpo solo, e in un altro colpo solo il tipo di quello a cui puntano, aperto fino in
+# fondo (un'etichetta di un'etichetta di un albero è un albero), con qualunque versione di git.
 git_vero for-each-ref --format='%(refname)' > "$ELENCO"
-while IFS= read -r rif; do RIFERIMENTI+=("$rif"); done < "$ELENCO"
-git symbolic-ref -q HEAD >/dev/null || RIFERIMENTI+=(HEAD)
-# Ogni riferimento, uno per uno: per sapere dove sta ogni file e per aprire le etichette che puntano
-# dritte a un albero (una cartella) o a un file, che «log --all» salta.
-for rif in ${RIFERIMENTI[@]+"${RIFERIMENTI[@]}"}; do
-  case "$(git_vero cat-file -t "$rif^{}")" in
-    commit) chiavi_nei_salvataggi "$rif" ;;
+while IFS= read -r rif; do RIFERIMENTI+=("$rif") POSTI+=("$(luogo "$rif")"); done < "$ELENCO"
+sed 's/$/^{}/' "$ELENCO" | git_vero cat-file --batch-check='%(objecttype)' > "$ELENCO.tipi"
+while IFS= read -r tipo; do TIPI+=("$tipo"); done < "$ELENCO.tipi"
+if ! git symbolic-ref -q HEAD >/dev/null; then RIFERIMENTI+=(HEAD) TIPI+=(commit) POSTI+=("$(luogo HEAD)"); fi
+# Il salvataggio attuale di un altro worktree, fuori dai rami: «log --all» lo legge, for-each-ref no.
+git_vero worktree list --porcelain -z > "$ELENCO"
+exec 3< "$ELENCO"
+while IFS= read -r -d '' riga <&3; do
+  case "$riga" in
+    "worktree "*) cartella="${riga#worktree }" ;;
+    "HEAD "*) punta="${riga#HEAD }" ;;
+    detached)
+      if [[ "$(cd "$cartella" 2>/dev/null && pwd -P)" != "$PROJECT" ]]; then
+        RIFERIMENTI+=("$punta") TIPI+=(commit) POSTI+=("salvataggio attuale del worktree $cartella")
+      fi ;;
+  esac
+done
+exec 3<&-
+# Ogni riferimento, uno per uno. Le etichette che puntano dritte a un albero (una cartella) o a un file si aprono
+# sempre, perché «log --all» le salta. I salvataggi si rileggono solo se «log --all» ha trovato una chiave, per
+# dire dove sta: con centinaia di etichette rileggere tutta la storia per ognuna costa decine di secondi.
+for i in ${RIFERIMENTI[@]+"${!RIFERIMENTI[@]}"}; do
+  rif="${RIFERIMENTI[$i]}" tipo="${TIPI[$i]}" TROVATE=()
+  case "$tipo" in
+    commit) [[ ${#CHIAVI[@]} -eq 0 ]] || chiavi_nei_salvataggi "$rif" ;;
     tree) git_vero ls-tree -r -z --name-only "$rif^{}" > "$ELENCO"; leggi_chiavi ;;
-    *) ILLEGGIBILI+=("$rif"); TROVATE=() ;;
+    *) ILLEGGIBILI+=("${POSTI[$i]}") ;;
   esac
   for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
-    DOVE_FILE+=("$file"); DOVE_LUOGO+=("$(luogo "$rif")")
+    DOVE_FILE+=("$file"); DOVE_LUOGO+=("${POSTI[$i]}")
     nuovo=1
     for gia in ${CHIAVI[@]+"${CHIAVI[@]}"}; do [[ "$gia" != "$file" ]] || nuovo=0; done
     [[ $nuovo -eq 0 ]] || CHIAVI+=("$file")
   done
 done
-rm -f "$ELENCO"
+rm -f "$ELENCO" "$ELENCO.tipi"
 if [[ ${#CHIAVI[@]} -gt 0 || ${#ILLEGGIBILI[@]} -gt 0 ]]; then
   if [[ $NO_GITHUB -eq 1 ]]; then
     echo "   ATTENZIONE: nella storia c'è una chiave: prima di spingere a mano, cambiala e ripulisci la storia."
     elenca
+  elif [[ $CHIAVI_CAMBIATE -eq 1 && "$ATTUALE" == "$(luogo HEAD)" ]]; then
+    echo "Errore: non posso spingere: il progetto non è su un ramo (il salvataggio attuale è fuori dai rami) e git non sa con che nome mandarlo su GitHub." >&2
+    elenca >&2
+    echo "Non ho spinto niente su GitHub. Torna su un ramo (git switch <ramo>) e rilancia con --ho-cambiato-le-chiavi." >&2
+    exit 1
   elif [[ $CHIAVI_CAMBIATE -eq 1 ]]; then
     echo "   ATTENZIONE: hai scritto --ho-cambiato-le-chiavi. Questi file sono nella storia; con questa spinta parte solo il ${ATTUALE}:"
     elenca spinta

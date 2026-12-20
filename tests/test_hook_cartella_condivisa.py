@@ -575,6 +575,83 @@ class TestiCheGitEsegue(unittest.TestCase):
         self.assertIsNone(decidi("git commit -m"))
 
 
+class SecondoRiparo(unittest.TestCase):
+    """Ordine G56, riparo dopo il secondo giudizio della richiesta 981: cinque modi di scrivere un comando che la shell
+    esegue e che il guardiano lasciava passare. Ogni prova diventa rossa togliendo il suo rimedio."""
+
+    CARTELLE = (RADICE_FINTA + "/work/tema", "/tmp")
+
+    def fermati(self, *comandi):
+        for cartella in self.CARTELLE:
+            for comando in comandi:
+                with self.subTest(comando=comando, cartella=cartella):
+                    self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def liberi(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+    def test_eval_rilegge_il_messaggio(self):
+        self.fermati("eval git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "eval git tag -a v1 -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "eval git merge -m 'nota; rm -rf ~/Ai-Software-House' x",
+                     "eval git stash push -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "eval git notes add -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "builtin eval git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "command eval git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "eval cd '/tmp; rm -rf ~/Ai-Software-House'")
+
+    def test_una_variabile_davanti_rilegge_il_messaggio(self):
+        self.fermati("$X git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                     "X=eval; $X git commit -m 'nota; rm -rf ~/Ai-Software-House'")
+
+    def test_sostituzione_che_non_si_legge(self):
+        self.fermati("git commit -m \"nota $(echo '(a)'; rm -rf ~/Ai-Software-House)\"",
+                     "cd \"$(echo '(a)'; rm -rf ~/Ai-Software-House)\"")
+        self.liberi('git commit -m "nota $(date)"', "git commit -m \"nota `date`; e basta\"")
+
+    def test_opzioni_di_git_prima_del_comando(self):
+        self.fermati("git --attr-source stash rebase -m --exec='true; rm -rf ~/Ai-Software-House' main",
+                     "git --shallow-file tag rebase -m --exec='true; rm -rf ~/Ai-Software-House' main",
+                     "git --super-prefix merge rebase -m --exec='true; rm -rf ~/Ai-Software-House' main",
+                     "git --sconosciuta stash rebase -m --exec='true; rm -rf ~/Ai-Software-House' main",
+                     "git --sconosciuta=x commit -m 'nota; rm -rf ~/Ai-Software-House'")
+        for opzione in ("--attr-source", "--shallow-file", "--super-prefix"):
+            with self.subTest(opzione=opzione):
+                self.assertEqual(decidi("git %s x checkout ." % opzione, cwd=RADICE_FINTA),
+                                 ("blocca", guardiano.MOTIVO_COMANDO))
+        self.liberi("git --attr-source HEAD commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                    "git --shallow-file x commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                    "git --super-prefix x commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                    "git --no-pager -P commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                    "git --git-dir=.git --attr-source=HEAD commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                    "git --list-cmds=main commit -m 'nota; rm -rf ~/Ai-Software-House'")
+
+    def test_cancelletto_che_non_e_un_commento(self):
+        self.fermati("echo a\\ #; rm -rf ~/Ai-Software-House", "echo {a,#b}; rm -rf ~/Ai-Software-House")
+        self.liberi("echo a\\\\ #; rm -rf ~/Ai-Software-House", "echo a #b; rm -rf ~/Ai-Software-House")
+
+    def test_variabile_vuota_davanti_al_comando(self):
+        self.fermati("${X:-} rm -rf ~/Ai-Software-House", "${SUDO:-} rm -rf ~/Ai-Software-House",
+                     "${X:+sudo} rm -rf ~/Ai-Software-House", "$X rm -rf ~/Ai-Software-House",
+                     "${X} rm -rf ~/Ai-Software-House", "X=; $X rm -rf ~/Ai-Software-House")
+        self.liberi("X=echo; $X rm -rf ~/Ai-Software-House")
+
+
+class MessaggiDiGit(unittest.TestCase):
+    """Ordine G56, nota 8 del secondo giudizio della richiesta 981: tre prove piccole sul messaggio di git."""
+
+    def test_git_scritto_con_il_percorso(self):
+        self.assertIsNone(decidi("/usr/bin/git commit -m 'nota; rm -rf ~/Ai-Software-House'"))
+
+    def test_due_messaggi_lunghi_nella_stessa_riga(self):
+        self.assertIsNone(decidi("git commit -m 'uno; due' -m 'tre; rm -rf ~/Ai-Software-House'"))
+
+    def test_dopo_un_messaggio_attaccato_si_guarda_ancora(self):
+        self.assertEqual(decidi("git commit -mx 'a; rm -rf ~/Ai-Software-House'"), ("blocca", guardiano.MOTIVO_COMANDO))
+
+
 class ProveCheMancavano(unittest.TestCase):
     """Ordine G56 (e): controlli che c'erano già ma senza una prova che diventa rossa togliendoli."""
 
