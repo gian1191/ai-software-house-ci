@@ -19,6 +19,12 @@ class MotivoCi(unittest.TestCase):
 
 
 class PromuoviConCi(unittest.TestCase):
+    def setUp(self):
+        # G70: qui il secondo cervello non c'entra (lo provano tests/test_ramo_cervello.py)
+        fermo = mock.patch.object(promuovi.ramo_cervello, "problema", return_value=None)
+        fermo.start()
+        self.addCleanup(fermo.stop)
+
     def _git(self, args, **k):
         if args[0] == "rev-parse" and args[1].endswith("^{tree}"):
             return "vecchio\n"
