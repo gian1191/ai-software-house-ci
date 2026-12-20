@@ -22,6 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from tools import revisione_firma, revisione_land_firmata  # noqa: E402
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 CHIAVE = b"k" * 32
 FALSA = b"f" * 32  # una chiave portata da fuori, non quella della casa
@@ -87,7 +88,7 @@ class LandConRevisione(unittest.TestCase):
 
     def land(self, comando=None, cwd=None, casa=None, **altre):
         """Il land della casa finta; `altre` aggiunge variabili all'ambiente di chi lo lancia (anche REVISORE_CHIAVE)."""
-        env = {k: v for k, v in os.environ.items() if k != "REVISORE_CHIAVE"}
+        env = {k: v for k, v in senza_claude().items() if k != "REVISORE_CHIAVE"}
         env.update({"HOME": str(casa or self.casa), "RAMO_BASE": "main",
                     "DOC_CMD": f"echo doc >> {self.segni}", "CHECK_CMD": f"echo controlli >> {self.segni}",
                     "TEST_CMD": f"echo prove >> {self.segni}", "REGOLE_CMD": "true",

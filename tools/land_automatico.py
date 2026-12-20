@@ -11,7 +11,9 @@ il rebase cambia il commit e il verde va rifatto. Qui si fa da soli, fino a 4 gi
    giudica da solo;
 4. prova scritta del verde (verde_pubblico_prova controlla, anche lei dalla copia approvata); se intanto la base si è
    mossa, nuovo giro;
-5. `session_sync.sh land`, solo con TEST_CMD mirato (senza, non parte: mai la suite intera).
+5. G55: con il controllo della firma acceso (runs/revisione-land.txt) il Revisore della casa rivede il lavoro e lo
+   firma, come nelle altre due strade (rami locali, unione delle richieste); senza firma ci si ferma (land-fallito);
+6. `session_sync.sh land`, solo con TEST_CMD mirato (senza, non parte: mai la suite intera).
 Esito su stdout: fatto | conflitto | rosso | attesa | land-fallito. Un solo avviso Mac (osascript) a fine lavoro.
 Un solo avvio per tema alla volta (K38): il secondo risponde subito «attesa» e non tocca niente.
 Uso, sempre dalla cartella della casa, mai dal worktree (da lì Python caricherebbe i file del lavoro stesso):
@@ -198,6 +200,35 @@ def verde_scritto(ramo: str, wt: Path, esegui=subprocess.run) -> bool:
     return r.returncode == 0
 
 
+INTERRUTTORE_FIRMA = Path("runs") / "revisione-land.txt"  # lo stesso che legge session_sync.sh land (B32, K95)
+NON_FIRMATO = "il Revisore non ha firmato il lavoro e il controllo della firma è acceso"
+
+
+def firma_accesa() -> bool:
+    """G55: l'interruttore della firma, letto come session_sync.sh (K95 nota 4): si tengono solo i caratteri visibili
+    semplici, maiuscole e spazi non contano. Solo «acceso» accende; ogni altra parola, o un foglio che non si legge,
+    vale spento (e session_sync.sh lo dice nel suo registro)."""
+    try:
+        testo = (RADICE / INTERRUTTORE_FIRMA).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "".join(c for c in testo if "!" <= c <= "~").lower() == "acceso"
+
+
+def firma(tema: str, esegui=subprocess.run) -> bool:
+    """G55: come le altre due strade, il Revisore della casa (RADICE, python -P, mai la copia del lavoro) rivede
+    work/<tema> e scrive il suo foglio firmato prima del land. Vero se ha approvato.
+
+    Gira senza REVISORE_CHIAVE di chi lancia: firma con la chiave della casa, la stessa che il land verifica (K95)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("REVISORE_CHIAVE", "PYTHONPATH")}
+    env["PYTHONPATH"] = str(RADICE)
+    r = esegui([PY, "-P", "-m", "tools.revisore_cli", tema, "--richiesta", f"Pubblicazione automatica di {tema}"],
+               capture_output=True, text=True, cwd=str(RADICE), env=env, check=False)
+    if r.returncode != 0:
+        print((r.stdout or "")[-2000:], (r.stderr or "")[-2000:], file=sys.stderr)
+    return r.returncode == 0
+
+
 def pubblica(tema: str, wt: Path, esegui=subprocess.run) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k != "RAMO_BASE"}
     # K04: lo script di land è quello della radice (la casa), non quello del worktree: il lavoro non sceglie il suo cancello.
@@ -228,6 +259,9 @@ def lavora(tema: str, base: str = "sviluppo", wt: Path | None = None, esegui=sub
         if verde != "True" or not verde_scritto(ramo, wt, esegui) or not base_ferma(wt, base, esegui):
             esito = "attesa"
             continue
+        if firma_accesa() and not firma(tema, esegui):  # G55: sul commit che sta per essere pubblicato
+            esito, file = "land-fallito", NON_FIRMATO
+            break
         fatto = pubblica(tema, wt, esegui)
         if fatto.returncode == 0:
             esito = "fatto"

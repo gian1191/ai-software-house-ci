@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -67,7 +68,7 @@ class LandSenzaRifareTest(unittest.TestCase):
             f"echo \"giro $1\" >> {self.conta}\n"
         )
         finto.chmod(0o755)
-        env = {**os.environ, "TEST_CMD": f'{finto} "$PROVE_DA"', "CHECK_CMD": f"echo controllo >> {self.controlli}",
+        env = {**senza_claude(), "TEST_CMD": f'{finto} "$PROVE_DA"', "CHECK_CMD": f"echo controllo >> {self.controlli}",
                "DOC_CMD": "true"}
         esito = subprocess.run([str(sync), "land", "tema"], capture_output=True, text=True, cwd=wt, env=env)
         self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)

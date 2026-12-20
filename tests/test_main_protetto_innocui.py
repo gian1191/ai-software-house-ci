@@ -45,9 +45,17 @@ class TestCriterio(Base):
         self.fermati(GEMELLI)
 
     def test_da_evento(self):
-        for c in OTTO:
-            with self.subTest(c):
-                self.assertIsNone(mp.da_evento({"tool_input": {"command": c}, "cwd": "."}), c)
+        # Il ramo «di adesso» è quello della cartella dell'evento: qui una cartella finta sul ramo ai/x, non il posto
+        # dove girano le prove. Quel posto può essere main (la copia pubblica dopo una promozione) o
+        # cartella-condivisa (il Mac): lì «git commit» è fermato, ed è giusto così.
+        with tempfile.TemporaryDirectory() as finta:
+            _git(finta, "init", "-q", "-b", "ai/x", ".")
+            _git(finta, "-c", "user.email=prova@example.com", "-c", "user.name=Prova", "-c", "commit.gpgsign=false",
+                 "commit", "-q", "--allow-empty", "-m", "primo")
+            self.assertEqual(_git(finta, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "ai/x")
+            for c in OTTO:
+                with self.subTest(c):
+                    self.assertIsNone(mp.da_evento({"tool_input": {"command": c}, "cwd": finta}), c)
         for c in GEMELLI:
             with self.subTest(c):
                 risultato = mp.da_evento({"tool_input": {"command": c}, "cwd": "."})
