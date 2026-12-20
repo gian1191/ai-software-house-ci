@@ -52,6 +52,9 @@ def _testi_nel_file(relativo, nome):
 NON_CANCELLABILI = tuple(dict.fromkeys((*(n.lower() for n in _SCORTA_NON_CANCELLABILI),
                                         *_testi_nel_file("tools/ramo_base.py", "PROTETTI"))))
 _PREFISSI_PROGETTO = tuple(dict.fromkeys((*_SCORTA_PREFISSI, *_testi_nel_file("tools/rami_protetti.py", "_PREFISSI"))))
+# K70: i rami dove non si scrive con un invio diretto. È la stessa lista (scorta più tools/ramo_base.PROTETTI): «HEAD»
+# non è un ramo, è il ramo corrente, e si guarda a parte.
+_PRINCIPALI = tuple(n for n in NON_CANCELLABILI if n != "head")
 
 
 def _nome_semplice(ramo, prefissi):
@@ -82,7 +85,10 @@ MOTIVO_CHIARO = ("Scrivi il comando in chiaro, senza variabili e senza comandi a
                  "dentro l'altro). Riscritto in una riga semplice, passa.")
 MOTIVO_BASE = ("Mai usare i comandi di base di git che scrivono i rami (send-pack, update-ref, fast-import, "
                "subtree push, branch -f/-m) su main o sviluppo. Pubblica il tuo ramo con git push, per nome.")
-MOTIVO_MAIN = "Mai scrivere direttamente su main: usa il tuo ramo e tools/session_sync.sh land."
+# K70: anche gli invii «gentili», che aggiungono lavoro in cima, e le unioni chieste a GitHub dalla riga di comando
+MOTIVO_MAIN = ("In sviluppo e main si entra con una richiesta di unione e i tre sì (S12), o con la promozione: mai con "
+               "un invio, un commit o un'unione diretti. Lavora sul tuo ramo, pubblicalo per nome "
+               "(git push origin ai/<tema>) e apri una richiesta di unione: la unisce python -m tools.unione_pr.")
 MOTIVO_RETE = ("Questo comando contiene un programma che esegue un testo come comando (una shell, eval, xargs, "
                "python, perl, …) e, da qualche parte, un comando di git vietato. Il guardiano non sa dire se quel testo "
                "diventa davvero un comando: nel dubbio si ferma. Se è solo un testo (un messaggio, una nota), scrivilo "
@@ -94,6 +100,11 @@ MOTIVO_LUCCHETTO_TESTO = ("Questo comando nomina il lucchetto di git (no-verify,
 MOTIVO_GIT_SENZA_NOME = ("Dopo git il nome del comando (push, config, …) arriva da un testo ($(…), apici inversi, $x, "
                          "\"$@\") o da xargs git senza nome: il guardiano non sa cosa farà git e si ferma. "
                          "Scrivi il comando di git per intero, per esempio git push origin ai/x.")
+MOTIVO_GITHUB = ("Mai cancellare, rinominare o spostare main e sviluppo, cambiarne la protezione, cambiare il ramo "
+                 "principale o cancellare, rinominare, archiviare il progetto passando da GitHub (gh api, graphql, "
+                 "gh repo). Queste cose le decide Titolare e le fa lui, a mano. Leggere resta libero.")
+MOTIVO_TOKEN = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget o http che scrivono su "
+                "api.github.com, e mai gh auth token dentro un comando (la chiave di GitHub non si passa a mano).")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
              "Per portare main in sviluppo c'è tools/promozione_allinea.py; altrimenti parti da un ramo tuo.")
 
@@ -119,9 +130,13 @@ def _pr_da_protetto(parole, ramo):
     return testa.split(":")[-1] in PROTETTI
 
 
-def _punta_a_protetto(argomento):
-    """K58: anche `HEAD:heads/main`, `x:/main` e `x:HEADS/Main` scrivono in main."""
-    return _tra(argomento, PROTETTI)
+def _punta_a_protetto(argomento, ramo):
+    """K58: anche `HEAD:heads/main`, `x:/main` e `x:HEADS/Main` scrivono in main. K70: anche in sviluppo, con la
+    lista unica dei rami principali; `HEAD` (o `@`) come destinazione è il ramo corrente."""
+    destinazione = argomento.split(":")[-1]
+    if destinazione.strip() in ("HEAD", "@"):
+        destinazione = ramo or ""
+    return _tra(destinazione, _PRINCIPALI)
 
 
 def _nomi_ramo(argomento):
@@ -175,13 +190,25 @@ def _cancella_protetto(resto):
 
 # minimi bassi: nel dubbio si blocca (PR 847: `--mi` per git è già `--mirror`)
 _TUTTI = (("--mirror", "--m"), ("--prune", "--pr"), ("--all", "--al"), ("--branches", "--b"))
-_RIF_API = re.compile(r"repos/[^/]+/[^/]+/(?:git/refs/heads/(?P<rif>.+)|branches/(?P<prot>.+)/protection)$", re.I)
+# K69: il progetto si chiama anche per numero, `repositories/<numero>`, al posto di `repos/<a>/<b>`
+_PROGETTO = r"(?:^|/)(?:repos/[^/]+/[^/]+|repositories/\d+)"
+_RIF_API = re.compile(_PROGETTO + r"/git/refs?/(?:heads/)?(?P<rif>.+)$", re.I)
+_RAMO_API = re.compile(_PROGETTO + r"/branches/(?P<ramo>.+?)/(?P<cosa>rename|protection)(?P<sotto>/.*)?$", re.I)
+_PROGETTO_API = re.compile(_PROGETTO + r"$", re.I)
+_GRAPHQL_API = re.compile(r"(?:^|/)graphql$", re.I)
+# i campi che cambiano il ramo principale, il nome del progetto o lo archiviano (come gh repo edit, rename, archive)
+_CAMPI_PROGETTO = {"default_branch", "name", "archived"}
+_GRAPHQL_VIETATE = re.compile(r"\b(deleteRef|updateRefs?|deleteRepository|updateBranchProtectionRule"
+                              r"|deleteBranchProtectionRule)\b", re.I)
 # opzioni di git che vogliono un valore staccato: `git --git-dir .git push …` (PR 847)
 _GIT_CON_VALORE = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
                    "--attr-source", "--list-cmds")
 # PR 847: per famiglia, non caso per caso. Queste impostazioni cambiano cosa fa `git push`.
 # K66: anche `extensions.worktreeConfig`, che fa leggere a git un file in più (.git/config.worktree)
 _CHIAVE_TUTTI = re.compile(r"(remote|push|alias|branch|url|include|includeif)\.|extensions\.worktreeconfig\b", re.I)
+# K71: le sole due chiavi aperte dentro le famiglie vietate, per nome esatto. Non cambiano dove va un invio:
+# `push.autoSetupRemote` pubblica il ramo nuovo con lo stesso nome, `branch.<nome>.description` è solo una nota.
+_CHIAVI_APERTE = re.compile(r"push\.autosetupremote|branch\..+\.description", re.I)
 # K68: la chiave che dice a git dove sta il lucchetto
 _CHIAVE_GANCI = re.compile(r"core\.hookspath\b", re.I)
 _CONFIG_TOGLIE = ("--unset", "--unset-all", "unset", "--remove-section", "remove-section")
@@ -218,6 +245,38 @@ def _scrive_config(pezzo, dentro_git):
     return False
 
 
+def _senza_messaggio(pezzo, parole):
+    """K71: in `git commit` e `git tag` il testo dopo `-m`, `--message`, `-F`, `--file` è un messaggio, non una
+    scrittura: non si giudica. Le parole si rimettono insieme senza il messaggio; le redirezioni vere (`> .git/config`)
+    restano, e quelle attaccate al messaggio senza virgolette (`-mx>.git/config`) le ferma la lettura pulita (K67).
+    Un messaggio con `$` o apici inversi resta: lì dentro la shell esegue dei comandi."""
+    if parole[:1] != ["git"]:
+        return pezzo
+    _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
+    if inizio + 1 >= len(parole) or parole[inizio + 1] not in ("commit", "tag"):
+        return pezzo
+    tenute, i = parole[:inizio + 2], inizio + 2
+    while i < len(parole):
+        parola, valore, passi = parole[i], None, 1
+        prossima = parole[i + 1] if i + 1 < len(parole) else ""
+        if parola.startswith(("--message=", "--file=")):
+            valore = parola.split("=", 1)[1]
+        elif parola in ("--message", "--file"):
+            valore, passi = prossima, 2
+        elif _corta(parola) and any(c in parola for c in "mF"):
+            posto = min(parola.index(c) for c in "mF" if c in parola)
+            valore = parola[posto + 1:]
+            if not valore:
+                valore, passi = prossima, 2
+        if valore is None or re.search(r"[$`]", valore):
+            tenute.append(parola)
+            i += 1
+            continue
+        tenute.append(parola.split("=", 1)[0] if parola.startswith("--") else parola[:2])
+        i += passi
+    return " ".join(tenute)
+
+
 def _entra_in_git(cartella):
     """`cd .git`, `cd ../../.git`, `cd "$(git rev-parse --git-dir)"`."""
     return _CARTELLA_GIT.search(_percorso_pulito(cartella).rstrip("/")) is not None
@@ -234,11 +293,27 @@ def _base_su_protetto(resto):
     if comando in ("update-ref", "symbolic-ref"):
         return nomina or "--stdin" in argomenti
     if comando == "branch":
-        sposta = any(o.startswith("--force") or _inizio_di(o, "--force", "--for") or _inizio_di(o, "--move", "--mo")
-                     or _inizio_di(o, "--copy", "--cop") or (_corta(o) and any(c in o[1:] for c in "fmMcC"))
-                     for o in argomenti)
-        return sposta and nomina
+        return any(_tra(p, NON_CANCELLABILI) for p in _rami_scritti(argomenti) if p != "HEAD")
     return False
+
+
+def _rami_scritti(argomenti):
+    """K71: i rami che `git branch -f/-c/-C/-m/-M` scrive. `-f` scrive il primo nome (il secondo è da dove parte),
+    `-c` l'ultimo (copia: quello di partenza resta com'è). `-m` sposta: il ramo di partenza sparisce, quindi contano
+    tutti e due i nomi. Con un nome solo, `-c` e `-m` partono dal ramo corrente e scrivono quel nome."""
+    nomi = [p for p in argomenti if not p.startswith("-")]
+
+    def con(intera, minimo, lettere):
+        return any(_inizio_di(o, intera, minimo) or (_corta(o) and any(c in o[1:] for c in lettere))
+                   for o in argomenti)
+
+    if con("--move", "--mo", "mM"):
+        return nomi
+    if con("--copy", "--cop", "cC"):
+        return nomi[-1:]
+    if con("--force", "--for", "f") or any(o.startswith("--force") for o in argomenti):
+        return nomi[:1]
+    return []
 
 
 def _indirizzo_api(parola):
@@ -249,9 +324,14 @@ def _indirizzo_api(parola):
     return re.split(r"[#?]", parola, maxsplit=1)[0].rstrip("/")
 
 
+def _chiave_vietata(testo):
+    """Una chiave delle famiglie vietate (anche scritta `chiave=valore`), tranne le due aperte da K71."""
+    return _CHIAVE_TUTTI.match(testo) is not None and _CHIAVI_APERTE.fullmatch(testo.split("=", 1)[0]) is None
+
+
 def _config_tutti(valori):
     """`-c remote.origin.push=:sviluppo` o `remote.origin.mirror=true`: `git push origin` cancella o fa un mirror."""
-    return any(_CHIAVE_TUTTI.match(v.removeprefix("--config-env=")) for v in valori)
+    return any(_chiave_vietata(v.removeprefix("--config-env=")) for v in valori)
 
 
 def _config_ganci(valori):
@@ -288,7 +368,11 @@ def _git_config(resto):
     scrive = len(argomenti) >= 2 or any(p in _CONFIG_SCRIVE for p in resto[1:])
     if scrive and any(_tocca_ganci(p) for p in argomenti):
         return MOTIVO_GANCI
-    return MOTIVO_TUTTI if scrive and any(_CHIAVE_TUTTI.match(p) for p in argomenti) else None
+    # K71: solo la chiave scritta (la prima parola) può essere una delle due aperte; rinominare sezioni mai
+    rinomina = any(p in ("--rename-section", "rename-section") for p in resto[1:])
+    vietata = [_chiave_vietata(p) if i == 0 and not rinomina else _CHIAVE_TUTTI.match(p) is not None
+               for i, p in enumerate(argomenti)]
+    return MOTIVO_TUTTI if scrive and any(vietata) else None
 
 
 def _remote_mirror(resto):
@@ -301,35 +385,254 @@ def _variabili_config(parole):
     return any(re.match(r"GIT_CONFIG\w*=", p) for p in parole)
 
 
+def _sotto_ai(spec):
+    """K71: la destinazione dell'invio resta tra i rami `ai/`: `refs/heads/ai/…` scritto per intero (con l'asterisco
+    git vuole il nome intero), oppure `ai/…` senza asterisco, che git completa in `refs/heads/ai/…`.
+    Giudizio ter: una destinazione con `..` non è mai sotto `ai/` (`refs/heads/ai/../main` esce dalla cartella)."""
+    destinazione = spec.split(":")[-1]
+    if ".." in destinazione:
+        return False
+    if "*" in destinazione:
+        return destinazione.startswith("refs/heads/ai/")
+    return destinazione.startswith(("refs/heads/ai/", "ai/"))
+
+
 def _tutti_i_rami(opzioni, refspec):
-    """K59: `--mirror`, `--prune`, `--all`, `--branches` (anche accorciati), un `*` o una destinazione vuota."""
-    return (any(_inizio_di(o, intera, minimo) for o in opzioni for intera, minimo in _TUTTI)
-            or any("*" in p or "" in _nomi_ramo(p) for p in refspec))
+    """K59: `--mirror`, `--prune`, `--all`, `--branches` (anche accorciati), un `*` o una destinazione vuota.
+    K71: `--prune` e l'asterisco sono liberi quando c'è almeno un nome e ogni destinazione resta sotto `refs/heads/ai/`.
+    Giudizio ter: l'asterisco non è mai libero con la sinistra vuota (`:refs/heads/ai/*`) o con `--delete`/`-d`:
+    lì resta fermo come su `sviluppo`."""
+    if any(_inizio_di(o, intera, minimo) for o in opzioni for intera, minimo in _TUTTI if intera != "--prune"):
+        return True
+    if any("*" in p for p in refspec) and (_ha_cancella(opzioni) or any(p.startswith(":") for p in refspec)):
+        return True
+    if any(_inizio_di(o, "--prune", "--pr") for o in opzioni) or any("*" in p for p in refspec):
+        return not refspec or not all(_sotto_ai(p) for p in refspec)
+    return any("" in _nomi_ramo(p) for p in refspec)
+
+
+def _stella_sicura(parola, stella_nuda=True):
+    """K71: un `*` in un invio che resta sotto `refs/heads/ai/` (e senza altri pezzi che non si sanno leggere), solo
+    nel caso stretto di `_stella_libera`: lì la shell non lo tocca e lo legge git. Senza apici lo allarga la shell
+    con i nomi dei file della cartella, e un nome di file può contenere i due punti (`refs/heads/ai/x:main`)."""
+    return (not stella_nuda and "*" in parola and not _DINAMICO.search(parola.replace("*", ""))
+            and _sotto_ai(parola))
+
+
+# una parola scritta tutta fra apici: `'…'` senza altri apici dentro, o `"…"` senza apici, `$`, apici inversi, `\`, `!`
+_PAROLA_TRA_APICI = re.compile(r"'[^']*'|\"[^\"$`\\!]*\"")
+
+
+def _stella_libera(comando):
+    """Giudizio bis della PR 979: il caso stretto in cui l'asterisco di un invio è libero. Il comando è una riga sola,
+    non ha nessun `#` (un commento può ingannare chi conta gli apici) e ogni parola con un `*` o con un apice è
+    scritta tutta fra apici. Niente conto degli apici: in ogni altro caso l'asterisco è fermo."""
+    if not comando or "\n" in comando or "\r" in comando or "#" in comando:
+        return False
+    return all(_PAROLA_TRA_APICI.fullmatch(parola) for parola in re.split(r"[ \t]+", comando)
+               if "*" in parola or "'" in parola or '"' in parola)
 
 
 def _gh_api_protetto(parole):
-    """K59: `gh api -X DELETE|PATCH …/git/refs/heads/main` e `-X DELETE …/branches/sviluppo/protection`."""
-    if len(parole) < 2 or os.path.basename(parole[0]) != "gh" or parole[1] != "api":
+    """K59: `gh api -X DELETE|PATCH …/git/refs/heads/main` e `-X DELETE …/branches/sviluppo/protection`.
+
+    K69: ogni richiesta che scrive (un metodo diverso da GET, o dei campi) verso i riferimenti di un ramo principale,
+    il suo nome (`…/rename`) o la sua protezione (anche gli indirizzi sotto), anche con `repositories/<numero>` al
+    posto di `repos/<a>/<b>`; verso il progetto quando cambia il ramo principale (`default_branch`) o fa quello che
+    fanno `gh repo delete`, `rename`, `archive`; e `gh api graphql` con le richieste che fanno le stesse cose."""
+    if len(parole) < 2 or os.path.basename(parole[0]).lower() != "gh" or parole[1] != "api":
         return None
-    metodo, indirizzi = "", []
-    for i, parola in enumerate(parole[2:], start=2):
-        if parola in ("-X", "--method") and i + 1 < len(parole):
-            metodo = parole[i + 1]
-        elif parola.startswith(("-X", "--method=")):
-            metodo = parola.removeprefix("--method=").removeprefix("-X").removeprefix("=")
-        trovato = _RIF_API.search(_indirizzo_api(parola))
-        if trovato:
-            indirizzi.append(trovato)
-    metodo = metodo.upper()
-    for trovato in indirizzi:
-        if trovato.group("rif") is not None and _tra(trovato.group("rif"), NON_CANCELLABILI):
-            if metodo == "DELETE":
-                return MOTIVO_CANCELLA
-            if metodo == "PATCH":
-                return MOTIVO_FORZA
-        if trovato.group("prot") is not None and metodo == "DELETE" and _tra(trovato.group("prot"), NON_CANCELLABILI):
-            return MOTIVO_CANCELLA
+    metodo, campi, ingresso, indirizzi = _richiesta_api(parole[2:])
+    if any(_GRAPHQL_API.search(a) for a in indirizzi):
+        return _graphql_vietato(campi, ingresso)
+    if not _scrive(metodo):
+        return None
+    chiavi = {testo.split("=", 1)[0].split("[", 1)[0].strip().lower() for _, testo in campi}
+    for indirizzo in indirizzi:
+        rif, ramo = _RIF_API.search(indirizzo), _RAMO_API.search(indirizzo)
+        if rif and _tra(rif.group("rif"), NON_CANCELLABILI):
+            return {"DELETE": MOTIVO_CANCELLA, "PATCH": MOTIVO_FORZA}.get(metodo, MOTIVO_GITHUB)
+        if ramo and _tra(ramo.group("ramo"), NON_CANCELLABILI):
+            togli_protezione = metodo == "DELETE" and ramo.group("cosa").lower() == "protection" and not ramo.group("sotto")
+            return MOTIVO_CANCELLA if togli_protezione else MOTIVO_GITHUB
+        if _PROGETTO_API.search(indirizzo) and (metodo == "DELETE" or ingresso or chiavi & _CAMPI_PROGETTO):
+            return MOTIVO_GITHUB
     return None
+
+
+def _graphql_vietato(campi, ingresso):
+    """K69: le richieste graphql che cancellano o spostano i rami, la loro protezione o il progetto. Se il testo viene da
+    un file (`--input`, `-F query=@file`) non si sa cosa chiede: nel dubbio ferma."""
+    if ingresso or any(nome in ("-F", "--field") and testo.partition("=")[2].startswith("@") for nome, testo in campi):
+        return MOTIVO_GITHUB
+    testo = " ".join(t for _, t in campi)
+    if _GRAPHQL_VIETATE.search(testo):
+        return MOTIVO_GITHUB
+    if re.search(r"\bcreateRef\b", testo, re.I) and any(_tra(p, _PRINCIPALI) for p in re.findall(r"[\w./-]+", testo)):
+        return MOTIVO_GITHUB
+    return None
+
+
+def _gh_repo(parole):
+    """K69: `gh repo delete`, `rename`, `archive` e `edit --default-branch`: sempre fermi."""
+    if len(parole) < 3 or os.path.basename(parole[0]).lower() != "gh" or parole[1] != "repo":
+        return None
+    sotto = next((p for p in parole[2:] if not p.startswith("-")), "")
+    if sotto in ("delete", "rename", "archive"):
+        return MOTIVO_GITHUB
+    if sotto == "edit" and any(p == "--default-branch" or p.startswith("--default-branch=") for p in parole[2:]):
+        return MOTIVO_GITHUB
+    return None
+
+
+def _metodo_scrive(valore):
+    return _scrive(valore.strip().upper())
+
+
+def _curl_scrive(argomenti):
+    """`curl -X DELETE`, `-sSX PATCH`, `--request=PUT`, `-d`, `--data…`, `--json`, `-F`, `--form…`, `-T`, `-K`."""
+    for i, parola in enumerate(argomenti):
+        prossima = argomenti[i + 1] if i + 1 < len(argomenti) else ""
+        if parola == "--request" and _metodo_scrive(prossima):
+            return True
+        if parola.startswith("--request=") and _metodo_scrive(parola.split("=", 1)[1]):
+            return True
+        if parola.startswith(("--data", "--json", "--form", "--upload-file", "--config")):
+            return True
+        if parola.startswith("-") and not parola.startswith("--"):
+            lettere = parola[1:]
+            prima, x, dopo = lettere.partition("X")
+            if any(c in prima for c in "dFTK") or (x and _metodo_scrive(dopo or prossima)):
+                return True
+    return False
+
+
+def _wget_scrive(argomenti):
+    """`wget --method=DELETE`, `--method DELETE`, `--post-data`, `--post-file`, `--body-data`, `--body-file`, `-e`."""
+    for i, parola in enumerate(argomenti):
+        prossima = argomenti[i + 1] if i + 1 < len(argomenti) else ""
+        if parola == "--method" and _metodo_scrive(prossima):
+            return True
+        if parola.startswith("--method=") and _metodo_scrive(parola.split("=", 1)[1]):
+            return True
+        if parola.startswith(("--post-", "--body-", "--execute", "-e")):
+            return True
+    return False
+
+
+def _httpie_scrive(argomenti):
+    """`http DELETE …`, `http PATCH …`, o un dato (`nome=valore`, `nome:=1`, `nome@file`; `nome==valore` è una lettura)."""
+    for parola in argomenti:
+        if parola.upper() in ("DELETE", "PATCH", "PUT", "POST") or parola in ("-f", "--form", "--raw", "--multipart"):
+            return True
+        if not parola.startswith("-") and "github" not in parola.lower() and re.search(r"(?<!=)=(?!=)|@", parola):
+            return True
+    return False
+
+
+_SCRITTURE_WEB = {"curl": _curl_scrive, "wget": _wget_scrive, "http": _httpie_scrive, "https": _httpie_scrive,
+                  "xh": _httpie_scrive, "xhs": _httpie_scrive}
+
+
+def _github_senza_gh(parole):
+    """K69: `curl`, `wget`, `http` che scrivono su api.github.com, e `gh auth token` (la chiave messa in un comando)."""
+    if not parole:
+        return None
+    nome = os.path.basename(parole[0]).lower()
+    if nome == "gh" and [p for p in parole[1:] if not p.startswith("-")][:2] == ["auth", "token"]:
+        return MOTIVO_TOKEN
+    verso_github = any("github" in _indirizzo_api(p).lower() for p in parole[1:])
+    return MOTIVO_TOKEN if nome in _SCRITTURE_WEB and verso_github and _SCRITTURE_WEB[nome](parole[1:]) else None
+
+
+def _chiede_la_chiave(comando):
+    """K69: `gh auth token` in qualunque punto del comando, anche tra virgolette o con spazi in più."""
+    for testo in (re.sub(r"[\"'\\]", "", comando), _senza_virgolette(comando).replace("_", " ")):
+        if re.search(r"(?<![\w.-])gh\s+auth\s+token(?![\w-])", testo):
+            return True
+    return False
+
+
+# K70: le opzioni di `gh api` che prendono un valore, divise per cosa sono; le altre lettere corte sono interruttori
+_GH_API_METODO = ("-X", "--method")
+_GH_API_CAMPO = ("-f", "-F", "--field", "--raw-field")
+_GH_API_ALTRO = ("-H", "--header", "-q", "--jq", "-t", "--template", "-p", "--preview", "--hostname", "--cache")
+_LETTERE_CON_VALORE = "XfFHqtp"
+_UNIONE_API = re.compile(r"(?:^|/)(?:repos/[^/]+/[^/]+|repositories/\d+)/pulls/\d+/merge$", re.I)
+_UNIONE_GRAPHQL = re.compile(r"mergePullRequest|enablePullRequestAutoMerge", re.I)
+
+
+def _opzione_gh(parola, prossima):
+    """Una parola di `gh api` che comincia con `-`: (che cosa è, nome, valore, quante parole usa). Come le legge gh: `-X PUT`,
+    `-XPUT`, `--method=PUT`, `-fkey=v`, e le lettere corte unite (`-iX PUT`: la prima che vuole un valore prende il resto
+    della parola, o la parola dopo)."""
+    nome, uguale, valore = parola.partition("=")
+    if parola.startswith("--"):
+        tipo = ("metodo" if nome in _GH_API_METODO else "campo" if nome in _GH_API_CAMPO else
+                "ingresso" if nome == "--input" else "altro" if nome in _GH_API_ALTRO else None)
+        if tipo is None:
+            return None, nome, "", 1
+        return (tipo, nome, valore, 1) if uguale else (tipo, nome, prossima or "", 2)
+    for i, lettera in enumerate(parola[1:], start=2):
+        if lettera in _LETTERE_CON_VALORE:
+            tipo = "metodo" if lettera == "X" else "campo" if lettera in "fF" else "altro"
+            resto = parola[i:].removeprefix("=")
+            return (tipo, "-" + lettera, resto, 1) if resto else (tipo, "-" + lettera, prossima or "", 2)
+    return None, parola, "", 1
+
+
+def _richiesta_api(argomenti):
+    """`gh api …`: (metodo in maiuscolo, campi [(opzione, testo)], c'è --input, indirizzi). Senza metodo scritto gh
+    usa POST se ci sono campi o --input, altrimenti GET. Gli indirizzi sono tutte le parole che non sono opzioni né
+    valori, puliti come li vede GitHub (`%2F`, barra finale)."""
+    metodo, campi, ingresso, indirizzi, i = None, [], False, [], 0
+    while i < len(argomenti):
+        parola = argomenti[i]
+        if not parola.startswith("-") or parola == "-":
+            indirizzi.append(_percorso_pulito(_indirizzo_api(parola)))
+            i += 1
+            continue
+        prossima = argomenti[i + 1] if i + 1 < len(argomenti) else None
+        tipo, nome, valore, passi = _opzione_gh(parola, prossima)
+        if tipo == "metodo":
+            metodo = valore
+        elif tipo == "campo":
+            campi.append((nome, valore))
+        elif tipo == "ingresso":
+            ingresso = True
+        i += passi
+    if metodo is None:
+        metodo = "POST" if campi or ingresso else "GET"
+    return metodo.strip().upper(), campi, ingresso, indirizzi
+
+
+def _scrive(metodo):
+    return metodo not in ("GET", "HEAD")
+
+
+def _gh_unisce(parole):
+    """K70: `gh pr merge` (anche con `-R x` in mezzo), `gh api -X PUT …/pulls/<n>/merge` e la stessa cosa scritta in
+    graphql. Dal comando non si sa verso quale ramo va la richiesta: le nostre vanno tutte in sviluppo o in main, e
+    per questo ogni unione chiesta dalla riga di comando si ferma. L'attrezzo ufficiale la chiede dal suo codice."""
+    if len(parole) < 3 or os.path.basename(parole[0]).lower() != "gh":
+        return False
+    nomi, i = [], 1
+    while i < len(parole) and len(nomi) < 2:
+        if parole[i] in ("-R", "--repo"):
+            i += 2
+            continue
+        if not parole[i].startswith("-"):
+            nomi.append(parole[i])
+        i += 1
+    if nomi == ["pr", "merge"]:
+        return True
+    if parole[1] != "api":
+        return False
+    metodo, campi, _, indirizzi = _richiesta_api(parole[2:])
+    if _scrive(metodo) and any(_UNIONE_API.search(a) for a in indirizzi):
+        return True
+    graphql = any(re.search(r"(?:^|/)graphql$", a, re.I) for a in indirizzi)
+    return graphql and any(_UNIONE_GRAPHQL.search(testo) for _, testo in campi)
 
 
 def _segmento(parole, ramo, ramo_di):
@@ -339,7 +642,9 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_TUTTI)
     if _pr_da_protetto(parole, ramo):
         return ("blocca", MOTIVO_PR)
-    motivo_api = _gh_api_protetto(parole)
+    if _gh_unisce(parole):
+        return ("blocca", MOTIVO_MAIN)
+    motivo_api = _gh_api_protetto(parole) or _gh_repo(parole) or _github_senza_gh(parole)
     if motivo_api:
         return ("blocca", motivo_api)
     if not parole or parole[0] != "git":
@@ -382,7 +687,8 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_GANCI)
     if _ha_cancella(opzioni):
         return None
-    if any(_punta_a_protetto(p) for p in refspec) or (not refspec and ramo in PROTETTI):
+    # K70: un invio verso un ramo principale è fermo anche quando non cancella e non forza
+    if any(_punta_a_protetto(p, ramo) for p in refspec) or (not refspec and _tra(ramo or "", _PRINCIPALI)):
         return ("blocca", MOTIVO_MAIN)
     return None
 
@@ -460,7 +766,9 @@ _GIT_SENZA_NOME = re.compile(_GIT_E_OPZIONI + r"\s+[\"']?[$`]"
 _INTERPRETE = re.compile(r"(python|pypy|perl|ruby|node|nodejs)[\d.]*|osascript")  # solo-mac: ok
 _OPZIONE_CODICE = re.compile(r"-[A-Za-z]*[ceE]|--eval|--print|-p")
 _CODICE_GANCI = re.compile(r"git-hooks|\.git\b.{0,200}?\bhooks\b|hookspath", re.I | re.S)
-_CODICE_CONFIG = re.compile(r"gitconfig|config\.worktree|git/config|\.git\b.{0,200}?\bconfig\b", re.I | re.S)
+# K71: il nome intero dell'ultimo pezzo: `.git/config.txt` e `config.json` non sono il file di git
+_CODICE_CONFIG = re.compile(r"gitconfig(?![\w.-])|config\.worktree(?![\w.-])|git/config(?![\w.-])"
+                            r"|\.git\b.{0,200}?\bconfig(?:\.worktree)?(?![\w.-])", re.I | re.S)
 # i sottocomandi di git che scrivono i rami o le impostazioni
 _SOTTO_INVIO = {"push", "send-pack", "http-push"}
 _SOTTO_PERICOLOSI = _SOTTO_INVIO | {"config", "update-ref", "symbolic-ref", "branch", "fast-import", "api"}
@@ -893,7 +1201,7 @@ def _bersagli(nome, argomenti):
     return scritti, toccati
 
 
-def _giudica_git(argomenti, da_xargs):
+def _giudica_git(argomenti, da_xargs, stella_nuda=True):
     """K67: un invio o una scrittura di impostazioni con un pezzo che il guardiano non sa leggere."""
     _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
     if inizio >= len(argomenti):
@@ -901,7 +1209,8 @@ def _giudica_git(argomenti, da_xargs):
     sotto = argomenti[inizio].lower()
     if da_xargs and sotto in _SOTTO_PERICOLOSI:
         return MOTIVO_CHIARO
-    if sotto in _SOTTO_INVIO and any(_DINAMICO.search(p) for p in argomenti):
+    if sotto in _SOTTO_INVIO and any(_DINAMICO.search(p) and not _stella_sicura(p, stella_nuda)
+                                     for p in argomenti):
         return MOTIVO_CHIARO
     if sotto == "config" and not any(p in _CONFIG_LEGGE for p in argomenti[inizio + 1:]):
         _, chiave = _opzioni_e_resto(argomenti[inizio + 1:], _CONFIG_CON_VALORE)
@@ -1016,7 +1325,7 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
         motivo = motivo or _giudica_bersaglio(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
                                               stato["dove"], config)
     if nome == "git":
-        motivo = motivo or _giudica_git(argomenti, da_xargs)
+        motivo = motivo or _giudica_git(argomenti, da_xargs, stato.get("stella_nuda", True))
     elif nome == "gh":
         motivo = motivo or _giudica_gh(argomenti, da_xargs)
     return motivo
@@ -1078,7 +1387,22 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
 
 
 def _decidi(comando, stato, profondita):
-    """La lettura pulita (K67), anche dei comandi annidati, con lo stesso `stato` (variabili, cartella, ramo)."""
+    """La lettura pulita (K67), anche dei comandi annidati, con lo stesso `stato` (variabili, cartella, ramo).
+
+    K71, giudizio bis della PR 979: dentro un testo annidato (`sh -c "…"`, `eval`, `$C`, `$(…)`) l'asterisco di un
+    invio è sempre fermo. Finito il testo annidato, si rimette il valore di prima (il `finally`), così un `eval true`
+    non cambia il giudizio sul resto del comando."""
+    prima_stella = stato.get("stella_nuda", True)
+    if profondita:
+        stato["stella_nuda"] = True
+    try:
+        return _decidi_testo(comando, stato, profondita)
+    finally:
+        stato["stella_nuda"] = prima_stella
+
+
+def _decidi_testo(comando, stato, profondita):
+    """Il giudizio di un testo: prima i `$(…)` dentro, poi un pezzo alla volta."""
     if profondita > _PROFONDITA:
         return ("blocca", MOTIVO_CHIARO)
     senza_blocchi, corpi = _testi_incorporati(comando)
@@ -1108,13 +1432,13 @@ def _decidi(comando, stato, profondita):
 
 def decidi(comando, ramo_corrente, ramo_di=None):
     """`ramo_di(cartella)` dà il ramo di una cartella: serve per `cd x && git commit` e `git -C x`."""
-    ramo, dentro_git = ramo_corrente, False
+    ramo, dentro_git, libera = ramo_corrente, False, _stella_libera(comando)
     for pezzo in re.split(r"&&|\|\||;|\||\n", _senza_testi_incorporati(comando)):
         try:
             parole = shlex.split(pezzo)
         except ValueError:
             parole = pezzo.split()
-        if _scrive_config(pezzo, dentro_git):
+        if _scrive_config(_senza_messaggio(pezzo, parole), dentro_git):
             return ("blocca", MOTIVO_TUTTI)
         if len(parole) == 2 and parole[0] == "cd":
             dentro_git = _entra_in_git(parole[1])
@@ -1123,9 +1447,29 @@ def decidi(comando, ramo_corrente, ramo_di=None):
         risultato = _segmento(parole, ramo, ramo_di)
         if risultato:
             return risultato
+    if _chiede_la_chiave(comando or ""):
+        return ("blocca", MOTIVO_TOKEN)
+    # K71: l'asterisco di un invio è libero solo nel caso stretto (una riga, nessun `#`, parola tutta fra apici)
     stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo_corrente, "ramo_di": ramo_di,
-             "dove": {"git": False, "ganci": False}}
-    return _decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
+             "dove": {"git": False, "ganci": False}, "stella_nuda": not libera}
+    return (_decidi(comando or "", stato, 0) or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
+            or (None if libera else _invio_da_allargare(comando)))
+
+
+def _invio_da_allargare(comando):
+    """Giudizio bis della PR 979: fuori dal caso stretto di `_stella_libera` (più righe, un `#`, apici a metà),
+    ogni `git push` scritto nel comando, ovunque stia, è fermo se ha un pezzo che la shell allarga o cambia (`*`,
+    `?`, `[`, `{`, `$`, apici inversi). Serve quando la lettura pulita non vede l'invio: un apostrofo in un commento
+    la inganna (la shell salta il commento, la lettura no) e l'invio sparisce dentro un finto testo fra apici."""
+    for pezzo in _RETE_GIT.finditer(re.sub(r"[()]", " ", comando or "")):
+        parole = _senza_virgolette(pezzo.group(0)).split()
+        if os.path.basename(parole[0]) != "git":
+            continue
+        _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
+        resto = parole[1 + inizio:]
+        if resto and resto[0].lower() in _SOTTO_INVIO and any(_DINAMICO.search(p) for p in resto[1:]):
+            return ("blocca", MOTIVO_CHIARO)
+    return None
 
 
 def _senza_virgolette(comando):
@@ -1156,9 +1500,18 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if not _ha_esecutore(pulito):
         return None
+    # G80: con un esecutore, un invio con un pezzo che la shell allarga (`{`, `$`, apici rovesciati, `*`, …) è
+    # sempre fermo. Va guardato qui, PRIMA di togliere `{}`, `$`, apici rovesciati e parentesi: dopo non si vedono
+    # più, e `ai/x{:main,}` letto da una shell diventa due invii, uno dei quali va in main
+    if _invio_da_allargare(pulito):
+        return ("blocca", MOTIVO_CHIARO)
     for pezzo in _RETE_GIT.finditer(re.sub(r"[(){}`$]", " ", pulito)):
         if _segmento(pezzo.group(0).split(), ramo, ramo_di):
             return ("blocca", MOTIVO_RETE)
+        # giudizio ter: qui gli apici sono già tolti; con la riga G80 sopra, un invio con un pezzo che la shell
+        # allarga è sempre fermo (un file scritto con `echo` e letto da una shell, `watch`), come su `sviluppo`
+        if _invio_da_allargare(pezzo.group(0)):
+            return ("blocca", MOTIVO_CHIARO)
     return None
 
 

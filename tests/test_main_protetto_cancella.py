@@ -321,9 +321,11 @@ class TestStradeTutti(unittest.TestCase):
 
     def test_tutti_i_rami(self):
         for c in ("git push --mirror origin", "git push --mirr origin", "git push --prune origin 'refs/heads/*:refs/heads/*'",
-                  "git push --all origin", "git push --branches origin", "git push --pru origin ai/x",
+                  "git push --all origin", "git push --branches origin", "git push --pru origin",
                   "git push origin 'refs/heads/*:refs/heads/*'", "git push origin :", "git push origin ai/x:refs/heads/"):
             self.assertEqual(mp.decidi(c, "ai/x"), ("blocca", mp.MOTIVO_TUTTI), c)
+        # K71: `--prune` (anche accorciato) con un ramo `ai/` per nome tocca solo quel ramo: passa
+        self.assertIsNone(mp.decidi("git push --pru origin ai/x", "ai/x"))
 
     def test_gh_api_cancella_o_sposta(self):
         for c, motivo in (("gh api -X DELETE repos/a/b/git/refs/heads/main", mp.MOTIVO_CANCELLA),
