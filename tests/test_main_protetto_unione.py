@@ -68,6 +68,15 @@ class TestUnioneDaGitHub(Base):
                       "gh api repos/a/b/pulls/3/merge -f merge_method=squash",
                       "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'"))
 
+    def test_gli_interruttori_non_mangiano_l_indirizzo(self):
+        """Un'opzione di `gh api` che non prende un valore (`--paginate`, `-i`) vale una parola sola: l'indirizzo
+        scritto subito dopo resta un indirizzo, e l'unione scritta così resta ferma."""
+        self.fermati(("gh api --paginate repos/a/b/pulls/3/merge -X PUT", "gh api -i repos/a/b/pulls/3/merge -X PUT",
+                      "gh api --silent repos/a/b/pulls/3/merge --method PUT",
+                      "gh api -i repos/a/b/pulls/3/merge -f merge_method=squash"))
+        self.liberi(("gh api --paginate repos/a/b/pulls", "gh api -i repos/a/b/pulls/3/merge",
+                     "gh api --paginate repos/a/b/pulls/3/merge"))
+
     def test_leggere_resta_libero(self):
         self.liberi(("gh api repos/a/b/pulls/3/merge", "gh pr view 1", "gh pr list", "gh pr checks 3",
                      "gh pr create --base sviluppo", "gh pr create --draft --base sviluppo --head ai/x --title t --body b"))
