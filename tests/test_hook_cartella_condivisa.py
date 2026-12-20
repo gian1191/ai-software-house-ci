@@ -520,6 +520,61 @@ class FalsiAllarmi(unittest.TestCase):
                          ("blocca", guardiano.MOTIVO_COMANDO))
 
 
+class TestiCheGitEsegue(unittest.TestCase):
+    """Ordine G56, riparo dopo il giudizio della richiesta 981: si salta solo il testo del messaggio (`-m`,
+    `--message`) di `commit`, `merge`, `tag`, `stash` e `notes`. Il testo fra virgolette che git esegue con la shell
+    (`rebase -x`, un alias con `!`, `submodule foreach`, `filter-branch`, `difftool -x`, `bisect run`,
+    `mergetool.*.cmd`) si guarda anche spezzato, come prima."""
+
+    ESEGUITI = (
+        "git rebase --exec 'true; rm -rf ~/Ai-Software-House' main",
+        "git rebase -x 'echo; rm -rf ~/Ai-Software-House/tools' main",
+        "git rebase -x 'echo; cd ~/Ai-Software-House && git reset --hard' main",
+        "git -c alias.x='!true; rm -rf ~/Ai-Software-House' x",
+        "git -c alias.x='!true; cd ~/Ai-Software-House && git checkout .' x",
+        "git submodule foreach 'true; rm -rf ~/Ai-Software-House'",
+        "git filter-branch --tree-filter 'true; rm -rf ~/Ai-Software-House' HEAD",
+        "git difftool -y -x 'true; rm -rf ~/Ai-Software-House'",
+        "git bisect run sh -c 'true; rm -rf ~/Ai-Software-House'",
+        "git bisect run bash -c \"true; rm -rf ~/Ai-Software-House\"",
+        "git -c mergetool.x.cmd='true; rm -rf ~/Ai-Software-House' mergetool -t x",
+        "git -c mergetool.x.cmd='true; cd ~/Ai-Software-House && git checkout .' mergetool -t x",
+        "git rebase -mx'true; rm -rf ~/Ai-Software-House' main",
+        "git -c alias.ci='!true; rm -rf ~/Ai-Software-House' ci -m x",
+        "git commit -F 'x; rm -rf ~/Ai-Software-House'",
+    )
+
+    def test_i_testi_che_git_esegue_sono_fermati(self):
+        for cartella in (RADICE_FINTA + "/work/tema", "/tmp"):
+            for comando in self.ESEGUITI:
+                with self.subTest(comando=comando, cartella=cartella):
+                    self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_il_messaggio_resta_libero_in_ogni_comando_che_lo_prende(self):
+        for comando in ("git commit -am 'nota; rm -rf ~/Ai-Software-House'",
+                        "git commit --message='nota; rm -rf ~/Ai-Software-House'",
+                        "git commit --message 'nota; rm -rf ~/Ai-Software-House'",
+                        "git commit -m'nota; rm -rf ~/Ai-Software-House'",
+                        "git commit -m x -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "git -C ~/Ai-Software-House/work/tema commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "GIT_AUTHOR_NAME=x timeout 9 git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "git merge -m 'nota; rm -rf ~/Ai-Software-House' x",
+                        "git tag -a v1 -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "git stash push -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "git notes add -m 'nota; rm -rf ~/Ai-Software-House'"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+    def test_dopo_il_messaggio_si_guarda_ancora(self):
+        for comando in ("git commit -m x -- -m 'a; rm -rf ~/Ai-Software-House'",
+                        "git commit -m 'nota' 'a; rm -rf ~/Ai-Software-House'",
+                        "git commit -m -m 'a; rm -rf ~/Ai-Software-House'",
+                        "gitx commit -m 'true; rm -rf ~/Ai-Software-House'"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertIsNone(decidi("git commit -m"))
+
+
 class ProveCheMancavano(unittest.TestCase):
     """Ordine G56 (e): controlli che c'erano già ma senza una prova che diventa rossa togliendoli."""
 

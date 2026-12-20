@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 SCRIPT = Path(__file__).resolve().parent.parent / "tools" / "session_sync.sh"
 
@@ -38,7 +39,7 @@ class TestRamoBase(unittest.TestCase):
         git(self.root, "commit", "-qm", "base")
         git(self.root, "push", "-q", "origin", "HEAD:main")
         git(self.root, "push", "-q", "origin", "HEAD:sviluppo")
-        self.env = {**os.environ, "DOC_CMD": "true", "CHECK_CMD": "true", "TEST_CMD": "true", "RAMO_BASE": "sviluppo"}
+        self.env = {**senza_claude(), "DOC_CMD": "true", "CHECK_CMD": "true", "TEST_CMD": "true", "RAMO_BASE": "sviluppo"}
 
     def tearDown(self):
         self.d.cleanup()

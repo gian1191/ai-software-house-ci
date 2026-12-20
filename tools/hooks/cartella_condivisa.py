@@ -14,8 +14,9 @@ lì git lavora libero. Il resto di `runs/` per git è la cartella condivisa: un 
 
 La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi incorporati, `bash -c`, virgolette,
 `env`, `sudo`, `xargs`, variabili davanti al comando), senza copiarli; qui si tolgono anche `builtin` e `timeout`.
-I comandi si spezzano a `;`, `|`, `&`, `(` solo fuori dalle virgolette: un messaggio di commit non apre un comando.
-Un testo fra virgolette dato a un programma che non è git (`su -c '…'`) nel dubbio si guarda anche spezzato.
+I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
+le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
+(`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
 `~`, `~utente`, `~+`, `~-`, `$HOME`, `${X:-riserva}` e le variabili scritte nella riga o nell'ambiente si sciolgono
 (`$PWD` e `$OLDPWD` seguono `cd`); `$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli
 accenti gravi si guardano anche dentro; `>|` vale come `>`. La cartella condivisa si trova con git
@@ -52,6 +53,9 @@ GIT_CHE_SCRIVE = {"checkout", "reset", "clean", "stash", "commit", "merge", "reb
                   "rm", "mv", "cherry-pick", "revert", "am"}
 _GIT_CON_VALORE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 _GIT_SOLO_GUARDA = {"--check", "--stat", "--numstat", "--summary"}
+_GIT_CON_MESSAGGIO = {"commit", "merge", "tag", "stash", "notes"}
+_MESSAGGIO_DOPO = re.compile(r"--message|-[a-zA-Z]*m")
+_MESSAGGIO_ATTACCATO = re.compile(r"--message=.*|-[a-zA-Z]*m.+", re.S)
 _BRANCH_CAMBIA = re.compile(r"--(?:delete|move|copy|force)|-[a-zA-Z]*[dDmMcCf][a-zA-Z]*")
 _VARIABILE = re.compile(r"\$(__g\d+g|\w+)")
 _ASSEGNA = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
@@ -588,16 +592,50 @@ def _spezza(testo):
     return regola.SEPARATORI.split(testo) if apice else pezzi + [pezzo]
 
 
+def _posto_comando(parole):
+    """Dove sta il comando di git (`commit`, `rebase`…) dopo le opzioni generali (`-C x`, `-c y=z`)."""
+    i = 1
+    while i < len(parole) and parole[i].startswith("-"):
+        i += 2 if parole[i] in _GIT_CON_VALORE else 1
+    return i
+
+
+def _senza_messaggio(pezzo):
+    """Il pezzo con il testo del messaggio di git (`-m …`, `-am …`, `-m…`, `--message …`, `--message=…` di `commit`,
+    `merge`, `tag`, `stash`, `notes`) cambiato in `x`: un messaggio non si esegue mai. Ogni altro testo resta com'è,
+    perché git ne esegue alcuni con la shell (`rebase -x '…'`, un alias con `!`, `submodule foreach '…'`)."""
+    trovate = list(regola.PAROLA.finditer(pezzo))
+    vere = [regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, trovata.group()) for trovata in trovate]
+    parole = _comando_vero(vere)[0]
+    if not parole or os.path.basename(parole[0]) != "git":
+        return pezzo
+    i = len(vere) - len(parole) + _posto_comando(parole)
+    if i >= len(vere) or vere[i] not in _GIT_CON_MESSAGGIO:
+        return pezzo
+    nascoste, i = [], i + 1
+    while i < len(vere) and vere[i] != "--":
+        if _MESSAGGIO_DOPO.fullmatch(vere[i]):
+            nascoste.append(i + 1)
+            i += 1
+        elif _MESSAGGIO_ATTACCATO.fullmatch(vere[i]):
+            nascoste.append(i)
+        i += 1
+    for j in reversed([j for j in nascoste if j < len(trovate)]):
+        pezzo = pezzo[:trovate[j].start()] + "x" + pezzo[trovate[j].end():]
+    return pezzo
+
+
 def _pezzi(testo):
-    """I comandi del testo. Un comando che non è git né `cd` si guarda anche spezzato senza guardare le virgolette:
-    un testo fra apici dato a un altro programma (`su -c '…'`, `ssh casa '…'`) nel dubbio può essere un comando."""
+    """I comandi del testo. Un comando che non è `cd` si guarda anche spezzato senza guardare le virgolette: un
+    testo fra apici dato a un programma (`su -c '…'`, `ssh casa '…'`, `git rebase -x '…'`) nel dubbio può essere un
+    comando. Per git prima si toglie solo il testo del messaggio (`_senza_messaggio`)."""
     for interno, per_tutti in regola._testi(testo):
         if per_tutti:
             for pezzo in _spezza(interno):
                 yield pezzo
-                sotto = regola.SEPARATORI.split(pezzo)
+                sotto = regola.SEPARATORI.split(_senza_messaggio(pezzo))
                 primo = (_comando_vero(regola._parole_vere(pezzo))[0] or [""])[0]
-                if len(sotto) > 1 and primo not in ("cd", "pushd", "popd") and os.path.basename(primo) != "git":
+                if len(sotto) > 1 and primo not in ("cd", "pushd", "popd"):
                     yield from sotto
 
 
