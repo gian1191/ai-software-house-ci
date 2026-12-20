@@ -1,11 +1,12 @@
-"""Ordini B97 e K86: l'importazione non manda su GitHub una chiave rimasta nei salvataggi vecchi, e lo dice anche
-quando non spinge.
+"""Ordini B97, K86 e K92: l'importazione non manda su GitHub una chiave rimasta nei salvataggi vecchi, e lo dice anche
+quando non spinge; una chiave che sta solo sul disco non la salva mai lo script.
 
 Git è vero (cartelle temporanee, un remoto «bare» al posto di GitHub), gh è finto.
 """
 import os
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -268,6 +269,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
             self.assertNotIn(f"sotto/{nome}", salvati, nome)
         self.assertIn("sotto/.env.example", salvati)
         self.assertTrue(self.spinto(remoto))
+        self.assertNotIn("l'ho trovata sul disco", esito.stdout)  # le ferma già il .gitignore (K92)
 
     def nome_nuovo(self, nome: str) -> None:
         self.salva(nome)
@@ -300,6 +302,115 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         esito = self.importa()
         self.assertEqual(esito.returncode, 0, esito.stderr)
         self.assertNotIn("chiave", esito.stdout + esito.stderr)
+
+    # Ordine K92: una chiave che sta solo sul disco non la salva mai lo script; più veloce; messaggi chiari.
+
+    def remoto_senza(self, remoto: Path, nome: str) -> None:
+        """Nel salvataggio dello script e nel remoto il file non c'è; sul disco resta."""
+        self.assertNotIn(nome, self.git("ls-tree", "-r", "--name-only", "HEAD").split("\n"))
+        self.assertNotIn(nome, self.git("ls-tree", "-r", "--name-only", "main", cartella=remoto).split("\n"))
+        self.assertTrue((self.progetto / nome).exists())
+
+    def chiave_riaccesa(self) -> None:
+        """Una sottocartella con un suo .gitignore che riaccende le chiavi («!*.key») e una chiave viva dentro."""
+        (self.progetto / "sotto").mkdir()
+        (self.progetto / "sotto" / ".gitignore").write_text("!*.key\n", encoding="utf-8")
+        (self.progetto / "sotto" / "viva.key").write_text("SEGRETO=1\n", encoding="utf-8")
+
+    def chiave_messa_da_parte(self) -> None:
+        """Una chiave già messa da parte con «git add» ma mai salvata."""
+        (self.progetto / "parte.pem").write_text("SEGRETO=1\n", encoding="utf-8")
+        self.git("add", "-f", "--", "parte.pem")
+
+    def non_salvata(self, prepara, nome: str, *opzioni: str) -> None:
+        prepara()
+        remoto = self.remoto()
+        esito = self.importa(*opzioni)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn(f"l'ho trovata sul disco: non la salvo: {nome}", esito.stdout)
+        self.assertNotIn(FRASE, esito.stderr)
+        self.remoto_senza(remoto, nome)
+
+    def test_chiave_riaccesa_da_una_sottocartella_non_viene_salvata(self):
+        self.non_salvata(self.chiave_riaccesa, "sotto/viva.key")
+
+    def test_chiave_riaccesa_da_una_sottocartella_con_l_opzione(self):
+        self.non_salvata(self.chiave_riaccesa, "sotto/viva.key", OPZIONE)
+
+    def test_chiave_messa_da_parte_non_viene_salvata(self):
+        self.non_salvata(self.chiave_messa_da_parte, "parte.pem")
+
+    def test_chiave_messa_da_parte_con_l_opzione(self):
+        self.non_salvata(self.chiave_messa_da_parte, "parte.pem", OPZIONE)
+
+    def test_chiave_messa_da_parte_in_un_progetto_senza_salvataggi(self):
+        shutil.rmtree(self.progetto / ".git")
+        self.git("init", "-q", "-b", "main")
+        (self.progetto / "a*.key").write_text("SEGRETO=1\n", encoding="utf-8")
+        (self.progetto / "abc.key").write_text("SEGRETO=1\n", encoding="utf-8")
+        self.git("add", "-f", "--", "a*.key")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("l'ho trovata sul disco: non la salvo: a*.key", esito.stdout)
+        self.assertNotIn("a*.key", self.git("ls-tree", "-r", "--name-only", "HEAD").split("\n"))
+
+    def test_trecento_etichette_restano_veloci(self):
+        testa = self.git("rev-parse", "HEAD").strip()
+        self.git("tag", "-a", "-m", "annotata", "annotata")
+        annotata = self.git("rev-parse", "annotata").strip()
+        righe = [f"create refs/tags/t{n} {testa if n % 2 else annotata}\n" for n in range(300)]
+        self.git("update-ref", "--stdin", input_="".join(righe))
+        vero = shutil.which("git")
+        self.a.finto("git", f'exec "{vero}" "$@"')  # git vero, ma ogni chiamata finisce nel registro
+        inizio = time.monotonic()
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertLess(time.monotonic() - inizio, 20)
+        chiamate = [riga for riga in self.a.registro().splitlines() if riga.startswith("git ")]
+        self.assertEqual(sum(" log " in riga for riga in chiamate), 1, "la storia si legge una volta sola")
+        self.assertLess(len(chiamate), 40, "poche chiamate a git, non una per etichetta")
+
+    def test_niente_avviso_sui_grafts(self):
+        self.salva(".env")
+        self.togli(".env")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn(".env (ramo main)", esito.stdout)
+        self.assertNotIn("grafts is deprecated", esito.stdout + esito.stderr)
+
+    def test_tag_di_un_tag_che_punta_a_un_albero(self):
+        albero = self.albero_con("dentro/server.pem")
+        self.git("tag", "-a", "-m", "primo", "primo", albero)
+        self.git("tag", "-a", "-m", "secondo", "secondo", "primo")
+        self.git("tag", "-d", "primo")
+        self.fermato(self.importa(), "dentro/server.pem (etichetta secondo)")
+
+    def test_chiave_solo_nel_salvataggio_attuale_di_un_altro_worktree(self):
+        altro = self.a.dir / "altro-worktree"
+        self.git("worktree", "add", "-q", "--detach", str(altro))
+        (altro / "w.pem").write_text("SEGRETO=1\n", encoding="utf-8")
+        self.git("add", "-f", "--", "w.pem", cartella=altro)
+        self.git("commit", "-q", "-m", "chiave", cartella=altro)
+        esito = self.importa()
+        self.fermato(esito, "file trovato: w.pem (salvataggio attuale del worktree ")
+        self.assertNotIn("()", esito.stderr)
+
+    def test_head_staccato_con_l_opzione_dice_che_non_puo_spingere(self):
+        self.salva(".env")
+        self.togli(".env")
+        self.git("checkout", "-q", "--detach")
+        remoto = self.remoto()
+        esito = self.importa(OPZIONE)
+        self.assertNotEqual(esito.returncode, 0, esito.stdout)
+        self.assertIn("non posso spingere: il progetto non è su un ramo", esito.stderr)
+        self.assertNotIn("parte con questa spinta", esito.stdout + esito.stderr)
+        self.assertFalse(self.spinto(remoto))
+
+    def test_senza_github_un_ramo_rotto_lo_dice(self):
+        (self.progetto / ".git" / "refs" / "heads" / "rotto").write_text("deadbeef" * 5 + "\n", encoding="utf-8")
+        esito = self.importa("--no-github")
+        self.assertNotEqual(esito.returncode, 0, esito.stdout)
+        self.assertIn("un ramo è rotto, non posso controllare la storia", esito.stderr)
 
     def albero_con(self, nome: str) -> str:
         """Un albero (una fotografia di cartella) con dentro `nome`, senza nessun salvataggio che lo usi."""
