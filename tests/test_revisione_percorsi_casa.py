@@ -22,6 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from tools import revisione_firma, unione_pr  # noqa: E402
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 CHIAVE = b"c" * 32
 ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py", "percorso_sicuro.py",
@@ -84,7 +85,7 @@ class RamiLocaliConControlloAcceso(unittest.TestCase):
         chiave = self.casa / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")
         chiave.parent.mkdir(parents=True)
         chiave.write_bytes(CHIAVE)
-        self.env = {k: v for k, v in os.environ.items() if k not in ("REVISORE_CHIAVE", "PYTHONPATH")}
+        self.env = {k: v for k, v in senza_claude().items() if k not in ("REVISORE_CHIAVE", "PYTHONPATH")}
         self.env.update({"HOME": str(self.casa), "CASA_RADICE": str(self.root), "RAMO_BASE": "main",
                          "PATH": f"{comandi}:{os.environ['PATH']}", "DOC_CMD": "true", "CHECK_CMD": "true",
                          "TEST_CMD": "true", "REGOLE_CMD": "true", "SONAR_CORREZIONE": "1"})

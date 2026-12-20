@@ -23,6 +23,7 @@ import orchestrator as orch
 from tests.test_orchestrator_controlli_finti import nodi, ok, stato
 from tools import land_automatico as la
 from tools import land_checks
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 QUI = Path(__file__).resolve().parents[1]
 SCRIPT = QUI / "tools" / "session_sync.sh"
@@ -138,7 +139,7 @@ class LandConCopiaFidata(unittest.TestCase):
         return _git(self.wt, "rev-parse", "HEAD")
 
     def land(self, cartella: Path | None = None, **in_piu: str) -> subprocess.CompletedProcess:
-        ambiente = {k: v for k, v in os.environ.items()
+        ambiente = {k: v for k, v in senza_claude().items()
                     if k not in {"CHECK_CMD", "TEST_CMD", "DOC_CMD", "REGOLE_CMD", "SKIP_CHECKS", "SKIP_TESTS",
                                  "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE",
                                  "SEGNO_DIR", "SONAR_SU_SVILUPPO", "SONAR_CORREZIONE"}}
