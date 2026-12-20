@@ -3,7 +3,7 @@
 #
 #   tools/session_sync.sh start <tema> [file...]  crea work/<tema> (ramo ai/<tema>) da origin/main e ne stampa il percorso;
 #                                         i file che pensi di toccare (e THREAD_TITOLO) vanno nel registro: avviso se altri li toccano
-#   tools/session_sync.sh land <tema>     rebase su origin/main, test, push su main (solo fast-forward), allinea il main locale
+#   tools/session_sync.sh land <tema>     solo la casa (G50: mai le sessioni): rebase, test, push sul ramo base (fast-forward)
 #   tools/session_sync.sh finish <tema>   toglie worktree e ramo di un tema già pubblicato
 #   tools/session_sync.sh status          main locale vs origin, modifiche non committate, worktree dei temi
 #   tools/session_sync.sh sync-main       porta la cartella condivisa (ramo cartella-condivisa) a origin/main (solo se pulita)
@@ -23,6 +23,7 @@
 # i tools/ già approvati, mai con quelli del lavoro; e il land si lancia solo con lo script della casa, non con quello di un worktree.
 # B32: prima del rebase land chiede da sé la revisione firmata di work/<tema> (interruttore runs/revisione-land.txt).
 # K95: sempre con la chiave della casa (REVISORE_CHIAVE di chi lancia non conta), e di nuovo subito prima del push.
+# G58: la chiave si cerca nella cartella di casa dell'utente vero, detta dal sistema: la HOME di chi lancia non conta.
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
@@ -64,6 +65,13 @@ esito_land() { [[ "${cmd:-}" == land ]] && echo "$(date '+%F %T') land ${tema:-?
 avvisa_land() { [[ "${cmd:-}" == land ]] && py_approvato -m tools.notifica_esito "Casa: land ${BASE:-main}" "$*" >/dev/null 2>&1 || true; }
 die() { echo "ERRORE: $*" >&2; esito_land "NON pubblicato: $*"; avvisa_land "Land ${tema:-?} NON pubblicato: $*"; exit 1; }
 tema_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "tema non valido (usa lettere, numeri, - _ .): '${1:-}'"; }
+# G50: land è solo della casa. Una sessione di Claude (si riconosce dall'ambiente) o il ramo di una sessione
+# (ai/<Lnn>-…) non pubblicano mai con land: consegnano con una richiesta verso sviluppo. Prima di ogni altro controllo.
+land_da_sessione() {
+  if [[ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then echo "lanciato da una sessione di Claude"
+  elif [[ "${tema:-}" =~ ^[Ll][0-9]+- ]]; then echo "il ramo ai/$tema è di una sessione"
+  else return 1; fi
+}
 
 lock() {
   local tries=0 avvisato=0
@@ -181,13 +189,16 @@ copia_fidata() {
 # copia fidata (K04, python -P), chiave del Revisore della casa, commit e diff letti in work/<tema>. Vale solo la
 # riga «REVISIONE FIRMATA VALIDA» con uscita 0: ogni altro esito (errore, file rotto, chiave illeggibile) è un no.
 # Interruttore runs/revisione-land.txt: «acceso» ferma il land; altrimenti scrive solo un avviso nel registro.
+# G58: la cartella di casa dove sta la chiave la dice il sistema (utente vero, dal suo numero), non la variabile HOME:
+# chi lancia il comando potrebbe puntarla su una cartella con una chiave inventata. Uguale sul Mac e su Oracle.
+casa_vera() { "$PY" -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)'; }
 revisione_firmata() {
-  local verifica uscita="" motivo prima
+  local verifica uscita="" motivo prima casa=""
   verifica="$(mktemp -d "${TMPDIR:-/tmp}/revisione-land.XXXXXX")" || die "non riesco a preparare la verifica della revisione: non pubblico"
   prima="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
   # K95: senza REVISORE_CHIAVE di chi lancia il comando: vale sempre la chiave predefinita della casa.
-  if copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
-     && uscita="$(cd "$ROOT" && env -u REVISORE_CHIAVE PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
+  if casa="$(casa_vera)" && [[ "$casa" == /* ]] && copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
+     && uscita="$(cd "$ROOT" && env -u REVISORE_CHIAVE HOME="$casa" PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
      && [[ "$(tail -n 1 <<< "$uscita")" == "REVISIONE FIRMATA VALIDA" ]]; then
     rm -rf "$verifica"; firmato="$prima" rivisto="$prima"; return 0
   fi
@@ -254,6 +265,7 @@ case "$cmd" in
     echo "$wt"
     ;;
   land)
+    if motivo="$(land_da_sessione)"; then die "le sessioni consegnano con una richiesta verso sviluppo ($motivo): land non parte"; fi
     tema_ok "$tema"
     # G16: lo script di un worktree potrebbe non fare la copia fidata: si pubblica solo con quello della casa.
     if [[ "$(cd "$HERE" && pwd -P)" != "$(cd "$ROOT" && pwd -P)" ]]; then

@@ -22,15 +22,20 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from tools import revisione_firma, unione_pr  # noqa: E402
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 CHIAVE = b"c" * 32
 ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py", "percorso_sicuro.py",
             "revisione_land_firmata.py", "revisione_firma.py", "rami_locali_pubblica.sh")
 # Il Python finto della casa: per il Revisore e per l'elenco dei rami usa gli attrezzi veri del progetto, con la sola
 # risposta del modello finta (FINTO_VERDETTO); ogni altro comando lo passa al Python vero, così com'è.
+# G58: alla domanda «qual è la cartella di casa vera?» del land risponde con la casa finta della prova (HOME).
 FINTO = textwrap.dedent(f"""\
     import os, runpy, sys
     argomenti = sys.argv[1:]
+    if argomenti[:2] == ["-I", "-c"] and "getpwuid" in argomenti[2]:
+        print(os.environ["HOME"])
+        sys.exit(0)
     senza_p = [a for a in argomenti if a != "-P"]
     if senza_p[:1] != ["-m"] or senza_p[1] not in ("tools.revisore_cli", "tools.rami_locali"):
         os.execv(sys.executable, [sys.executable, *argomenti])
@@ -84,7 +89,7 @@ class RamiLocaliConControlloAcceso(unittest.TestCase):
         chiave = self.casa / revisione_firma.CHIAVE_PREDEFINITA.removeprefix("~/")
         chiave.parent.mkdir(parents=True)
         chiave.write_bytes(CHIAVE)
-        self.env = {k: v for k, v in os.environ.items() if k not in ("REVISORE_CHIAVE", "PYTHONPATH")}
+        self.env = {k: v for k, v in senza_claude().items() if k not in ("REVISORE_CHIAVE", "PYTHONPATH")}
         self.env.update({"HOME": str(self.casa), "CASA_RADICE": str(self.root), "RAMO_BASE": "main",
                          "PATH": f"{comandi}:{os.environ['PATH']}", "DOC_CMD": "true", "CHECK_CMD": "true",
                          "TEST_CMD": "true", "REGOLE_CMD": "true", "SONAR_CORREZIONE": "1"})
