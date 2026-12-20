@@ -18,6 +18,7 @@ from unittest import mock
 
 from tests import test_controlli_da_copia_fidata as k04
 from tools import promuovi
+from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 
 class LandSenzaParoleMagiche(unittest.TestCase):
@@ -32,7 +33,7 @@ class LandSenzaParoleMagiche(unittest.TestCase):
 
     def land(self, **variabili):
         """Il land con le variabili date nell'ambiente (CHECK_CMD=true ecc.)."""
-        pulito = {k: v for k, v in os.environ.items()
+        pulito = {k: v for k, v in senza_claude().items()
                   if k not in {"CHECK_CMD", "TEST_CMD", "DOC_CMD", "REGOLE_CMD", "SKIP_CHECKS", "SKIP_TESTS",
                                "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE"}}
         ambiente = {**pulito, "RAMO_BASE": "sviluppo", **variabili}
