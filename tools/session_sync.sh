@@ -23,6 +23,7 @@
 # i tools/ già approvati, mai con quelli del lavoro; e il land si lancia solo con lo script della casa, non con quello di un worktree.
 # B32: prima del rebase land chiede da sé la revisione firmata di work/<tema> (interruttore runs/revisione-land.txt).
 # K95: sempre con la chiave della casa (REVISORE_CHIAVE di chi lancia non conta), e di nuovo subito prima del push.
+# G58: la chiave si cerca nella cartella di casa dell'utente vero, detta dal sistema: la HOME di chi lancia non conta.
 # Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
@@ -188,13 +189,16 @@ copia_fidata() {
 # copia fidata (K04, python -P), chiave del Revisore della casa, commit e diff letti in work/<tema>. Vale solo la
 # riga «REVISIONE FIRMATA VALIDA» con uscita 0: ogni altro esito (errore, file rotto, chiave illeggibile) è un no.
 # Interruttore runs/revisione-land.txt: «acceso» ferma il land; altrimenti scrive solo un avviso nel registro.
+# G58: la cartella di casa dove sta la chiave la dice il sistema (utente vero, dal suo numero), non la variabile HOME:
+# chi lancia il comando potrebbe puntarla su una cartella con una chiave inventata. Uguale sul Mac e su Oracle.
+casa_vera() { "$PY" -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)'; }
 revisione_firmata() {
-  local verifica uscita="" motivo prima
+  local verifica uscita="" motivo prima casa=""
   verifica="$(mktemp -d "${TMPDIR:-/tmp}/revisione-land.XXXXXX")" || die "non riesco a preparare la verifica della revisione: non pubblico"
   prima="$(git -C "$wt" rev-parse HEAD 2>/dev/null || true)"
   # K95: senza REVISORE_CHIAVE di chi lancia il comando: vale sempre la chiave predefinita della casa.
-  if copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
-     && uscita="$(cd "$ROOT" && env -u REVISORE_CHIAVE PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
+  if casa="$(casa_vera)" && [[ "$casa" == /* ]] && copia_albero "$ROOT" "origin/$BASE" "$verifica" tools \
+     && uscita="$(cd "$ROOT" && env -u REVISORE_CHIAVE HOME="$casa" PYTHONPATH="$verifica" "$PY" -P -m tools.revisione_land_firmata "$ROOT" "$tema" "origin/$BASE" 2>&1)" \
      && [[ "$(tail -n 1 <<< "$uscita")" == "REVISIONE FIRMATA VALIDA" ]]; then
     rm -rf "$verifica"; firmato="$prima" rivisto="$prima"; return 0
   fi

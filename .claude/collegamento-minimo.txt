@@ -442,3 +442,5 @@ tools/session_sync.sh
 tools/land_automatico.py
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e il 20/12 alle 15:14 ha scritto «sì» nel thread della sessione per questa riga (sessione L258, ordine K92)
 scripts/import_project.sh
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L284, ordine G58)
+tools/session_sync.sh
