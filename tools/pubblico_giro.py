@@ -301,6 +301,9 @@ def esito_ci(sha, evento=None):
     filtro = ["--event", evento] if evento else []
     giri = json.loads(esegui(["gh", "run", "list", "-R", REPO, "--commit", sha, *filtro,
                               "--json", "databaseId,status,conclusion,url"]) or "[]")
+    # Un giro «saltato» (per esempio «Allarme rami» quando non c'è niente da allarmare) non dice niente sul codice:
+    # non conta, né verde né rosso. Prima finiva in testa alla lista e faceva scrivere «CI: ROSSO» (16-17/12/2026).
+    giri = [g for g in giri if g.get("conclusion") != "skipped"]
     if not giri:
         return "in corso", "il giro non compare ancora"
     giro = giri[0]

@@ -263,6 +263,19 @@ class GiroDiMainTest(Banco):
         self.gh.giri_di = {None: self.gh.giri_di[None] + self.gh.giri_di["pull_request"]}
         self.assertEqual(giro.esito_ci("abc"), ("verde", "tutti"))
 
+    def test_giro_saltato_non_conta(self):
+        """«Allarme rami» saltato in testa alla lista non fa scrivere rosso: conta il giro vero dietro (17/12/2026)."""
+        saltato = {"databaseId": 5, "status": "completed", "conclusion": "skipped", "url": "allarme"}
+        self.gh.giri = [saltato, {"databaseId": 6, "status": "completed", "conclusion": "success", "url": "ci"}]
+        self.assertEqual(giro.esito_ci("abc"), ("verde", "ci"))
+        self.gh.giri = [saltato, {"databaseId": 6, "status": "completed", "conclusion": "failure", "url": "ci"}]
+        self.gh.lavori, self.gh.note = [{"id": 3}], [{}]
+        self.assertEqual(giro.esito_ci("abc"), ("rosso", "ci"))
+        self.gh.giri = [saltato, {"databaseId": 6, "status": "in_progress", "conclusion": None, "url": "ci"}]
+        self.assertEqual(giro.esito_ci("abc"), ("in corso", "ci"))
+        self.gh.giri = [saltato]  # solo saltati: il giro vero non è ancora comparso
+        self.assertEqual(giro.esito_ci("abc"), ("in corso", "il giro non compare ancora"))
+
     def test_rosso_con_lavori_partiti_e_senza_nota(self):
         self.gh.giri = [{"databaseId": 9, "status": "completed", "conclusion": "cancelled", "url": "giro-9"}]
         self.gh.lavori, self.gh.note = [{"id": 3, "steps": []}, {"id": 4, "steps": []}], []
