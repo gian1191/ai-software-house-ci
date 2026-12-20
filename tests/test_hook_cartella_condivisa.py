@@ -260,6 +260,287 @@ class LetturaDelComando(unittest.TestCase):
         self.libero("ls ~/Ai-Software-House && git -C ~/Ai-Software-House log -1 && cat ~/Ai-Software-House/x")
 
 
+class ScrittureStrane(unittest.TestCase):
+    """Ordine G56 (a): gli stessi comandi di prima, scritti in un modo insolito, sono fermati lo stesso."""
+
+    def fermato(self, comando, **opzioni):
+        self.assertEqual(decidi(comando, **opzioni), ("blocca", guardiano.MOTIVO_COMANDO), comando)
+
+    def libero(self, comando, **opzioni):
+        self.assertIsNone(decidi(comando, **opzioni), comando)
+
+    def test_timeout_e_builtin_davanti(self):
+        self.fermato("timeout 5 rm -rf ~/Ai-Software-House")
+        self.fermato("timeout -s KILL -k 2 5 rm -rf ~/Ai-Software-House")
+        self.fermato("/usr/bin/timeout --foreground 5 rm -rf ~/Ai-Software-House")
+        self.fermato("builtin cd ~/Ai-Software-House && git reset --hard")
+        self.libero("timeout 5 rm -rf /tmp/x")
+
+    def test_cd_con_opzioni(self):
+        self.fermato("cd -- ~/Ai-Software-House && git checkout .")
+        self.fermato("cd -P ~/Ai-Software-House && git checkout .")
+        self.fermato("cd -L -P ~/Ai-Software-House && rm x")
+        self.fermato("cd -- && cd Ai-Software-House && rm x")
+        self.libero("cd -P ~/Ai-Software-House/work/tema && rm x")
+
+    def test_cd_meno_torna_alla_cartella_di_prima(self):
+        self.fermato("cd work/tema && cd - && rm -rf x", cwd=RADICE_FINTA)
+        self.libero("cd /tmp && cd - && rm -rf x")
+
+    def test_pushd_popd(self):
+        self.fermato("pushd /tmp && popd && rm -rf x", cwd=RADICE_FINTA)
+        self.libero("pushd /tmp && popd && rm -rf x")
+        self.libero("popd && rm -rf x")
+        self.libero("pushd +1 && rm -rf x")
+        self.fermato("pushd /tmp && pushd && rm -rf x", cwd=RADICE_FINTA)
+        self.libero("pushd && rm -rf x", cwd=RADICE_FINTA + "/work/tema")
+        # con la pila vuota la shell dà errore e resta dov'è
+        self.fermato("popd; rm -rf x", cwd=RADICE_FINTA)
+        self.fermato("pushd +1; rm -rf x", cwd=RADICE_FINTA)
+        # `+N` e `-N` come la shell: la pila è (cartella corrente, poi le cartelle messe da pushd)
+        self.fermato("pushd /tmp && pushd +1 && rm -rf x", cwd=RADICE_FINTA)
+        self.fermato("pushd /tmp && pushd /var && pushd -0 && rm -rf x", cwd=RADICE_FINTA)
+        self.libero("pushd /tmp && pushd /var && pushd +1 && rm -rf x", cwd=RADICE_FINTA)
+        self.fermato("pushd x && pushd +5; rm -rf y", cwd=RADICE_FINTA)
+        self.fermato("pushd /tmp && popd +0 && rm -rf x", cwd=RADICE_FINTA)
+        self.libero("pushd /tmp && popd +1 && rm -rf x", cwd=RADICE_FINTA)
+        # `popd -n` toglie una cartella dalla pila senza cambiare cartella: qui non si legge, non è un `popd`
+        self.libero("pushd /tmp && popd -n; rm -rf x", cwd=RADICE_FINTA + "/tools")
+
+    def test_pwd_segue_cd(self):
+        variabili = dict(VARIABILI, PWD=RADICE_FINTA + "/work/tema")
+        self.fermato("cd ~/Ai-Software-House && rm -rf $PWD/tools", variabili=variabili)
+        self.libero("cd ~/Ai-Software-House/work/tema && rm -rf $PWD/x", variabili=variabili)
+        self.fermato("rm -rf $PWD/x", cwd=RADICE_FINTA, variabili=variabili)
+        self.fermato("rm -rf ~+/x", cwd=RADICE_FINTA)
+        self.fermato("cd ~/Ai-Software-House/work/tema && cd /tmp && rm -rf ~-/../../x")
+
+    def test_graffe_con_valore_di_riserva(self):
+        self.fermato("rm -rf ${HOME:-x}/Ai-Software-House")
+        self.fermato("rm -rf ${NESSUNO:-/casa}/Ai-Software-House")
+        self.fermato("rm -rf ${NESSUNO-/casa}/Ai-Software-House")
+        self.fermato("rm -rf ${HOME:=x}/Ai-Software-House")
+        self.fermato("rm -rf ${HOME:+/casa/Ai-Software-House}")
+        self.fermato("rm -rf ${VUOTA:-/casa}/Ai-Software-House", variabili=dict(VARIABILI, VUOTA=""))
+        self.libero("rm -rf ${VUOTA-/casa}/Ai-Software-House", variabili=dict(VARIABILI, VUOTA=""))
+        self.libero("rm -rf ${NESSUNO:+/casa/Ai-Software-House}")
+        self.fermato("rm -rf ${HOME}/Ai-Software-House")
+        self.fermato("rm -rf ${A:-${HOME}}/Ai-Software-House")
+        self.libero("rm -rf ${HOME:-x}/altro")
+        # una graffa che non si legge (`${#x}`, `${x%y}`, `${x:?}`) vale come una parte che non si legge
+        self.fermato("rm -rf ~/Ai-Software-House/${X%y}")
+        self.fermato("rm -rf ~/${X%y}Ai-Software-House-vecchia")
+        self.fermato("rm -rf ${NESSUNO:?}", cwd=RADICE_FINTA)
+        self.libero("rm -rf ${#X}")
+
+    def test_tilde_di_un_utente(self):
+        self.fermato("rm -rf ~titolare/Ai-Software-House", variabili=dict(VARIABILI, USER="titolare"))
+        self.fermato("rm -rf ~titolare/Ai-Software-House", variabili=dict(VARIABILI, LOGNAME="titolare"))
+        self.libero("rm -rf ~nessuno_che_esiste/Ai-Software-House")
+        casa_di_root = os.path.realpath(os.path.expanduser("~root"))
+        self.assertEqual(guardiano.decidi_comando("rm -rf ~root/Ai-Software-House", "/tmp",
+                                                  casa_di_root + "/Ai-Software-House", VARIABILI),
+                         ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_git_dir_nella_riga(self):
+        self.fermato("GIT_DIR=~/Ai-Software-House/.git git checkout .")
+        self.fermato("GIT_WORK_TREE=/casa/Ai-Software-House git reset --hard")
+        self.fermato("env GIT_DIR=/casa/Ai-Software-House/.git git stash")
+        self.fermato("env -u X GIT_DIR=/casa/Ai-Software-House/.git git stash")
+        self.fermato("git checkout .", variabili=dict(VARIABILI, GIT_DIR="/casa/Ai-Software-House/.git"))
+        self.libero("GIT_DIR=~/Ai-Software-House/.git git log")
+        self.libero("GIT_DIR=/tmp/x/.git git checkout .")
+
+    def test_bash_con_testo_ansi(self):
+        self.fermato("bash -c $'rm -rf ~/Ai-Software-House'")
+        self.fermato("bash -c $'echo \\'a\\'; rm -rf ~/Ai-Software-House'")
+        self.fermato("bash -c $'rm -rf \\x7e/Ai-Software-House'")
+        self.fermato("bash -c $'rm -rf \\176/Ai-Software-House\\n'")
+        self.fermato("bash -c $'echo \\e\\?\\cA; rm\\t-rf ~/Ai-Software-House'")
+        self.fermato("rm -rf $'/casa/Ai-Software-House'")
+        self.fermato('bash -c $"rm -rf ~/Ai-Software-House"')
+        self.libero("echo $'rm -rf ~/Ai-Software-House'")
+        self.libero("echo \"$'a'\" 'b$' > /tmp/x")
+        self.libero("echo $'non finito")
+
+    def test_xargs(self):
+        self.fermato("echo ~/Ai-Software-House | xargs rm -rf")
+        self.fermato("ls -d ~/Ai-Software-House | xargs -I{} mv {} /tmp")
+        self.fermato("echo x | xargs rm -rf", cwd=RADICE_FINTA)
+        self.libero("echo /tmp/x | xargs rm -rf")
+        self.libero("ls ~/Ai-Software-House | xargs echo")
+
+    def test_graffe_che_si_allargano(self):
+        self.fermato("rm -rf ~/Ai-Software-Hous{e,x}")
+        self.fermato("rm -rf ~/{Ai-Software-House,altro}/tools")
+        self.fermato("rm -rf ~/Ai-Software-Hous{d..f}")
+        self.libero("rm -rf ~/{a,b}")
+        self.fermato("{ rm -rf ~/Ai-Software-House; }")
+        self.libero("find . -name x -exec echo {} \\;")
+
+
+class ComandiNuovi(unittest.TestCase):
+    """Ordine G56 (b): i comandi che prima il guardiano non guardava."""
+
+    def fermato(self, comando, **opzioni):
+        self.assertEqual(decidi(comando, **opzioni), ("blocca", guardiano.MOTIVO_COMANDO), comando)
+
+    def libero(self, comando, **opzioni):
+        self.assertIsNone(decidi(comando, **opzioni), comando)
+
+    def test_git_che_scrive(self):
+        for comando in ("rm -rf .", "mv a b", "cherry-pick x", "revert x", "apply p.diff", "apply --index p.diff",
+                        "apply --stat --apply p.diff", "am p.mbox", "branch -D x", "branch -d x", "branch --delete x",
+                        "branch -m a b", "branch -Df x", "branch --force x y", "worktree remove work/tema"):
+            self.fermato("git -C ~/Ai-Software-House " + comando)
+        for comando in ("apply --check p.diff", "apply --stat p.diff", "branch", "branch -a", "branch --list x",
+                        "branch -vv", "worktree list"):
+            self.libero("git -C ~/Ai-Software-House " + comando)
+        self.libero("git rm -rf x")
+
+    def test_find_che_cancella(self):
+        self.fermato("find ~/Ai-Software-House -name x -delete")
+        self.fermato("find -L ~/Ai-Software-House/tools -exec rm {} +")
+        self.fermato("find ~ -name '*.pyc' -delete")
+        self.fermato("find . -delete", cwd=RADICE_FINTA)
+        self.fermato("find -delete", cwd=RADICE_FINTA)
+        self.fermato("find ~/Ai-Software-House/runs -delete")
+        self.fermato("find ~/Ai-Software-House \\( -name a \\) -execdir sh -c 'x' \\;")
+        self.libero("find ~/Ai-Software-House -name x")
+        self.libero("find ~/Ai-Software-House -name x -exec cat {} \\;")
+        self.libero("find ~/Ai-Software-House/work/tema -delete")
+        self.libero("find /tmp -delete")
+
+    def test_comandi_che_cambiano_file(self):
+        for comando in ("touch ~/Ai-Software-House/x", "touch -t 202601010000 ~/Ai-Software-House/x",
+                        "sed -i '' s/a/b/ ~/Ai-Software-House/README.md", "sed -i s/a/b/ ~/Ai-Software-House/a",
+                        "sed --in-place -e s/a/b/ ~/Ai-Software-House/a", "sed -ni.bak p ~/Ai-Software-House/a",
+                        "dd if=/dev/zero of=~/Ai-Software-House/x", "truncate -s 0 ~/Ai-Software-House/README.md",
+                        "rsync -a --delete /tmp/x/ ~/Ai-Software-House/", "rsync -a /tmp/x ~/Ai-Software-House/tools",
+                        "rsync -a --remove-source-files ~/Ai-Software-House/tools /tmp/x",
+                        "ln -sf /tmp/x ~/Ai-Software-House/README.md", "ln -s -t ~/Ai-Software-House /tmp/x",
+                        "chmod 000 ~/Ai-Software-House/tools", "chmod -R -w ~/Ai-Software-House",
+                        "chmod --reference=/tmp/x ~/Ai-Software-House", "chown -R nessuno ~/Ai-Software-House",
+                        "chgrp staff ~/Ai-Software-House/a", "unlink ~/Ai-Software-House/README.md",
+                        "touch -- -x ~/Ai-Software-House/a"):
+            self.fermato(comando)
+        self.fermato("ln -s /tmp/x", cwd=RADICE_FINTA)
+        for comando in ("sed s/a/b/ ~/Ai-Software-House/README.md", "sed -n p ~/Ai-Software-House/a",
+                        "rsync -a ~/Ai-Software-House/tools /tmp/x", "chmod +x ~/Ai-Software-House/work/tema/a.sh", "touch -r ~/Ai-Software-House/README.md /tmp/x",
+                        "dd if=~/Ai-Software-House/x of=/tmp/x", "touch /tmp/x", "ln -s ~/Ai-Software-House/a /tmp/a",
+                        "ln -s /tmp/x"):
+            self.libero(comando)
+
+    def test_python_che_cancella(self):
+        for comando in ("python3 -c \"import shutil; shutil.rmtree('/casa/Ai-Software-House')\"",
+                        "python3 -c 'import os; os.remove(\"/casa/Ai-Software-House/README.md\")'",
+                        "python -c \"import os; os.unlink(os.path.expanduser('~/Ai-Software-House/a'))\"",
+                        "/usr/bin/python3.14 -I -c \"import pathlib; pathlib.Path('~').rmdir()\"",
+                        "python3 -c \"import os, shutil; shutil.rmtree(os.environ['HOME'] + '/Ai-Software-House')\"",
+                        "python3 - <<'EOF'\nimport shutil\nshutil.rmtree('/casa/Ai-Software-House/tools')\nEOF",
+                        "python3 -c \"open('/casa/Ai-Software-House/a', 'w').write('x')\""):
+            self.fermato(comando)
+        self.fermato("python3 -c \"import shutil; shutil.rmtree(x)\"", cwd=RADICE_FINTA)
+        for comando in ("python3 -c \"print(open('/casa/Ai-Software-House/README.md').read())\"",
+                        "python3 -c \"import shutil; shutil.rmtree('/tmp/x')\"",
+                        "python3 script.py ~/Ai-Software-House", "python3 -m pytest -q"):
+            self.libero(comando)
+
+
+class CartelleDiLavoroDellaCasa(unittest.TestCase):
+    """Ordine G56 (c): `runs/<sessione>/worktree` è una cartella di lavoro a sé, lì git lavora libero."""
+
+    def test_git_nelle_cartelle_di_lavoro_della_casa(self):
+        cartella = RADICE_FINTA + "/runs/L1/worktree"
+        for comando in ("git commit -m x", "git checkout -b x", "git stash", "git merge x", "git reset --hard",
+                        "git -C ~/Ai-Software-House/runs/L1/worktree/tools commit -m x"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=cartella))
+        self.assertIsNone(decidi("git -C ~/Ai-Software-House/runs/L1/worktree commit -m x"))
+
+    def test_fuori_dalla_cartella_di_lavoro_git_resta_fermato(self):
+        for comando, cartella in (("git commit -m x", RADICE_FINTA + "/runs/L1"),
+                                  ("git commit -m x", RADICE_FINTA + "/runs/L1/altro"),
+                                  ("git -C ~/Ai-Software-House/runs/x commit -m x", RADICE_FINTA + "/work/tema"),
+                                  ("git -C ~/Ai-Software-House/runs/L1/WORKTREE commit -m x", "/tmp")):
+            with self.subTest(comando=comando, cartella=cartella):
+                self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_come_processo_in_una_cartella_della_casa(self):
+        with CasaFinta() as (casa, condivisa, _tema):
+            cartella = condivisa / "runs" / "L1" / "worktree"
+            _git(condivisa, "worktree", "add", "-q", "-b", "casa-l1", str(cartella))
+            for comando, uscita in (("git commit --allow-empty -m x", 0), ("git stash", 0),
+                                    ("git -C ~/Ai-Software-House checkout .", 2)):
+                with self.subTest(comando=comando):
+                    esito = lancia(sys.executable, "cartella_condivisa.py", evento_bash(comando, cartella),
+                                   str(cartella), {"HOME": str(casa)})
+                    self.assertEqual(esito.returncode, uscita, esito.stderr)
+
+
+class FalsiAllarmi(unittest.TestCase):
+    """Ordine G56 (d): testi che non sono comandi non fermano il lavoro."""
+
+    def test_messaggio_di_commit_con_punto_e_virgola_o_parentesi(self):
+        for comando in ("git commit -m 'nota; rm -rf ~/Ai-Software-House'",
+                        "git commit -m 'nota (rm -rf ~/Ai-Software-House)'",
+                        'git commit -m "nota; rm -rf ~/Ai-Software-House"',
+                        "git commit -m \"l'ordine; rm -rf ~/Ai-Software-House\"",
+                        "git commit -m 'a' # l'ultimo; rm -rf ~/Ai-Software-House",
+                        "git commit -m nota\\;\\ rm\\ -rf\\ ~/Ai-Software-House",
+                        "{ git commit -m 'a; rm -rf ~/Ai-Software-House'; }"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+    def test_i_comandi_veri_dopo_il_messaggio_restano_fermati(self):
+        for comando in ("git commit -m 'nota'; rm -rf ~/Ai-Software-House",
+                        "git commit -m 'nota' && (rm -rf ~/Ai-Software-House)",
+                        "git commit -m l'ordine; rm -rf ~/Ai-Software-House",
+                        "su -c 'ls; rm -rf ~/Ai-Software-House'",
+                        "ssh casa 'ls; rm -rf ~/Ai-Software-House'"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_git_log_in_un_file_dato_da_una_variabile(self):
+        self.assertIsNone(decidi('git -C ~/Ai-Software-House log > "$OUT"'))
+        self.assertIsNone(decidi("git -C ~/Ai-Software-House log -1 >$OUT 2>&1"))
+        for comando in ('OUT=$(echo ~/Ai-Software-House/a); git -C ~/Ai-Software-House log > "$OUT"',
+                        'read OUT; git -C ~/Ai-Software-House log > "$OUT"',
+                        'for OUT in a; do git -C ~/Ai-Software-House log > "$OUT"; done',
+                        'source x.sh; git -C ~/Ai-Software-House log > "$OUT"',
+                        '. ./x.sh && git -C ~/Ai-Software-House log > "$OUT"',
+                        'eval x; git -C ~/Ai-Software-House log > "$OUT"',
+                        'echo x > $(echo ~/Ai-Software-House/a)', 'echo x > "${X:-/casa/Ai-Software-House/a}"'):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertEqual(decidi('git log > "$OUT"', cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertIsNone(decidi('cd $Y && git log > "$OUT"', cwd=RADICE_FINTA))
+        self.assertEqual(decidi('git -C ~/Ai-Software-House log > "$OUT"',
+                                variabili=dict(VARIABILI, OUT="/casa/Ai-Software-House/a")),
+                         ("blocca", guardiano.MOTIVO_COMANDO))
+
+
+class ProveCheMancavano(unittest.TestCase):
+    """Ordine G56 (e): controlli che c'erano già ma senza una prova che diventa rossa togliendoli."""
+
+    def test_pushd_rebase_switch(self):
+        for comando in ("pushd ~/Ai-Software-House && git reset --hard", "git -C ~/Ai-Software-House rebase x",
+                        "git -C ~/Ai-Software-House switch x", "git -C ~/Ai-Software-House/runs/x commit -m x"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_cartella_sopra_con_asterisco(self):
+        self.assertEqual(decidi("cp /tmp/x /cas*/"), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertEqual(decidi("echo x > /cas*/a"), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_cd_meno_e_rinvio_su_un_altro_canale(self):
+        self.assertEqual(decidi("cd - && git checkout .", cwd=RADICE_FINTA + "/work/tema",
+                                variabili=dict(VARIABILI, OLDPWD=RADICE_FINTA)), ("blocca", guardiano.MOTIVO_COMANDO))
+        self.assertIsNone(decidi("cd - && rm -rf tools", cwd=RADICE_FINTA))
+        self.assertIsNone(decidi("echo x >&2", cwd=RADICE_FINTA))
+        self.assertIsNone(decidi("echo x 1>&2 2>&1", cwd=RADICE_FINTA))
+
+
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
         with tempfile.TemporaryDirectory() as tmp:
