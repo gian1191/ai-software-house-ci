@@ -446,3 +446,5 @@ tools/land_automatico.py
 scripts/import_project.sh
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L284, ordine G58)
 tools/session_sync.sh
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L303, ordine G80)
+tools/hooks/main_protetto.py
