@@ -75,8 +75,8 @@ _GIT_CON_UGUALE = _GIT_CON_VALORE | {"--exec-path", "--list-cmds"}
 _GIT_SOLO_GUARDA = {"--check", "--stat", "--numstat", "--summary"}
 _GIT_CON_MESSAGGIO = {"commit", "merge", "tag", "stash", "notes"}
 _MESSAGGIO_DOPO = re.compile(r"--message|-[a-zA-Z]*m")
-_MESSAGGIO_ATTACCATO = re.compile(r"--message=.*|-[a-zA-Z]*m.+", re.S)
-_BRANCH_CAMBIA = re.compile(r"--(?:delete|move|copy|force)|-[a-zA-Z]*[dDmMcCf][a-zA-Z]*")
+_MESSAGGIO_ATTACCATO = re.compile(r"--message=.*|-[a-ln-zA-Z]*m.+", re.S)  # G90: la prima `m` dopo le lettere
+_BRANCH_CAMBIA = re.compile(r"--(?:delete|move|copy|force)|-[abeg-ln-zABE-LN-Z]*[dDmMcCf][a-zA-Z]*")
 _VARIABILE = re.compile(r"\$(__g\d+g|\w+)")
 _ASSEGNA = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
 _INCERTO = re.compile(r"[$`*?\[]")
@@ -95,7 +95,7 @@ _SOLO_VARIABILE = re.compile(r"\$([A-Za-z]\w*)")
 _UNA_VARIABILE = re.compile(r"\$(?:__g\d+g|[A-Za-z_]\w*)")
 _NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
-_SUDO_SHELL = re.compile(r"-[a-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
+_SUDO_SHELL = re.compile(r"-[a-hj-rt-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
 _CD_OPZIONI = {"-P", "-L", "--"}
 # La regola severa (ordine G56, nono riparo): sul testo grezzo, dall'inizio della riga fino allo spostamento compreso
 _RIGA_VUOTA = re.compile(r"[ \t]*(?:#[^\n\\]*)?\n")  # una riga vuota o di commento (senza barre)

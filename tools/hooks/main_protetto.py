@@ -894,8 +894,8 @@ _SOTTO_PERICOLOSI = _SOTTO_INVIO | {"config", "update-ref", "symbolic-ref", "bra
 _PAROLE_PERICOLOSE = re.compile(r"\b(" + "|".join(sorted(_SOTTO_PERICOLOSI)) + r"|hooks|gitconfig)\b")
 # G82: i segni che la shell allarga in una parola (graffe e caratteri jolly) e i nomi che non vanno ricomposti
 _ALLARGA = re.compile(r"[{*?\[]")
-_GRAFFE = re.compile(r"\{([^{}]*,[^{}]*)\}")  # le graffe più interne con una virgola: `{a,b}`
-_SEQUENZA = re.compile(r"\{[^{}]*\.\.[^{}]*\}")  # `{a..z}`, `{1..9..2}`
+_GRAFFE = re.compile(r"\{([^{},]*,[^{}]*)\}")  # le graffe più interne con una virgola: `{a,b}`
+_SEQUENZA = re.compile(r"\{[^{}.]*(?:\.[^{}.]+)*\.\.[^{}]*\}")  # `{a..z}`, `{1..9..2}` (G90: letti una volta sola)
 _TETTO_GRAFFE = 256
 # G82 bis: nella parola del sottocomando contano anche `$` e gli apici inversi: la shell fa sparire o riempie quel
 # pezzo e ricompone la parola (`pu$()sh` diventa push). `${DIR}` sono le graffe di una variabile, non da allargare
