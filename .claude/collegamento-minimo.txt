@@ -452,6 +452,10 @@ tools/session_sync.sh
 tools/chiedi_cervello.py
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L303, ordine G80)
 tools/hooks/main_protetto.py
+# 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L304, ordine G81)
+tools/hooks/main_protetto.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L304, ordine G82)
+tools/hooks/main_protetto.py
 # 20/12/2026: Titolare il 20/12 alle 19:21 ha scelto sulla scheda «Un ramo a parte nel progetto privato» e alle 23:25 ha scritto «vai» nel thread della sessione per queste righe (sessione L294, ordine G70, punti 5 e 10)
 tools/ramo_cervello.py
 tools/ramo_base.py
