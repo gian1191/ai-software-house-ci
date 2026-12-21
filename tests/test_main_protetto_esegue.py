@@ -82,8 +82,12 @@ class TestAltreFormeDellaFamiglia(Base):
                       f"git instaweb --httpd='{INVIO}'"))
 
     def test_programmi_scritti_nell_ambiente(self):
-        for nome in ("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "PAGER", "EDITOR", "VISUAL",
-                     "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_PROXY_COMMAND"):
+        # G85, punto 7: tutti e 14 i nomi che il guardiano conosce (prima la prova ne guardava 10)
+        nomi = ("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_PAGER", "PAGER", "EDITOR", "VISUAL", "GIT_SSH_COMMAND",
+                "GIT_SSH", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND", "LESSOPEN",
+                "LESSCLOSE")
+        self.assertEqual(len(nomi), 14)
+        for nome in nomi:
             self.fermati((f"{nome}='{INVIO}' git commit --amend", f"env {nome}='{INVIO}' git log -1",
                           f"export {nome}='{INVIO}'; git commit --amend"), rami=("ai/x",))
 

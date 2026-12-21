@@ -464,6 +464,14 @@ tools/promuovi.py
 tools/pubblico_giro.py
 tools/pulizia_tutta.py
 tools/session_sync.sh
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G85)
+tools/hooks/main_protetto.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G86)
+tools/hooks/main_protetto.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L273, ordine K98)
+tools/untrusted.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G89)
+tools/hooks/main_protetto.py
 # 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L70, ordini K44, K48, K46)
 tools/recinto.py
 tools/mutazioni_critici.py

@@ -197,16 +197,26 @@ class TestDollaroEApiciInversiDentroUnAltroComando(Base):
 
 
 class TestIValoriConUnaVariabileRestanoLiberi(Base):
-    """G82 bis, punto 2: conta la parola del sottocomando, non il valore di un'opzione."""
+    """G82 bis, punto 2: conta la parola del sottocomando, non il valore di un'opzione.
+    G85: il valore resta libero solo fra virgolette doppie; senza, la shell lo spezza e il guardiano si ferma."""
 
     def test_valori_delle_opzioni_di_git(self):
-        comandi = ('git -C "$DIR" status', 'git -C "${DIR}" status', "git -C $DIR log -1", "git -C ${DIR} log -1",
-                   'git -C "$(pwd)" status', f"git -C {B}pwd{B} status", 'git -c user.name="$N" commit -m x',
-                   'git --git-dir="$G" status', "git --git-dir=${G} status", 'git -c core.pager=cat log -1',
+        comandi = ('git -C "$DIR" status', 'git -C "${DIR}" status', 'git -C "$DIR" log -1', 'git -C "${DIR}" log -1',
+                   'git -C "$(pwd)" status', f'git -C "{B}pwd{B}" status', 'git -c user.name="$N" commit -m x',
+                   'git --git-dir="$G" status', 'git --git-dir="${G}" status', 'git -c core.pager=cat log -1',
                    'git commit -m "$MSG"', 'git log -1 --format=%h', "git -C \"$HOME/x\" fetch origin")
         self.liberi(comandi)
         self.liberi((f"bash -c '{c}'" for c in comandi if "'" not in c))
-        self.liberi(("python3 -c \"import os; os.system('git -C $D status')\"",))
+        self.liberi(("python3 -c 'import os; os.system(\"git -C . status\")'",))
+
+    def test_senza_virgolette_ora_sono_fermi(self):
+        # G85: le forme che G82 bis teneva libere senza virgolette ora sono ferme, con il motivo che dice come scriverle
+        comandi = ("git -C $DIR log -1", "git -C ${DIR} log -1", f"git -C {B}pwd{B} status",
+                   "git --git-dir=${G} status", "python3 -c \"import os; os.system('git -C $D status')\"")
+        for c in comandi:
+            with self.subTest(c):
+                self.assertIsNotNone(mp.decidi(c, "ai/x"), c)
+        self.assertEqual(mp.decidi("git -C $DIR log -1", "ai/x"), ("blocca", mp.MOTIVO_VIRGOLETTE))
 
     def test_gh_di_tutti_i_giorni(self):
         comandi = ('gh pr view "$PR"', "gh api repos/o/r/pulls/$N", 'gh api "repos/$R/pulls"', "gh run view $ID",
