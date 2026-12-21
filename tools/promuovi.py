@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tools import percorsi_ordini
+from tools import percorsi_ordini, ramo_cervello
 
 MANIFESTO = "tools/produzione_manifesto.txt"
 # modi git che non sono file veri: collegamento simbolico e progetto git annidato. Non entrano mai nella copia.
@@ -126,6 +126,8 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
     # I due rami si fissano subito: durante le prove (lunghe) possono muoversi, e contenuto, titolo e controlli
     # devono parlare dello stesso commit. Se intanto main è andato avanti, il push viene rifiutato.
     sviluppo, main = (_git(["rev-parse", "--verify", f"{ramo}^{{commit}}"]).strip() for ramo in (sviluppo, main))
+    if motivo := ramo_cervello.problema(sviluppo, git=_git):  # G70: il secondo cervello non va mai in main
+        return f"promozione NON fatta, main resta com'è: {motivo}"
     albero = albero_filtrato(sviluppo)
     if _git(["rev-parse", f"{main}^{{tree}}"]).strip() == albero:
         return "main è già uguale alla produzione di sviluppo: niente da promuovere"

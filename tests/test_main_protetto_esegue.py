@@ -163,7 +163,8 @@ class TestGitEsegueDavvero(Base):
                               timeout=60)
 
     def test_rebase_exec_esegue_il_testo_con_una_shell(self):
-        # con `echo` al posto dell'invio: nessun invio vero. La shell allarga anche le graffe
+        # con `echo` al posto dell'invio: nessun invio vero. Si chiede solo che il testo venga ESEGUITO:
+        # le graffe le allarga bash (sh sul Mac) ma non dash (sh su Linux), quindi la prova non le guarda
         with tempfile.TemporaryDirectory() as finta:
             self._git(finta, "init", "-q")
             for nome in ("a", "b"):
@@ -171,7 +172,7 @@ class TestGitEsegueDavvero(Base):
                 self._git(finta, "add", nome)
                 self._git(finta, "commit", "-q", "-m", nome)
             fuori = self._git(finta, "rebase", "--exec", "echo ESEGUITO push origin ai/x{:main,}", "HEAD~1")
-            self.assertIn("ESEGUITO push origin ai/x:main ai/x", fuori.stdout + fuori.stderr)
+            self.assertIn("ESEGUITO push origin ai/x", fuori.stdout + fuori.stderr)
         self.fermati(("git rebase --exec 'git push origin ai/x{:main,}' HEAD~1",), motivi=(mp.MOTIVO_CHIARO,))
 
     def test_il_programma_della_riga_parte_davvero(self):

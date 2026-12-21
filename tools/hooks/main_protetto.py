@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash): niente push forzati, niente scritture dirette su main, niente PR che partono da main."""
 import ast
+import fnmatch
 import os
 import re
 import shlex
@@ -18,7 +19,7 @@ PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della
 # scorta qui sotto vale sempre, e i due file possono solo AGGIUNGERE rami e pezzi di nome, mai toglierne. Un nome è
 # protetto se lo è pulito in uno dei due modi (solo scorta, o scorta più progetto). tests/test_rete_rami_protetti.py
 # tiene la scorta uguale, nome per nome, agli elenchi veri, così non si dimentica di aggiornarla.
-_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "cervello")
 _SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 _RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MASSIMO = 200_000  # byte: un file più grande non si legge, resta la scorta
@@ -105,7 +106,8 @@ MOTIVO_LUCCHETTO_TESTO = ("Questo comando nomina il lucchetto di git (no-verify,
                           "Nel dubbio il guardiano si ferma. Per leggere un file del lucchetto usa lo strumento di "
                           "lettura, oppure scrivi il comando senza barra e senza <.")
 MOTIVO_GIT_SENZA_NOME = ("Dopo git il nome del comando (push, config, …) arriva da un testo ($(…), apici inversi, $x, "
-                         "\"$@\") o da xargs git senza nome: il guardiano non sa cosa farà git e si ferma. "
+                         "\"$@\"), è scritto a pezzi che la shell ricompone ({…}, *, ?, […]) o arriva da xargs git "
+                         "senza nome: il guardiano non sa cosa farà git e si ferma. "
                          "Scrivi il comando di git per intero, per esempio git push origin ai/x.")
 MOTIVO_GITHUB = ("Mai cancellare, rinominare o spostare main e sviluppo, cambiarne la protezione, cambiare il ramo "
                  "principale o cancellare, rinominare, archiviare il progetto passando da GitHub (gh api, graphql, "
@@ -651,9 +653,39 @@ def _gh_unisce(parole):
     return graphql and any(_UNIONE_GRAPHQL.search(testo) for _, testo in campi)
 
 
+def _graffe(parola):
+    """G82: le parole che la shell ricava da `parola` allargando le graffe con la virgola (`{a,b}`), al massimo
+    `_TETTO_GRAFFE`; None se sono di più o se c'è una sequenza (`{a..z}`): nel dubbio non si sa leggere."""
+    if _SEQUENZA.search(parola):
+        return None
+    fatte, da_fare = [], [parola]
+    while da_fare:
+        parola = da_fare.pop()
+        trovato = _GRAFFE.search(parola)
+        if not trovato:
+            fatte.append(parola)
+        else:
+            da_fare += [parola[:trovato.start()] + pezzo + parola[trovato.end():] for pezzo in trovato.group(1).split(",")]
+        if len(fatte) + len(da_fare) > _TETTO_GRAFFE:
+            return None
+    return fatte
+
+
+def _nome_ricomposto(nome):
+    """G82: il nome del programma ha un pezzo che la shell allarga (`{…}`, `*`, `?`, `[…]`) e, allargato, può dare
+    git o gh (`{git,push}`, `g{i,}t`, `[g]it` con un file `git` nella cartella): la shell ricompone il comando."""
+    if not _ALLARGA.search(nome):
+        return False
+    parole = _graffe(nome)
+    return parole is None or any(fnmatch.fnmatchcase(programma, os.path.basename(parola).lower())
+                                 for parola in parole for programma in ("git", "gh"))
+
+
 def _segmento(parole, ramo, ramo_di):
     if "session_sync.sh" in " ".join(parole[:2]):
         return None
+    if parole and _nome_ricomposto(parole[0]):  # G82: il nome del programma scritto a pezzi
+        return ("blocca", MOTIVO_CHIARO)
     if _variabili_config(parole):
         return ("blocca", MOTIVO_TUTTI)
     if _pr_da_protetto(parole, ramo):
@@ -677,6 +709,9 @@ def _segmento(parole, ramo, ramo_di):
             resto = resto[1:]
     if not resto:
         return None
+    # G82: il nome del sottocomando (o un'opzione prima, `-C {.,push}`) scritto a pezzi che la shell ricompone
+    if any(_ALLARGA.search(p) for p in parole[1:len(parole) - len(resto) + 1]):
+        return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if _config_ganci(valori):
         return ("blocca", MOTIVO_GANCI)
     motivo_config = _git_config(resto)
@@ -814,6 +849,11 @@ _CODICE_CONFIG = re.compile(r"gitconfig(?![\w.-])|config\.worktree(?![\w.-])|git
 _SOTTO_INVIO = {"push", "send-pack", "http-push"}
 _SOTTO_PERICOLOSI = _SOTTO_INVIO | {"config", "update-ref", "symbolic-ref", "branch", "fast-import", "api"}
 _PAROLE_PERICOLOSE = re.compile(r"\b(" + "|".join(sorted(_SOTTO_PERICOLOSI)) + r"|hooks|gitconfig)\b")
+# G82: i segni che la shell allarga in una parola (graffe e caratteri jolly) e i nomi che non vanno ricomposti
+_ALLARGA = re.compile(r"[{*?\[]")
+_GRAFFE = re.compile(r"\{([^{}]*,[^{}]*)\}")  # le graffe più interne con una virgola: `{a,b}`
+_SEQUENZA = re.compile(r"\{[^{}]*\.\.[^{}]*\}")  # `{a..z}`, `{1..9..2}`
+_TETTO_GRAFFE = 256
 # dove git legge le impostazioni (K66) e dove sta il lucchetto (K68), come percorsi
 _FILE_CONFIG = re.compile(r"(^|/)\.git/(worktrees/[^/]+/)?config(\.worktree)?$|(^|/)\.?gitconfig$|(^|/)git/config$")
 _CONFIG_DENTRO_GIT = re.compile(r"(\./)?(worktrees/[^/]+/)?config(\.worktree)?")
@@ -1608,6 +1648,19 @@ def _senza_virgolette(comando):
     return "".join(fuori)
 
 
+def _ricomposto_nel_testo(pulito):
+    """G82, per la rete di sicurezza: nel testo (virgolette tolte) c'è un nome di programma, o un sottocomando di git,
+    scritto a pezzi che la shell ricompone (`{git,push} …`, `git {push,} …`), ovunque stia (dentro un codice in riga,
+    un file scritto e poi eseguito, `watch`, …)."""
+    if any(_nome_ricomposto(p) for p in re.split(r"[\s;|&()<>`$=]+", pulito)):
+        return True
+    for parole in (pezzo.split() for pezzo in _pezzi_git(pulito)):
+        _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
+        if parole[0] == "git" and any(_ALLARGA.search(p) for p in parole[1:inizio + 2]):
+            return True
+    return False
+
+
 def _rete_di_sicurezza(comando, ramo, ramo_di):
     """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
     programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
@@ -1620,6 +1673,8 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if not _ha_esecutore(pulito):
         return None
+    if _ricomposto_nel_testo(pulito):  # G82: prima di togliere le graffe, che dopo non si vedono più
+        return ("blocca", MOTIVO_CHIARO)
     # G81: ogni `git` e `gh`, anche dentro un pezzo già trovato (`git rebase -x 'git push …'`): si giudica da solo
     vietati = [_segmento(pezzo.split(), ramo, ramo_di) for pezzo in _pezzi_git(re.sub(r"[(){}`$]", " ", pulito))]
     vietati = [motivo for _, motivo in filter(None, vietati)]

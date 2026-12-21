@@ -10,7 +10,8 @@ from pathlib import Path
 
 # K61: l'elenco unico dei rami che nessuna pulizia e nessun gancio deve cancellare (tools/hooks/main_protetto.py
 # lo legge da qui; la sua copia di scorta deve restare uguale: lo controlla tests/test_rete_rami_protetti.py).
-PROTETTI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+# G70: «cervello» è il ramo dei dati del secondo cervello (tools/ramo_cervello.py): non si cancella mai.
+PROTETTI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "cervello")
 _VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/_-]*$")
 
 
