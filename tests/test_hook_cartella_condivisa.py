@@ -997,6 +997,25 @@ class RegolaSevera(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertEqual(buoni(comando), ([], 0))
 
+    def test_la_riga_che_finisce_con_lo_spostamento(self):
+        """Decimo passo: la riga finisce subito dopo lo spostamento, senza `;` né a capo."""
+        buoni = guardiano._spostamenti_buoni
+        self.assertEqual(buoni("cd /usr"), (["cd /usr"], 7))
+        self.assertEqual(buoni("cd /usr; builtin pushd /tmp  "), (["cd /usr", "builtin pushd /tmp"], 29))  # la fine conta gli spazi dopo la meta
+
+    def test_i_controlli_vecchi_del_cd_sicuro(self):
+        """Decimo passo: due controlli di `_cd_sicuro` che dalla riga di comando non si raggiungono più, perché la
+        regola severa ferma prima. Si provano chiamando la funzione da sola."""
+        guardiano._carica_regola()  # come fa il guardiano prima di leggere un comando
+        sicuro = guardiano._cd_sicuro
+        self.assertTrue(sicuro("cd /usr", ("", ""), "/", {}, "cd /usr"))  # il caso buono, per confronto
+        for pezzo in ("cd\u00a0/usr", "cd /usr\r", "cd /usr\u00e9"):  # un carattere strano
+            with self.subTest(pezzo=pezzo):
+                self.assertFalse(sicuro(pezzo, ("", ""), "/", {}, pezzo))
+        for pezzo in ("cd -x /usr", "pushd -n /usr", "builtin cd -e /usr", "cd /usr /tmp"):  # opzione non ammessa
+            with self.subTest(pezzo=pezzo):
+                self.assertFalse(sicuro(pezzo, ("", ""), "/", {}, pezzo))
+
 
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
