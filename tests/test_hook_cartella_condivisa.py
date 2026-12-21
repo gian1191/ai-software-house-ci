@@ -822,7 +822,8 @@ class QuintoRiparo(unittest.TestCase):
     def test_cd_in_un_testo_dato_alla_shell(self):
         self.fermati("bash -c 'cd /tmp'; bash -c 'rm -rf tools'", "eval 'cd /tmp'; rm -rf tools",
                      "echo $(cd /tmp); rm -rf tools")
-        self.liberi("echo $(cd /tmp; rm -rf tools)")
+        # Nono riparo (regola severa): un `cd` dentro `$(…)` non sta all'inizio della riga grezza e non si segue più.
+        self.fermati("echo $(cd /tmp; rm -rf tools)")
 
     def test_prima_del_cd_solo_altri_cd_buoni(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -939,6 +940,62 @@ class SpaziStrani(unittest.TestCase):
                         "\ncd /usr; rm -rf tools", "\n\ncd -P /usr; rm -rf tools", "  cd /usr; rm -rf tools"):
             with self.subTest(comando=comando):
                 self.assertIsNone(decidi(comando, cwd=RADICE_FINTA))
+
+
+class RegolaSevera(unittest.TestCase):
+    """Ordine G56, nono riparo (settimo giudizio della richiesta 981). Il caso buono si decide sul testo grezzo, prima
+    di ogni pulizia: dall'inizio della riga fino allo spostamento, solo righe vuote o di commento e spostamenti del
+    caso buono separati da `;`, `&&` o a capo. Porta 1: le graffe vuote `{,}` per il guardiano diventano solo spazi,
+    per zsh sono parole vere (un comando dal nome vuoto, o un `cd` con troppe parole): il `cd` non avviene e il `rm`
+    parte nella cartella condivisa. Porta 2: bash non accetta `pushd -P` né `pushd -L` (errore), e il comando dopo
+    parte. Rosse togliendo la regola (`attesi` in `_decidi`)."""
+
+    def fermati(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando, cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_porta_1_graffe_vuote(self):
+        self.fermati("{,} && cd -P /usr; rm -rf tools", "cd -P /usr {,}\ntouch tools/x",
+                     "{,,} && builtin cd /usr; rm -rf tools", "{,} && builtin cd /usr; rm -rf tools",
+                     "{,} && cd -L /usr; rm -rf tools", "{,} && cd -- /usr; rm -rf tools",
+                     "{,,} && cd -- /usr; rm -rf tools", "cd -P /usr {,}; rm -rf tools", "cd -P {,} /usr; rm -rf tools",
+                     "builtin cd /usr {,}; rm -rf tools", "{,}&& cd /usr; rm -rf tools", "cd /usr {,}; rm -rf tools",
+                     "{,}{,} && cd /usr; rm -rf tools", "builtin {,} cd /usr; rm -rf tools",
+                     "pushd /usr {,}; rm -rf tools")
+
+    def test_porta_2_pushd_con_opzioni(self):
+        self.fermati("pushd -P /usr; rm -rf tools", "builtin pushd -L -- /usr; rm -rf tools",
+                     "pushd -L /usr; rm -rf tools", "builtin pushd -P /usr; rm -rf tools",
+                     "pushd -P -- /usr; rm -rf tools", "pushd -P -L /usr; rm -rf tools",
+                     "pushd -- /usr; rm -rf tools")  # anche `pushd --`: la regola vuole pushd senza opzioni
+
+    def test_tutto_quello_che_non_combacia(self):
+        self.fermati("cd /usr\\\n&& rm -rf tools", "cd /usr # nota\nrm -rf tools", "cd /usr;; rm -rf tools",
+                     "cd /usr;& rm -rf tools", "cd /usr;| rm -rf tools", "# nota \\\ncd /usr; rm -rf tools",
+                     "$(cd /usr; rm -rf tools)", "echo $(cd /usr; rm -rf tools)", "cd /usr &&& rm -rf tools")
+
+    def test_i_liberi_voluti_restano_liberi(self):
+        for comando in ("cd /usr; rm -rf tools", "cd -P /usr && touch tools/x", "builtin cd /usr; rm -rf tools",
+                        "pushd /usr; rm -rf tools", "builtin pushd /usr; rm -rf tools", "cd -L /usr; rm -rf tools",
+                        "builtin cd -P /usr; rm -rf tools", "cd -L -P /usr; rm -rf tools",
+                        "cd /usr && cd -P /tmp; rm -rf tools", "\ncd /usr; rm -rf tools", "# nota\ncd /usr; rm -rf tools",
+                        "  # nota\n\n\tcd /usr\nrm -rf tools", "cd /usr;\n# nota\ncd /tmp && touch tools/x",
+                        "cd /usr ; rm -rf tools", "echo x{,}y", "ls {a,b}", "touch /tmp/{a,b}", "cd /usr; ls x{,}",
+                        "cd /usr; touch tools/{a,b}"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=RADICE_FINTA))
+
+    def test_la_regola_sul_testo_grezzo(self):
+        buoni = guardiano._spostamenti_buoni
+        self.assertEqual(buoni("# a\n\ncd /usr; builtin cd -P -- /tmp && pushd /x\nrm -rf tools"),
+                         (["cd /usr", "builtin cd -P -- /tmp", "pushd /x"], 47))
+        self.assertEqual(buoni("cd /usr && \ncd /tmp"), (["cd /usr"], 8))  # dopo `&&` niente righe vuote
+        for comando in ("{,} && cd /usr", "cd /usr {,}", "pushd -P /usr", "pushd -- /usr", "X=1 cd /usr",
+                        "cd '/usr'", "cd ~", "cd $HOME", "cd\u00a0/usr", "cd /usr\r", " ; cd /usr", "cd -P",
+                        "cd -x /usr", "cd /usr/\u00e9", "cd /usr | ls", "cd /usr & ls", "cd /usr || ls"):
+            with self.subTest(comando=comando):
+                self.assertEqual(buoni(comando), ([], 0))
 
 
 class DaEvento(unittest.TestCase):

@@ -29,7 +29,10 @@ cui la shell lo fa di certo (ordine G56, quinto riparo, `_cd_sicuro`): il pezzo 
 assegnazioni, rinvii, `eval`, parole della shell); sta al primo livello della riga, fra l'inizio, `;`, `&&` o a capo e
 `;`, `&&`, a capo o la fine (non fra tonde o graffe, non accanto a `|`, `||`, `|&`, non prima di un `&` solo); prima di
 lui nella riga ci sono solo altri `cd` del caso buono; nessuno chiama `cd`, `pushd`, `popd` o `builtin` una funzione o
-un alias. In ogni altro caso si resta dove si era.
+un alias. Prima di tutto vale la regola severa (nono riparo, `_spostamenti_buoni`), decisa sul testo grezzo prima di
+ogni pulizia: dall'inizio della riga fino allo spostamento ci sono solo righe vuote o di commento e spostamenti del
+caso buono (`cd` con al più `-P`, `-L`, `--`; `pushd` senza opzioni; una meta di lettere e cifre ASCII e `./@,:+-`),
+separati da `;`, `&&` o a capo. In ogni altro caso si resta dove si era.
 `$'…'` si legge come lo legge la shell; `a{b,c}` diventa `ab ac`; `$(…)` e gli accenti gravi si guardano anche
 dentro; `>|` vale come `>`. La cartella condivisa si trova con git (`--git-common-dir`) partendo da questo file e
 dalla cartella corrente, mai da un percorso scritto a mano.
@@ -94,6 +97,11 @@ _NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
 _SUDO_SHELL = re.compile(r"-[a-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
 _CD_OPZIONI = {"-P", "-L", "--"}
+# La regola severa (ordine G56, nono riparo): sul testo grezzo, dall'inizio della riga fino allo spostamento compreso
+_RIGA_VUOTA = re.compile(r"[ \t]*(?:#[^\n\\]*)?\n")  # una riga vuota o di commento (senza barre)
+_SPOSTA_BUONO = re.compile(r"[ \t]*(?:builtin[ \t]+)?(?:cd(?:[ \t]+(?:-P|-L|--))*|pushd)[ \t]+"
+                           r"[\w./@,:][\w./@,:+-]*[ \t]*", re.ASCII)
+_SEPARA_BUONO = re.compile(r";(?![;&|])|&&(?![&|])|\n")
 _IN_CHIARO = re.compile(r"[\w./@,:][\w./@,:+-]*", re.ASCII)  # niente `$`, `~`, `*`, virgolette, barre, graffe
 _NON_ASCII = re.compile(r"[^\x21-\x7e \t\n]")  # spazi strani (U+00A0, \v, \r, ...): per la shell non separano
 _PRIMA_BUONA = ("", ";", "\n", "&&")  # il segno prima di un `cd` del caso buono
@@ -515,6 +523,34 @@ def _cd_sicuro(pezzo, contorno, dove, variabili, comando):
     return os.path.isdir(nuova) and os.access(nuova, os.X_OK)
 
 
+def _spostamenti_buoni(comando):
+    """La regola severa (ordine G56, nono riparo), decisa sul testo grezzo prima di ogni pulizia (graffe, apici,
+    variabili): (spostamenti, fine). `spostamenti` sono i testi dei `cd` e `pushd` del caso buono che stanno nella
+    parte iniziale della riga fatta solo di righe vuote o di commento e di spostamenti del caso buono, separati da
+    `;`, `&&` o a capo; `fine` è dove finisce l'ultimo. Caso buono: `cd` (anche `builtin cd`) con al più `-P`, `-L` o
+    `--`, oppure `pushd` (anche `builtin pushd`) senza opzioni, e una meta fatta solo di lettere e cifre ASCII e di
+    `. / @ , : + -`; dopo la meta solo spazi, poi `;`, `&&`, a capo o la fine. Al primo pezzo che non combacia ci si
+    ferma: da lì in poi nessuno spostamento si segue (`{,} && cd /usr`, `cd /usr {,}`, `pushd -P /usr`)."""
+    spostamenti, fine, i = [], 0, 0
+    while True:
+        if i == 0 or comando[i - 1] != "&":  # dopo `&&` subito lo spostamento, senza righe vuote
+            riga = _RIGA_VUOTA.match(comando, i)
+            while riga:
+                i = riga.end()
+                riga = _RIGA_VUOTA.match(comando, i)
+        sposta = _SPOSTA_BUONO.match(comando, i)
+        if sposta is None:
+            return spostamenti, fine
+        separa = _SEPARA_BUONO.match(comando, sposta.end())
+        if separa is None and sposta.end() < len(comando):
+            return spostamenti, fine
+        spostamenti.append(sposta.group().strip(" \t"))
+        fine = sposta.end()
+        if separa is None:
+            return spostamenti, fine
+        i = separa.end()
+
+
 def _comando_vero(parole, variabili=None):
     """(parole del comando che parte davvero, se i suoi argomenti arrivano da `xargs`): oltre a quello che toglie
     la regola dei comandi distruttivi, anche `builtin`, `timeout` con le sue opzioni e la durata, e una variabile
@@ -777,8 +813,12 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre):
     graffe, prima = {}, variabili.get("OLDPWD", SCONOSCIUTO)
     variabili[_GRAFFE] = graffe
     incerti, nominata = False, False
-    for testo in _testi(comando, graffe):
+    buoni, fine = _spostamenti_buoni(comando or "")
+    for n, testo in enumerate(_testi(comando, graffe)):
         dove, pila, catena = cwd, [], True
+        # Si segue solo uno spostamento della regola severa, nello stesso ordine, e solo nella riga principale; se la
+        # pulizia ha cambiato l'inizio della riga, nessuno.
+        attesi = list(buoni) if n == 0 and testo.startswith((comando or "")[:fine]) else []
         variabili["PWD"], variabili["OLDPWD"] = cwd, prima
         for pezzo, contorno in _pezzi(testo):
             parole = regola._parole_vere(pezzo)
@@ -790,8 +830,9 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre):
             parole, da_xargs = _comando_vero(parole, variabili)
             luoghi = _scritture(pezzo, dove, variabili, comando or "")
             nome = os.path.basename(parole[0]) if parole else ""
-            sicuro = catena and parole[:1] in (["cd"], ["pushd"]) and _cd_sicuro(pezzo, contorno, dove, variabili,
-                                                                             comando or "")
+            sicuro = (catena and parole[:1] in (["cd"], ["pushd"]) and attesi[:1] == [pezzo.strip(" \t")]
+                      and _cd_sicuro(pezzo, contorno, dove, variabili, comando or ""))
+            attesi = attesi[1:] if sicuro else attesi
             catena = catena and (sicuro or vuoto)
             if parole and parole[0] in ("cd", "pushd", "popd"):
                 if segui_sempre or sicuro:
