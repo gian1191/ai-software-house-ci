@@ -473,7 +473,6 @@ tools/verde_per_unire.py
 tools/hooks/sonar_falsi_positivi.py
 tools/sonar_gate_condizioni.py
 tools/sonar_segnalazioni.py
-.sonarcloud.properties
 docs/archivio/sonarcloud.properties
 # 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L274, ordine K99)
 tools/limite_tempo.py

@@ -218,8 +218,9 @@ class IlFileIgnoraSiScriveNelRegistro(unittest.TestCase):
 class UnSoloFileDiImpostazioni(unittest.TestCase):
     def test_il_file_doppio_e_in_archivio(self):
         self.assertFalse((CASA / ".sonarcloud.properties").exists())
-        self.assertTrue((CASA / "docs" / "archivio" / "sonarcloud.properties").is_file())
         self.assertTrue((CASA / "sonar-project.properties").is_file())
+        if (CASA / "docs" / "archivio").is_dir():  # la copia pubblica non porta docs/archivio (manifesto)
+            self.assertTrue((CASA / "docs" / "archivio" / "sonarcloud.properties").is_file())
 
 
 class AvvisoDopoUnOra(unittest.TestCase):
