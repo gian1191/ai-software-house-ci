@@ -69,6 +69,11 @@ CASA_PRIVATA = ("runs", "work", "databases", "analisi", "skills-sorgenti", "rego
 # i .env): mai leggibili, anche scritti con le maiuscole. Quelli delle librerie del Python della casa (.venv:
 # i certificati pubblici delle autorità, per esempio di certifi) restano leggibili.
 ESTENSIONI_DELLE_CHIAVI = ("pem", "key", "p12")
+# Nel lavoro si riaprono solo i .pem delle librerie Python (sotto una cartella site-packages): sono i certificati
+# pubblici, per esempio quello di certifi che pip e httpx leggono, quando il progetto ha il suo .venv nel lavoro.
+# I .key e i .p12 restano chiusi anche lì, e i .pem fuori dalle librerie pure.
+LIBRERIE_PYTHON = "site-packages"
+CERTIFICATI_DELLE_LIBRERIE = ("pem",)
 # K48: se git non sa dire di quale progetto è copia la casa che gira, si nasconde anche questa
 # cartella della cartella personale, se c'è (l'unico percorso scritto a mano).
 CASA_DI_RIPIEGO = "Ai-Software-House"
@@ -635,9 +640,10 @@ def _parti_private(casa: Path, altre: list[Path]) -> list[str]:
     return [*righe, f"(deny file-read* {_sottocartelle(casa / nome for nome in CASA_PRIVATA)})"]
 
 
-def _chiavi_della_casa(case: list[Path], strumenti: list[Path]) -> list[str]:
+def _chiavi_della_casa(case: list[Path], strumenti: list[Path], lavoro: Path) -> list[str]:
     """K44: i file .pem, .key e .p12 sotto le cartelle della casa non si leggono. Si riaprono solo quelli
-    degli strumenti che stanno nella casa (il Python della casa e le sue librerie: certificati pubblici)."""
+    degli strumenti che stanno nella casa (il Python della casa e le sue librerie: certificati pubblici) e,
+    nel lavoro, i .pem delle librerie Python (il .venv del progetto: pip e httpx leggono quello di certifi)."""
     estensioni = "|".join(_senza_maiuscole(e) for e in ESTENSIONI_DELLE_CHIAVI)
 
     def regole(cartelle):
@@ -647,6 +653,9 @@ def _chiavi_della_casa(case: list[Path], strumenti: list[Path]) -> list[str]:
     nella_casa = [s for s in strumenti if any(s == c or c in s.parents for c in case)]
     if nella_casa:
         righe.append(f"(allow file-read* {regole(nella_casa)})")
+    certificati = "|".join(_senza_maiuscole(e) for e in CERTIFICATI_DELLE_LIBRERIE)
+    librerie = f"^{_regex_di(lavoro)}/(.*/)?{_regex_di(Path(LIBRERIE_PYTHON))}/(.*/)?[^/]*\\.({certificati})$"
+    righe.append(f"(allow file-read* (regex {_stringa(librerie)}))")
     return righe
 
 
@@ -724,7 +733,7 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         f"(deny file-write* (subpath {_stringa(lavoro / '.git')}))",
         # I file delle chiavi nelle cartelle della casa (K44), poi le chiavi dell'utente e i file che finiscono
         # in .env: mai, nemmeno dentro le cartelle permesse.
-        *_chiavi_della_casa(conosciute, strumenti),
+        *_chiavi_della_casa(conosciute, strumenti, lavoro),
         f"(deny file-read* {_sottocartelle(fogli_con_chiavi(*case))})",
         f"(deny file-read* {NOMI_CON_CHIAVI})",
         *_chiavi_accanto_ai_programmi([cartella for cartella, profonda in del_path if profonda]),

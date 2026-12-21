@@ -245,7 +245,8 @@ class ProfiloTest(unittest.TestCase):
         # letture e scritture hanno sempre un posto preciso; i segnali e le notizie sui programmi solo ai propri figli
         for riga in self.profilo.splitlines():
             if riga.startswith(("(allow file-read", "(allow file-write")):
-                self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath|literal) "/', riga)
+                # una regola a regex vale solo se parte da un percorso preciso (^/…): i .pem delle librerie del lavoro
+                self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath "/|literal "/|regex "\^/)', riga)
         self.assertIn("(allow signal (target same-sandbox))", self.profilo)
         self.assertNotIn("(allow signal)", self.profilo)
         self.assertIn("(deny process-info*)\n(allow process-info* (target same-sandbox))", self.profilo)
@@ -402,12 +403,13 @@ class ProfiloIdenticoTest(unittest.TestCase):
     # solo certificati e openssl, e accanto al «bin» profondo di .nvm si richiudono i nomi delle chiavi.
     # K44 e K48 (sessione L70): impronte rifatte apposta, chiusi i .pem, .key e .p12 delle cartelle della casa e
     # nascoste le parti private di tutte le cartelle della casa che il recinto conosce (qui solo la casa finta:
-    # niente ASH_HOME, e git non trova un progetto in una cartella che non esiste).
+    # niente ASH_HOME, e git non trova un progetto in una cartella che non esiste). Rifatte ancora apposta dal rimedio
+    # della PR 999: nel lavoro si riaprono i .pem delle librerie Python (site-packages), i certificati pubblici.
     PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
                   "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "0b9aa157a315d10ec51032759406849a1f6cd969adf1ecdc07b3b1fff960837e",
-             SCORTA: "ec0e38120950581ef37390c2b370a7858c856a9e306cf4cabe39820b16c57289"}
+    PRIMA = {None: "395af10ecfe11fd2cdc961670c68feb1652e4c1ec28f821d8de0e492ea565162",
+             SCORTA: "b6f891b2b003fe8eabd4f925623e855af7caf3fec759549b250d52051e5d2a9f"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
@@ -1873,6 +1875,31 @@ class ChiaviDellaCasaTest(unittest.TestCase):
         self.assertGreater(profilo.index(recinto.NOMI_CON_CHIAVI), profilo.index(riapre))
         self.assertNotIn(riapre, self.profilo())
 
+    def test_nel_lavoro_si_riaprono_solo_i_pem_delle_librerie_python(self):
+        """Rimedio della PR 999: il .venv del progetto nel lavoro tiene il certificato pubblico di certifi,
+        che pip e httpx leggono; si riapre solo lui (i .pem sotto site-packages), non le altre chiavi."""
+        profilo = self.profilo()
+        librerie = (f"^{recinto._regex_di(self.lavoro)}/(.*/)?site-packages/(.*/)?[^/]*\\.([pP][eE][mM])$")
+        riapre = f"(allow file-read* (regex {recinto._stringa(librerie)}))"
+        self.assertIn(riapre, profilo)
+        # dopo il divieto delle chiavi della casa, prima dei divieti sui .env e sulle chiavi dell'utente
+        self.assertGreater(profilo.index(riapre), profilo.index(f"(deny file-read* {self.regex(self.casa)})"))
+        self.assertGreater(profilo.index(recinto.NOMI_CON_CHIAVI), profilo.index(riapre))
+        espressione = re.compile(librerie)
+        venv = f"{self.lavoro}/.venv/lib/python3.14/site-packages"
+        for percorso, aperto in ((f"{venv}/certifi/cacert.pem", True),
+                                 (f"{venv}/pip/_vendor/certifi/cacert.pem", True),
+                                 (f"{venv}/CERT.PEM", True),
+                                 (f"{self.lavoro}/prova.pem", False),
+                                 (f"{venv}/firma.key", False),
+                                 (f"{venv}/certificato.p12", False),
+                                 (f"{self.lavoro}/site-packages-finto/a.pem", False),
+                                 (f"{self.lavoro}/finto-site-packages/a.pem", False),
+                                 (f"{self.casa}/.venv/lib/site-packages/a.pem", False),
+                                 (f"{self.lavoro}.altro/site-packages/a.pem", False)):
+            with self.subTest(percorso):
+                self.assertEqual(bool(espressione.match(percorso)), aperto)
+
     def test_in_dev_si_scrive_solo_in_dev_null_e_nei_canali_aperti(self):
         scritture = [riga for riga in self.profilo().splitlines()
                      if riga.startswith("(allow") and "file-write" in riga and '"/dev' in riga]
@@ -2013,6 +2040,84 @@ class FessureChiuseNelRecintoVeroTest(unittest.TestCase):
         self.assertNotIn("SEGNO-K48", esito.stdout)
         # il codice della copia, che sta in work/ della casa vera, si legge
         self.assertEqual(self.gira(["/bin/cat", str(copia / "README.md")], copia, percorso).stdout, "CODICE-DELLA-CASA\n")
+
+
+def _ruota_finta(scorta: Path) -> Path:
+    """Una libreria finta, già pronta da installare (un file .whl), nella scorta: pip non va in rete."""
+    import zipfile
+    ruota = scorta / "pacchetto_finto-1.0-py3-none-any.whl"
+    info = "pacchetto_finto-1.0.dist-info"
+    with zipfile.ZipFile(ruota, "w") as zip_:
+        zip_.writestr("pacchetto_finto/__init__.py", "SEGNO = 'installato'\n")
+        zip_.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: pacchetto_finto\nVersion: 1.0\n")
+        zip_.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nGenerator: prova\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        zip_.writestr(f"{info}/RECORD", "")
+    return ruota
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class CertificatiDelProgettoNelRecintoVeroTest(unittest.TestCase):
+    """Rimedio della PR 999 (K44), con il recinto vero del Mac: un progetto con il suo .venv nel lavoro installa i
+    pacchetti dalla scorta con pip (pip legge il certificato pubblico di certifi); le chiavi vere restano chiuse."""
+
+    @classmethod
+    def setUpClass(cls):
+        # una casa finta nella cartella personale vera, con un lavoro in runs/<sessione> (come la casa vera)
+        cls.radice = Path(tempfile.mkdtemp(prefix=".recinto-prova-", dir=Path.home())).resolve()
+        cls.casa = cls.radice / "casa"
+        cls.lavoro = cls.casa / "runs" / "s1" / "lavoro"
+        cls.lavoro.mkdir(parents=True)
+        cls.scorta = cls.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
+        cls.scorta.mkdir()
+        _ruota_finta(cls.scorta)
+        # il .venv del progetto nel lavoro, con il suo pip (fuori dal recinto, come fa la casa)
+        subprocess.run([sys.executable, "-m", "venv", str(cls.lavoro / ".venv")], check=True, capture_output=True,
+                       timeout=300)
+        cls.python = cls.lavoro / ".venv" / "bin" / "python"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.radice, ignore_errors=True)
+
+    def gira(self, argv):
+        provvisoria = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, provvisoria, ignore_errors=True)
+        percorso = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+        with mock.patch.dict(os.environ, {"ASH_HOME": ""}):
+            profilo = recinto._profilo_mac(self.lavoro, provvisoria, casa_utente=self.radice / "utente",
+                                           casa=self.casa, scorta=self.scorta, percorso=percorso)
+        ambiente = {"PATH": percorso, "HOME": str(provvisoria), "TMPDIR": str(provvisoria),
+                    "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1", "PYTHONNOUSERSITE": "1"}
+        return subprocess.run([recinto.PROGRAMMA_MAC, "-p", profilo, *argv], cwd=self.lavoro, capture_output=True,
+                              text=True, timeout=300, env=ambiente)
+
+    def test_pip_installa_dalla_scorta_dentro_il_recinto(self):
+        esito = self.gira([str(self.python), "-m", "pip", "install", "--no-index", "--find-links", str(self.scorta),
+                           "pacchetto_finto"])
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertNotIn("PermissionError", esito.stderr)
+        prova = self.gira([str(self.python), "-c", "import pacchetto_finto; print(pacchetto_finto.SEGNO)"])
+        self.assertEqual(prova.stdout.strip(), "installato", prova.stderr)
+
+    def test_il_certificato_di_certifi_si_legge_e_il_contesto_ssl_nasce(self):
+        codice = ("import ssl; from pip._vendor import certifi; "
+                  "ssl.create_default_context(cafile=certifi.where()); print('ok', open(certifi.where()).read(10))")
+        esito = self.gira([str(self.python), "-c", codice])
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertTrue(esito.stdout.startswith("ok"), esito.stdout)
+
+    def test_le_chiavi_vere_nel_lavoro_restano_chiuse(self):
+        librerie = next((self.lavoro / ".venv" / "lib").glob("python*/site-packages"))
+        for cartella, nome in ((self.lavoro, "prova.pem"), (librerie, "firma.key"), (librerie, "certificato.p12"),
+                               (self.lavoro / "site-packages-finto", "a.pem")):
+            cartella.mkdir(exist_ok=True)
+            chiave = cartella / nome
+            chiave.write_text("SEGNO-K44")
+            self.addCleanup(chiave.unlink)
+            with self.subTest(str(chiave.relative_to(self.lavoro))):
+                esito = self.gira(["/bin/cat", str(chiave)])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("SEGNO-K44", esito.stdout)
 
 
 class ComandoDelRecintoTest(unittest.TestCase):

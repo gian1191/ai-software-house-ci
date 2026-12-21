@@ -10,7 +10,9 @@ Per questo gira dentro un recinto: una stanza chiusa, con poche porte aperte.
 - **La tua cartella personale.** Documenti, cronologia, chiavi.
 - **I file `.env`** (quelli con le chiavi).
 - **I file delle chiavi della casa:** quelli che finiscono in `.pem`, `.key` o `.p12`.
-  Restano leggibili solo i certificati pubblici del Python della casa.
+  Restano leggibili solo i certificati pubblici del Python della casa,
+  e nella cartella del lavoro i `.pem` delle librerie Python (sotto `site-packages`):
+  servono a `pip` quando il progetto ha il suo `.venv` nel lavoro.
 - **Le parti private della casa:** sessioni, impostazioni, banche dati.
   Anche quando la casa parte da una sua copia: allora restano nascoste anche quelle della casa vera.
 - **Le cartelle provvisorie in comune** con il resto del computer.
