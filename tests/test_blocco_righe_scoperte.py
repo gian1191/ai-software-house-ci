@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_sonar_copertura_ambiente import con_recinto_finto
 from tools import promuovi
 from tools import sonar_copertura as sc
 
@@ -40,6 +41,7 @@ class LandDaVero(unittest.TestCase):
         ambiente = mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "1"})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        con_recinto_finto(self, vero=True)  # B42: la misura passa dal recinto, che non c'è dappertutto
         self.git("init", "-q", "-b", "main")
         self.scrivi("tools/__init__.py", "")
         self.scrivi("tests/__init__.py", "")
@@ -108,6 +110,9 @@ class LandDaVero(unittest.TestCase):
 
 
 class Misura(unittest.TestCase):
+    def setUp(self):
+        con_recinto_finto(self)  # B42: la misura passa dal recinto
+
     def misura(self, *esiti):
         risposte = iter(types.SimpleNamespace(returncode=c, stdout=o, stderr="") if o != "manca"
                         else types.SimpleNamespace(returncode=c, stdout="", stderr="No module named coverage")

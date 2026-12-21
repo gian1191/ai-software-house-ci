@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
+from tests.test_sonar_copertura_ambiente import con_recinto_finto
 from tools import promuovi, sonar_copertura, unione_pr
 from tools import verde_per_unire as vpu
 
@@ -438,6 +439,7 @@ class LavoroUnitoDaVero(unittest.TestCase):
         ambiente = mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "1"})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        con_recinto_finto(self, vero=True)  # B42: la misura passa dal recinto, che non c'è dappertutto
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(radice / "origine.git")], check=True)
         subprocess.run(["git", "init", "-q", "-b", "sviluppo", str(self.casa)], check=True)
         self.git("remote", "add", "origin", str(radice / "origine.git"))

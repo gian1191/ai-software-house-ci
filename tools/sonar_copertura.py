@@ -34,9 +34,10 @@ import tempfile
 from pathlib import Path
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
-from tools import copertura_righe_nuove, load_guard, promuovi, recinto, riferimento_git, test_mirati
+from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, promuovi, prove_di_regola, recinto,
+                   riferimento_git, test_mirati)
 
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
@@ -48,8 +49,6 @@ ESCLUSI = ("tests/", "docs/", "runs/", "work/", "riferimenti/", "skills-sorgenti
 # gli stessi file che misura la CI ([tool.coverage.run] in pyproject.toml)
 MISURATI = ("tools/", "youtube_tool/")
 MISURATI_SINGOLI = ("orchestrator.py", "model_gateway.py", "start_house.py", "scripts/check_ios_simulator.py")
-# le prove misurate non devono ereditare le scelte del land in corso né il token vero di Sonar
-VARIABILI_DEL_LAND = ("RAMO_BASE", "TEST_CMD", "CHECK_CMD", "DOC_CMD", "SONAR_CORREZIONE", "SONAR_TOKEN")
 ELENCO_MASSIMO = 50
 NON_MISURATO = "non misurato"
 SOLO_FUORI = "provata solo da una prova che nella copia pubblica si salta"
@@ -70,11 +69,22 @@ def su_progetto(nome: str):
         PROGETTO = prima
 
 
-def carica_token() -> str:
-    """SONAR_TOKEN dall'ambiente o dal .env (anche quello del checkout condiviso, se si è in un worktree)."""
-    for cartella in (CASA, CASA.parent.parent):
-        load_dotenv(cartella / ".env")
+def _token_dal_foglio(foglio: Path) -> str:
+    """Solo SONAR_TOKEN dal .env: le altre chiavi del foglio non entrano mai nell'ambiente (B42)."""
+    try:
+        return (dotenv_values(foglio).get("SONAR_TOKEN") or "").strip()
+    except (OSError, UnicodeError):
+        return ""
+
+
+def carica_token(cartelle: tuple[Path, ...] | None = None) -> str:
+    """SONAR_TOKEN dall'ambiente o dal .env (anche quello del checkout condiviso, se si è in un worktree).
+
+    B42: dal .env si prende solo SONAR_TOKEN, senza caricare il foglio in os.environ: le chiavi dei modelli, di
+    Telegram e di GitHub non arrivano così ai programmi lanciati dopo (per esempio le prove misurate)."""
     token = os.environ.get("SONAR_TOKEN", "").strip()
+    for cartella in (CASA, CASA.parent.parent) if cartelle is None else cartelle:
+        token = token or _token_dal_foglio(cartella / ".env")
     if not token:
         raise CoperturaNonLetta("manca SONAR_TOKEN: senza non posso leggere la copertura di Sonar, quindi non pubblico")
     return token
@@ -313,39 +323,72 @@ def ha_istruzioni(file: Path) -> bool:
     return any(not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)) for n in corpo)
 
 
+@contextlib.contextmanager
+def _casa_del_recinto(lavoro: Path):
+    """Se il lavoro è la cartella da cui gira questo codice (una sessione in work/<tema>), per il recinto la casa è
+    la cartella principale del progetto, come per le prove di regola (K46): altrimenti il recinto lo rifiuterebbe.
+    Negli altri casi (la copia pubblica, il land dalla copia fidata) la casa resta quella di sempre."""
+    casa = None
+    if Path(lavoro).resolve() == recinto.casa_della_casa():
+        casa = prove_di_regola.casa_per_il_recinto(Path(lavoro))
+    prima = os.environ.get("ASH_HOME")
+    if casa is not None:
+        os.environ["ASH_HOME"] = str(casa)
+    try:
+        yield
+    finally:
+        if casa is not None:
+            if prima is None:
+                os.environ.pop("ASH_HOME", None)
+            else:
+                os.environ["ASH_HOME"] = prima
+
+
+def _nel_recinto(comando: list[str], worktree: Path, aggiunte: dict[str, str], esegui):
+    """B42: un passo della misura nel recinto, con l'ambiente pulito e la casa finta come HOME: il codice del lavoro
+    non vede le chiavi della casa né la cartella personale. Se il recinto manca alza recinto.RecintoMancante."""
+    with recinto.chiuso(comando, worktree) as dentro:
+        ambiente = {**ambiente_pulito.ambiente(dentro.casa_finta), **aggiunte}
+        return esegui(dentro.argv, cwd=worktree, env=ambiente, capture_output=True, text=True, check=False)
+
+
 def misura_locale(worktree: Path, moduli: list[str], esegui=subprocess.run) -> dict[str, dict[int, int]]:
-    """Lancia i test indicati sotto coverage (in coda come ogni suite) e ritorna le righe misurate."""
-    with tempfile.TemporaryDirectory() as cartella:
-        ambiente = {k: v for k, v in os.environ.items() if k not in VARIABILI_DEL_LAND}
-        ambiente["COVERAGE_FILE"] = os.path.join(cartella, "dati")
-        # il posto «suite» lo tengo io: se le prove rifacessero la coda aspetterebbero sé stesse
-        ambiente["LOAD_GUARD_OFF"] = "1"
-        rapporto = Path(cartella) / "rapporto.xml"
-        coverage = [sys.executable, "-m", "coverage"]
-        with load_guard.slot("suite", say=lambda t: print(t, flush=True), label="copertura righe nuove", lower=False):
-            prove = esegui([*coverage, "run", "-m", "unittest", *moduli], cwd=worktree, env=ambiente,
-                           capture_output=True, text=True, check=False)
-        if "No module named coverage" in prove.stderr:
-            raise CoperturaNonLetta("manca coverage: installalo con `.venv/bin/pip install coverage==7.17.5`, poi rilancia")
-        if prove.returncode != 0:
-            coda = "\n".join((prove.stdout + prove.stderr).splitlines()[-30:])
-            raise CoperturaNonLetta(f"le prove usate per misurare la copertura falliscono:\n{coda}")
-        xml = esegui([*coverage, "xml", "-o", str(rapporto)], cwd=worktree, env=ambiente,
-                     capture_output=True, text=True, check=False)
-        if "No data to report" in xml.stdout + xml.stderr:
-            return {}
-        if xml.returncode != 0 or not rapporto.is_file():
-            raise CoperturaNonLetta("coverage non ha scritto il rapporto: non posso misurare le righe nuove")
-        return copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8"))
+    """Lancia i test indicati sotto coverage (in coda come ogni suite) e ritorna le righe misurate.
+
+    B42: le prove girano nel recinto con l'ambiente di tools/ambiente_pulito.py, mai con os.environ: niente chiavi
+    dei modelli, di Telegram, di GitHub o di Sonar. Senza recinto: «non misurato», e il land si ferma."""
+    try:
+        with _casa_del_recinto(worktree), \
+                tempfile.TemporaryDirectory(prefix=".misura-", dir=worktree) as cartella:  # il recinto scrive solo qui
+            # il posto «suite» lo tengo io: se le prove rifacessero la coda aspetterebbero sé stesse
+            aggiunte = {"COVERAGE_FILE": os.path.join(cartella, "dati"), "LOAD_GUARD_OFF": "1"}
+            rapporto = Path(cartella) / "rapporto.xml"
+            coverage = [sys.executable, "-m", "coverage"]
+            with load_guard.slot("suite", say=lambda t: print(t, flush=True), label="copertura righe nuove", lower=False):
+                prove = _nel_recinto([*coverage, "run", "-m", "unittest", *moduli], worktree, aggiunte, esegui)
+            if "No module named coverage" in prove.stderr:
+                raise CoperturaNonLetta("manca coverage: installalo con `.venv/bin/pip install coverage==7.17.5`, poi rilancia")
+            if prove.returncode != 0:
+                coda = "\n".join((prove.stdout + prove.stderr).splitlines()[-30:])
+                raise CoperturaNonLetta(f"le prove usate per misurare la copertura falliscono:\n{coda}")
+            xml = _nel_recinto([*coverage, "xml", "-o", str(rapporto)], worktree, aggiunte, esegui)
+            if "No data to report" in xml.stdout + xml.stderr:
+                return {}
+            if xml.returncode != 0 or not rapporto.is_file():
+                raise CoperturaNonLetta("coverage non ha scritto il rapporto: non posso misurare le righe nuove")
+            return copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8"))
+    except recinto.RecintoMancante as errore:
+        raise CoperturaNonLetta(f"{NON_MISURATO}: le prove si misurano solo nel recinto ({errore})") from errore
 
 
 def _cartella_per_la_copia() -> Path:
     """Dove nasce la copia: mai nelle cartelle provvisorie in comune del Mac (le prove del recinto rifiutano una
-    casa che sta lì); in quel caso runs/.provvisorie della casa."""
+    casa che sta lì); in quel caso runs/copie-misura della casa. Non runs/.provvisorie: le prove della copia girano
+    nel recinto (B42), che non accetta un lavoro in una cartella col punto sotto runs/."""
     comune = Path(tempfile.gettempdir()).resolve()
     if not any(comune == Path(p) or Path(p) in comune.parents for p in recinto.PROVVISORIE_COMUNI):
         return comune
-    cartella = recinto.cartella_provvisorie()
+    cartella = recinto.casa_della_casa() / "runs" / "copie-misura"
     cartella.mkdir(parents=True, exist_ok=True)
     return cartella
 
