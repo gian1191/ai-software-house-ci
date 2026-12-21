@@ -36,6 +36,8 @@ SVILUPPO_PRIMA = "e" * 40      # il commit di sviluppo prima di quello
 ALBERO_BASE = "b" * 40         # l'albero del punto in cui la richiesta parte da sviluppo
 B_VECCHIO, B_NUOVO, B_DOC, B_ALTRO = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
 ELENCO = "tools/\ntests/\n"   # i file pubblici: tools/ e tests/ viaggiano, docs/ no
+# A pezzi: questa prova viaggia nella copia pubblica, che cambia il nome intero in «Titolare» (pubblico_giro.sostituisci)
+NOME_VERO = "Gian" + "luca"
 REGISTRO_ROSSO = (
     "2026-12-09T09:02:05.61Z test_ok (test_altro.T.test_ok) ... ok\n"
     "2026-12-09T09:02:05.61Z FAIL: test_land (test_session_sync_ramo_base.TestRamoBase.test_land)\n"
@@ -747,7 +749,7 @@ class IlGiroHaProvatoProprioQuestiFile(unittest.TestCase):
 
     def test_file_cambiati_dalla_copia_pubblica_valgono_come_uguali(self):
         """La copia pubblica toglie i nomi veri dai testi (pubblico_giro.anonimizza): il confronto fa lo stesso."""
-        testo = "# scritto da Titolare\nx = 1\n"
+        testo = "# scritto da " + NOME_VERO + "\nx = 1\n"
         nella_copia = impronta("# scritto da Titolare\nx = 1\n")
         altre = {f"/git/blobs/{B_NUOVO}": blob(testo)}
         self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": nella_copia})}))[0], 0)
@@ -756,7 +758,7 @@ class IlGiroHaProvatoProprioQuestiFile(unittest.TestCase):
         self.assertIn("tools/x.py", stampato)
 
     def test_file_non_di_testo_si_confronta_com_e(self):
-        for dati in (b"Titolare\0binario", b"Titolare \xff\xfe"):
+        for dati in (NOME_VERO.encode() + b"\0binario", NOME_VERO.encode() + b" \xff\xfe"):
             with self.subTest(dati):
                 altre = {f"/git/blobs/{B_NUOVO}": blob(dati)}
                 self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": impronta(dati)})}))[0], 0)
