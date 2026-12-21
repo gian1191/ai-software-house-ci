@@ -12,7 +12,7 @@ from tools import sonar_copertura as s
 COMMIT = "abcdef0123456789"
 
 
-def finto(stato="completed", elenco=0, rilancio=0, testo=None, chiamate=None):
+def finto(stato="completed", elenco=0, rilancio=0, testo=None, chiamate=None, richiesta=None):
     def esegui(cmd, **_):
         if chiamate is not None:
             chiamate.append(cmd)
@@ -21,6 +21,8 @@ def finto(stato="completed", elenco=0, rilancio=0, testo=None, chiamate=None):
         if cmd[:3] == ["gh", "run", "list"]:
             uscita = testo if testo is not None else json.dumps([{"databaseId": 9, "status": stato}])
             return subprocess.CompletedProcess(cmd, elenco, uscita, "")
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 0 if richiesta is not None else 1, richiesta or "", "")
         if cmd[:3] == ["gh", "run", "rerun"]:
             return subprocess.CompletedProcess(cmd, rilancio, "", "")
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -43,6 +45,26 @@ class RianalisiTest(unittest.TestCase):
         for caso in (finto(stato="in_progress"), finto(elenco=1), finto(testo="[]"), finto(testo="rotto"), finto(rilancio=1)):
             self.assertIsNone(s.rianalizza(COMMIT, self.cartella, caso))
         self.assertFalse((self.cartella / "runs" / s.RICHIESTE).exists())
+
+    def test_guarda_il_giro_pull_request_mai_il_push(self):
+        chiamate: list = []
+        s.rianalizza(COMMIT, self.cartella, finto(chiamate=chiamate))
+        elenco = next(c for c in chiamate if c[:3] == ["gh", "run", "list"])
+        self.assertEqual(elenco[elenco.index("--event") + 1], "pull_request")
+        self.assertNotIn("push", elenco)
+
+    def test_senza_giro_e_con_conflitti_lo_dice_senza_rilanciare(self):
+        for richiesta in ('{"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}', '{"mergeStateStatus": "DIRTY"}'):
+            chiamate: list = []
+            frase = s.rianalizza(COMMIT, self.cartella, finto(testo="[]", richiesta=richiesta, chiamate=chiamate))
+            self.assertIn("conflitti", frase or "")
+            self.assertFalse(any(c[:3] == ["gh", "run", "rerun"] for c in chiamate))
+        self.assertFalse((self.cartella / "runs" / s.RICHIESTE).exists())
+
+    def test_senza_giro_e_senza_conflitti_non_dice_niente(self):
+        sana = '{"mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}'
+        for caso in (finto(testo="[]", richiesta=sana), finto(testo="[]"), finto(testo="[]", richiesta="rotto")):
+            self.assertIsNone(s.rianalizza(COMMIT, self.cartella, caso))
 
     def test_il_giro_di_promozione_chiede_la_rianalisi(self):
         esito = f"promozione NON fatta, main resta com'è: {s.NON_ANALIZZATO} abcdef01 di sviluppo"
