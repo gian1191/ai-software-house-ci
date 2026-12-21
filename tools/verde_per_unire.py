@@ -7,7 +7,8 @@ Stampa «sì» (e la riga «verde della copia pubblica: sì (link)» da copiare 
 Esce 0 per «sì», 1 per «no», 2 se non riesce a leggere GitHub o git (resta un «no»). Nel dubbio risponde «no».
 
 Dice «sì» solo se: l'ultimo giro della copia pubblica sul ramo gemello è partito dopo l'ultimo commit della richiesta,
-è finito ed è riuscito (prove e Sonar); ogni riga nuova del lavoro unito a sviluppo è eseguita da una prova; nessuna
+è finito ed è riuscito (prove e Sonar); la sua richiesta nella copia non porta nessun problema nuovo su Sonar (K15,
+la stessa misura della porta di main); ogni riga nuova del lavoro unito a sviluppo è eseguita da una prova; nessuna
 riga vecchia ha perso la prova che la eseguiva. Non lancia il giro (resta `python -m tools.controlli_pubblici pr
 <ramo> sviluppo`, dal Mac) e non scrive su GitHub: legge con `gh api` e misura in cartelle provvisorie, che toglie.
 I messaggi di avanzamento della misura vanno sull'uscita degli errori. Pagina: docs/architettura/verde-per-unire.md.
@@ -196,6 +197,12 @@ def giro_verde(chiesta: Richiesta, esegui=subprocess.run) -> Esito:
         stato = ", ".join(str(voce or "non finito") for voce in sonar) or "assente"
         return Esito(False, f"le prove del giro sono riuscite ma manca il giudizio di Sonar: il passo «{PASSO_SONAR}» "
                             f"è {stato}. Giro: {link}", link)
+    try:  # K15: la stessa misura della porta di main, una segnalazione nuova basta per dire no
+        problemi = controlli_pubblici.problemi_del_ramo(gemello, str(giro.get("head_sha") or ""))
+    except sonar_copertura.CoperturaNonLetta as errore:
+        return Esito(False, f"Sonar non letto: {errore}. Giro: {link}", link, letto=False)
+    if problemi:
+        return Esito(False, f"{problemi}. Giro: {link}", link)
     return Esito(True, "", link)
 
 

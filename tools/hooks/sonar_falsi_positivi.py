@@ -9,7 +9,10 @@ import comune
 
 MESSAGGIO = ("Le segnalazioni di Sonar non si segnano come falso positivo e non si nascondono: "
              "leggi la regola e correggi il codice.")
-CHIUSURE = re.compile(r"falsepositive|wontfix|false_positive|set_severity|bulk_change", re.I)
+# K15: anche «accettata», il punto di sicurezza segnato «sicuro» e ogni cambio di stato. «accept» solo come parola
+# (non «Accept:», l'intestazione di una semplice lettura); «SAFE» solo come parola intera.
+CHIUSURE = re.compile(r"falsepositive|wontfix|false_positive|set_severity|bulk_change|do_transition"
+                      r"|hotspots/change_status|(?<![\w-])accept(?![\w:-])|\bSAFE\b", re.I)
 NASCONDE = re.compile(r"\bNOSONAR\b")
 
 
