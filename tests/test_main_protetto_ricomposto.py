@@ -223,7 +223,15 @@ class TestIValoriConUnaVariabileRestanoLiberi(Base):
                    'gh pr list --search "$Q"', 'gh release create "$TAG" dist/*', "gh co $N", 'gh browse "$F"',
                    'gh pr -R "$R" view 5', "gh pr view $(git rev-parse --abbrev-ref HEAD)", "gh pr checks 988")
         self.liberi(comandi)
-        self.liberi(("python3 -c \"import os; os.system('gh pr view $N')\"",))
+        # G91: la variabile la apre la shell di dentro (testo fra apici semplici): resta libera
+        self.liberi(("python3 -c 'import os; os.system(\"gh pr view $N\")'",))
+
+    def test_gh_riletto_con_la_variabile_di_fuori_ora_e_fermo(self):
+        # G91: la shell di fuori apre la variabile prima e il valore viene riletto come comando: ora è fermo,
+        # con il motivo che dice come scriverlo; senza variabile resta libero
+        self.assertEqual(mp.decidi("python3 -c \"import os; os.system('gh pr view $N')\"", "ai/x"),
+                         ("blocca", mp.MOTIVO_RILETTO))
+        self.liberi(("python3 -c \"import os; os.system('gh pr view 5')\"",))
 
 
 @unittest.skipUnless(shutil.which("bash"), "serve bash")
