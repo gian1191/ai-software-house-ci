@@ -2,6 +2,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import sonar_segnalazioni as ss
 
@@ -47,6 +48,14 @@ class SonarSegnalazioniTest(unittest.TestCase):
         ss.dopo_lettura(None, self.radice, self.manda)
         self.assertTrue(altro.exists())
         self.assertFalse(ss.sblocca(self.radice / "inesistente"))
+
+    def test_sblocca_con_cancellazione_che_fallisce_risponde_falso_e_lascia_il_blocco(self):
+        # Il blocco è nostro, ma il sistema rifiuta di cancellarlo: sblocca non scoppia, dice Falso e il file resta.
+        ss.registra(self.radice, MOTIVO, self.manda)
+        blocco = self.radice / "runs" / "sonar-blocco.txt"
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("cancellazione rifiutata")):
+            self.assertFalse(ss.sblocca(self.radice))
+        self.assertTrue(blocco.is_file())
 
     def test_altri_motivi_non_fanno_niente(self):
         ss.dopo_lettura("la copertura è più bassa", self.radice, self.manda)

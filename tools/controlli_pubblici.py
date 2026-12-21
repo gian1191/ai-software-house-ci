@@ -3,7 +3,8 @@
 Spento di default: si accende scrivendo 1 in runs/controlli-pubblici.txt (o CONTROLLI_PUBBLICI=1) e vale solo per il
 repo della casa. Ogni ramo ai-house/<nome> ha il suo ramo casa/<nome> e la sua PR nella copia; ogni ramo ai/<nome>
 di una sessione di Claude ha casa/claude-<nome>. «verde» vuol dire CI verde e
-Quality Gate di Sonar OK proprio su quel commit. Non scrive niente su GitHub privato: qualunque dubbio ferma.
+Quality Gate di Sonar OK proprio su quel commit, senza problemi nuovi su Sonar (K15: anche uno solo fa rosso).
+Non scrive niente su GitHub privato: qualunque dubbio ferma.
 
 Uso (dallo script allinea-pr.sh della casa):
     python -m tools.controlli_pubblici attivi                 # esce 0 se l'interruttore è acceso
@@ -171,14 +172,56 @@ def albero(base: str, ramo: str | None = None, esegui=subprocess.run) -> str:
         return promuovi.albero_filtrato(intero, manifesto_da=approvato)
 
 
-def gate_di(numero: int, commit: str) -> str | None:
-    """Quality Gate di Sonar per la PR della copia, solo se l'analisi è di `commit`; altrimenti None."""
-    token = sonar_copertura.carica_token()
+COPERTURA_NUOVA_MINIMA = 90.0  # K15: sotto questa copertura del codice nuovo la richiesta è rossa
+
+
+def problemi_sonar(token: str, numero: int) -> str | None:
+    """K15: None solo se la richiesta della copia non porta niente di nuovo su Sonar; altrimenti il motivo del rosso.
+
+    Usa la stessa funzione della porta di main (`sonar_copertura.nuovi_problemi`): una segnalazione basta. In più la
+    copertura del codice nuovo sotto COPERTURA_NUOVA_MINIMA, quando Sonar la dà. Se Sonar non risponde solleva
+    CoperturaNonLetta: «non letto», mai «zero segnalazioni»."""
+    with sonar_copertura.su_progetto(PROGETTO):
+        motivi = [sonar_copertura.nuovi_problemi(token, str(numero), chi="la richiesta della copia")]
+        nuova = sonar_copertura.copertura_nuova(token, str(numero))
+    if nuova is not None and nuova < COPERTURA_NUOVA_MINIMA:
+        motivi.append(f"la copertura del codice nuovo è {nuova:.1f}%, sotto il {COPERTURA_NUOVA_MINIMA:.0f}%: "
+                      "aggiungi le prove che mancano")
+    return "; ".join(m for m in motivi if m) or None
+
+
+def pr_sonar(token: str, commit: str, numero: int | None = None, ramo: str = "") -> dict | None:
+    """La PR della copia su Sonar (per numero o per ramo), solo se la sua analisi è proprio di `commit`."""
     elenco = sonar_copertura._chiedi(token, "project_pull_requests/list", project=PROGETTO)
     for pr in elenco.get("pullRequests", []):
-        if str(pr.get("key")) == str(numero) and pr.get("commit", {}).get("sha") == commit:
-            return pr.get("status", {}).get("qualityGateStatus")
+        stessa = str(pr.get("key")) == str(numero) if numero is not None else pr.get("branch") == ramo
+        if stessa and pr.get("commit", {}).get("sha") == commit:
+            return pr
     return None
+
+
+def gate_di(numero: int, commit: str) -> str | None:
+    """«OK» se il Quality Gate della PR della copia è verde e la PR non porta problemi nuovi su Sonar (K15);
+    None se Sonar non ha ancora l'analisi di `commit`; altrimenti lo stato del Gate o il motivo del rosso."""
+    token = sonar_copertura.carica_token()
+    pr = pr_sonar(token, commit, numero=numero)
+    if pr is None:
+        return None
+    voto = pr.get("status", {}).get("qualityGateStatus")
+    if voto != "OK":
+        return voto
+    return problemi_sonar(token, numero) or "OK"
+
+
+def problemi_del_ramo(ramo_della_copia: str, commit: str) -> str | None:
+    """Per `verde_per_unire`: i problemi nuovi su Sonar della richiesta della copia di quel ramo, analizzata su
+    `commit`. Se Sonar non ha quell'analisi solleva CoperturaNonLetta: non letto non vuol dire zero."""
+    token = sonar_copertura.carica_token()
+    pr = pr_sonar(token, commit, ramo=ramo_della_copia) if commit else None
+    if pr is None:
+        raise sonar_copertura.CoperturaNonLetta(
+            f"Sonar non ha ancora l'analisi del commit {commit[:12] or '?'} sul ramo {ramo_della_copia}: non letto")
+    return problemi_sonar(token, int(pr["key"]))
 
 
 def titolo_pr_privata(testa: str, esegui=subprocess.run) -> str:
@@ -234,8 +277,9 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo
         return Esito(ROSSO, dettaglio, numero, voto is not None)
     if voto is None:
         return Esito(ATTESA, "CI verde, ma Sonar non ha ancora l'analisi di questo commit", numero)
-    if voto != "OK":
-        return Esito(ROSSO, f"il Quality Gate di Sonar sulla copia è {voto}", numero, True)
+    if voto != "OK":  # uno stato del Gate (ERROR, WARN…) è una parola sola; un motivo di K15 è una frase
+        motivo = voto if " " in str(voto) else f"il Quality Gate di Sonar sulla copia è {voto}"
+        return Esito(ROSSO, motivo, numero, True)
     return Esito(VERDE, dettaglio, numero, True)
 
 

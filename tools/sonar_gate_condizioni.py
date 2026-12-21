@@ -65,6 +65,12 @@ def separa_condizioni(
     return bloccanti, informative
 
 
+def ignorate_usate(stato: dict, ignorate: set[str] | None = None) -> list[str]:
+    """Le condizioni rosse che non contano solo perché scritte in runs/sonar-gate-ignora.txt (K15: si dicono sempre)."""
+    return [_riga(cond) for cond in stato.get("projectStatus", {}).get("conditions", [])
+            if cond.get("status") in ROSSI and cond.get("metricKey", "?") in (ignorate or set())]
+
+
 def esito(
     stato: dict, ignorate: set[str] | None = None, copertura_blocca: bool = False
 ) -> tuple[bool, str]:
@@ -75,6 +81,9 @@ def esito(
     coda = ""
     if informative:
         coda = "\nInformativa (non blocca): " + "; ".join(informative)
+    saltate = ignorate_usate(stato, ignorate)
+    if saltate:  # K15: ogni uso del file resta scritto nel registro di chi lancia il controllo
+        coda += f"\nIgnorata a mano ({FILE_IGNORA.name}): " + "; ".join(saltate)
     if bloccanti:
         return False, "Condizioni rosse del Quality Gate:\n- " + "\n- ".join(bloccanti) + coda
     sezione = stato["projectStatus"]
