@@ -9,7 +9,10 @@ Per questo gira dentro un recinto: una stanza chiusa, con poche porte aperte.
   Sul Mac ci sono servizi locali con le chiavi, per questo anche quella porta è chiusa.
 - **La tua cartella personale.** Documenti, cronologia, chiavi.
 - **I file `.env`** (quelli con le chiavi).
+- **I file delle chiavi della casa:** quelli che finiscono in `.pem`, `.key` o `.p12`.
+  Restano leggibili solo i certificati pubblici del Python della casa.
 - **Le parti private della casa:** sessioni, impostazioni, banche dati.
+  Anche quando la casa parte da una sua copia: allora restano nascoste anche quelle della casa vera.
 - **Le cartelle provvisorie in comune** con il resto del computer.
 - **I programmi e i servizi del Mac**, per esempio il portachiavi e gli appunti.
 
@@ -19,6 +22,21 @@ Per questo gira dentro un recinto: una stanza chiusa, con poche porte aperte.
 - Leggere il codice della casa, il sistema e gli strumenti installati che servono per lavorare.
 
 Quando il comando finisce, la casa spegne anche i programmi che ha lasciato accesi.
+
+## Chi passa dal recinto
+
+Tutte le prove scritte da un aiutante girano nel recinto, senza le chiavi del computer:
+le prove della casa, le prove di regola e le prove della notte sulle prove.
+Se il recinto manca, la prova non parte e la casa scrive «non eseguito» con il motivo.
+
+Per far girare a mano un comando nel recinto:
+
+```bash
+python -m tools.recinto --lavoro work/<tema> -- python -m unittest tests.test_esempio
+```
+
+Dentro una sessione di Claude il recinto del Mac non parte (Claude ha già il suo):
+le prove di regola vanno lanciate fuori da quel recinto.
 
 ## Se una prova accende un piccolo server
 
