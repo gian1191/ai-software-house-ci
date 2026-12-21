@@ -499,3 +499,6 @@ tools/sonar_copertura.py
 # 21/12/2026: Titolare il 21/12 alle 19:12 ha scritto «vai» nel thread della sessione per queste righe (sessione L182, ordine B76)
 tools/pacchetti_difetti.py
 .github/workflows/ci.yml
+# 21/12/2026: Titolare il 21/12 alle 21:29 ha scritto due volte «sì» nel thread della sessione per queste righe, dopo il salvataggio 3f709b2e (sessione L232, ordine G35)
+tools/unione_pr.py
+tools/verde_per_unire.py
