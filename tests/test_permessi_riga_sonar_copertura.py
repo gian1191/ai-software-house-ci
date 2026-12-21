@@ -24,8 +24,11 @@ def commenti_sopra(testo: str, percorso: str) -> list[str]:
 
 class RigaSonarCopertura(unittest.TestCase):
     def test_nomina_la_scheda_del_9_12_e_g21_e_non_g22(self):
-        commenti = commenti_sopra(FOGLIO.read_text(encoding="utf-8"), "tools/sonar_copertura.py")
-        self.assertEqual(len(commenti), 1, commenti)
+        tutti = commenti_sopra(FOGLIO.read_text(encoding="utf-8"), "tools/sonar_copertura.py")
+        # le sessioni dopo (per esempio L156, ordine B42) aggiungono le loro righe: qui conta quella della PR 884
+        commenti = [c for c in tutti if "PR 884" in c]
+        self.assertEqual(len(commenti), 1, tutti)
+        self.assertFalse(any("G22" in c for c in tutti), tutti)
         riga = commenti[0]
         for atteso in ("9/12/2026 alle 16:31", "PR 884", "G21"):
             self.assertIn(atteso, riga)

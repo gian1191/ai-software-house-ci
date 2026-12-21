@@ -5,11 +5,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_sonar_copertura_ambiente import con_recinto_finto
 from tools import sonar_copertura as sc
 
 
 class SenzaDoppiaCoda(unittest.TestCase):
     def test_le_prove_partono_con_la_coda_spenta(self):
+        con_recinto_finto(self)  # B42: la misura passa dal recinto
         ambienti = []
 
         def esegui(*_comando, **opzioni):
