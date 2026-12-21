@@ -94,6 +94,17 @@ def profilo_di(dentro):
     return dentro.argv[dentro.argv.index("-p") + 1]
 
 
+# G99: le stringhe del profilo che sono un percorso ("/…") o una regola a regex su un percorso ("^/…"),
+# con le virgolette e le barre rovesciate protette come le scrive il recinto. Sono nomi di cartelle: un
+# numero dentro un nome (nel cloud, una cartella dei programmi con «443» nel nome) non è una porta.
+PERCORSI_DEL_PROFILO = re.compile(r'#?"\^?/(?:[^"\\]|\\.)*"')
+
+
+def senza_percorsi(profilo):
+    """Il profilo con i nomi delle cartelle tolti: restano le regole e ogni porta scritta in una regola."""
+    return PERCORSI_DEL_PROFILO.sub('"…"', profilo)
+
+
 class ProfiloTest(unittest.TestCase):
     """Le regole scritte nel profilo: si leggono anche su Linux."""
 
@@ -220,7 +231,7 @@ class ProfiloTest(unittest.TestCase):
                     self.assertIn(f'(subpath "{u}/altro/x")', profilo_di(dentro))
                     self.assertNotIn(riapertura, profilo_di(dentro))
         with mock.patch.dict(os.environ, clear=True):  # senza PATH: nessuna riapertura
-            self.assertNotIn("attrezzi", recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
+            self.assertNotIn(f"{u}/attrezzi", recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
                                                               casa_utente=u, casa=self.casa))
 
     # --- K41: si parte da «tutto vietato» e si aprono solo le porte che servono ----------------
@@ -346,9 +357,46 @@ class ProfiloTest(unittest.TestCase):
         profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
                                        casa=self.casa, scorta=scorta)
         for testo in (self.profilo, profilo):
-            self.assertIn("(deny network*)", testo)
-            self.assertNotIn("(allow network", testo)
-            self.assertNotIn("443", testo)
+            self.controlla_rete_chiusa(testo)
+
+    def controlla_rete_chiusa(self, testo):
+        self.assertIn("(deny network*)", testo)
+        self.assertNotIn("(allow network", testo)
+        # G99: la porta si cerca nelle regole, non nei nomi delle cartelle (nel cloud uno ha «443» dentro)
+        self.assertNotIn("443", senza_percorsi(testo))
+
+    def profilo_con_443_nei_nomi(self):
+        """Un profilo vero, con «443» nel nome della casa, del lavoro, della scorta e degli strumenti del PATH."""
+        casa = self.tmp / "programmi-x443y"
+        lavoro = casa / "runs" / "s443" / "lavoro"
+        lavoro.mkdir(parents=True, exist_ok=True)
+        strumenti = self.tmp / "cpython-3.12.443" / "bin"
+        strumenti.mkdir(parents=True, exist_ok=True)
+        return recinto._profilo_mac(lavoro, self.tmp / "provvisoria-443", casa_utente=self.casa_utente, casa=casa,
+                                    scorta=casa / "runs" / "s443" / 'scorta "443"',
+                                    percorso=f"{strumenti}:{self.casa_utente}/.nvm/v443/bin:/usr/bin")
+
+    def test_una_cartella_con_443_nel_nome_non_e_una_porta_aperta(self):
+        profilo = self.profilo_con_443_nei_nomi()
+        self.assertIn("443", profilo)  # il caso del cloud c'è davvero: le cifre stanno nei nomi
+        self.assertIn('scorta \\"443\\"', profilo)  # anche in un nome con le virgolette protette
+        self.controlla_rete_chiusa(profilo)
+
+    def test_una_regola_che_apre_la_porta_443_e_presa(self):
+        # G99: la rottura vera, scritta dal recinto stesso, in ogni modo di scriverla: la prova resta rossa
+        regole = ('(allow network-outbound (remote tcp "*:443"))',
+                  '(allow network* (remote ip "localhost:443"))',
+                  '(allow  network-outbound (remote tcp "*:443"))',  # due spazi: sfugge a «(allow network»
+                  '(allow\n    network-outbound\n    (remote ip "*:443"))',  # su più righe
+                  '(allow network-outbound (remote tcp "*:443") (literal "/usr/bin/curl"))')
+        for regola in regole:
+            with self.subTest(regola=regola), \
+                    mock.patch.object(recinto, "OPERAZIONI_DI_BASE", (*recinto.OPERAZIONI_DI_BASE, regola)):
+                profilo = self.profilo_con_443_nei_nomi()
+                self.assertIn(regola, profilo)
+                with self.assertRaises(AssertionError):
+                    self.controlla_rete_chiusa(profilo)
+                self.assertIn("443", senza_percorsi(profilo))  # la porta resta visibile anche senza i nomi
 
     def test_la_scorta_si_legge_ma_non_si_scrive(self):
         scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
