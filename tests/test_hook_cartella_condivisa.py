@@ -921,6 +921,25 @@ class SpaziStrani(unittest.TestCase):
             self.assertIsNone(guardiano.decidi_comando("cd work/tema; git status", str(condivisa), str(condivisa),
                                                        {"HOME": str(casa)}))
 
+    def test_pezzo_solo_di_spazio_strano_non_e_vuoto(self):
+        # Sesto giudizio: un pezzo fatto solo di uno spazio strano, prima di `&&`, per la shell è un comando che non
+        # c'è. Esce con errore, `&&` salta il `cd` e quello che segue parte nella cartella condivisa. Rosse
+        # togliendo `not _NON_ASCII.search(pezzo)` dal pezzo «vuoto» in `_decidi`.
+        self.fermati(
+            "\u00a0 && builtin cd /usr; rm -rf tools", "\r && cd -P /usr; rm -rf tools",
+            "\x1f&& cd -- /usr\ntouch tools/x",
+            "\u00a0 && \u00a0 && cd -P /usr; rm -rf tools", "\u00a0\u00a0 && builtin cd /usr; rm -rf tools",
+            "; \u00a0 && builtin cd /usr; rm -rf tools", ";\u00a0 && cd -P /usr; rm -rf tools",
+            "\n\u00a0 && cd -P /usr; rm -rf tools")
+        for spazio in SPAZI_STRANI:
+            self.fermati(spazio + " && builtin pushd /usr; rm -rf tools", spazio + "&& cd -L /usr\ntouch tools/x")
+
+    def test_righe_vuote_e_commenti_prima_del_cd_restano_liberi(self):
+        for comando in ("# commento\ncd /usr; rm -rf tools", "# commento\ncd -P /usr && touch tools/x",
+                        "\ncd /usr; rm -rf tools", "\n\ncd -P /usr; rm -rf tools", "  cd /usr; rm -rf tools"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=RADICE_FINTA))
+
 
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):

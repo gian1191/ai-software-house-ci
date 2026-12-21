@@ -782,7 +782,8 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre):
         variabili["PWD"], variabili["OLDPWD"] = cwd, prima
         for pezzo, contorno in _pezzi(testo):
             parole = regola._parole_vere(pezzo)
-            vuoto = not parole and contorno is not None and contorno[0] in _PRIMA_BUONA
+            vuoto = (not parole and not _NON_ASCII.search(pezzo) and contorno is not None
+                     and contorno[0] in _PRIMA_BUONA)
             _ricorda(parole, variabili)
             letti = [_luogo(parola, dove, variabili) for parola in parole if parola.startswith(("/", "~", "$"))]
             nominata = nominata or any(luogo and not luogo[1] and _protetto(luogo, radice) for luogo in letti)
