@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_sonar_copertura_ambiente import con_recinto_finto
 from tools import promuovi, recinto
 from tools import sonar_copertura as sc
 
@@ -42,6 +43,7 @@ class CopiaPubblicaDaVero(unittest.TestCase):
         ambiente = mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "1"})
         ambiente.start()
         self.addCleanup(ambiente.stop)
+        con_recinto_finto(self, vero=True)  # B42: la misura passa dal recinto, che non c'è dappertutto
         self.git("init", "-q", "-b", "main")
         self.scrivi("tools/__init__.py", "")
         self.scrivi("tests/__init__.py", "")
@@ -186,11 +188,12 @@ class DoveNasceLaCopia(unittest.TestCase):
             self.assertEqual(sc._cartella_per_la_copia(), Path("/srv/provvisorie").resolve())
 
     def test_nella_provvisoria_comune_del_mac_usa_quella_della_casa(self):
+        # B42: runs/copie-misura, non runs/.provvisorie: le prove della copia girano nel recinto, che lì la rifiuta
         with tempfile.TemporaryDirectory() as t, \
                 mock.patch.object(sc.tempfile, "gettempdir", return_value=recinto.PROVVISORIE_COMUNI[0]), \
-                mock.patch.object(recinto, "cartella_provvisorie", return_value=Path(t) / "runs" / ".provvisorie"):
+                mock.patch.object(recinto, "casa_della_casa", return_value=Path(t)):
             dove = sc._cartella_per_la_copia()
-            self.assertEqual(dove, Path(t) / "runs" / ".provvisorie")
+            self.assertEqual(dove, Path(t) / "runs" / "copie-misura")
             self.assertTrue(dove.is_dir())
 
 
