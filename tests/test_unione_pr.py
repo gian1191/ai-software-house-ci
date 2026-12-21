@@ -128,9 +128,9 @@ class TestaCambiataDaVero(unittest.TestCase):
         self.testa = _git(self.altro, "rev-parse", "HEAD")
         subprocess.run(["git", "clone", "-q", str(self.origine), str(self.casa)], check=True, capture_output=True)
 
-    def lancia_fino_all_unione(self):
+    def lancia_fino_all_unione(self, testa="letta"):
         """Come chi esegue la ricetta: i passi in fila dallo scarico all'unione, fermi al primo che non riesce."""
-        passi = unione_pr.passi_pr(1, "ai/x", str(self.casa), "Revisione", testa=self.testa)
+        passi = unione_pr.passi_pr(1, "ai/x", str(self.casa), "Revisione", testa=self.testa if testa == "letta" else testa)
         nomi = [p["nome"] for p in passi]
         fatti = []
         for passo in passi[nomi.index("scarica il ramo"):nomi.index("porta il lavoro")]:
@@ -161,6 +161,27 @@ class TestaCambiataDaVero(unittest.TestCase):
         fatti, avanti = self.lancia_fino_all_unione()
         self.assertFalse(avanti)
         self.assertEqual(fatti[-1], unione_pr.CONTROLLI_TESTA[-1])
+
+    def test_etichetta_col_nome_del_segnaposto_vecchio_non_fa_unire(self):
+        """Il segnaposto vecchio era un nome valido: un'etichetta con quel nome sulla testa del ramo faceva passare
+        i controlli della ricetta senza sha. Con il segnaposto di adesso tutti e due i controlli falliscono."""
+        _git(self.casa, "fetch", "-q", "origin")
+        _git(self.casa, "tag", "sha-non-letto-dal-verde", "origin/ai/x")
+        passi = unione_pr.passi_pr(1, "ai/x", str(self.casa), "Revisione")
+        for passo in (p for p in passi if p["nome"] in unione_pr.CONTROLLI_TESTA):
+            with self.subTest(passo["nome"]):
+                fatto = subprocess.run(passo["comando"], cwd=passo["cartella"], capture_output=True, check=False)
+                self.assertNotEqual(fatto.returncode, 0)
+        fatti, avanti = self.lancia_fino_all_unione(testa=None)
+        self.assertFalse(avanti)
+        self.assertNotIn("porta il lavoro", fatti)
+
+    def test_git_rifiuta_il_segnaposto_come_nome(self):
+        for nome in (["--branch", unione_pr.NON_LETTA], [f"refs/heads/{unione_pr.NON_LETTA}"],
+                     [f"refs/tags/{unione_pr.NON_LETTA}"]):
+            with self.subTest(nome):
+                fatto = subprocess.run(["git", "check-ref-format", *nome], cwd=self.casa, capture_output=True, check=False)
+                self.assertNotEqual(fatto.returncode, 0)
 
 
 if __name__ == "__main__":

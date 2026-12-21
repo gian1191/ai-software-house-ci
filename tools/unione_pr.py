@@ -15,9 +15,10 @@ _TEMA = re.compile(r"[^A-Za-z0-9]+")
 AVVISO_DOCUMENTI = "DOC_OBBLIGATORIA=avviso"
 _RAMO_VALIDO = re.compile(r"^[A-Za-z0-9/_-]+$")
 _SHA = re.compile(r"[0-9a-f]{40}")
-# G35: senza lo sha controllato dal «sì» la ricetta non ha niente da unire. Non è un nome che git conosce, quindi i
-# controlli della testa e l'unione non riescono e chi esegue i passi in fila si ferma lì (nel dubbio, niente unione).
-NON_LETTA = "sha-non-letto-dal-verde"
+# G35: senza lo sha controllato dal «sì» la ricetta non ha niente da unire. Con gli spazi dentro, git non lo accetta
+# come nome di ramo o di etichetta: nessuno può crearne uno uguale, quindi i controlli della testa e l'unione non
+# riescono mai e chi esegue i passi in fila si ferma lì (nel dubbio, niente unione).
+NON_LETTA = "nessuno sha letto dal verde"
 # I due passi fra lo scarico e l'unione: il ramo di adesso deve essere proprio lo sha del «sì», né più avanti né
 # più indietro (una cosa sola è antenata dell'altra in tutti e due i versi solo se sono la stessa).
 CONTROLLI_TESTA = ("la richiesta non è andata avanti dopo il sì", "la richiesta non è tornata indietro dopo il sì")
