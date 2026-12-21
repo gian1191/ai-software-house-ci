@@ -36,8 +36,6 @@ SVILUPPO_PRIMA = "e" * 40      # il commit di sviluppo prima di quello
 ALBERO_BASE = "b" * 40         # l'albero del punto in cui la richiesta parte da sviluppo
 B_VECCHIO, B_NUOVO, B_DOC, B_ALTRO = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
 ELENCO = "tools/\ntests/\n"   # i file pubblici: tools/ e tests/ viaggiano, docs/ no
-# A pezzi: questa prova viaggia nella copia pubblica, che cambia il nome intero in «Titolare» (pubblico_giro.sostituisci)
-NOME_VERO = "Gian" + "luca"
 REGISTRO_ROSSO = (
     "2026-12-09T09:02:05.61Z test_ok (test_altro.T.test_ok) ... ok\n"
     "2026-12-09T09:02:05.61Z FAIL: test_land (test_session_sync_ramo_base.TestRamoBase.test_land)\n"
@@ -747,21 +745,45 @@ class IlGiroHaProvatoProprioQuestiFile(unittest.TestCase):
         self.assertEqual(uscita, 1)
         self.assertIn("nessun file di questa richiesta (tools/)", stampato)
 
+    def pulizia_finta(self):
+        """Al posto di pubblico_giro.sostituisci: una pulizia fissa. Quella vera nella copia pubblica non si può
+        provare, perché la copia pulisce anche pubblico_giro.py e le prove (lì i nomi da cambiare non ci sono più)."""
+        chiamate = []
+
+        def sostituisci(percorso, testo, parole):
+            chiamate.append((percorso, parole))
+            return testo.replace("segreto", "nascosto")
+
+        toppa = mock.patch.object(vpu.pubblico_giro, "sostituisci", sostituisci)
+        toppa.start()
+        self.addCleanup(toppa.stop)
+        return chiamate
+
     def test_file_cambiati_dalla_copia_pubblica_valgono_come_uguali(self):
         """La copia pubblica toglie i nomi veri dai testi (pubblico_giro.anonimizza): il confronto fa lo stesso."""
-        testo = "# scritto da " + NOME_VERO + "\nx = 1\n"
-        nella_copia = impronta("# scritto da Titolare\nx = 1\n")
+        chiamate = self.pulizia_finta()
+        testo = "# un segreto\nx = 1\n"
         altre = {f"/git/blobs/{B_NUOVO}": blob(testo)}
+        nella_copia = impronta("# un nascosto\nx = 1\n")
         self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": nella_copia})}))[0], 0)
+        self.assertEqual(chiamate, [("tools/x.py", [])])
         uscita, stampato = lancia(gh(altre={**altre, **copia_con({"tools/x.py": impronta(testo)})}))
         self.assertEqual(uscita, 1)
         self.assertIn("tools/x.py", stampato)
 
     def test_file_non_di_testo_si_confronta_com_e(self):
-        for dati in (NOME_VERO.encode() + b"\0binario", NOME_VERO.encode() + b" \xff\xfe"):
+        chiamate = self.pulizia_finta()
+        for dati in (b"un segreto\0binario", b"un segreto \xff\xfe"):
             with self.subTest(dati):
                 altre = {f"/git/blobs/{B_NUOVO}": blob(dati)}
                 self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": impronta(dati)})}))[0], 0)
+        self.assertEqual(chiamate, [])
+
+    def test_la_pulizia_e_quella_del_giro_pubblico(self):
+        """Senza toppa la pulizia è proprio quella di tools/pubblico_giro.py (stessa funzione, stesse parole)."""
+        with mock.patch.object(vpu.pubblico_giro, "sostituisci", return_value="pulito\n") as pulisci:
+            self.assertEqual(vpu.impronta_nella_copia("a/b.py", b"sporco\n", ["p"]), impronta("pulito\n"))
+        pulisci.assert_called_once_with("a/b.py", "sporco\n", ["p"])
 
     def test_git_che_non_calcola_l_impronta_non_fa_dire_niente(self):
         for guasto in (OSError("git non c'è"), subprocess.TimeoutExpired("git", 1)):
