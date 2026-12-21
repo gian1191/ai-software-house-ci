@@ -215,6 +215,12 @@ class DueNottiTest(unittest.TestCase):
                 self.assertEqual(self.giro(rapporto, OGGI, esito(vive=(1,)))["deboli"], [])
 
 
+def setUpModule():
+    # K46: le prove della notte girano nel recinto; dove manca (Linux, fino a O05) lascia passare il comando
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 class BaseRossaTest(unittest.TestCase):
     """C68 (aggiunta del 10/12): se le prove di un pezzo non passano già prima dei cambi, il rapporto dice perché."""
 

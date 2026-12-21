@@ -89,6 +89,13 @@ def righe_a_posto(_richiesta):
     return None
 
 
+def setUpModule():
+    """K15: qui Sonar della copia non porta problemi nuovi; il caso contrario sta in test_controlli_pubblici_cancello_stretto."""
+    toppa = mock.patch.object(vpu.controlli_pubblici, "problemi_del_ramo", return_value=None)
+    toppa.start()
+    unittest.addModuleCleanup(toppa.stop)
+
+
 def lancia(finto, misura=righe_a_posto, argomenti=("12",)):
     """Lancia il comando come da riga di comando: (uscita, quello che ha stampato)."""
     schermo = io.StringIO()

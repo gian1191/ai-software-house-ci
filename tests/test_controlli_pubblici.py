@@ -124,6 +124,7 @@ class GateTest(Base):
         self.toppa(sonar_copertura, "carica_token", return_value="t")
         self.toppa(sonar_copertura, "_chiedi", return_value={"pullRequests": [
             {"key": "7", "commit": {"sha": COMMIT}, "status": {"qualityGateStatus": "OK"}}]})
+        self.toppa(cp, "problemi_sonar", return_value=None)  # K15: i problemi nuovi si provano nel file del cancello stretto
         self.assertEqual(cp.gate_di(7, COMMIT), "OK")
         self.assertIsNone(cp.gate_di(7, "d" * 40))
 

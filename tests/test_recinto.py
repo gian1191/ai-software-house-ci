@@ -7,9 +7,12 @@ dove c'è `sandbox-exec`; altrove si saltano e dicono perché (il recinto per Li
 from __future__ import annotations
 
 import ast
+import contextlib
+import io
 import json
 import os
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -242,7 +245,8 @@ class ProfiloTest(unittest.TestCase):
         # letture e scritture hanno sempre un posto preciso; i segnali e le notizie sui programmi solo ai propri figli
         for riga in self.profilo.splitlines():
             if riga.startswith(("(allow file-read", "(allow file-write")):
-                self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath|literal) "/', riga)
+                # una regola a regex vale solo se parte da un percorso preciso (^/…): i .pem delle librerie del lavoro
+                self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath "/|literal "/|regex "\^/)', riga)
         self.assertIn("(allow signal (target same-sandbox))", self.profilo)
         self.assertNotIn("(allow signal)", self.profilo)
         self.assertIn("(deny process-info*)\n(allow process-info* (target same-sandbox))", self.profilo)
@@ -397,17 +401,22 @@ class ProfiloIdenticoTest(unittest.TestCase):
     # i nomi che cominciano con .env e quelli che finiscono proprio in .env (jest.env.js si legge).
     # G41 (sessione L234): impronte rifatte apposta, semafori solo con i nomi di Python, di /opt/homebrew/etc
     # solo certificati e openssl, e accanto al «bin» profondo di .nvm si richiudono i nomi delle chiavi.
+    # K44 e K48 (sessione L70): impronte rifatte apposta, chiusi i .pem, .key e .p12 delle cartelle della casa e
+    # nascoste le parti private di tutte le cartelle della casa che il recinto conosce (qui solo la casa finta:
+    # niente ASH_HOME, e git non trova un progetto in una cartella che non esiste). Rifatte ancora apposta dal rimedio
+    # della PR 999: nel lavoro si riaprono i .pem delle librerie Python (site-packages), i certificati pubblici.
     PATH_FINTO = ("/recinto-prova/utente/.nvm/versions/node/v22/bin:/recinto-prova/utente/.orbstack/bin:"
                   "/opt/homebrew/bin:/usr/bin:/bin")
     SCORTA = Path("/recinto-prova/casa/runs/s1/lavoro.scorta-pacchetti")
-    PRIMA = {None: "6a23f328f5660851cdb98afd273ff5f67d88041b126e44a519e5b9210c4e6c72",
-             SCORTA: "28364b74f8f5a933e07a05cb37c5e62038c083b3af691c9fb86f59693e064581"}
+    PRIMA = {None: "395af10ecfe11fd2cdc961670c68feb1652e4c1ec28f821d8de0e492ea565162",
+             SCORTA: "b6f891b2b003fe8eabd4f925623e855af7caf3fec759549b250d52051e5d2a9f"}
 
     def test_il_profilo_del_mac_non_cambia(self):
         import hashlib
         from tools import cache_controlli
         finta = Path("/recinto-prova")  # cartelle che non esistono: lo stesso testo sul Mac e su Linux
-        with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"):
+        with mock.patch.object(cache_controlli, "cartella_cache", return_value=finta / "cache" / "mypy"), \
+                mock.patch.dict(os.environ, {"ASH_HOME": ""}):
             for scorta, impronta in self.PRIMA.items():
                 # il Python che lancia le prove sta in un posto diverso su ogni computer: qui uno di sistema
                 with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
@@ -1798,6 +1807,367 @@ class RifinitureNelRecintoVeroTest(unittest.TestCase):
                   "print('funziona', semaforo.acquire(), semaforo.acquire(), semaforo.acquire(False))\n")
         esito = self.gira([sys.executable, "-c", codice], f"{Path(sys.executable).parent}:/usr/bin:/bin")
         self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "funziona True True False"), esito.stderr)
+
+
+# --- K44, K48 e K46 (sessione L70) ------------------------------------------------------------------
+
+def _git_prova(cartella, *argomenti):
+    git = ["git", "-c", "user.name=prova", "-c", "user.email=prova@esempio.it", "-c", "commit.gpgsign=false"]
+    senza_git = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    subprocess.run([*git, "-C", str(cartella), *argomenti], check=True, capture_output=True, timeout=60, env=senza_git)
+
+
+def casa_con_copia(radice: Path) -> tuple[Path, Path]:
+    """Un progetto git finto (la casa vera) con una copia di lavoro in work/tema."""
+    principale = radice / "casa"
+    principale.mkdir(parents=True)
+    _git_prova(principale, "init", "-q", ".")
+    (principale / "README.md").write_text("CODICE-DELLA-CASA\n")
+    _git_prova(principale, "add", "README.md")
+    _git_prova(principale, "commit", "-q", "-m", "primo")
+    copia = principale / "work" / "tema"
+    _git_prova(principale, "worktree", "add", "-q", "-b", "ai/tema", str(copia))
+    return principale.resolve(), copia.resolve()
+
+
+class ChiaviDellaCasaTest(unittest.TestCase):
+    """K44: i .pem, .key e .p12 della casa sono chiusi; in /dev si scrive solo in /dev/null e nei canali aperti."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.casa = self.tmp / "casa"
+        self.lavoro = self.casa / "runs" / "s1" / "lavoro"
+        self.lavoro.mkdir(parents=True)
+
+    def profilo(self, prefisso="/usr"):
+        with mock.patch.object(sys, "prefix", prefisso), mock.patch.object(sys, "base_prefix", prefisso), \
+                mock.patch.dict(os.environ, {"ASH_HOME": ""}):
+            return recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=self.tmp / "utente", casa=self.casa,
+                                        percorso="/usr/bin:/bin")
+
+    @staticmethod
+    def regex(cartella):
+        return f"(regex {recinto._stringa(f'^{recinto._regex_di(cartella)}/(.*/)?[^/]*[.]X$')})".replace(
+            "[.]X", "\\\\.([pP][eE][mM]|[kK][eE][yY]|[pP]12)")
+
+    def test_le_chiavi_della_casa_sono_chiuse_anche_con_le_maiuscole(self):
+        profilo = self.profilo()
+        regola = f"(deny file-read* {self.regex(self.casa)})"
+        self.assertIn(regola, profilo)
+        # dopo i permessi del lavoro: una chiave messa nel lavoro resta chiusa
+        lavoro = f'(allow file-read* file-write* (subpath "{self.lavoro}")'
+        self.assertGreater(profilo.index(regola), profilo.index(lavoro))
+        espressione = re.compile(f"^{re.escape(str(self.casa))}/(.*/)?[^/]*\\.([pP][eE][mM]|[kK][eE][yY]|[pP]12)$")
+        for nome, chiuso in (("prova.pem", True), ("a/b/firma.KEY", True), ("x.p12", True), ("tools/a.py", False),
+                             ("note.pem.txt", False), ("chiave", False)):
+            with self.subTest(nome):
+                self.assertEqual(bool(espressione.match(f"{self.casa}/{nome}")), chiuso)
+
+    def test_i_certificati_pubblici_del_python_della_casa_restano_leggibili(self):
+        venv = self.casa / ".venv"
+        profilo = self.profilo(str(venv))
+        riapre = f"(allow file-read* {self.regex(venv)})"
+        self.assertIn(riapre, profilo)
+        chiude = profilo.index(f"(deny file-read* {self.regex(self.casa)})")
+        self.assertGreater(profilo.index(riapre), chiude)
+        # i .env e le chiavi dell'utente si richiudono dopo, anche dentro il Python della casa
+        self.assertGreater(profilo.index(recinto.NOMI_CON_CHIAVI), profilo.index(riapre))
+        self.assertNotIn(riapre, self.profilo())
+
+    def test_nel_lavoro_si_riaprono_solo_i_pem_delle_librerie_python(self):
+        """Rimedio della PR 999: il .venv del progetto nel lavoro tiene il certificato pubblico di certifi,
+        che pip e httpx leggono; si riapre solo lui (i .pem sotto site-packages), non le altre chiavi."""
+        profilo = self.profilo()
+        librerie = (f"^{recinto._regex_di(self.lavoro)}/(.*/)?site-packages/(.*/)?[^/]*\\.([pP][eE][mM])$")
+        riapre = f"(allow file-read* (regex {recinto._stringa(librerie)}))"
+        self.assertIn(riapre, profilo)
+        # dopo il divieto delle chiavi della casa, prima dei divieti sui .env e sulle chiavi dell'utente
+        self.assertGreater(profilo.index(riapre), profilo.index(f"(deny file-read* {self.regex(self.casa)})"))
+        self.assertGreater(profilo.index(recinto.NOMI_CON_CHIAVI), profilo.index(riapre))
+        espressione = re.compile(librerie)
+        venv = f"{self.lavoro}/.venv/lib/python3.14/site-packages"
+        for percorso, aperto in ((f"{venv}/certifi/cacert.pem", True),
+                                 (f"{venv}/pip/_vendor/certifi/cacert.pem", True),
+                                 (f"{venv}/CERT.PEM", True),
+                                 (f"{self.lavoro}/prova.pem", False),
+                                 (f"{venv}/firma.key", False),
+                                 (f"{venv}/certificato.p12", False),
+                                 (f"{self.lavoro}/site-packages-finto/a.pem", False),
+                                 (f"{self.lavoro}/finto-site-packages/a.pem", False),
+                                 (f"{self.casa}/.venv/lib/site-packages/a.pem", False),
+                                 (f"{self.lavoro}.altro/site-packages/a.pem", False)):
+            with self.subTest(percorso):
+                self.assertEqual(bool(espressione.match(percorso)), aperto)
+
+    def test_in_dev_si_scrive_solo_in_dev_null_e_nei_canali_aperti(self):
+        scritture = [riga for riga in self.profilo().splitlines()
+                     if riga.startswith("(allow") and "file-write" in riga and '"/dev' in riga]
+        self.assertEqual(scritture, ['(allow file-read* file-write* (literal "/dev/null") (subpath "/dev/fd"))'])
+
+
+class CaseDellaCasaTest(unittest.TestCase):
+    """K48: il profilo nasconde le parti private di tutte le cartelle della casa che conosce."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.principale, self.copia = casa_con_copia(self.tmp)
+        self.lavoro = self.copia / "runs" / "s1" / "lavoro"
+        self.lavoro.mkdir(parents=True)
+        self.utente = self.tmp / "utente"
+        senza = mock.patch.dict(os.environ, {"ASH_HOME": ""})
+        senza.start()
+        self.addCleanup(senza.stop)
+
+    def profilo(self):
+        with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+            return recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=self.utente, casa=self.copia,
+                                        percorso="/usr/bin:/bin")
+
+    def divieto(self, cartella):
+        return f'(subpath "{cartella}")'
+
+    def test_dalla_copia_si_nascondono_anche_le_parti_private_della_casa_vera(self):
+        profilo = self.profilo()
+        for casa in (self.copia, self.principale):
+            for nome in ("runs", "databases"):
+                with self.subTest(casa=casa.name, nome=nome):
+                    self.assertIn(self.divieto(casa / nome), profilo)
+
+    def test_il_codice_della_copia_si_riapre_e_le_sue_parti_private_si_richiudono(self):
+        profilo = self.profilo()
+        chiude_work = profilo.index(self.divieto(self.principale / "work"))
+        riapre = profilo.index(f'(allow file-read* (subpath "{self.copia}"))', chiude_work)
+        self.assertGreater(profilo.index(self.divieto(self.copia / "runs"), riapre), riapre)
+        # il lavoro si riapre dopo tutte le parti private
+        self.assertGreater(profilo.index(f'(allow file-read* file-write* (subpath "{self.lavoro}")'), riapre)
+
+    def test_con_ash_home_si_nascondono_anche_le_sue(self):
+        altra = self.tmp / "altra-casa"
+        with mock.patch.dict(os.environ, {"ASH_HOME": str(altra)}):
+            profilo = self.profilo()
+        for casa in (self.copia, self.principale, altra):
+            for nome in ("runs", "databases"):
+                with self.subTest(casa=casa.name, nome=nome):
+                    self.assertIn(self.divieto(casa / nome), profilo)
+
+    def test_le_case_conosciute(self):
+        self.assertEqual(recinto.case_della_casa(self.copia, [self.utente]), [self.copia, self.principale])
+        self.assertEqual(recinto.case_della_casa(self.principale, [self.utente]), [self.principale])
+        with mock.patch.dict(os.environ, {"ASH_HOME": str(self.tmp / "a")}):
+            self.assertEqual(recinto.case_della_casa(self.copia, [self.utente]),
+                             [self.tmp / "a", self.copia, self.principale])
+
+    def test_se_git_non_risponde_si_nasconde_la_casa_di_ripiego_se_c_e(self):
+        fuori = self.tmp / "fuori"
+        fuori.mkdir()
+        rotto = mock.Mock(return_value=subprocess.CompletedProcess([], 128, "", "non è un deposito"))
+        self.assertEqual(recinto.case_della_casa(fuori, [self.utente], esegui=rotto), [fuori])
+        (self.utente / recinto.CASA_DI_RIPIEGO).mkdir(parents=True)
+        self.assertEqual(recinto.case_della_casa(fuori, [self.utente], esegui=rotto),
+                         [fuori, self.utente / recinto.CASA_DI_RIPIEGO])
+        for guasto in (OSError("git manca"), subprocess.TimeoutExpired("git", 30)):
+            with self.subTest(guasto=type(guasto).__name__):
+                self.assertIsNone(recinto._principale(fuori, mock.Mock(side_effect=guasto)))
+        strano = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "/srv/deposito.git\n", ""))
+        self.assertIsNone(recinto._principale(fuori, strano))
+
+    def test_git_non_si_fa_sviare_dalle_variabili_di_git(self):
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.tmp / "altro" / ".git")}):
+            self.assertEqual(recinto._principale(self.copia), self.principale)
+
+    def test_senza_casa_data_si_parte_dalla_cartella_del_codice(self):
+        with mock.patch.object(recinto, "_principale", return_value=None) as principale:
+            case = recinto.case_della_casa(case_utente=[self.utente])
+        self.assertEqual(case, [Path(recinto.__file__).resolve().parent.parent])
+        self.assertEqual(principale.call_args.args[0], Path(recinto.__file__).resolve().parent.parent)
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class FessureChiuseNelRecintoVeroTest(unittest.TestCase):
+    """K44 e K48 con il recinto vero del Mac (i criteri di accettazione)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.lavoro = self.tmp / "lavoro"
+        self.lavoro.mkdir()
+        # una casa vera finta nella cartella personale vera, tolta alla fine
+        self.radice = Path(tempfile.mkdtemp(prefix=".recinto-prova-", dir=Path.home())).resolve()
+        self.addCleanup(shutil.rmtree, self.radice, ignore_errors=True)
+
+    def gira(self, argv, casa, percorso="/usr/bin:/bin"):
+        with mock.patch.dict(os.environ, {"ASH_HOME": ""}):
+            profilo = recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=self.tmp / "utente", casa=casa,
+                                           percorso=percorso)
+        return subprocess.run([recinto.PROGRAMMA_MAC, "-p", profilo, *argv], cwd=self.lavoro, capture_output=True,
+                              text=True, timeout=120, env={"PATH": percorso, "HOME": str(self.tmp)})
+
+    def test_una_chiave_nella_casa_non_si_legge(self):
+        casa = self.radice / "casa"
+        casa.mkdir()
+        (casa / "codice.txt").write_text("CODICE")
+        for nome in ("prova.pem", "firma.key", "certificato.p12", "MAIUSCOLA.PEM"):
+            (casa / nome).write_text("SEGNO-K44")
+        self.assertEqual(self.gira(["/bin/cat", str(casa / "codice.txt")], casa).stdout, "CODICE")
+        for nome in ("prova.pem", "firma.key", "certificato.p12", "MAIUSCOLA.PEM", "Prova.Pem"):
+            with self.subTest(nome):
+                esito = self.gira(["/bin/cat", str(casa / nome)], casa)
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("SEGNO-K44", esito.stdout)
+
+    def test_in_dev_non_nasce_un_file_nuovo_e_dev_null_si_usa(self):
+        casa = self.radice / "casa"
+        casa.mkdir()
+        nuovo = Path("/dev") / f"recinto-prova-{os.getpid()}"
+        esito = self.gira(["/bin/sh", "-c", f"echo x > {nuovo}"], casa)
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertFalse(nuovo.exists())
+        self.assertEqual(self.gira(["/bin/sh", "-c", "echo x > /dev/null"], casa).returncode, 0)
+
+    def test_da_una_copia_le_parti_private_della_casa_vera_non_si_leggono(self):
+        principale, copia = casa_con_copia(self.radice)
+        (principale / "runs").mkdir()
+        (principale / "runs" / "segno.txt").write_text("SEGNO-K48")
+        # la casa vera è riaperta in lettura (un «bin» profondo nel PATH): restano chiuse solo le sue parti private
+        (principale / "bin").mkdir()
+        percorso = f"{principale / 'bin'}:/usr/bin:/bin"
+        self.assertEqual(self.gira(["/bin/cat", str(principale / "README.md")], copia, percorso).stdout,
+                         "CODICE-DELLA-CASA\n")
+        esito = self.gira(["/bin/cat", str(principale / "runs" / "segno.txt")], copia, percorso)
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertNotIn("SEGNO-K48", esito.stdout)
+        # il codice della copia, che sta in work/ della casa vera, si legge
+        self.assertEqual(self.gira(["/bin/cat", str(copia / "README.md")], copia, percorso).stdout, "CODICE-DELLA-CASA\n")
+
+
+def _ruota_finta(scorta: Path) -> Path:
+    """Una libreria finta, già pronta da installare (un file .whl), nella scorta: pip non va in rete."""
+    import zipfile
+    ruota = scorta / "pacchetto_finto-1.0-py3-none-any.whl"
+    info = "pacchetto_finto-1.0.dist-info"
+    with zipfile.ZipFile(ruota, "w") as zip_:
+        zip_.writestr("pacchetto_finto/__init__.py", "SEGNO = 'installato'\n")
+        zip_.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\nName: pacchetto_finto\nVersion: 1.0\n")
+        zip_.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\nGenerator: prova\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        zip_.writestr(f"{info}/RECORD", "")
+    return ruota
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+class CertificatiDelProgettoNelRecintoVeroTest(unittest.TestCase):
+    """Rimedio della PR 999 (K44), con il recinto vero del Mac: un progetto con il suo .venv nel lavoro installa i
+    pacchetti dalla scorta con pip (pip legge il certificato pubblico di certifi); le chiavi vere restano chiuse."""
+
+    @classmethod
+    def setUpClass(cls):
+        # una casa finta nella cartella personale vera, con un lavoro in runs/<sessione> (come la casa vera)
+        cls.radice = Path(tempfile.mkdtemp(prefix=".recinto-prova-", dir=Path.home())).resolve()
+        cls.casa = cls.radice / "casa"
+        cls.lavoro = cls.casa / "runs" / "s1" / "lavoro"
+        cls.lavoro.mkdir(parents=True)
+        cls.scorta = cls.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
+        cls.scorta.mkdir()
+        _ruota_finta(cls.scorta)
+        # il .venv del progetto nel lavoro, con il suo pip (fuori dal recinto, come fa la casa)
+        subprocess.run([sys.executable, "-m", "venv", str(cls.lavoro / ".venv")], check=True, capture_output=True,
+                       timeout=300)
+        cls.python = cls.lavoro / ".venv" / "bin" / "python"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.radice, ignore_errors=True)
+
+    def gira(self, argv):
+        provvisoria = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, provvisoria, ignore_errors=True)
+        percorso = f"{Path(sys.executable).parent}:/usr/bin:/bin"
+        with mock.patch.dict(os.environ, {"ASH_HOME": ""}):
+            profilo = recinto._profilo_mac(self.lavoro, provvisoria, casa_utente=self.radice / "utente",
+                                           casa=self.casa, scorta=self.scorta, percorso=percorso)
+        ambiente = {"PATH": percorso, "HOME": str(provvisoria), "TMPDIR": str(provvisoria),
+                    "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_CACHE_DIR": "1", "PYTHONNOUSERSITE": "1"}
+        return subprocess.run([recinto.PROGRAMMA_MAC, "-p", profilo, *argv], cwd=self.lavoro, capture_output=True,
+                              text=True, timeout=300, env=ambiente)
+
+    def test_pip_installa_dalla_scorta_dentro_il_recinto(self):
+        esito = self.gira([str(self.python), "-m", "pip", "install", "--no-index", "--find-links", str(self.scorta),
+                           "pacchetto_finto"])
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertNotIn("PermissionError", esito.stderr)
+        prova = self.gira([str(self.python), "-c", "import pacchetto_finto; print(pacchetto_finto.SEGNO)"])
+        self.assertEqual(prova.stdout.strip(), "installato", prova.stderr)
+
+    def test_il_certificato_di_certifi_si_legge_e_il_contesto_ssl_nasce(self):
+        codice = ("import ssl; from pip._vendor import certifi; "
+                  "ssl.create_default_context(cafile=certifi.where()); print('ok', open(certifi.where()).read(10))")
+        esito = self.gira([str(self.python), "-c", codice])
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertTrue(esito.stdout.startswith("ok"), esito.stdout)
+
+    def test_le_chiavi_vere_nel_lavoro_restano_chiuse(self):
+        librerie = next((self.lavoro / ".venv" / "lib").glob("python*/site-packages"))
+        for cartella, nome in ((self.lavoro, "prova.pem"), (librerie, "firma.key"), (librerie, "certificato.p12"),
+                               (self.lavoro / "site-packages-finto", "a.pem")):
+            cartella.mkdir(exist_ok=True)
+            chiave = cartella / nome
+            chiave.write_text("SEGNO-K44")
+            self.addCleanup(chiave.unlink)
+            with self.subTest(str(chiave.relative_to(self.lavoro))):
+                esito = self.gira(["/bin/cat", str(chiave)])
+                self.assertNotEqual(esito.returncode, 0)
+                self.assertNotIn("SEGNO-K44", esito.stdout)
+
+
+class ComandoDelRecintoTest(unittest.TestCase):
+    """K46: `python -m tools.recinto --lavoro <cartella> -- <comando>` fa girare il comando nel recinto."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_il_comando_gira_avvolto_con_l_ambiente_pulito(self):
+        visti = []
+
+        @contextlib.contextmanager
+        def finto(cmd, lavoro, **opzioni):
+            visti.append((cmd, lavoro))
+            yield recinto.Chiuso(["avvolto", *cmd], self.tmp, self.tmp / "casa")
+
+        esito = subprocess.CompletedProcess([], 7)
+        with mock.patch.object(recinto, "chiuso", finto), mock.patch.dict(os.environ, {"CHIAVE_FINTA": "segreta"}), \
+                mock.patch.object(recinto.subprocess, "run", return_value=esito) as lancio:
+            self.assertEqual(recinto.main(["--lavoro", str(self.tmp), "--", "python", "-m", "unittest"]), 7)
+        self.assertEqual(visti, [(["python", "-m", "unittest"], str(self.tmp))])
+        self.assertEqual(lancio.call_args.args[0], ["avvolto", "python", "-m", "unittest"])
+        ambiente = lancio.call_args.kwargs["env"]
+        self.assertNotIn("CHIAVE_FINTA", ambiente)
+        self.assertEqual(ambiente["HOME"], str(self.tmp / "casa"))
+        self.assertEqual(lancio.call_args.kwargs["cwd"], self.tmp)
+
+    def test_senza_recinto_non_eseguito(self):
+        errori = io.StringIO()
+        with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=False), \
+                mock.patch.object(recinto.sistema, "nome", return_value="mac"), contextlib.redirect_stderr(errori), \
+                mock.patch.object(recinto.subprocess, "run") as lancio:
+            self.assertEqual(recinto.main(["--lavoro", str(self.tmp), "--", "true"]), 1)
+        lancio.assert_not_called()
+        self.assertIn("non eseguito: recinto mancante", errori.getvalue())
+
+    def test_senza_comando_o_senza_lavoro_spiega_l_uso(self):
+        for argv in (["--lavoro", str(self.tmp)], ["--lavoro", str(self.tmp), "--"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as errori:
+                self.assertEqual(recinto.main(argv), 2)
+            self.assertIn("Uso:", errori.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            recinto.main(["--", "true"])
+
+    def test_come_programma(self):
+        with mock.patch.object(sys, "argv", ["recinto"]), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as uscita:
+            runpy.run_module("tools.recinto", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
 
 if __name__ == "__main__":
     unittest.main()
