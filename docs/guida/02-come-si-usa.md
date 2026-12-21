@@ -9,6 +9,18 @@ Poi installare le dipendenze Python (una volta sola):
 ```bash
 python3 -m venv ~/Ai-Software-House/.venv && ~/Ai-Software-House/.venv/bin/pip install -r ~/Ai-Software-House/requirements.txt
 ```
+`requirements.txt` fissa la versione solo dei pacchetti principali: quelli che loro tirano dentro
+possono cambiare a ogni installazione. L'elenco intero, con versioni e impronte di tutti i pacchetti,
+è `requirements-ci.txt` (lo usa il giro della copia pubblica).
+
+I servizi di `databases/docker-compose.yml` (Postgres, la memoria ChromaDB, FreeLLMAPI) rispondono
+solo alla macchina stessa (`127.0.0.1`): da fuori non ci si arriva. La stessa regola vale sulla
+macchina Oracle, che sta su internet: le porte 5432, 8000 e 3001 non si aprono verso l'esterno,
+né nel foglio né nel firewall. La prova `tests/test_pacchetti_difetti.py` diventa rossa se una porta
+del foglio esce da `127.0.0.1`. Il perché: alcuni pacchetti hanno difetti di sicurezza noti senza
+ancora una versione riparata. Il giro della copia pubblica li cerca a ogni invio
+(`python -m tools.pacchetti_difetti`); quelli accettati per un po' sono scritti in
+`tools/pacchetti_difetti_noti.txt` e dopo 60 giorni tornano a far diventare rosso il giro.
 La configurazione `house-config.json` nel progetto viene creata automaticamente al primo avvio
 (da `house-config.example.json`, deducendo nome, repo, branch, comandi test/lint/typecheck, chiave Sonar).
 Per crearla a mano senza lanciare nulla:
