@@ -59,9 +59,11 @@ class LimiteTempo(unittest.TestCase):
         with mock.patch.object(limite_tempo.subprocess, "Popen") as popen, \
                 mock.patch.object(limite_tempo.os, "getpgid", return_value=7), \
                 mock.patch.object(limite_tempo.os, "killpg") as killpg, mock.patch("sys.stderr"), \
-                mock.patch.object(limite_tempo, "_processi", return_value={}):  # K55: nessuno resta acceso
+                mock.patch.object(limite_tempo, "_processi", return_value={}), \
+                mock.patch.object(limite_tempo, "_aspetta", side_effect=subprocess.TimeoutExpired("x", 1)):
+            # K55: nessuno resta acceso; K99: il tempo scade nell'attesa che intanto aggiorna l'elenco
             processo = popen.return_value
-            processo.wait.side_effect = [subprocess.TimeoutExpired("x", 1), subprocess.TimeoutExpired("x", 10), 0]
+            processo.wait.side_effect = [subprocess.TimeoutExpired("x", 10), 0]
             self.assertEqual(limite_tempo.esegui_con_limite(["x"], 1), limite_tempo.CODICE_SCADUTO)
         self.assertEqual(killpg.call_count, 2)
 
