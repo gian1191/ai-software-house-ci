@@ -875,6 +875,53 @@ class QuintoRiparo(unittest.TestCase):
                          "sudo -Ei git commit -m 'nota; rm -rf ~/Ai-Software-House'", cwd=cartella)
 
 
+
+SPAZI_STRANI = ("\u00a0", "\u2003", "\u3000", "\u2028", "\x0b", "\x0c", "\x1c", "\x1f", "\x85", "\r")
+FORME_CON_SPAZIO = ("cd{s}/tmp", "cd /tmp{s}", "pushd{s}/tmp", "builtin{s}cd /tmp", "cd{s}-P /tmp", "cd -P{s}/tmp",
+                    "cd --{s}/tmp", "cd{s}-- /tmp", "builtin cd{s}/tmp", "pushd /tmp{s}", "cd -L{s}/tmp")
+
+
+class SpaziStrani(unittest.TestCase):
+    """Ordine G56, riparo dopo il quinto giudizio della richiesta 981. Python spezza le parole anche su spazi «strani»
+    (U+00A0, U+2003, U+3000, U+2028, U+0085, `\\v`, `\\f`, `\\x1c`, `\\x1f`, `\\r`) che per la shell non separano niente:
+    `builtin<U+00A0>cd /tmp` per la shell è un comando che non c'è, il `cd` non parte e il `rm -rf tools` che segue
+    cancella nella cartella condivisa. Un `cd` con uno di questi spazi non è mai il caso buono. Rosse togliendo il
+    controllo `_NON_ASCII` in `_cd_sicuro`."""
+
+    def fermati(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando, cwd=RADICE_FINTA), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_una_prova_per_forma(self):
+        self.fermati("builtin\u00a0cd /tmp; rm -rf tools", "cd\u00a0-P /tmp; rm -rf tools",
+                     "cd -P\u00a0/tmp; rm -rf tools", "cd --\u00a0/tmp; rm -rf tools", "cd\u00a0-- /tmp; rm -rf tools",
+                     "builtin cd\u00a0/tmp; rm -rf tools", "cd\u00a0/tmp; rm -rf tools", "pushd\u00a0/tmp; rm -rf tools",
+                     "cd /tmp\u00a0; rm -rf tools", "pushd /tmp\u00a0; rm -rf tools", "cd -L\u00a0/tmp; rm -rf tools",
+                     "cd /tmp\r; rm -rf tools", "cd /tmp\r\nrm -rf tools", "cd\x0b/tmp && touch tools/x",
+                     "cd\u2028/tmp\nrm -rf tools", "cd\x85/tmp; git checkout .")
+
+    def test_tutti_gli_spazi_in_tutte_le_forme(self):
+        for spazio in SPAZI_STRANI:
+            for forma in FORME_CON_SPAZIO:
+                for segno in ("; ", "\n"):
+                    for scrive in ("rm -rf tools", "touch tools/x"):
+                        self.fermati(forma.format(s=spazio) + segno + scrive)
+
+    def test_meta_scritta_in_chiaro_solo_ascii(self):
+        self.assertIsNone(guardiano._IN_CHIARO.fullmatch("/tmp/\u00e9"))
+        self.assertIsNotNone(guardiano._IN_CHIARO.fullmatch("/tmp/a_b-1"))
+
+    def test_i_cd_buoni_restano_liberi(self):
+        for comando in ("cd /tmp; rm -rf tools", "cd -P /tmp && touch tools/x", "builtin cd /tmp; rm -rf tools",
+                        "cd\t/tmp; rm -rf tools", "cd /tmp\nrm -rf tools"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, cwd=RADICE_FINTA))
+        with CasaFinta() as (casa, condivisa, tema):
+            self.assertIsNone(guardiano.decidi_comando("cd work/tema; git status", str(condivisa), str(condivisa),
+                                                       {"HOME": str(casa)}))
+
+
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
         with tempfile.TemporaryDirectory() as tmp:

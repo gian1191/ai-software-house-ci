@@ -32,7 +32,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tools import notifica_mac, sistema
+from tools import notifica_mac, ramo_cervello, sistema
 from tools import pubblico_scanner as scanner
 
 CASA = os.environ.get("PUBBLICO_GIRO_CARTELLA") or str(Path.home() / ".house-notify" / "pubblico-giro")
@@ -343,6 +343,10 @@ def giro():
         if pubblico:
             controlla_ci(sha, pubblico)
         return 0
+    if motivo := ramo_cervello.problema(sha, PRIVATO):  # G70: il secondo cervello non va mai nella copia
+        stato([f"privato main: {sha[:8]}", f"NON PUBBLICATO: {motivo}"])
+        avvisa("cervello " + sha[:12], f"Copia NON pubblicata: {motivo}")
+        return 2
     with tempfile.TemporaryDirectory(prefix="pubblico-giro-") as tmp:
         albero, copia, archivio = (os.path.join(tmp, n) for n in ("albero", "copia", "main.tar"))
         os.mkdir(albero)
@@ -429,6 +433,8 @@ def candidata(rev, ramo="sviluppo", titolo=""):
     rc = giro()  # prima il main della copia deve essere quello privato di adesso
     if rc:
         return rispondi(rc, "il main della copia non è aggiornato: vedi stato.txt")
+    if motivo := ramo_cervello.problema(rev, PRIVATO):  # G70: il secondo cervello non va mai nella copia
+        return rispondi(1, motivo)
     with tempfile.TemporaryDirectory(prefix="pubblico-candidata-") as tmp:
         albero, copia, archivio = (os.path.join(tmp, n) for n in ("albero", "copia", "candidata.tar"))
         os.mkdir(albero)

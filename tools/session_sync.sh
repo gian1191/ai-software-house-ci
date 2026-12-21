@@ -255,6 +255,9 @@ case "$cmd" in
       mv "$wt" "$wt.vecchia-$(date +%s)"
     fi
     git -C "$ROOT" fetch --quiet origin "$BASE"
+    # G70: insieme a sviluppo anche il ramo dei dati del secondo cervello (si legge e basta, mai eseguito).
+    # Tutte le cartelle di lavoro lo vedono senza copiarlo; se GitHub non risponde si resta con quello che c'è.
+    git -C "$ROOT" fetch --quiet --no-write-fetch-head origin "+refs/heads/cervello:refs/remotes/origin/cervello" 2>/dev/null || true
     git -C "$ROOT" worktree add --quiet -b "ai/$tema" "$wt" origin/$BASE
     git -C "$wt" branch --unset-upstream 2>/dev/null || true
     # Registro del tema (thread + file che pensi di toccare) e controllo sovrapposizioni PRIMA di cominciare.

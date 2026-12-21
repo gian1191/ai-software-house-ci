@@ -18,7 +18,7 @@ PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della
 # scorta qui sotto vale sempre, e i due file possono solo AGGIUNGERE rami e pezzi di nome, mai toglierne. Un nome è
 # protetto se lo è pulito in uno dei due modi (solo scorta, o scorta più progetto). tests/test_rete_rami_protetti.py
 # tiene la scorta uguale, nome per nome, agli elenchi veri, così non si dimentica di aggiornarla.
-_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa")
+_SCORTA_NON_CANCELLABILI = ("main", "master", "HEAD", "sviluppo", "cartella-condivisa", "cervello")
 _SCORTA_PREFISSI = ("refs/heads/", "refs/remotes/", "remotes/", "origin/", "heads/", "/")
 _RADICE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MASSIMO = 200_000  # byte: un file più grande non si legge, resta la scorta

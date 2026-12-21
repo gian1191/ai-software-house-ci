@@ -94,7 +94,8 @@ _NON_LETTO = re.compile(r"\$\(|`")
 _CARICA = re.compile(r"(?:^|[\s;&|(])(?:source|\.|eval)\s")
 _SUDO_SHELL = re.compile(r"-[a-zA-Z]*[is][a-zA-Z]*|--shell|--login")  # `sudo -s`/`-i` passano la riga a una shell
 _CD_OPZIONI = {"-P", "-L", "--"}
-_IN_CHIARO = re.compile(r"[\w./@,:][\w./@,:+-]*")  # niente `$`, `~`, `*`, virgolette, barre, graffe
+_IN_CHIARO = re.compile(r"[\w./@,:][\w./@,:+-]*", re.ASCII)  # niente `$`, `~`, `*`, virgolette, barre, graffe
+_NON_ASCII = re.compile(r"[^\x21-\x7e \t\n]")  # spazi strani (U+00A0, \v, \r, ...): per la shell non separano
 _PRIMA_BUONA = ("", ";", "\n", "&&")  # il segno prima di un `cd` del caso buono
 _DOPO_BUONA = ("", ";", "\n", "&&")
 _DOPPI = ("&&", "||", "|&", "&|", ";;", ";&", ";|")
@@ -495,7 +496,11 @@ def _cd_sicuro(pezzo, contorno, dove, variabili, comando):
     riparo): il pezzo, scritto così, è da solo `cd` o `pushd`, al più con `builtin` davanti e `-P`, `-L`, `--`, e una
     sola meta scritta in chiaro, senza `..`, che c'è sul disco e si può aprire. `contorno` sono i segni prima e dopo
     il pezzo (None se non si sanno): devono essere l'inizio, `;`, `&&`, a capo o la fine. Con `CDPATH` una meta che
-    non comincia con `/` non si legge."""
+    non comincia con `/` non si legge. Il pezzo ha solo caratteri ASCII stampabili, spazio, tabulazione e a capo:
+    uno spazio strano (U+00A0, `\\v`, `\\r`, ...) per Python separa le parole e per la shell no (riparo dopo il
+    quinto giudizio)."""
+    if _NON_ASCII.search(pezzo):
+        return False
     grezze = [trovata.group() for trovata in regola.PAROLA.finditer(pezzo)]
     grezze = grezze[1:] if grezze[:1] == ["builtin"] else grezze
     if (contorno is None or contorno[0] not in _PRIMA_BUONA or contorno[1] not in _DOPO_BUONA or dove is None
