@@ -2,15 +2,21 @@
 
 Due gruppi di prove. Il primo usa un `gh` finto: risponde come GitHub alle domande sulla richiesta e sui giri della
 copia pubblica. Il secondo costruisce un progetto finto con git, unittest e coverage veri, e ci misura sopra le
-righe nuove e le righe vecchie del lavoro unito a sviluppo."""
+righe nuove e le righe vecchie del lavoro unito a sviluppo.
+
+G35: il «sì» guarda anche il contenuto. Il `gh` finto risponde pure con gli alberi dei file (della richiesta, del
+punto in cui parte da sviluppo e del giro della copia), con l'elenco dei file pubblici e con i commit di sviluppo."""
+import base64
 import contextlib
 import io
 import json
 import os
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,6 +31,12 @@ GEMELLO = "casa/claude-l93-prova"
 TESTA = "a" * 40
 COMMIT_ALLE = "2026-12-09T10:00:00Z"
 LINK = "https://github.com/gian1191/ai-software-house-ci/actions/runs/77"
+COPIA_SHA = "9" * 40           # il commit provato dal giro nella copia pubblica
+SVILUPPO = "c" * 40            # sviluppo adesso
+SVILUPPO_PRIMA = "e" * 40      # il commit di sviluppo prima di quello
+ALBERO_BASE = "b" * 40         # l'albero del punto in cui la richiesta parte da sviluppo
+B_VECCHIO, B_NUOVO, B_DOC, B_ALTRO = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
+ELENCO = "tools/\ntests/\n"   # i file pubblici: tools/ e tests/ viaggiano, docs/ no
 REGISTRO_ROSSO = (
     "2026-12-09T09:02:05.61Z test_ok (test_altro.T.test_ok) ... ok\n"
     "2026-12-09T09:02:05.61Z FAIL: test_land (test_session_sync_ramo_base.TestRamoBase.test_land)\n"
@@ -36,7 +48,46 @@ REGISTRO_ROSSO = (
 def giro(alle="2026-12-09T10:20:00Z", stato="completed", esito="success", numero=77, evento="pull_request",
          ramo=GEMELLO):
     return {"id": numero, "status": stato, "conclusion": esito, "created_at": alle, "event": evento,
-            "head_branch": ramo, "html_url": LINK.replace("77", str(numero))}
+            "head_branch": ramo, "html_url": LINK.replace("77", str(numero)), "head_sha": COPIA_SHA}
+
+
+def albero(file, troncato=False):
+    """La risposta di `gh api …/git/trees/<sha>?recursive=1`: percorso → sha (oppure (modo, sha))."""
+    voci = [{"path": "tools", "mode": "040000", "type": "tree", "sha": "0" * 40}]
+    for percorso, voce in file.items():
+        modo, sha = voce if isinstance(voce, tuple) else ("100644", voce)
+        voci.append({"path": percorso, "mode": modo, "type": "commit" if modo == "160000" else "blob", "sha": sha})
+    return {"sha": "0" * 40, "truncated": troncato, "tree": voci}
+
+
+def commit(albero_sha, genitori, alle):
+    return {"sha": "?", "tree": {"sha": albero_sha}, "parents": [{"sha": g} for g in genitori],
+            "committer": {"date": alle}}
+
+
+def blob(testo):
+    dati = testo if isinstance(testo, bytes) else testo.encode("utf-8")
+    return {"content": base64.b64encode(dati).decode(), "encoding": "base64"}
+
+
+def impronta(testo):
+    """Lo sha di git di un testo, come lo calcola git (anche nella copia pubblica)."""
+    dati = testo if isinstance(testo, bytes) else testo.encode("utf-8")
+    fatto = subprocess.run(["git", "hash-object", "--stdin"], input=dati, capture_output=True, check=True)
+    return fatto.stdout.decode().strip()
+
+
+ALBERI = {  # chi viene prima vince: le chiavi del privato hanno lo sha, quella della copia il nome del repo
+    f"ai-software-house/git/trees/{TESTA}": albero({"tools/x.py": B_NUOVO, "docs/a.md": B_DOC}),
+    f"ai-software-house/git/trees/{ALBERO_BASE}": albero({"tools/x.py": B_VECCHIO, "docs/a.md": B_DOC}),
+    "ai-software-house-ci/git/trees/": albero({"tools/x.py": B_NUOVO}),
+    "/compare/": {"merge_base_commit": {"sha": SVILUPPO_PRIMA, "commit": {"tree": {"sha": ALBERO_BASE}}}},
+    "/contents/tools/produzione_manifesto.txt": blob(ELENCO),
+    "/git/ref/heads/sviluppo": {"object": {"sha": SVILUPPO}},
+    f"/git/commits/{SVILUPPO}": commit("d" * 40, [SVILUPPO_PRIMA], "2026-12-09T09:00:00Z"),
+    f"/git/commits/{SVILUPPO_PRIMA}": commit("f" * 40, [], "2026-12-09T08:00:00Z"),
+    f"/git/blobs/{B_NUOVO}": blob("x = 2\n"),
+}
 
 
 def lavori(sonar="success", prove="success", esito="success", numero=501):
@@ -58,6 +109,7 @@ class GhFinto:
             "/actions/runs?": {"workflow_runs": [giro()]},
             "/jobs?": lavori(),
             "/logs": REGISTRO_ROSSO,
+            **ALBERI,
         }
         self.chieste: list[str] = []
 
@@ -78,11 +130,12 @@ class GhFinto:
         return subprocess.CompletedProcess(comando, 1, "", "HTTP 404: Not Found")
 
 
-def gh(pulls=..., commits=..., giri=..., jobs=..., logs=...):
-    """Il `gh` finto con una o più risposte cambiate rispetto al caso «tutto verde»."""
+def gh(pulls=..., commits=..., giri=..., jobs=..., logs=..., altre=None):
+    """Il `gh` finto con una o più risposte cambiate rispetto al caso «tutto verde» (`altre`: chiave → risposta)."""
     cambi = {"/pulls/12": pulls, f"/commits/{TESTA}": commits, "/actions/runs?": giri, "/jobs?": jobs, "/logs": logs}
     finto = GhFinto()
     finto.risposte.update({chiave: valore for chiave, valore in cambi.items() if valore is not ...})
+    finto.risposte.update(altre or {})
     return finto
 
 
@@ -95,6 +148,9 @@ def setUpModule():
     toppa = mock.patch.object(vpu.controlli_pubblici, "problemi_del_ramo", return_value=None)
     toppa.start()
     unittest.addModuleCleanup(toppa.stop)
+    parole = mock.patch.object(vpu.pubblico_giro, "parole_private", return_value=[])  # G35: mai quelle del Mac
+    parole.start()
+    unittest.addModuleCleanup(parole.stop)
 
 
 def lancia(finto, misura=righe_a_posto, argomenti=("12",)):
@@ -294,16 +350,16 @@ class LeRigheDecidonoDopoIlVerde(unittest.TestCase):
         with mock.patch.object(vpu, "esito", return_value=vpu.Esito(True, "", LINK)) as chiamato, \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(vpu.main(["12"]), 0)
-        chiamato.assert_called_once_with(12, subprocess.run, vpu.misura_righe)
+        chiamato.assert_called_once_with(12, subprocess.run, vpu.misura_righe, testa=None)
 
 
 class ConIlNoNonSiUnisce(unittest.TestCase):
     """tools/unione_pr.py: il «sì» è il primo passo della ricetta, prima di ogni comando di unione."""
 
     def test_il_primo_passo_della_ricetta_chiede_il_si(self):
-        passi = unione_pr.passi_pr(211, "ai/l93-prova", "/r", "Revisione")
+        passi = unione_pr.passi_pr(211, "ai/l93-prova", "/r", "Revisione", testa=TESTA)
         self.assertEqual(passi[0], {"nome": "verde della copia pubblica", "cartella": "/r",
-                                    "comando": [sys.executable, "-m", "tools.verde_per_unire", "211"]})
+                                    "comando": [sys.executable, "-m", "tools.verde_per_unire", "211", "--testa", TESTA]})
         self.assertEqual([p["nome"] for p in passi].count("verde della copia pubblica"), 1)
 
     def test_con_no_non_parte_nessun_comando_di_unione(self):
@@ -316,13 +372,13 @@ class ConIlNoNonSiUnisce(unittest.TestCase):
                               argomenti=passo["comando"][3:])[0]
             return 0
 
-        for passo in unione_pr.passi_pr(12, RAMO, "/r", "Revisione"):
+        for passo in unione_pr.passi_pr(12, RAMO, "/r", "Revisione", testa=TESTA):
             if comando(passo) != 0:
                 break
         self.assertEqual(partiti, ["verde della copia pubblica"])
 
     def test_con_si_la_ricetta_va_avanti(self):
-        passi = unione_pr.passi_pr(12, RAMO, "/r", "Revisione")
+        passi = unione_pr.passi_pr(12, RAMO, "/r", "Revisione", testa=TESTA)
         self.assertEqual(lancia(gh(), argomenti=passi[0]["comando"][3:])[0], 0)
         self.assertEqual(passi[1]["comando"], ["tools/session_sync.sh", "start", "pr-12"])
 
@@ -604,6 +660,324 @@ class CasiDiConfine(unittest.TestCase):
             runpy.run_module("tools.verde_per_unire", run_name="__main__")
         self.assertEqual(uscita.exception.code, 2)
         self.assertTrue(schermo.getvalue().startswith("no: "), schermo.getvalue())
+
+
+def copia_con(file):
+    """Il gh finto con un altro albero del giro nella copia."""
+    return {"ai-software-house-ci/git/trees/": albero(file)}
+
+
+def richiesta_con(dopo, prima=None):
+    """Il gh finto con altri file della richiesta (e del punto in cui parte da sviluppo)."""
+    altre = {f"ai-software-house/git/trees/{TESTA}": albero(dopo)}
+    if prima is not None:
+        altre[f"ai-software-house/git/trees/{ALBERO_BASE}"] = albero(prima)
+    return altre
+
+
+class IlGiroHaProvatoProprioQuestiFile(unittest.TestCase):
+    """G35 (1) e (6): il «sì» guarda il contenuto, non solo l'ora."""
+
+    def test_stessi_file_della_richiesta_dice_si_senza_righe_in_piu(self):
+        finto = gh()
+        uscita, stampato = lancia(finto)
+        self.assertEqual(uscita, 0)
+        self.assertEqual(stampato.splitlines(), ["sì", f"verde della copia pubblica: sì ({LINK})"])
+        self.assertTrue(any(p.endswith(f"ai-software-house-ci/git/trees/{COPIA_SHA}?recursive=1")
+                            for p in finto.chieste), finto.chieste)
+        self.assertTrue(any(f"/compare/{SVILUPPO}...{TESTA}" in p for p in finto.chieste), finto.chieste)
+        self.assertTrue(any(f"produzione_manifesto.txt?ref={SVILUPPO}" in p for p in finto.chieste), finto.chieste)
+
+    def test_giro_con_un_file_diverso_da_quello_della_richiesta_dice_no(self):
+        uscita, stampato = lancia(gh(altre=copia_con({"tools/x.py": B_ALTRO})))
+        self.assertEqual(uscita, 1)
+        self.assertTrue(stampato.startswith("no: il giro ha provato file diversi da quelli della richiesta"), stampato)
+        self.assertIn("tools/x.py", stampato)
+        self.assertNotIn("sì", stampato.splitlines()[0])
+
+    def test_il_commit_scritto_prima_del_giro_e_spinto_dopo_non_passa(self):
+        """Nota 1 del controllore: l'ora torna (giro dopo il commit), ma il giro ha ancora il file di prima."""
+        uscita, stampato = lancia(gh(altre=copia_con({"tools/x.py": B_VECCHIO})))
+        self.assertEqual((uscita, "tools/x.py" in stampato), (1, True))
+
+    def test_file_della_richiesta_che_nel_giro_manca_dice_no(self):
+        uscita, stampato = lancia(gh(altre=copia_con({"tools/y.py": B_NUOVO})))
+        self.assertEqual(uscita, 1)
+        self.assertIn("tools/x.py", stampato)
+
+    def test_file_tolto_dalla_richiesta_deve_mancare_anche_nel_giro(self):
+        prima = {"tools/x.py": B_NUOVO, "tools/via.py": B_ALTRO}
+        dopo = {"tools/x.py": B_NUOVO}
+        self.assertEqual(lancia(gh(altre={**richiesta_con(dopo, prima), **copia_con(dopo)}))[0], 0)
+        uscita, stampato = lancia(gh(altre={**richiesta_con(dopo, prima), **copia_con(prima)}))
+        self.assertEqual(uscita, 1)
+        self.assertIn("tools/via.py", stampato)
+
+    def test_file_che_non_viaggia_diverso_dice_si_e_lo_nomina(self):
+        dopo = {"tools/x.py": B_NUOVO, "docs/a.md": B_ALTRO}
+        uscita, stampato = lancia(gh(altre=richiesta_con(dopo)))
+        self.assertEqual(uscita, 0)
+        self.assertEqual(stampato.splitlines()[0], "sì")
+        self.assertIn("non provati dal giro pubblico: docs/a.md", stampato)
+        self.assertNotIn("tools/x.py", stampato)
+
+    def test_richiesta_con_soli_file_fuori_elenco_dice_no(self):
+        """Il caso della richiesta 903: giro verde su una copia uguale a main, nessuna riga provata."""
+        prima = {"tools/x.py": B_VECCHIO}
+        dopo = {"tools/x.py": B_VECCHIO, "mods/a/b.json": B_NUOVO, ".claude-plugin/c.json": B_ALTRO, "NOTE.md": B_DOC}
+        finto = gh(altre={**richiesta_con(dopo, prima), **copia_con(prima)})
+        uscita, stampato = lancia(finto)
+        self.assertEqual(uscita, 1)
+        self.assertTrue(stampato.startswith("no: il giro pubblico non contiene nessun file di questa richiesta"),
+                        stampato)
+        for cartella in ("mods/", ".claude-plugin/", "NOTE.md"):
+            self.assertIn(cartella, stampato)
+        self.assertFalse(any("ai-software-house-ci/git/trees" in p for p in finto.chieste), finto.chieste)
+
+    def test_richiesta_senza_nessun_file_cambiato_dice_no(self):
+        uguali = {"tools/x.py": B_VECCHIO}
+        uscita, stampato = lancia(gh(altre=richiesta_con(uguali, uguali)))
+        self.assertEqual(uscita, 1)
+        self.assertIn("nessun file cambiato", stampato)
+
+    def test_collegamenti_e_progetti_annidati_non_viaggiano(self):
+        dopo = {"tools/x.py": B_VECCHIO, "tools/link": ("120000", B_NUOVO), "tools/sotto": ("160000", B_ALTRO)}
+        uscita, stampato = lancia(gh(altre={**richiesta_con(dopo, {"tools/x.py": B_VECCHIO}),
+                                            **copia_con({"tools/x.py": B_VECCHIO})}))
+        self.assertEqual(uscita, 1)
+        self.assertIn("nessun file di questa richiesta (tools/)", stampato)
+
+    def pulizia_finta(self):
+        """Al posto di pubblico_giro.sostituisci: una pulizia fissa. Quella vera nella copia pubblica non si può
+        provare, perché la copia pulisce anche pubblico_giro.py e le prove (lì i nomi da cambiare non ci sono più)."""
+        chiamate = []
+
+        def sostituisci(percorso, testo, parole):
+            chiamate.append((percorso, parole))
+            return testo.replace("segreto", "nascosto")
+
+        toppa = mock.patch.object(vpu.pubblico_giro, "sostituisci", sostituisci)
+        toppa.start()
+        self.addCleanup(toppa.stop)
+        return chiamate
+
+    def test_file_cambiati_dalla_copia_pubblica_valgono_come_uguali(self):
+        """La copia pubblica toglie i nomi veri dai testi (pubblico_giro.anonimizza): il confronto fa lo stesso."""
+        chiamate = self.pulizia_finta()
+        testo = "# un segreto\nx = 1\n"
+        altre = {f"/git/blobs/{B_NUOVO}": blob(testo)}
+        nella_copia = impronta("# un nascosto\nx = 1\n")
+        self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": nella_copia})}))[0], 0)
+        self.assertEqual(chiamate, [("tools/x.py", [])])
+        uscita, stampato = lancia(gh(altre={**altre, **copia_con({"tools/x.py": impronta(testo)})}))
+        self.assertEqual(uscita, 1)
+        self.assertIn("tools/x.py", stampato)
+
+    def test_file_non_di_testo_si_confronta_com_e(self):
+        chiamate = self.pulizia_finta()
+        for dati in (b"un segreto\0binario", b"un segreto \xff\xfe"):
+            with self.subTest(dati):
+                altre = {f"/git/blobs/{B_NUOVO}": blob(dati)}
+                self.assertEqual(lancia(gh(altre={**altre, **copia_con({"tools/x.py": impronta(dati)})}))[0], 0)
+        self.assertEqual(chiamate, [])
+
+    def test_la_pulizia_e_quella_del_giro_pubblico(self):
+        """Senza toppa la pulizia è proprio quella di tools/pubblico_giro.py (stessa funzione, stesse parole)."""
+        with mock.patch.object(vpu.pubblico_giro, "sostituisci", return_value="pulito\n") as pulisci:
+            self.assertEqual(vpu.impronta_nella_copia("a/b.py", b"sporco\n", ["p"]), impronta("pulito\n"))
+        pulisci.assert_called_once_with("a/b.py", "sporco\n", ["p"])
+
+    def test_git_che_non_calcola_l_impronta_non_fa_dire_niente(self):
+        for guasto in (OSError("git non c'è"), subprocess.TimeoutExpired("git", 1)):
+            with self.subTest(guasto), mock.patch.object(vpu.subprocess, "run", side_effect=guasto), \
+                    self.assertRaisesRegex(vpu.NonLetto, "git hash-object"):
+                vpu.impronta_nella_copia("tools/x.py", b"x = 1\n", [])
+
+    def test_albero_che_non_si_legge_esce_2(self):
+        guasti = ({"ai-software-house-ci/git/trees/": None},
+                  {"ai-software-house-ci/git/trees/": albero({"tools/x.py": B_NUOVO}, troncato=True)},
+                  {"ai-software-house-ci/git/trees/": {"tree": "boh"}},
+                  {"ai-software-house-ci/git/trees/": {"truncated": False, "tree": [{"path": "a"}]}},
+                  {"ai-software-house-ci/git/trees/": {"truncated": False,
+                                                        "tree": [{"path": "a", "type": "blob", "mode": "100644",
+                                                                  "sha": "--opzione"}]}},
+                  {f"ai-software-house/git/trees/{TESTA}": None},
+                  {"/compare/": None}, {"/compare/": {"merge_base_commit": {}}},
+                  {"/compare/": {"merge_base_commit": {"commit": {"tree": {"sha": "../x"}}}}},
+                  {"/contents/tools/produzione_manifesto.txt": None},
+                  {"/contents/tools/produzione_manifesto.txt": {"content": "%%%", "encoding": "base64"}},
+                  {"/contents/tools/produzione_manifesto.txt": {"encoding": "none"}},
+                  {f"/git/blobs/{B_NUOVO}": None})
+        for altre in guasti:
+            with self.subTest(altre):
+                copia = {} if "/git/blobs/" not in str(altre) else copia_con({"tools/x.py": B_ALTRO})
+                uscita, stampato = lancia(gh(altre={**copia, **altre}))
+                self.assertEqual(uscita, 2)
+                self.assertTrue(stampato.startswith("no: non riesco a leggere"), stampato)
+
+    def test_giro_senza_il_commit_provato_esce_2(self):
+        for sha in (None, "x"):
+            with self.subTest(sha):
+                uscita, _ = lancia(gh(giri={"workflow_runs": [{**giro(), "head_sha": sha}]}))
+                self.assertEqual(uscita, 2)
+
+
+class SviluppoDiAdesso(unittest.TestCase):
+    """G35 (2): il giro deve essere partito dopo l'ultimo commit di sviluppo che cambia almeno un file."""
+
+    def test_sviluppo_cambiato_dopo_il_giro_dice_no(self):
+        altre = {f"/git/commits/{SVILUPPO}": commit("d" * 40, [SVILUPPO_PRIMA], "2026-12-09T10:30:00Z")}
+        uscita, stampato = lancia(gh(altre=altre))
+        self.assertEqual(uscita, 1)
+        self.assertTrue(stampato.startswith("no: sviluppo è cambiato dopo il giro, rilancia il giro"), stampato)
+        self.assertIn(f"tools.controlli_pubblici pr {RAMO} sviluppo", stampato)
+        self.assertIn(LINK, stampato)
+
+    def test_sviluppo_cambiato_nello_stesso_secondo_del_giro_dice_no(self):
+        altre = {f"/git/commits/{SVILUPPO}": commit("d" * 40, [SVILUPPO_PRIMA], "2026-12-09T10:20:00Z")}
+        self.assertEqual(lancia(gh(altre=altre))[0], 1)
+
+    def test_sviluppo_avanti_solo_di_un_commit_che_non_cambia_file_dice_si(self):
+        """Come «Unisce main in sviluppo»: un commit nuovo, ma gli stessi file del genitore."""
+        altre = {f"/git/commits/{SVILUPPO}": commit("f" * 40, [SVILUPPO_PRIMA], "2026-12-09T11:00:00Z"),
+                 f"/git/commits/{SVILUPPO_PRIMA}": commit("f" * 40, ["5" * 40], "2026-12-09T09:30:00Z"),
+                 f"/git/commits/{'5' * 40}": commit("6" * 40, [], "2026-12-09T09:00:00Z")}
+        uscita, stampato = lancia(gh(altre=altre))
+        self.assertEqual(uscita, 0, stampato)
+
+    def test_conta_il_primo_genitore(self):
+        """In un commit d'unione si guarda sviluppo di prima (il primo genitore), non il lavoro unito."""
+        altre = {f"/git/commits/{SVILUPPO}": commit("f" * 40, [SVILUPPO_PRIMA, "5" * 40], "2026-12-09T11:00:00Z"),
+                 f"/git/commits/{SVILUPPO_PRIMA}": commit("d" * 40, [], "2026-12-09T08:00:00Z"),
+                 f"/git/commits/{'5' * 40}": commit("f" * 40, [], "2026-12-09T08:00:00Z")}
+        self.assertEqual(lancia(gh(altre=altre))[0], 1)
+
+    def test_fino_al_primo_commit_senza_cambi_conta_il_primo(self):
+        altre = {f"/git/commits/{SVILUPPO}": commit("f" * 40, [SVILUPPO_PRIMA], "2026-12-09T11:00:00Z")}
+        self.assertEqual(vpu.ultimo_cambio_di_sviluppo(gh(altre=altre)),
+                         (SVILUPPO, datetime(2026, 12, 9, 8, tzinfo=UTC)))
+        self.assertEqual(lancia(gh(altre=altre))[0], 0)
+
+    def test_troppi_commit_senza_cambi_non_fanno_dire_si(self):
+        altre = {f"/git/commits/{SVILUPPO}": commit("f" * 40, [SVILUPPO], "2026-12-09T08:00:00Z")}
+        uscita, stampato = lancia(gh(altre=altre))
+        self.assertEqual(uscita, 2)
+        self.assertIn("commit di sviluppo", stampato)
+
+    def test_sviluppo_che_non_si_legge_esce_2(self):
+        guasti = ({"/git/ref/heads/sviluppo": None}, {"/git/ref/heads/sviluppo": {"object": {"sha": "x"}}},
+                  {f"/git/commits/{SVILUPPO}": None}, {f"/git/commits/{SVILUPPO}": {"tree": {}}},
+                  {f"/git/commits/{SVILUPPO}": commit("d" * 40, ["--x"], "2026-12-09T08:00:00Z")},
+                  {f"/git/commits/{SVILUPPO}": commit("d" * 40, [SVILUPPO_PRIMA], "ieri")})
+        for altre in guasti:
+            with self.subTest(altre):
+                self.assertEqual(lancia(gh(altre=altre))[0], 2)
+
+
+class LaTestaControllata(unittest.TestCase):
+    """G35 (3): il «sì» vale per lo sha che la ricetta unirà."""
+
+    def test_stessa_testa_dice_si(self):
+        self.assertEqual(lancia(gh(), argomenti=("12", "--testa", TESTA))[0], 0)
+
+    def test_testa_cambiata_dice_no(self):
+        uscita, stampato = lancia(gh(), argomenti=("12", "--testa", "f" * 40))
+        self.assertEqual(uscita, 1)
+        self.assertTrue(stampato.startswith("no: la richiesta è cambiata"), stampato)
+        self.assertIn("f" * 12, stampato)
+
+    def test_testa_scritta_male_non_parte(self):
+        for argomenti in (("12", "--testa"), ("12", "--testa", "abc"), ("12", "--altro", TESTA)):
+            with self.subTest(argomenti):
+                finto = gh()
+                self.assertEqual(lancia(finto, argomenti=argomenti)[0], 2)
+                self.assertEqual(finto.chieste, [])
+
+
+class SoloProveNuove(unittest.TestCase):
+    """G35 (5): con soli file di prova nuovi la misura delle righe vecchie non parte, e lo dice."""
+
+    def cartelle(self, base, dopo):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        prima, adesso = Path(t.name) / "prima", Path(t.name) / "dopo"
+        for radice, file in ((prima, base), (adesso, dopo)):
+            for nome in file:
+                (radice / nome).parent.mkdir(parents=True, exist_ok=True)
+                (radice / nome).write_text("import unittest\nfrom tools import conto\n", encoding="utf-8")
+        return prima, adesso
+
+    def misura(self, base, dopo, cambiati):
+        prima, adesso = self.cartelle(base, dopo)
+        with mock.patch.object(vpu.test_mirati, "file_cambiati", return_value=cambiati), \
+                mock.patch.object(vpu, "_misura_in_copia", return_value=None) as misurata, \
+                contextlib.redirect_stdout(io.StringIO()) as schermo:
+            motivo = vpu.righe_vecchie_perse(adesso, prima, "sviluppo")
+        return motivo, misurata.called, schermo.getvalue()
+
+    def test_solo_prove_nuove_la_misura_non_parte_e_lo_dice(self):
+        motivo, misurata, detto = self.misura(["tools/conto.py"], ["tools/conto.py", "tests/test_a.py", "tests/b/c.txt"],
+                                              ["tests/test_a.py", "tests/b/c.txt"])
+        self.assertIsNone(motivo)
+        self.assertFalse(misurata)
+        self.assertIn("solo prove nuove: nessuna riga vecchia può perdere la prova", detto)
+
+    def test_una_prova_nuova_e_un_file_del_programma_la_misura_parte(self):
+        _, misurata, detto = self.misura(["tools/conto.py"], ["tools/conto.py", "tests/test_a.py"],
+                                         ["tests/test_a.py", "tools/conto.py"])
+        self.assertTrue(misurata)
+        self.assertNotIn("solo prove nuove", detto)
+
+    def test_una_prova_cambiata_o_tolta_la_misura_parte(self):
+        for dopo, cambiati in ((["tools/conto.py", "tests/test_a.py"], ["tests/test_a.py"]),
+                               (["tools/conto.py"], ["tests/test_a.py"])):
+            with self.subTest(dopo):
+                _, misurata, _ = self.misura(["tools/conto.py", "tests/test_a.py"], dopo, cambiati)
+                self.assertTrue(misurata)
+
+
+def ferma_subito(*_argomenti, **_opzioni):
+    """Al posto della misura delle righe nuove: il comando riceve SIGTERM a metà."""
+    os.kill(os.getpid(), signal.SIGTERM)  # il gestore parte alla prossima istruzione Python
+    raise AssertionError("il segnale doveva fermare la misura")
+
+
+class FermatoAMeta(unittest.TestCase):
+    """G35 (5): se il comando viene fermato, toglie da sé le sue cartelle provvisorie (progetto finto di prima)."""
+
+    setUp, git, scrivi = LavoroUnitoDaVero.setUp, LavoroUnitoDaVero.git, LavoroUnitoDaVero.scrivi
+    salva, lavoro, misura = LavoroUnitoDaVero.salva, LavoroUnitoDaVero.lavoro, LavoroUnitoDaVero.misura
+
+    def test_sigterm_a_meta_non_lascia_cartelle(self):
+        richiesta = self.lavoro(tools__conto=CODICE + DOPPIO, tests__test_conto=PROVA + PROVA_DOPPIO)
+        di_prima = signal.getsignal(signal.SIGTERM)
+        with mock.patch.object(vpu.sonar_copertura, "motivo_diff", ferma_subito), \
+                self.assertRaises(vpu.Fermato):
+            self.misura(richiesta)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), di_prima)
+        elenco = self.git("worktree", "list", "--porcelain")
+        self.assertEqual(len(elenco.split("\n\n")), 1, elenco)
+        self.assertNotIn("verde-per-unire-", elenco)
+
+    def test_sigterm_fa_dire_no_e_uscire_2(self):
+        def misura(_richiesta):
+            raise vpu.Fermato("segnale 15")
+
+        uscita, stampato = lancia(gh(), misura=misura)
+        self.assertEqual(uscita, 2)
+        self.assertTrue(stampato.startswith("no: fermato a metà"), stampato)
+
+    def test_fuori_dal_filo_principale_la_misura_va_lo_stesso(self):
+        risultati = []
+        richiesta = self.lavoro(tools__conto=CODICE + DOPPIO, tests__test_conto=PROVA + PROVA_DOPPIO)
+        filo = threading.Thread(target=lambda: risultati.append(self.misura(richiesta)))
+        filo.start()
+        filo.join()
+        self.assertEqual(risultati, [None])
+
+    def test_i_segnali_diventano_fermato(self):
+        with self.assertRaises(vpu.Fermato):
+            vpu._fermati(signal.SIGTERM, None)
 
 
 if __name__ == "__main__":
