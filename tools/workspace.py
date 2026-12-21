@@ -950,8 +950,12 @@ class _Pending(dict):
         return clone
 
 
-def _apply_one(worktree: Path, edit: Edit, protected: list[str], pending: dict[str, str]) -> None:
-    """Applica una modifica a pending (testo dei file in memoria), ValueError se non si può."""
+def _apply_one(worktree: Path, edit: Edit, protected: list[str], pending: dict[str, str],
+               base: str | None = None) -> None:
+    """Applica una modifica a pending (testo dei file in memoria), ValueError se non si può.
+
+    base: la base vera della sessione (base_sha); senza, un file che esiste non si riscrive da zero (B99).
+    """
     edit.path = normalize_path(edit.path, worktree)
     reason = check_path(edit.path, protected)
     if reason:
@@ -975,7 +979,7 @@ def _apply_one(worktree: Path, edit: Edit, protected: list[str], pending: dict[s
                 pending[edit.path] = current + edit.replace
             return
         if (current is not None and current.strip() and not sovrascrivibile.si_puo_riscrivere(edit.path, current)
-                and not file_nuovo_sessione.creato_dalla_sessione(worktree, edit.path)):
+                and not file_nuovo_sessione.creato_dalla_sessione(worktree, edit.path, base)):
             raise ValueError(f"{edit.path} esiste già: usa un blocco SEARCH con il testo da sostituire")
         pending[edit.path] = edit.replace
         if created is not None:
@@ -1031,15 +1035,16 @@ def _write(worktree: Path, pending: dict[str, str]) -> list[str]:
     return sorted(pending)
 
 
-def apply_edits(worktree: Path, edits: list[Edit], protected: list[str]) -> list[str]:
+def apply_edits(worktree: Path, edits: list[Edit], protected: list[str], base: str | None = None) -> list[str]:
     """Applica tutte le modifiche o nessuna. Restituisce i file cambiati, ValueError se fallisce."""
     pending = _Pending()
     for edit in edits:
-        _apply_one(worktree, edit, protected, pending)
+        _apply_one(worktree, edit, protected, pending, base)
     return _write(worktree, pending)
 
 
-def apply_edits_partial(worktree: Path, edits: list[Edit], protected: list[str]) -> tuple[list[str], list[str]]:
+def apply_edits_partial(worktree: Path, edits: list[Edit], protected: list[str],
+                        base: str | None = None) -> tuple[list[str], list[str]]:
     """Applica i blocchi validi anche se altri sbagliano: (file cambiati, errori dei blocchi scartati).
 
     Un modello gratuito sbaglia spesso un SEARCH su cinque: buttare anche gli altri quattro
@@ -1050,7 +1055,7 @@ def apply_edits_partial(worktree: Path, edits: list[Edit], protected: list[str])
     for edit in edits:
         attempt = pending.copy()
         try:
-            _apply_one(worktree, edit, protected, attempt)
+            _apply_one(worktree, edit, protected, attempt, base)
         except ValueError as err:
             msg = str(err)
             if edit.path not in msg:  # «compare N volte» non cita il file: senza, il ripiego non sa quale riscrivere
