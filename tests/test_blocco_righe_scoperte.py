@@ -196,6 +196,7 @@ class Promozione(unittest.TestCase):
                 mock.patch.object(sc, "_chiedi", side_effect=sonar_finto([pagina(1, ("tools/b.py", 1))], self.RIGHE)), \
                 mock.patch.object(promuovi, "albero_filtrato", return_value="bbb"), \
                 mock.patch.object(promuovi, "_git", side_effect=git), \
+                mock.patch.object(promuovi.ramo_cervello, "problema", return_value=None), \
                 contextlib.redirect_stdout(io.StringIO()) as uscita:
             self.assertEqual(promuovi.main(["--pubblica", "--senza-prove"]), 0)
         self.assertIn("promozione NON fatta", uscita.getvalue())
