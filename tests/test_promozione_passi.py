@@ -112,6 +112,7 @@ class Promuovi(unittest.TestCase):
 
         with mock.patch.object(promuovi, "albero_filtrato", return_value="nuovo"), \
                 mock.patch.object(promuovi, "_git", git), \
+                mock.patch.object(promuovi.ramo_cervello, "problema", return_value=None), \
                 mock.patch("tools.promozione_elenco.modifiche", return_value=[]):
             esito, testo = schermo(promuovi.promuovi, pubblica=True, ci=lambda c: None, passi=pp.passo)
         self.assertIn("promosso in main", esito)
