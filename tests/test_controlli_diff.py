@@ -56,8 +56,25 @@ class TestRigheSenzaSonar(unittest.TestCase):
     def test_modo_righe(self):
         for motivo, atteso in ((None, 0), ("scoperte", 1)):
             with mock.patch.object(sonar_copertura, "motivo_diff", return_value=motivo), \
+                    mock.patch.object(sonar_copertura, "come_la_pubblicazione", return_value=None), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(sonar_copertura.main(["righe", "abc"]), atteso)
+
+    def test_modo_righe_prova_anche_come_la_pubblicazione(self):
+        # G25: un comando solo per le sessioni; la prova della pubblicazione parte dopo le righe, con la stessa base
+        rossa = "prove rosse: test_x (tests.test_y.Y.test_x); fallirebbe quando la casa pubblica"
+        with mock.patch.object(sonar_copertura, "motivo_diff", return_value=None), \
+                mock.patch.object(sonar_copertura.promozione_verifica, "come_la_pubblicazione",
+                                  return_value=rossa) as prova, \
+                contextlib.redirect_stdout(io.StringIO()) as uscita:
+            self.assertEqual(sonar_copertura.main(["righe", "abc"]), 1)
+        prova.assert_called_once_with(Path.cwd(), main="abc")
+        self.assertIn("fallirebbe quando la casa pubblica", uscita.getvalue())
+        with mock.patch.object(sonar_copertura, "motivo_diff", return_value="scoperte"), \
+                mock.patch.object(sonar_copertura.promozione_verifica, "come_la_pubblicazione") as prova, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sonar_copertura.main(["righe", "abc"]), 1)
+        prova.assert_not_called()  # già fermo per le righe: niente seconda attesa
 
 
 if __name__ == "__main__":

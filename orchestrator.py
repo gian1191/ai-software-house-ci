@@ -974,7 +974,7 @@ class HouseNodes:
             elif edits or rejected:
                 # I blocchi validi si applicano anche se altri sbagliano il SEARCH o sono chiusi male;
                 # gli scartati tornano subito al Developer con il codice vero, nello stesso ciclo.
-                files, errors = workspace.apply_edits_partial(worktree, edits, protected)  # type: ignore[assignment]  # land-ok: tipi già così prima
+                files, errors = workspace.apply_edits_partial(worktree, edits, protected, state.get("base_sha"))  # type: ignore[assignment]  # land-ok: tipi già così prima
                 errors = rejected + errors  # type: ignore[assignment]
                 if any(firma_errore.FRASE_SEARCH in e for e in errors):  # conta anche se il ripiego «file intero» rimedia
                     update["search_errors"] = state.get("search_errors", 0) + 1
@@ -999,7 +999,7 @@ class HouseNodes:
                         vecchi = {t: (worktree / t).read_text(errors="replace") for t in targets}
                         riscritti = workspace.apply_rewrites(worktree, edits_full, set(targets), protected)
                         if ritocchi := [e for e in edits_full if e.funzione or e.ancora]:  # file grandi: FUNZIONE/ANCORA
-                            ritoccati, _ = workspace.apply_edits_partial(worktree, ritocchi, protected)
+                            ritoccati, _ = workspace.apply_edits_partial(worktree, ritocchi, protected, state.get("base_sha"))
                             riscritti = sorted(set(riscritti) | set(ritoccati))
                         perse = {r: d for r in riscritti if r in vecchi and (d := riscrittura_sicura.definizioni_perse(
                             vecchi[r], (worktree / r).read_text(errors="replace")))}
