@@ -387,12 +387,21 @@ class TestImportProject(unittest.TestCase):
     def test_file_riservati_gia_tracciati_si_tolgono_dall_indice(self):
         a, script, progetto = self._a()
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=progetto, check=True)
-        (progetto / ".env").write_text("SEGRETO=1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-f", ".env", "file.txt"], cwd=progetto, check=True)
+        riservato = progetto / ".env"
+        riservato.write_text("SEGRETO=1\n", encoding="utf-8")
+        try:
+            riservato.read_text(encoding="utf-8")
+        except PermissionError:
+            # K46 (L70): nel recinto i file .env non si leggono (e git non li aggiunge): si prova con un
+            # altro file che lo script toglie dall'indice; il caso .env lo prova la copia pubblica.
+            riservato.unlink()
+            riservato = progetto / "dati.sqlite"
+            riservato.write_text("DATI\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-f", riservato.name, "file.txt"], cwd=progetto, check=True)
         esito = self._lancia(a, script, "--no-github", str(progetto))
         self.assertIn("già tracciati", esito.stdout)
         tracciati = subprocess.run(["git", "ls-files"], cwd=progetto, capture_output=True, text=True, check=True).stdout
-        self.assertNotIn(".env", tracciati)
+        self.assertNotIn(riservato.name, tracciati)
 
     def test_con_github_crea_il_repository_o_fa_solo_push(self):
         a, script, progetto = self._a()

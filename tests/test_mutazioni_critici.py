@@ -1,6 +1,8 @@
 """Prove sulle prove di notte (tools/mutazioni_critici.py), su un finto repo con un modulo e le sue prove."""
+import contextlib
 import datetime
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -9,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import mutazioni_critici as mc
+from tools import mutazioni_critici as mc, recinto
 
 GIORNO = datetime.date(2026, 12, 4)
 CODICE = "def grande(a):\n    return a > 1\n\n\ndef pari(n):\n    return n % 2 == 0 and n != 7\n"
@@ -19,6 +21,12 @@ PROVA_FORTE = (
     "        self.assertTrue(calcolo.pari(4))\n        self.assertFalse(calcolo.pari(3))\n"
     "        self.assertFalse(calcolo.pari(7))\n")
 PROVA_DEBOLE = "import unittest\nfrom tools import calcolo\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertIsNotNone(calcolo.grande)\n"
+
+
+def setUpModule():
+    # K46: le prove della notte girano nel recinto; dove manca (Linux, fino a O05) lascia passare il comando
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
 
 
 def finto_repo(radice: Path, prova: str | None = PROVA_FORTE, codice: str = CODICE) -> Path:
@@ -68,6 +76,38 @@ class TestMutazioni(unittest.TestCase):
             lenta = "import time, unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        time.sleep(5)\n"
             (radice / "tests" / "test_calcolo.py").write_text(lenta, encoding="utf-8")
             self.assertFalse(mc.le_prove_passano(["tests.test_calcolo"], radice, 0.5))
+
+
+class TestNelRecinto(unittest.TestCase):
+    """K46: le prove della notte girano nel recinto, senza le variabili del computer."""
+
+    def test_le_prove_girano_avvolte_e_senza_le_chiavi_del_computer(self):
+        cartelle = []
+
+        @contextlib.contextmanager
+        def finto(cmd, cartella, **opzioni):
+            cartelle.append(cartella)
+            yield recinto.Chiuso(["avvolto", *cmd], Path("/provvisoria"), Path("/provvisoria/casa"))
+
+        with mock.patch.object(recinto, "chiuso", finto), mock.patch.dict(os.environ, {"CHIAVE_FINTA": "segreta"}), \
+                mock.patch.object(mc.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as lancio:
+            self.assertTrue(mc.le_prove_passano(["tests.test_x"], Path("/copia")))
+        self.assertEqual(cartelle, [Path("/copia")])
+        self.assertEqual(lancio.call_args.args[0], ["avvolto", sys.executable, "-m", "unittest", "tests.test_x"])
+        ambiente = lancio.call_args.kwargs["env"]
+        self.assertNotIn("CHIAVE_FINTA", ambiente)
+        self.assertEqual((ambiente["HOME"], ambiente["PYTHONDONTWRITEBYTECODE"]), ("/provvisoria/casa", "1"))
+
+    def test_senza_recinto_le_prove_non_partono(self):
+        mancante = mock.patch.object(recinto, "chiuso", side_effect=recinto.RecintoMancante("recinto mancante: prova"))
+        with mancante, mock.patch.object(mc.subprocess, "run") as lancio, tempfile.TemporaryDirectory() as d:
+            self.assertEqual(mc.base(["tests.test_x"], Path(d)), ("non eseguito: recinto mancante: prova", []))
+            self.assertFalse(mc.le_prove_passano(["tests.test_x"], Path(d)))
+            esito = mc.prova_modulo(finto_repo(Path(d) / "r"), "tools/calcolo.py", GIORNO, 8)
+        lancio.assert_not_called()
+        self.assertEqual((esito["base_rossa"], esito["base_motivo"]), (True, "non eseguito: recinto mancante: prova"))
+        avviso = mc._avviso_base(["tools/calcolo.py"], {"tools/calcolo.py": esito})
+        self.assertIn("Perché: stanotte non sono partite, il recinto mancava", avviso)
 
 
 class TestProvaModulo(unittest.TestCase):
