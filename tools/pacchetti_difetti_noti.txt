@@ -1,0 +1,13 @@
+# Difetti di sicurezza noti nei pacchetti della casa, accettati per un po' (B76).
+# Lo legge tools/pacchetti_difetti.py: un difetto scritto qui non ferma il giro per 60 giorni
+# dalla data della riga; dopo torna rosso («è ora di riguardarlo»).
+# Una riga per difetto: codice | pacchetto | data in cui si accetta (AAAA-MM-GG) | perché si accetta
+# Il codice può essere quello di pip-audit (PYSEC-…) o uno dei suoi altri nomi (CVE-…, GHSA-…).
+CVE-2026-45829 | chromadb | 2026-12-21 | nessuna versione riparata; la memoria risponde solo alla macchina stessa (127.0.0.1)
+CVE-2026-45833 | chromadb | 2026-12-21 | nessuna versione riparata; la memoria risponde solo alla macchina stessa (127.0.0.1)
+CVE-2026-45830 | chromadb | 2026-12-21 | nessuna versione riparata; la memoria risponde solo alla macchina stessa (127.0.0.1)
+CVE-2026-45831 | chromadb | 2026-12-21 | nessuna versione riparata; la memoria risponde solo alla macchina stessa (127.0.0.1)
+PYSEC-2026-4403 | orjson | 2026-12-21 | nessuna versione riparata; lo usano chromadb, langgraph e langsmith (scelta di Titolare, 21/12: noti per 60 giorni)
+PYSEC-2026-4404 | orjson | 2026-12-21 | nessuna versione riparata; lo usano chromadb, langgraph e langsmith (scelta di Titolare, 21/12: noti per 60 giorni)
+PYSEC-2026-4405 | orjson | 2026-12-21 | nessuna versione riparata; lo usano chromadb, langgraph e langsmith (scelta di Titolare, 21/12: noti per 60 giorni)
+PYSEC-2026-4406 | orjson | 2026-12-21 | nessuna versione riparata; lo usano chromadb, langgraph e langsmith (scelta di Titolare, 21/12: noti per 60 giorni)

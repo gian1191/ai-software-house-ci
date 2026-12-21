@@ -897,7 +897,7 @@ def _spezzata_nel_testo(testo):
 # della shell, e programmi che fanno partire la parola dopo (con le loro opzioni e i loro valori)
 _PAROLE_CHIAVE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time"}
 _FANNO_PARTIRE = {"command", "builtin", "exec", "env", "noglob", "nocorrect", "nice", "nohup", "sudo", "doas",
-                  "eval", "watch", "xargs", "stdbuf", "timeout", "caffeinate"}
+                  "eval", "watch", "xargs", "stdbuf", "timeout", "caffeinate"}  # solo-mac: ok
 
 
 def _al_posto_del_programma(parole):
