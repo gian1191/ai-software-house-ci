@@ -38,6 +38,8 @@ jobs:
       - name: Installa le dipendenze (versioni e impronte fissate in requirements-ci.txt)
         run: |
           pip install --only-binary :all: --require-hashes -r requirements-ci.txt
+      - name: Pacchetti con difetti noti
+        run: python -m tools.pacchetti_difetti
       - name: Stile (ruff)
         run: python -m ruff check .
       - name: Tipi (mypy), solo informativo

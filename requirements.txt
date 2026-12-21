@@ -34,3 +34,6 @@ coverage==7.17.5
 yt-dlp==2026.10.26
 youtube-transcript-api==1.2.4
 mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
+
+# Controllo dei pacchetti con difetti di sicurezza noti (tools/pacchetti_difetti.py, giro della copia pubblica)
+pip-audit==2.10.1
