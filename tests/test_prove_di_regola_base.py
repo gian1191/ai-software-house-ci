@@ -78,10 +78,20 @@ class ProveDiRegolaDallaBase(unittest.TestCase):
         self.assertEqual(codice, 1, testo)
         self.assertIn("questo lavoro toglie una prova di regola: tests/test_altra.py", testo)
 
+    def nella_base(self, file: dict[str, str]) -> None:
+        """Un salvataggio nuovo sul ramo base (origin/sviluppo), arrivato dopo la partenza del lavoro (ramo «lavoro»)."""
+        _git(self.repo, "checkout", "-q", "-b", "lavoro")
+        _git(self.repo, "checkout", "-q", "sviluppo")
+        self.scrivi(file)
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "base nuova")
+        _git(self.repo, "update-ref", "refs/remotes/origin/sviluppo", "HEAD")
+        _git(self.repo, "checkout", "-q", "lavoro")
+
     def test_con_la_prova_scritta_fra_le_tolte_passa(self):
-        """Lo stesso lavoro, con la prova scritta (e il motivo) in tests/prove_di_regola_tolte.txt → passa."""
-        self.scrivi({"tests/test_regola.py": PROVA_VERDE,
-                     "tests/prove_di_regola_tolte.txt": "# file e motivo\n\ntests/test_regola.py   non guarda più tutto il progetto\n"})
+        """Con la prova scritta (e il motivo) in tests/prove_di_regola_tolte.txt della base, approvata prima → passa."""
+        self.nella_base({"tests/prove_di_regola_tolte.txt": "# file e motivo\n\ntests/test_regola.py   non guarda più tutto il progetto\n"})
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE})
         codice, testo = self.lancia("--base", "origin/sviluppo")
         self.assertEqual(codice, 0, testo)
         self.assertIn("Prova di regola tolta per scelta: tests/test_regola.py (non guarda più tutto il progetto)", testo)
@@ -89,11 +99,102 @@ class ProveDiRegolaDallaBase(unittest.TestCase):
         self.assertNotIn("tests.test_regola", testo)
 
     def test_fra_le_tolte_senza_motivo_non_vale(self):
-        self.scrivi({"tests/test_regola.py": PROVA_VERDE, "tests/prove_di_regola_tolte.txt": "tests/test_regola.py\n"})
+        self.nella_base({"tests/prove_di_regola_tolte.txt": "tests/test_regola.py\n"})
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE})
         codice, testo = self.lancia("--base", "origin/sviluppo")
         self.assertEqual(codice, 1, testo)
         self.assertIn("questo lavoro toglie una prova di regola: tests/test_regola.py", testo)
         self.assertIn("manca il motivo", testo)
+
+    def test_la_riga_scritta_dallo_stesso_lavoro_non_vale(self):
+        """G45 (1): il lavoro scrive la riga fra le tolte e toglie la marca nello stesso momento → si ferma e lo dice."""
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE,
+                     "tests/prove_di_regola_tolte.txt": "tests/test_regola.py   me la tolgo da solo\n"})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_regola.py", testo)
+        self.assertIn("la riga va approvata prima, con una richiesta a parte", testo)
+        self.assertNotIn("tolta per scelta", testo)
+
+    def test_la_riga_scritta_dallo_stesso_lavoro_e_salvata_non_vale(self):
+        """G45 (1): anche con la riga salvata in un commit del lavoro conta solo la base."""
+        _git(self.repo, "checkout", "-q", "-b", "lavoro")
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE,
+                     "tests/prove_di_regola_tolte.txt": "tests/test_regola.py   me la tolgo da solo\n"})
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "lavoro")
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("la riga va approvata prima, con una richiesta a parte", testo)
+
+    def test_il_motivo_lo_da_la_base_non_il_lavoro(self):
+        """G45 (1): se il lavoro cambia il motivo di una riga già approvata, vale il motivo della base."""
+        self.nella_base({"tests/prove_di_regola_tolte.txt": "tests/test_regola.py   motivo approvato\n"})
+        self.scrivi({"tests/test_regola.py": PROVA_VERDE,
+                     "tests/prove_di_regola_tolte.txt": "tests/test_regola.py   motivo cambiato dal lavoro\n"})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 0, testo)
+        self.assertIn("(motivo approvato)", testo)
+        self.assertNotIn("motivo cambiato", testo)
+
+    def test_una_prova_arrivata_dopo_nella_base_non_sembra_tolta(self):
+        """G45 (2): una prova di regola entrata nella base dopo la partenza del lavoro non è «tolta» dal lavoro."""
+        self.nella_base({"tests/test_arrivata_dopo.py": MARCATA})
+        self.assertFalse((self.repo / "tests" / "test_arrivata_dopo.py").exists())
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 0, testo)
+        self.assertNotIn("toglie", testo)
+        self.assertIn("Prove di regola: tests.test_altra tests.test_regola", testo)
+
+    def test_dal_punto_di_partenza_la_marca_tolta_si_vede_lo_stesso(self):
+        """G45 (2): con la base andata avanti, togliere la marca da una prova che c'era alla partenza ferma ancora."""
+        self.nella_base({"tests/test_arrivata_dopo.py": MARCATA})
+        self.scrivi({"tests/test_altra.py": PROVA_VERDE})
+        codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("questo lavoro toglie una prova di regola: tests/test_altra.py", testo)
+        self.assertNotIn("test_arrivata_dopo", testo)
+
+    def test_punto_di_partenza_che_non_si_trova_ferma(self):
+        """G45 (2): base senza storia in comune con il lavoro → non si va avanti."""
+        albero = _git(self.repo, "hash-object", "-t", "tree", "-w", os.devnull).strip()  # l'albero vuoto
+        orfano = _git(self.repo, "commit-tree", albero, "-m", "orfano").strip()
+        _git(self.repo, "update-ref", "refs/remotes/origin/orfano", orfano)
+        self.assertIsNone(prove_di_regola.punto_di_partenza(self.repo, "origin/orfano"))
+        codice, testo = self.lancia("--base", "origin/orfano")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/orfano", testo)
+
+    def test_elenco_della_base_che_non_si_legge_ferma(self):
+        """G45 (1): se l'elenco delle tolte della base c'è ma non si legge, non si va avanti."""
+        self.nella_base({"tests/prove_di_regola_tolte.txt": "tests/test_regola.py   motivo approvato\n"})
+        vero = prove_di_regola._git
+
+        def finto(cartella, *argomenti):
+            if argomenti[0] == "show" and argomenti[-1].endswith(prove_di_regola.TOLTE):
+                return subprocess.CompletedProcess(argomenti, 128, "", "rotto")
+            return vero(cartella, *argomenti)
+
+        with mock.patch.object(prove_di_regola, "_git", side_effect=finto):
+            self.assertIsNone(prove_di_regola.tolte_nella_base(self.repo, "origin/sviluppo"))
+            codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/sviluppo", testo)
+
+    def test_elenco_della_base_che_git_non_sa_cercare_ferma(self):
+        """G45 (1): se git non riesce nemmeno a dire se l'elenco c'è nella base, non vuol dire «elenco vuoto»."""
+        vero = prove_di_regola._git
+
+        def finto(cartella, *argomenti):
+            if argomenti[0] == "ls-tree":
+                return subprocess.CompletedProcess(argomenti, 128, "", "rotto")
+            return vero(cartella, *argomenti)
+
+        with mock.patch.object(prove_di_regola, "_git", side_effect=finto):
+            self.assertIsNone(prove_di_regola.tolte_nella_base(self.repo, "origin/sviluppo"))
+            codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/sviluppo", testo)
 
     def test_una_prova_di_regola_nuova_gira(self):
         """Una prova di regola che nella base non c'è ancora gira insieme a quelle della base."""

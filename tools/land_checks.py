@@ -214,6 +214,24 @@ def fogli_attributi_cambiati(base: str) -> list[str]:
     return sorted(nome for nome in nomi if Path(nome).name.lower() == ".gitattributes")
 
 
+MYPY_NEL_CODICE = re.compile(r"^\s*#\s*mypy\s*:", re.IGNORECASE)
+TIPI_ZITTITI = "tipi: il controllo non si zittisce dal codice"
+
+
+def tipi_zittiti(base: str, added: dict[str, dict[int, str]]) -> list[tuple[str, int, str]]:
+    """G45: una riga nuova «# mypy: …» in un file Python e un file .pyi nuovo cambiano il controllo dei tipi dal codice
+    (per un file intero, o per il modulo accanto). Sono rilievi sempre: qui il commento `land-ok` non vale.
+    «# type: ignore» resta com'è."""
+    found: list[tuple[str, int, str]] = []
+    for path, righe in added.items():
+        if path.lower().endswith((".py", ".pyi")):
+            found += [(path, numero, f"{TIPI_ZITTITI} (riga «# mypy:» nuova)")
+                      for numero, testo in righe.items() if MYPY_NEL_CODICE.match(testo)]
+    nuovi = git("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", f"{base}...HEAD").split("\0")
+    found += [(nome, 0, f"{TIPI_ZITTITI} (file .pyi nuovo)") for nome in sorted(nuovi) if nome.lower().endswith(".pyi")]
+    return found
+
+
 def controlla(base: str | None = None) -> int:
     """0 solo se i controlli hanno letto i cambi e non c'è niente da correggere (G47: mai 0 se git non ha risposto)."""
     try:
@@ -232,10 +250,11 @@ def _controlla(base: str) -> int:
         return 1
     added = added_lines(base)
     files = sorted(added)
-    if not files:
+    zittiti = tipi_zittiti(base, added)  # G45: anche un file .pyi nuovo e vuoto (senza righe nuove) conta
+    if not files and not zittiti:
         print("Controlli di qualità: nessun file modificato.")
         return 0
-    problems = tool_findings(files, added) + utf8_findings(files) + privacy_findings(added)
+    problems = zittiti + tool_findings(files, added) + utf8_findings(files) + privacy_findings(added)
     messaggi = git("log", "--format=%B%x00", f"{base}..HEAD").split("\x00")
     problems += [("(commit)", 0, f"correzione senza prova in tests/: {t}") for t in fix_con_prova.controlla(messaggi, files)]
     for path in files:
