@@ -295,6 +295,81 @@ class TestDentroUnEsecutoreConIlNomeScrittoAPezzi(Base):
         self.assertIsNone(mp._tutti_i_riletti("bash -c " + shlex.quote("git log " + "x " * mp._LUNGHEZZA)))
 
 
+class TestIlNomeDelComandoDaUnTestoRiletto(unittest.TestCase):
+    """G85 punti 8 e 9, la riga che ferma con il motivo «il nome del comando arriva da un testo» quando lo trova
+    in un testo riletto dal programma di dentro. Fuori, le virgolette di fuori nascondono il nome di git: solo
+    rileggendo il testo si vede che dopo git il comando arriva da `$(…)`, da apici rovesciati o da una variabile.
+    Una prova per famiglia; ognuna guarda il motivo esatto, sui tre rami."""
+
+    def fermi_con_il_motivo(self, comandi):
+        for ramo in RAMI:
+            for c in comandi:
+                with self.subTest(comando=c, ramo=ramo):
+                    self.assertEqual(mp.decidi(c, ramo), ("blocca", mp.MOTIVO_GIT_SENZA_NOME))
+
+    def test_nome_fra_virgolette(self):
+        self.fermi_con_il_motivo((
+            f"bash -c '\"git\" $(echo {P}) {INVIO}'",
+            f"bash -c '\"git\" -C . $(echo {P}) {INVIO}'",
+            f"bash -c \"'git' \\$(echo {P}) {INVIO}\"",
+            f"bash -c 'gi\"t\" $X {INVIO}'",
+            f"bash -c '\"/usr/bin/git\" $(echo {P}) {INVIO}'",
+        ))
+
+    def test_nome_con_la_barra(self):
+        self.fermi_con_il_motivo((
+            f"bash -c 'g\\it $(cat f) {INVIO}'",
+            f"sh -c 'g\\it {B}cat f{B} {INVIO}'",
+            f"eval 'g\\it \"$(cat f)\" {INVIO}'",
+        ))
+
+    def test_comando_fra_apici_rovesciati(self):
+        self.fermi_con_il_motivo((
+            f"bash -c '\"git\" {B}cat f{B} {INVIO}'",
+            f"bash -c '\"git\" \"{B}cat f{B}\" origin'",
+            f"eval '\"git\" {B}cat f{B} {INVIO}'",
+        ))
+
+    def test_comando_fra_parentesi_senza_virgolette(self):
+        self.fermi_con_il_motivo((
+            f"bash -c '\"git\" $(echo {P}) {INVIO}'",
+            f"sh -c '\"git\" $(echo {P}) {INVIO}'",
+            f"watch 'g\\it $(echo {P}) origin'",
+        ))
+
+    def test_comando_fra_parentesi_con_le_virgolette(self):
+        self.fermi_con_il_motivo((
+            f"bash -c '\"git\" \"$(echo {P})\" {INVIO}'",
+            "bash -c 'x=1; \"git\"   \"$(cat f)\"'",
+            f"bash -c '\"git\" \"$X\" {INVIO}'",
+            f"sh -c '\"git\" \"$X\" {INVIO}'",
+        ))
+
+    def test_tre_esecutori_diversi(self):
+        forma = f'"git" $(echo {P}) {INVIO}'
+        self.fermi_con_il_motivo((
+            "bash -c " + shlex.quote(forma),
+            "sh -c " + shlex.quote(forma),
+            "eval " + shlex.quote(forma),
+            "watch " + shlex.quote('"git" "$(cat f)" origin'),
+            "watch " + shlex.quote(f'"/usr/bin/git" $(echo {P}) origin'),
+            "python3 -c " + shlex.quote(f"import os; os.system({forma!r})"),
+        ))
+
+    def test_senza_i_testi_riletti_sono_libere(self):
+        # le stesse forme senza rileggere il testo di dentro: nessun'altra regola le ferma
+        forme = (f"bash -c '\"git\" $(echo {P}) {INVIO}'", f"sh -c 'g\\it {B}cat f{B} {INVIO}'",
+                 f"eval '\"git\" {B}cat f{B} {INVIO}'", f"bash -c '\"git\" \"$X\" {INVIO}'",
+                 "watch " + shlex.quote('"git" "$(cat f)" origin'))
+        with mock.patch.object(mp, "_tutti_i_riletti", lambda testo: []):
+            for c in forme:
+                with self.subTest(comando=c):
+                    self.assertIsNone(mp.decidi(c, "ai/x"))
+
+    def test_il_motivo_lo_dice(self):
+        self.assertIn("arriva da un testo", mp.MOTIVO_GIT_SENZA_NOME)
+
+
 @unittest.skipUnless(shutil.which("bash"), "serve bash")
 class TestLaShellSpezzaDavvero(unittest.TestCase):
     """Con la shell vera e un `git` finto (uno script che stampa le sue parole): nessun git vero, nessun invio."""
