@@ -25,6 +25,22 @@ class TestSonarFalsiPositivi(unittest.TestCase):
         comando = "curl -X POST https://sonarcloud.io/api/issues/do_transition -d transition=wontfix"
         self.assertEqual(sonar_falsi_positivi.decidi(comando, "")[0], "blocca")
 
+    def test_k15_accettata_sicura_e_cambio_di_stato_bloccati(self):
+        for comando in ("curl -X POST https://sonarcloud.io/api/hotspots/change_status -d hotspot=AX -d status=REVIEWED",
+                        "curl -X POST https://sonarcloud.io/api/hotspots/change_status -d resolution=SAFE",
+                        "curl -X POST https://sonarcloud.io/api/issues/do_transition -d transition=accept",
+                        "curl -X POST https://sonarcloud.io/api/issues/do_transition -d transition=confirm",
+                        "gh api sonar -f resolution=safe"):
+            with self.subTest(comando):
+                self.assertEqual(sonar_falsi_positivi.decidi(comando, "")[0], "blocca")
+
+    def test_k15_la_lettura_con_intestazione_accept_resta_permessa(self):
+        for comando in ('curl -H "Accept: application/json" https://sonarcloud.io/api/issues/search?pullRequest=7',
+                        "curl -s https://sonarcloud.io/api/hotspots/search?status=TO_REVIEW",
+                        "curl -s https://sonarcloud.io/api/issues/search?tags=unsafe-code"):
+            with self.subTest(comando):
+                self.assertIsNone(sonar_falsi_positivi.decidi(comando, ""))
+
     def test_segno_che_nasconde_bloccato(self):
         risultato = sonar_falsi_positivi.decidi("", "valore = 1  # " + SEGNO)
         self.assertEqual(risultato[0], "blocca")

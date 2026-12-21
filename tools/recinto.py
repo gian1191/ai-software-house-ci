@@ -23,6 +23,7 @@ senza cambiare chi usa `comando`.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import pwd
 import re
@@ -37,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-from tools import cache_controlli, sistema
+from tools import ambiente_pulito, cache_controlli, sistema
 
 PROGRAMMA_MAC = "/usr/bin/sandbox-exec"  # solo-mac: ok (scelto con sistema.nome; Linux = ordine O05)
 
@@ -64,6 +65,18 @@ CARTELLE_DEI_PROGRAMMI = ("bin", "sbin")
 # serve per far girare i controlli (land_checks) e il Python della casa (.venv).
 CASA_PRIVATA = ("runs", "work", "databases", "analisi", "skills-sorgenti", "regole", ".claude",
                 "house-config.json")
+# K44: i file delle chiavi e dei certificati privati nelle cartelle della casa (tenuti fuori da GitHub come
+# i .env): mai leggibili, anche scritti con le maiuscole. Quelli delle librerie del Python della casa (.venv:
+# i certificati pubblici delle autorità, per esempio di certifi) restano leggibili.
+ESTENSIONI_DELLE_CHIAVI = ("pem", "key", "p12")
+# Nel lavoro si riaprono solo i .pem delle librerie Python (sotto una cartella site-packages): sono i certificati
+# pubblici, per esempio quello di certifi che pip e httpx leggono, quando il progetto ha il suo .venv nel lavoro.
+# I .key e i .p12 restano chiusi anche lì, e i .pem fuori dalle librerie pure.
+LIBRERIE_PYTHON = "site-packages"
+CERTIFICATI_DELLE_LIBRERIE = ("pem",)
+# K48: se git non sa dire di quale progetto è copia la casa che gira, si nasconde anche questa
+# cartella della cartella personale, se c'è (l'unico percorso scritto a mano).
+CASA_DI_RIPIEGO = "Ai-Software-House"
 
 # Cartelle provvisorie in comune con il resto del computer (la $TMPDIR dell'utente sta sotto
 # /private/var/folders): dal recinto non si leggono e non si scrivono (K43).
@@ -153,6 +166,7 @@ NOMI_CHIUSI_ACCANTO_AI_PROGRAMMI = (r"\.env[^/]*", r"\.npmrc", r"\.netrc", r"cre
 CARTELLE_CHIUSE_ACCANTO_AI_PROGRAMMI = (r"\.ssh", r"\.aws", r"\.config/gh")
 # I soli file di /dev che servono: buttare l'uscita (/dev/null), numeri a caso, e i canali già aperti
 # del comando (/dev/fd: la sua entrata e la sua uscita). Non il terminale (/dev/tty) né i dischi.
+# K44: in /dev si scrive solo qui (niente file nuovi): già più stretto di /dev/null, /dev/tty e /dev/dtracehelper.
 DISPOSITIVI_LETTI_E_SCRITTI = ("/dev/null",)
 DISPOSITIVI_SOLO_LETTI = ("/dev/zero", "/dev/random", "/dev/urandom")
 CANALI_APERTI = "/dev/fd"
@@ -178,6 +192,45 @@ class ProgrammaRimastoAcceso(RecintoMancante):
 def casa_della_casa() -> Path:
     """La cartella della casa (la stessa di orchestrator.HOUSE_DIR)."""
     return Path(os.getenv("ASH_HOME", Path(__file__).resolve().parent.parent)).resolve()
+
+
+def _partenza() -> Path:
+    """La cartella da cui gira questo codice: la casa vera o una sua copia (work/<tema>)."""
+    return Path(__file__).resolve().parent.parent
+
+
+def _principale(partenza: Path, esegui=subprocess.run) -> Path | None:
+    """La cartella principale del progetto git a cui appartiene `partenza` (per una copia in work/<tema>, la
+    casa vera), letta con `git rev-parse --git-common-dir`. None se git non risponde."""
+    senza_git = {nome: valore for nome, valore in os.environ.items() if not nome.startswith("GIT_")}
+    try:
+        esito = esegui(["git", "-C", str(partenza), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True, timeout=30, check=False, env=senza_git)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    comune = Path(esito.stdout.strip())
+    if esito.returncode != 0 or not comune.is_absolute() or comune.name != ".git":
+        return None
+    return _vero(comune.parent)
+
+
+def case_della_casa(partenza: Path | None = None, case_utente: list[Path] | None = None,
+                    esegui=subprocess.run) -> list[Path]:
+    """K48: tutte le cartelle della casa che il recinto conosce, per nasconderne le parti private.
+
+    Quella di ASH_HOME se c'è, quella da cui è partito il codice (`partenza`) e la cartella principale del
+    progetto git di cui è copia; se git non risponde, ~/Ai-Software-House se c'è. Così, se la casa gira da
+    una sua copia, restano nascoste anche le sessioni, le impostazioni e le banche dati della casa vera."""
+    partenza = _vero(partenza) if partenza is not None else _partenza()
+    case = [_vero(os.environ["ASH_HOME"])] if os.environ.get("ASH_HOME") else []
+    case.append(partenza)
+    principale = _principale(partenza, esegui)
+    if principale is not None:
+        case.append(principale)
+    else:
+        ripieghi = (c / CASA_DI_RIPIEGO for c in (case_utente if case_utente is not None else _case_utente()))
+        case += [_vero(r) for r in ripieghi if r.is_dir()]
+    return list(dict.fromkeys(case))
 
 
 def _ha_sandbox_exec() -> bool:
@@ -571,6 +624,41 @@ def _chiavi_accanto_ai_programmi(cartelle: list[Path]) -> list[str]:
             f"(regex {_stringa(f'^{_regex_di(c)}/(.*/)?({sottocartelle})(/|$)')}))" for c in cartelle]
 
 
+def _senza_maiuscole(testo: str) -> str:
+    """Una parola come regex che vale con le maiuscole e con le minuscole (pem → [pP][eE][mM])."""
+    return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in testo)
+
+
+def _parti_private(casa: Path, altre: list[Path]) -> list[str]:
+    """Le parti private di tutte le cartelle della casa (K48). Se la casa che gira è una copia che sta dentro
+    una parte privata di un'altra (work/<tema> della casa vera), il suo codice si riapre e si richiudono
+    subito le sue parti private: nel profilo vince l'ultima regola."""
+    private_altre = [c / nome for c in altre for nome in CASA_PRIVATA]
+    righe = [f"(deny file-read* {_sottocartelle(private_altre)})"] if private_altre else []
+    if any(p == casa or p in casa.parents for p in private_altre):
+        righe.append(f"(allow file-read* {_sottocartelle((casa,))})")
+    return [*righe, f"(deny file-read* {_sottocartelle(casa / nome for nome in CASA_PRIVATA)})"]
+
+
+def _chiavi_della_casa(case: list[Path], strumenti: list[Path], lavoro: Path) -> list[str]:
+    """K44: i file .pem, .key e .p12 sotto le cartelle della casa non si leggono. Si riaprono solo quelli
+    degli strumenti che stanno nella casa (il Python della casa e le sue librerie: certificati pubblici) e,
+    nel lavoro, i .pem delle librerie Python (il .venv del progetto: pip e httpx leggono quello di certifi)."""
+    estensioni = "|".join(_senza_maiuscole(e) for e in ESTENSIONI_DELLE_CHIAVI)
+
+    def regole(cartelle):
+        return " ".join(f"(regex {_stringa(f'^{_regex_di(c)}/(.*/)?[^/]*\\.({estensioni})$')})" for c in cartelle)
+
+    righe = [f"(deny file-read* {regole(case)})"]
+    nella_casa = [s for s in strumenti if any(s == c or c in s.parents for c in case)]
+    if nella_casa:
+        righe.append(f"(allow file-read* {regole(nella_casa)})")
+    certificati = "|".join(_senza_maiuscole(e) for e in CERTIFICATI_DELLE_LIBRERIE)
+    librerie = f"^{_regex_di(lavoro)}/(.*/)?{_regex_di(Path(LIBRERIE_PYTHON))}/(.*/)?[^/]*\\.({certificati})$"
+    righe.append(f"(allow file-read* (regex {_stringa(librerie)}))")
+    return righe
+
+
 def _impostazioni_homebrew(strumenti: list[Path], impostazioni: Path) -> list[str]:
     """G41: se la cartella di Homebrew è riaperta, delle sue impostazioni si legge solo quello che serve."""
     if not any(impostazioni == s or s in impostazioni.parents for s in strumenti):
@@ -592,7 +680,9 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
     come seconda difesa: se un giorno una porta venisse aperta per sbaglio, loro la richiudono."""
     lavoro = _vero(worktree)
     case = [_vero(casa_utente)] if casa_utente is not None else _case_utente()
+    conosciute = case_della_casa(casa, case)  # K48: con la casa data, si parte da lei
     casa = _vero(casa) if casa is not None else casa_della_casa()
+    conosciute = list(dict.fromkeys([casa, *conosciute]))
     temp = _vero(provvisoria)
     cache = _vero(cache_controlli.cartella_cache("mypy").parent)
     del_path = _strumenti_del_path(os.environ.get("PATH", "") if percorso is None else percorso, case)
@@ -621,8 +711,8 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         f"(allow file-read* {_sottocartelle((casa, *strumenti))})",
         *_impostazioni_homebrew(strumenti, _vero(impostazioni_homebrew)),
         f"(deny file-read* {_sottocartelle(DATI_DEI_SERVIZI)})",
-        # Le parti private della casa.
-        f"(deny file-read* {_sottocartelle(casa / nome for nome in CASA_PRIVATA)})",
+        # Le parti private della casa, di tutte le cartelle della casa che il recinto conosce (K48).
+        *_parti_private(casa, conosciute[1:]),
         # Le cartelle provvisorie in comune con i programmi che girano fuori: chiuse (K43). Si vede solo
         # che una cartella c'è (i programmi risalgono il percorso), non cosa contiene.
         f"(deny file-read* {_sottocartelle(PROVVISORIE_COMUNI)})",
@@ -641,9 +731,44 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         f"(allow file-read* {_letterali(DISPOSITIVI_SOLO_LETTI)})",
         # La macchina di git del lavoro resta della casa: niente ganci piantati da dentro.
         f"(deny file-write* (subpath {_stringa(lavoro / '.git')}))",
-        # Le chiavi dell'utente e i file che finiscono in .env: mai, nemmeno dentro le cartelle permesse.
+        # I file delle chiavi nelle cartelle della casa (K44), poi le chiavi dell'utente e i file che finiscono
+        # in .env: mai, nemmeno dentro le cartelle permesse.
+        *_chiavi_della_casa(conosciute, strumenti, lavoro),
         f"(deny file-read* {_sottocartelle(fogli_con_chiavi(*case))})",
         f"(deny file-read* {NOMI_CON_CHIAVI})",
         *_chiavi_accanto_ai_programmi([cartella for cartella, profonda in del_path if profonda]),
     ]
     return "\n".join(righe) + "\n"
+
+
+USO = "Uso: python -m tools.recinto --lavoro <cartella di lavoro> -- <comando> [argomenti...]"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """K46: fa girare un comando nel recinto, con la cartella di lavoro data (le prove di session_sync.sh «land»).
+
+    Il comando riceve solo l'ambiente pulito (tools/ambiente_pulito.py) con la casa finta come HOME, e risponde
+    con l'uscita del comando. Se il recinto manca o la cartella non va bene: «non eseguito» e uscita 1."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--" not in argv:
+        print(USO, file=sys.stderr)
+        return 2
+    taglio = argv.index("--")
+    opzioni, cmd = argv[:taglio], argv[taglio + 1:]
+    lettore = argparse.ArgumentParser(prog="python -m tools.recinto", usage=USO)
+    lettore.add_argument("--lavoro", required=True)
+    lavoro = lettore.parse_args(opzioni).lavoro
+    if not cmd:
+        print(USO, file=sys.stderr)
+        return 2
+    try:
+        with chiuso(cmd, lavoro) as dentro:
+            return subprocess.run(dentro.argv, cwd=_vero(lavoro), check=False,
+                                  env=ambiente_pulito.ambiente(dentro.casa_finta)).returncode
+    except RecintoMancante as errore:
+        print(f"non eseguito: {errore}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

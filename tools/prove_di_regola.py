@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import riferimento_git
+from tools import ambiente_pulito, recinto, riferimento_git
 
 MARCA = "# prova-di-regola"
 TOLTE = "prove_di_regola_tolte.txt"  # nella cartella delle prove: «tests/test_x.py  motivo», una riga per prova
@@ -115,7 +115,42 @@ def main(argv: list[str] | None = None) -> int:
         print("Nessuna prova di regola.")
         return 0
     print("Prove di regola:", " ".join(elenco))
-    return subprocess.run([sys.executable, "-m", "unittest", *elenco], cwd=cartella, check=False).returncode
+    return lancia(elenco, cartella)
+
+
+def casa_per_il_recinto(cartella: Path, esegui=subprocess.run) -> Path | None:
+    """La casa da dare al recinto quando le prove partono dal ramo di una sessione (work/<tema> della casa vera,
+    con il codice della copia stessa): la cartella principale del progetto git. Senza, la casa sarebbe la copia
+    stessa e il recinto rifiuterebbe il lavoro («tocca la casa»). None se ASH_HOME c'è già o se non serve."""
+    if os.environ.get("ASH_HOME"):
+        return None
+    vera = cartella.resolve()
+    principale = recinto._principale(vera, esegui)
+    if principale is None or principale == vera or (principale / "work") not in vera.parents:
+        return None
+    return principale
+
+
+def lancia(elenco: list[str], cartella: Path) -> int:
+    """K46: le prove girano nel recinto, con l'ambiente pulito e la casa finta come HOME (niente chiavi del
+    computer). Se il recinto manca o non accetta la cartella: «non eseguito» con il motivo, e uscita 1."""
+    casa = casa_per_il_recinto(cartella)
+    prima = os.environ.get("ASH_HOME")
+    if casa is not None:
+        os.environ["ASH_HOME"] = str(casa)
+    try:
+        with recinto.chiuso([sys.executable, "-m", "unittest", *elenco], cartella) as dentro:
+            return subprocess.run(dentro.argv, cwd=cartella, check=False,
+                                  env=ambiente_pulito.ambiente(dentro.casa_finta)).returncode
+    except recinto.RecintoMancante as errore:
+        print(f"Prove di regola: non eseguito: {errore}")
+        return 1
+    finally:
+        if casa is not None:
+            if prima is None:
+                os.environ.pop("ASH_HOME", None)
+            else:
+                os.environ["ASH_HOME"] = prima
 
 
 if __name__ == "__main__":

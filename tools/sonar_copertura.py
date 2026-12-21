@@ -118,8 +118,10 @@ def _dove(voci) -> str:
         return ""
 
 
-def nuovi_problemi(token: str, numero: str) -> str | None:
-    """Segnalazioni aperte e punti di sicurezza da rivedere che la PR porta in più rispetto a main."""
+def nuovi_problemi(token: str, numero: str, chi: str = "sviluppo") -> str | None:
+    """Segnalazioni aperte e punti di sicurezza da rivedere che la PR porta in più rispetto a main.
+
+    È la misura della porta di main e (K15) anche di quella di sviluppo: `chi` dice soltanto di chi si parla."""
     segnalazioni = _chiedi(token, "issues/search", componentKeys=PROGETTO, pullRequest=numero, resolved="false", ps=ELENCO_MASSIMO)
     punti = _chiedi(token, "hotspots/search", projectKey=PROGETTO, pullRequest=numero, status="TO_REVIEW", ps=1)
     try:
@@ -128,9 +130,27 @@ def nuovi_problemi(token: str, numero: str) -> str | None:
         raise CoperturaNonLetta("Sonar ha risposto con segnalazioni che non capisco") from errore
     if quante == 0 and da_rivedere == 0:
         return None
+    totale = quante + da_rivedere
     dove = _dove(segnalazioni.get("issues"))
-    return (f"sviluppo porta {quante} segnalazioni nuove e {da_rivedere} punti di sicurezza da rivedere su Sonar: correggili"
+    return (f"{chi} porta {totale} {'problema nuovo' if totale == 1 else 'problemi nuovi'} su Sonar "
+            f"({quante} segnalazioni nuove e {da_rivedere} punti di sicurezza da rivedere): correggili"
             + (f" ({dove})" if dove else ""))
+
+
+def copertura_nuova(token: str, numero: str) -> float | None:
+    """Copertura del codice nuovo della PR (new_coverage); None se Sonar non la dà (per esempio: niente righe nuove)."""
+    dati = _chiedi(token, "measures/component", component=PROGETTO, metricKeys="new_coverage", pullRequest=numero)
+    try:
+        for misura in dati["component"].get("measures", []):
+            if misura.get("metric") != "new_coverage":
+                continue
+            valore = misura.get("value", misura.get("period", {}).get("value"))
+            if valore is None and misura.get("periods"):
+                valore = misura["periods"][0].get("value")
+            return None if valore is None else float(valore)
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError) as errore:
+        raise CoperturaNonLetta("Sonar ha risposto con una copertura del codice nuovo che non capisco") from errore
+    return None
 
 
 def peggioramenti(token: str, numero: str, di_main: float) -> str | None:

@@ -30,7 +30,7 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
-from tools import notifica_esito
+from tools import ambiente_pulito, notifica_esito, recinto
 
 RADICE = Path(__file__).resolve().parent.parent
 RAPPORTO = RADICE / "runs" / "mutazioni-critici.json"
@@ -105,16 +105,19 @@ def prove_del(modulo: str, radice: Path) -> list[str]:
 
 
 def _lancia(prove: list[str], copia: Path, limite: float) -> subprocess.CompletedProcess:
-    # niente .pyc: una mutazione della stessa lunghezza, scritta nello stesso secondo, userebbe il codice vecchio
-    return subprocess.run([sys.executable, "-m", "unittest", *prove], cwd=copia, capture_output=True, text=True,
-                          errors="replace", check=False, timeout=limite,
-                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    """Le prove nel recinto (K46), con l'ambiente pulito e la casa finta come HOME: niente chiavi del computer.
+    Se il recinto manca alza recinto.RecintoMancante."""
+    with recinto.chiuso([sys.executable, "-m", "unittest", *prove], copia) as dentro:
+        # niente .pyc: una mutazione della stessa lunghezza, scritta nello stesso secondo, userebbe il codice vecchio
+        return subprocess.run(dentro.argv, cwd=copia, capture_output=True, text=True, errors="replace", check=False,
+                              timeout=limite,
+                              env={**ambiente_pulito.ambiente(dentro.casa_finta), "PYTHONDONTWRITEBYTECODE": "1"})
 
 
 def le_prove_passano(prove: list[str], copia: Path, limite: float = LIMITE) -> bool:
     try:
         return _lancia(prove, copia, limite).returncode == 0
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, recinto.RecintoMancante):
         return False
 
 
@@ -130,6 +133,8 @@ def base(prove: list[str], copia: Path, limite: float = LIMITE_BASE) -> tuple[st
         esito = _lancia(prove, copia, limite)
     except subprocess.TimeoutExpired:
         return "lente", []
+    except recinto.RecintoMancante as errore:  # K46: senza recinto le prove non partono
+        return f"non eseguito: {errore}", []
     return ("", []) if esito.returncode == 0 else ("rosse", prove_cadute(esito.stderr))
 
 
@@ -236,8 +241,13 @@ def _nomi(moduli: list[str]) -> str:
 def _avviso_base(rosse: list[str], esiti: dict) -> str:
     """Le prime due righe per i pezzi le cui prove non passano già prima dei cambi."""
     prima = next((p for m in rosse for p in esiti[m].get("base_prove", [])), "")
-    lente = all(esiti[m].get("base_motivo") == "lente" for m in rosse)
-    perche = "stanotte ci hanno messo troppo tempo" if lente else "stanotte erano rosse già prima dei miei cambi"
+    motivi = [esiti[m].get("base_motivo", "") for m in rosse]
+    if all(motivo.startswith("non eseguito") for motivo in motivi):  # K46: il recinto mancava
+        perche = "stanotte non sono partite, il recinto mancava"
+    elif all(motivo == "lente" for motivo in motivi):
+        perche = "stanotte ci hanno messo troppo tempo"
+    else:
+        perche = "stanotte erano rosse già prima dei miei cambi"
     coda = f": {prima.rsplit('.', 1)[-1]}" if prima else ""
     return f"Le prove di {_nomi(rosse)} non passano di notte{coda}\nPerché: {perche}"
 

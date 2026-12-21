@@ -472,6 +472,20 @@ tools/hooks/main_protetto.py
 tools/untrusted.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G89)
 tools/hooks/main_protetto.py
+# 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L70, ordini K44, K48, K46)
+tools/recinto.py
+tools/mutazioni_critici.py
+tools/prove_di_regola.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L273, ordine K98)
+tools/untrusted.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L312, ordine K15)
+tools/controlli_pubblici.py
+tools/sonar_copertura.py
+tools/verde_per_unire.py
+tools/hooks/sonar_falsi_positivi.py
+tools/sonar_gate_condizioni.py
+tools/sonar_segnalazioni.py
+docs/archivio/sonarcloud.properties
 # 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L274, ordine K99)
 tools/limite_tempo.py
 tools/controlli_qui.py

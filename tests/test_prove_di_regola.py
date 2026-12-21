@@ -2,6 +2,7 @@
 # prova-di-regola
 import contextlib
 import io
+import os
 import re
 import runpy
 import subprocess
@@ -11,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import prove_di_regola, test_mirati
+from tools import prove_di_regola, recinto, test_mirati
 
 RADICE = Path(__file__).resolve().parent.parent
 GUARDA_TUTTO = re.compile(r'\["grep"|"ls-files"|(?:RADICE|ROOT|REPO_ROOT|repo_root)\b[^\n]*\.rglob\(|HOOKS_DIR\.glob\(')
@@ -32,13 +33,72 @@ class ProveDiRegolaTest(unittest.TestCase):
         self.assertEqual(scelti, ["test_cosa", "test_regola"])
 
     def test_lancio(self):
+        """K46: le prove di regola girano nel recinto, con l'ambiente pulito (niente chiavi del computer)."""
+        cartelle = []
+
+        @contextlib.contextmanager
+        def recinto_finto(cmd, cartella, **opzioni):
+            cartelle.append(cartella)
+            yield recinto.Chiuso(["avvolto", *cmd], Path("/provvisoria"), Path("/provvisoria/casa"))
+
         with tempfile.TemporaryDirectory() as tmp:
             radice = finto_repo(tmp)
             esito = subprocess.CompletedProcess([], 3)
             with mock.patch.object(Path, "cwd", return_value=radice), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.object(recinto, "chiuso", recinto_finto), \
+                    mock.patch.dict(os.environ, {"CHIAVE_FINTA": "segreta"}), \
                     mock.patch.object(subprocess, "run", return_value=esito) as finto:
                 self.assertEqual(prove_di_regola.main(), 3)
-        self.assertEqual(finto.call_args.args[0][-1], "tests.test_regola")
+        self.assertEqual(cartelle, [radice])
+        self.assertEqual(finto.call_args.args[0], ["avvolto", sys.executable, "-m", "unittest", "tests.test_regola"])
+        self.assertNotIn("CHIAVE_FINTA", finto.call_args.kwargs["env"])
+        self.assertEqual(finto.call_args.kwargs["env"]["HOME"], "/provvisoria/casa")
+
+    def test_dal_ramo_di_una_sessione_la_casa_del_recinto_e_la_casa_vera(self):
+        """K46 (L70): da work/<tema> la casa del recinto è la cartella principale, poi ASH_HOME torna com'era."""
+        with tempfile.TemporaryDirectory() as tmp:
+            principale = Path(tmp).resolve() / "casa"
+            copia = principale / "work" / "tema"
+            copia.mkdir(parents=True)
+
+            def git_finto(argv, **opzioni):
+                return subprocess.CompletedProcess(argv, 0, stdout=f"{principale / '.git'}\n")
+
+            with mock.patch.dict(os.environ, {"ASH_HOME": ""}):
+                self.assertEqual(prove_di_regola.casa_per_il_recinto(copia, git_finto), principale)
+                self.assertIsNone(prove_di_regola.casa_per_il_recinto(principale, git_finto))
+                self.assertIsNone(prove_di_regola.casa_per_il_recinto(Path(tmp), git_finto))
+            with mock.patch.dict(os.environ, {"ASH_HOME": str(principale)}):
+                self.assertIsNone(prove_di_regola.casa_per_il_recinto(copia, git_finto))
+
+            viste = []
+
+            @contextlib.contextmanager
+            def recinto_finto(cmd, cartella, **opzioni):
+                viste.append(os.environ.get("ASH_HOME"))
+                yield recinto.Chiuso(["avvolto", *cmd], Path("/provvisoria"), Path("/provvisoria/casa"))
+
+            for prima in (None, "/altra/casa"):
+                with self.subTest(prima=prima), mock.patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("ASH_HOME", None)
+                    if prima:
+                        os.environ["ASH_HOME"] = prima
+                    with mock.patch.object(prove_di_regola, "casa_per_il_recinto", return_value=principale), \
+                            mock.patch.object(recinto, "chiuso", recinto_finto), \
+                            mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+                        self.assertEqual(prove_di_regola.lancia(["tests.test_regola"], copia), 0)
+                    self.assertEqual(viste[-1], str(principale))
+                    self.assertEqual(os.environ.get("ASH_HOME"), prima)
+
+    def test_senza_recinto_non_eseguito(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            uscita = io.StringIO()
+            with mock.patch.object(Path, "cwd", return_value=finto_repo(tmp)), contextlib.redirect_stdout(uscita), \
+                    mock.patch.object(recinto, "chiuso", side_effect=recinto.RecintoMancante("recinto mancante: prova")), \
+                    mock.patch.object(subprocess, "run") as finto:
+                self.assertEqual(prove_di_regola.main(), 1)
+        finto.assert_not_called()
+        self.assertIn("Prove di regola: non eseguito: recinto mancante: prova", uscita.getvalue())
 
     def test_senza_prove_marcate(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Path, "cwd", return_value=Path(tmp)), \

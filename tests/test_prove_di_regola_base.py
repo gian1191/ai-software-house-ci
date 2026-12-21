@@ -24,6 +24,12 @@ def _git(cartella: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cartella), *args], capture_output=True, text=True, check=True).stdout
 
 
+def setUpModule():
+    # K46: le prove di regola girano nel recinto; dove manca (Linux, fino a O05) lascia passare il comando
+    from tests.recinto_finto import senza_recinto_dove_manca
+    senza_recinto_dove_manca()
+
+
 class ProveDiRegolaDallaBase(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp(prefix="g17-regole-"))
