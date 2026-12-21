@@ -1,18 +1,19 @@
 """Manda avanti un comando e lo ferma da solo (con i suoi figli) se supera un tempo massimo.
 
 K55: un figlio può staccarsi dal gruppo del comando (`fork` + `setsid`) e `killpg` non lo raggiunge più.
-Allo scadere, dopo `killpg`, si cercano i processi rimasti in due modi, che vanno uguali su Mac e Linux
-senza programmi da installare:
+Si cercano i processi rimasti in due modi, che vanno uguali su Mac e Linux senza programmi da installare:
 - un segno unico messo nell'ambiente del comando (NOME_SEGNO): i figli lo ereditano anche se cambiano
   gruppo. Su Linux si legge /proc/<numero>/environ, sul Mac `ps -E` (l'ambiente dei propri processi);
-- l'albero dei discendenti preso nel momento in cui il tempo scade (numero e padre, dallo stesso elenco): prende
-  anche un figlio staccato che si è svuotato l'ambiente, finché chi l'ha acceso è vivo.
+- l'albero dei discendenti, preso mentre il comando lavora (ogni INTERVALLO_ELENCO secondi) e allo scadere:
+  chi è stato visto una volta resta nell'elenco con il suo testo (comando e ambiente), anche se poi si
+  svuota l'ambiente e il padre muore (K99).
 Si guardano solo i processi dello stesso utente. Quelli trovati si fermano (prima SIGTERM, poi SIGKILL);
 se ne resta acceso anche uno solo si scrive «resta acceso un processo: <numero>» e si restituisce
 CODICE_RESTA_ACCESO, che per chi chiama è rosso come CODICE_SCADUTO.
-Un figlio che si svuota l'ambiente e il cui padre è già morto qui sfugge: su Linux la chiusura completa
-arriva con il recinto dell'ordine O05 (`--die-with-parent`); sul Mac il recinto spegne alla fine chi
-lavora nella cartella del lavoro (G37, tools/recinto.py).
+K99: la ricerca si fa anche quando il comando finisce in tempo. Allo scadere, un processo nato durante il
+lavoro (assente dall'elenco preso prima di lanciare) e rimasto senza padre è un dubbio: potrebbe essere un
+pezzo del comando che si è tolto il segno prima di essere visto. Non si ferma (potrebbe essere di altri), ma
+si dà CODICE_RESTA_ACCESO e mai CODICE_SCADUTO.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ CODICE_SCADUTO = 124
 CODICE_RESTA_ACCESO = 125  # tempo scaduto e un processo non si è lasciato fermare: rosso
 NOME_SEGNO = "ASH_LIMITE_TEMPO_SEGNO"
 SECONDI_DI_GARBO = 1.0  # dopo SIGTERM, quanto si aspetta prima di SIGKILL
+INTERVALLO_ELENCO = 2.0  # ogni quanti secondi, mentre il comando lavora, si aggiorna l'elenco dei suoi discendenti
 PROC = Path("/proc")
 
 
@@ -129,36 +131,124 @@ def _ferma_rimasti(segno: str, discendenti: dict[int, str]) -> list[int]:
     return _rimasti(segno, discendenti)
 
 
+def _aggiungi_discendenti(radice: int, processi: dict[int, tuple[int, str]], noti: dict[int, str]) -> None:
+    """Mette in `noti` i discendenti di `radice` e quelli dei processi già noti ancora accesi (stesso testo).
+
+    Così un nipote visto una volta resta nell'elenco anche se suo padre muore e lui passa al processo 1."""
+    radici = [radice] + [n for n, testo in noti.items() if n in processi and _stesso(processi[n][1], testo)]
+    for numero in radici:
+        for figlio, testo in _discendenti(numero, processi).items():
+            if figlio in processi:
+                noti[figlio] = testo
+
+
+def _aggiorna(radice: int, noti: dict[int, str]) -> bool:
+    """Aggiorna l'elenco dei discendenti; False se l'elenco dei processi non si legge (es. `ps` vietato)."""
+    try:
+        _aggiungi_discendenti(radice, _processi(), noti)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def _aspetta(p: subprocess.Popen, secondi: int, noti: dict[int, str]) -> int:
+    """Aspetta il comando fino a `secondi`, aggiornando intanto l'elenco dei discendenti; allo scadere TimeoutExpired."""
+    fine = time.monotonic() + secondi
+    leggi = True
+    while True:
+        resto = fine - time.monotonic()
+        if resto <= 0:
+            raise subprocess.TimeoutExpired(p.args, secondi)
+        try:
+            return p.wait(timeout=min(INTERVALLO_ELENCO, resto))
+        except subprocess.TimeoutExpired:
+            leggi = leggi and _aggiorna(p.pid, noti)
+
+
+def _antenati(numero: int, processi: dict[int, tuple[int, str]]) -> set[int]:
+    """I padri di `numero`, fino in cima (lui escluso)."""
+    trovati: set[int] = set()
+    while numero in processi and processi[numero][0] not in trovati:
+        numero = processi[numero][0]
+        trovati.add(numero)
+    return trovati
+
+
+def _orfani_nuovi(prima: dict[int, tuple[int, str]] | None, esclusi) -> list[int]:
+    """Processi dell'utente nati durante il lavoro e rimasti senza padre: adottati dal processo 1 o da un
+    antenato di questo programma (su Linux può essere lui a raccogliere gli orfani). Senza l'elenco di prima
+    non si può dire chi è nuovo: OSError."""
+    if prima is None:
+        raise OSError("manca l'elenco dei processi preso prima di lanciare il comando")
+    adesso = _processi()
+    io = os.getpid()
+    adottivi = {1} | _antenati(io, adesso)
+    return sorted(n for n, (padre, _) in adesso.items()
+                  if n not in prima and n != io and n not in esclusi and padre in adottivi)
+
+
+def _finito(codice: int, radice: int, segno: str, noti: dict[int, str]) -> int:
+    """K99: il comando è finito in tempo, ma un pezzo staccato può essere ancora acceso: si cerca e si ferma."""
+    noti.pop(radice, None)  # il comando stesso è finito: il suo numero può tornare libero
+    try:
+        trovati = _rimasti(segno, noti)
+        rimasti = _ferma_rimasti(segno, noti) if trovati else []
+    except (OSError, subprocess.SubprocessError) as errore:
+        print(f"Non riesco a cercare i pezzi staccati rimasti accesi: {errore}", file=sys.stderr)
+        return codice
+    if rimasti:
+        print(f"resta acceso un processo: {', '.join(str(n) for n in rimasti)}", file=sys.stderr)
+        return CODICE_RESTA_ACCESO
+    if trovati:
+        print(f"Fermato un pezzo staccato rimasto acceso: {', '.join(str(n) for n in trovati)}", file=sys.stderr)
+    return codice
+
+
+def _scaduto(p: subprocess.Popen, secondi: int, segno: str, noti: dict[int, str],
+             prima: dict[int, tuple[int, str]] | None) -> int:
+    """Il tempo è scaduto: ferma il gruppo, poi chi è rimasto; dice CODICE_SCADUTO solo se non resta alcun dubbio."""
+    _aggiorna(p.pid, noti)  # senza l'elenco adesso, restano quello preso prima e il segno nell'ambiente
+    gruppo = os.getpgid(p.pid)
+    os.killpg(gruppo, signal.SIGTERM)
+    try:
+        p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(gruppo, signal.SIGKILL)
+        p.wait()
+    noti.pop(p.pid, None)  # il comando stesso è finito: il suo numero può tornare libero
+    try:
+        rimasti = _ferma_rimasti(segno, noti)
+        dubbi = [] if rimasti else _orfani_nuovi(prima, noti)
+    except (OSError, subprocess.SubprocessError) as errore:
+        print(f"Fermato dopo {secondi} secondi, ma non riesco a controllare se resta acceso un processo: "
+              f"{errore}", file=sys.stderr)
+        return CODICE_RESTA_ACCESO
+    if rimasti:
+        print(f"resta acceso un processo: {', '.join(str(n) for n in rimasti)}", file=sys.stderr)
+        return CODICE_RESTA_ACCESO
+    if dubbi:
+        print(f"Fermato dopo {secondi} secondi, ma non riesco a controllare se resta acceso un processo: "
+              f"nati durante il lavoro e senza padre {', '.join(str(n) for n in dubbi)}", file=sys.stderr)
+        return CODICE_RESTA_ACCESO
+    print(f"Fermato dopo {secondi} secondi: tempo massimo superato", file=sys.stderr)
+    return CODICE_SCADUTO
+
+
 def esegui_con_limite(argv: list[str], secondi: int, env: dict | None = None) -> int:
     """Codice di uscita del comando, oppure CODICE_SCADUTO se supera i secondi indicati.
 
-    Se allo scadere un processo del comando resta acceso anche dopo averlo fermato: CODICE_RESTA_ACCESO."""
+    Se un processo del comando resta acceso anche dopo averlo fermato, o allo scadere resta un dubbio:
+    CODICE_RESTA_ACCESO."""
     segno = uuid.uuid4().hex
     ambiente = {**(os.environ if env is None else env), NOME_SEGNO: segno}
-    p = subprocess.Popen(argv, env=ambiente, start_new_session=True)
     try:
-        return p.wait(timeout=secondi)
+        prima = _processi()  # chi c'era già prima non è del comando
+    except (OSError, subprocess.SubprocessError):
+        prima = None
+    p = subprocess.Popen(argv, env=ambiente, start_new_session=True)
+    noti: dict[int, str] = {}
+    try:
+        codice = _aspetta(p, secondi, noti)
     except subprocess.TimeoutExpired:
-        try:
-            discendenti = _discendenti(p.pid, _processi())
-        except (OSError, subprocess.SubprocessError):
-            discendenti = {}  # senza l'elenco adesso, resta il segno nell'ambiente
-        gruppo = os.getpgid(p.pid)
-        os.killpg(gruppo, signal.SIGTERM)
-        try:
-            p.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            os.killpg(gruppo, signal.SIGKILL)
-            p.wait()
-        discendenti.pop(p.pid, None)  # il comando stesso è finito: il suo numero può tornare libero
-        try:
-            rimasti = _ferma_rimasti(segno, discendenti)
-        except (OSError, subprocess.SubprocessError) as errore:
-            print(f"Fermato dopo {secondi} secondi, ma non riesco a controllare se resta acceso un processo: "
-                  f"{errore}", file=sys.stderr)
-            return CODICE_RESTA_ACCESO
-        if rimasti:
-            print(f"resta acceso un processo: {', '.join(str(n) for n in rimasti)}", file=sys.stderr)
-            return CODICE_RESTA_ACCESO
-        print(f"Fermato dopo {secondi} secondi: tempo massimo superato", file=sys.stderr)
-        return CODICE_SCADUTO
+        return _scaduto(p, secondi, segno, noti, prima)
+    return _finito(codice, p.pid, segno, noti)
