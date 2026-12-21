@@ -266,6 +266,20 @@ class RecintoTest(unittest.TestCase):
         self.assertNotIn("SONAR_TOKEN", env)
         self.assertEqual(env, ambiente_pulito.ambiente(Path(env["HOME"])))
 
+    def test_ambiente_con_chiavi_dato_alla_funzione_passa_solo_il_minimo(self):
+        """K99: anche quando chi chiama dà un ambiente suo, alle prove arrivano solo le voci di ambiente_pulito."""
+        chiavi = {"SONAR_TOKEN": "f", "GH_TOKEN": "f", "ANTHROPIC_API_KEY": "f", "OPENAI_API_KEY": "f",
+                  "PYTHONPATH": "/altrove", "OLDPWD": "/via", "HOME": "/vera"}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(controlli_qui.recinto, "comando", return_value=["r"]), \
+                mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:
+            controlli_qui._lancia_con_limite(["x"], cwd=d, env={**chiavi, "PATH": "/solo/qui", "LANG": "C"})
+        env = lim.call_args.kwargs["env"]
+        for chiave in chiavi:
+            self.assertNotEqual(env.get(chiave), chiavi[chiave], chiave)
+        self.assertEqual(env, {**ambiente_pulito.ambiente(Path(env["HOME"])), "PATH": "/solo/qui", "LANG": "C"})
+        self.assertEqual(Path(env["HOME"]).name, "casa")
+
     def _main_senza_recinto(self, errore, args=()):
         git, chiamate = _git_finto()
         guardia = mock.MagicMock()

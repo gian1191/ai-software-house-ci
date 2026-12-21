@@ -38,14 +38,15 @@ def _lancia_con_limite(argv, cwd=None, env=None, **_):
     """Lancia un passo dentro il recinto, nella cartella del progetto, e lo ferma se supera il tempo massimo.
 
     Il recinto chiude la rete e le tue cose; se manca alza recinto.RecintoMancante e il passo non parte.
-    Il passo riceve l'ambiente minimo (`env`, oppure quello di ambiente_pulito se manca) con come HOME la
-    casa finta del recinto: vuota, solo di questo passo, l'unica che il recinto lascia usare (K56).
+    Il passo riceve sempre l'ambiente minimo di ambiente_pulito, con come HOME la casa finta del recinto: vuota,
+    solo di questo passo, l'unica che il recinto lascia usare (K56). Da `env` passano solo le voci ammesse da
+    ambiente_pulito, anche se chi chiama ne dà altre (K99): una chiave non arriva mai alle prove.
     """
     cartella = Path(cwd or ".").resolve()  # percorso intero: «cd -» o «cd -P» porterebbero in un'altra cartella
     with recinto.chiuso(argv, cartella) as chiuso:  # una provvisoria solo per questo passo, buttata alla fine (K43)
         dentro = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(cartella), *chiuso.argv]
-        base = ambiente_pulito.ambiente(chiuso.casa_finta) if env is None else env
-        env = {**base, "HOME": str(chiuso.casa_finta)}
+        ammesse = {nome: valore for nome, valore in (env or {}).items() if nome in ambiente_pulito.VOCI_AMMESSE}
+        env = {**ambiente_pulito.ambiente(chiuso.casa_finta), **ammesse}
         codice = limite_tempo.esegui_con_limite(dentro, load_guard.secondi_massimi("suite"), env=env)
     return SimpleNamespace(returncode=codice, stdout="", stderr="")
 
