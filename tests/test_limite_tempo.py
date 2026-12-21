@@ -291,6 +291,49 @@ class NipoteStaccatoTest(unittest.TestCase):
         self.assertIn("resta acceso un processo", scritto)
         self.assertIn(str(pid), scritto)
 
+    def test_nipote_visto_che_poi_si_toglie_il_segno_e_un_dubbio(self):
+        # Giudizio sulla PR 996: il nipote si stacca e tiene il segno per un po' (l'elenco lo vede), il padre
+        # muore, poi il nipote si svuota l'ambiente. Non è più riconoscibile e resta acceso: mai «Fermato» (124).
+        vero = limite_tempo._orfani_nuovi
+        with tempfile.TemporaryDirectory() as cartella:
+            file_pid = os.path.join(cartella, "pid")
+
+            def solo_il_nipote(prima):
+                # Sul Mac nascono di continuo processi del sistema senza padre: qui conta solo il nipote.
+                nipote = _leggi_numero(file_pid)
+                return [n for n in vero(prima) if n == nipote]
+
+            with mock.patch.object(limite_tempo, "_orfani_nuovi", side_effect=solo_il_nipote), \
+                    mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 0.2), mock.patch("sys.stderr") as errore:
+                codice = limite_tempo.esegui_con_limite(
+                    [sys.executable, "-c", CODICE_NIPOTE_TARDIVO, file_pid, "0.6", NIPOTE_DORME], 3)
+            pid = _leggi_numero(file_pid)
+            vivo = _spegni(pid)
+        scritto = "".join(c.args[0] for c in errore.write.call_args_list)
+        self.assertTrue(vivo)  # cambiato testo: non si riconosce più, quindi non si ferma
+        self.assertNotEqual(codice, limite_tempo.CODICE_SCADUTO)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+        self.assertIn("resta acceso un processo", scritto)
+        self.assertIn(str(pid), scritto)
+
+
+# Come CODICE_NIPOTE, ma il nipote tiene il segno finché il padre non è morto (e ancora un poco): così l'elenco
+# preso mentre il comando lavora lo vede. Solo dopo si svuota l'ambiente.
+CODICE_NIPOTE_TARDIVO = (
+    "import os,sys,time\n"
+    "if os.fork()==0:\n"
+    "    if os.fork()==0:\n"
+    "        os.setsid()\n"
+    "        os.chdir('/')\n"
+    "        padre = os.getppid()\n"
+    "        while os.getppid() == padre:\n"
+    "            time.sleep(0.05)\n"
+    "        time.sleep(0.5)\n"
+    "        os.execve(sys.executable, [sys.executable, '-c', sys.argv[3], sys.argv[1]], {})\n"
+    "    time.sleep(float(sys.argv[2]))\n"
+    "    os._exit(0)\n"
+    "time.sleep(30)\n"
+)
 
 # K99: il comando finisce in tempo ma lascia acceso un figlio staccato (con il segno nell'ambiente).
 CODICE_LASCIA_ACCESO = (
@@ -343,13 +386,13 @@ class DubbiTest(unittest.TestCase):
         io = os.getpid()
         adesso = {io: (40, "io"), 40: (1, "chi mi ha lanciato"), 50: (1, "c'era già"), 51: (1, "nuovo"),
                   52: (40, "nuovo, adottato da un antenato"), 53: (99, "nuovo con un padre vivo"),
-                  54: (1, "nuovo ma già noto"), 55: (io, "figlio mio")}
+                  54: (1, "nuovo, visto prima con un altro testo"), 55: (io, "figlio mio")}
         with mock.patch.object(limite_tempo, "_processi", return_value=adesso):
-            self.assertEqual(limite_tempo._orfani_nuovi({40: (1, ""), 50: (1, "")}, {54: "x"}), [51, 52])
+            self.assertEqual(limite_tempo._orfani_nuovi({40: (1, ""), 50: (1, "")}), [51, 52, 54])
 
     def test_senza_elenco_di_prima_non_si_sa(self):
         with self.assertRaises(OSError):
-            limite_tempo._orfani_nuovi(None, {})
+            limite_tempo._orfani_nuovi(None)
 
     def test_senza_elenco_di_prima_allo_scadere_e_rosso(self):
         with mock.patch.object(limite_tempo, "_processi", side_effect=OSError("ps vietato")), \

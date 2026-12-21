@@ -5,8 +5,9 @@ Si cercano i processi rimasti in due modi, che vanno uguali su Mac e Linux senza
 - un segno unico messo nell'ambiente del comando (NOME_SEGNO): i figli lo ereditano anche se cambiano
   gruppo. Su Linux si legge /proc/<numero>/environ, sul Mac `ps -E` (l'ambiente dei propri processi);
 - l'albero dei discendenti, preso mentre il comando lavora (ogni INTERVALLO_ELENCO secondi) e allo scadere:
-  chi è stato visto una volta resta nell'elenco con il suo testo (comando e ambiente), anche se poi si
-  svuota l'ambiente e il padre muore (K99).
+  chi è stato visto una volta resta nell'elenco con il suo testo (comando e ambiente), anche quando il padre
+  muore (K99). Se poi cambia testo (per esempio si svuota l'ambiente) non si riconosce più come lo stesso
+  processo e non si ferma: allo scadere diventa un dubbio, come chi non è mai stato visto.
 Si guardano solo i processi dello stesso utente. Quelli trovati si fermano (prima SIGTERM, poi SIGKILL);
 se ne resta acceso anche uno solo si scrive «resta acceso un processo: <numero>» e si restituisce
 CODICE_RESTA_ACCESO, che per chi chiama è rosso come CODICE_SCADUTO.
@@ -174,17 +175,21 @@ def _antenati(numero: int, processi: dict[int, tuple[int, str]]) -> set[int]:
     return trovati
 
 
-def _orfani_nuovi(prima: dict[int, tuple[int, str]] | None, esclusi) -> list[int]:
+def _orfani_nuovi(prima: dict[int, tuple[int, str]] | None) -> list[int]:
     """Processi dell'utente nati durante il lavoro e rimasti senza padre: adottati dal processo 1 o da un
     antenato di questo programma (su Linux può essere lui a raccogliere gli orfani). Senza l'elenco di prima
-    non si può dire chi è nuovo: OSError."""
+    non si può dire chi è nuovo: OSError.
+
+    Non si scarta chi è già nell'elenco dei discendenti visti: se avesse ancora lo stesso testo l'avrebbe
+    fermato `_ferma_rimasti`; se è ancora acceso con un testo diverso (si è tolto il segno dopo essere stato
+    visto) è proprio un pezzo del comando che non si è riusciti a fermare."""
     if prima is None:
         raise OSError("manca l'elenco dei processi preso prima di lanciare il comando")
     adesso = _processi()
     io = os.getpid()
     adottivi = {1} | _antenati(io, adesso)
     return sorted(n for n, (padre, _) in adesso.items()
-                  if n not in prima and n != io and n not in esclusi and padre in adottivi)
+                  if n not in prima and n != io and padre in adottivi)
 
 
 def _finito(codice: int, radice: int, segno: str, noti: dict[int, str]) -> int:
@@ -218,7 +223,7 @@ def _scaduto(p: subprocess.Popen, secondi: int, segno: str, noti: dict[int, str]
     noti.pop(p.pid, None)  # il comando stesso è finito: il suo numero può tornare libero
     try:
         rimasti = _ferma_rimasti(segno, noti)
-        dubbi = [] if rimasti else _orfani_nuovi(prima, noti)
+        dubbi = [] if rimasti else _orfani_nuovi(prima)
     except (OSError, subprocess.SubprocessError) as errore:
         print(f"Fermato dopo {secondi} secondi, ma non riesco a controllare se resta acceso un processo: "
               f"{errore}", file=sys.stderr)
