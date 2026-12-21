@@ -4,7 +4,9 @@ scritto in uno dei modi speciali della shell, o arriva da un testo.
 Punto 5.1 del giudizio sulla richiesta 998: `$'…'` e `$"…"` si leggono come li legge la shell prima di riconoscere
 il nome del programma, anche con un percorso davanti. Punto 5.2: nei due controlli della «variabile spezzata» conta
 come git o gh anche una parola che arriva da un testo (variabile, ripiego, comando fra parentesi o apici rovesciati),
-anche dentro un esecutore. Punto 5.3: il segno di zsh che spezza una lista ferma solo il pezzo con git o gh.
+anche dentro un esecutore; e, quando la parola al posto del programma arriva da un testo, anche una variabile o un
+comando fra parentesi al posto del sottocomando ferma, come dopo git scritto in chiaro. Il punto 5.3 non si fa: il
+segno di zsh che spezza una lista resta fermo in tutto il comando, come in `sviluppo` (rilettura del 21/12).
 Si chiede solo il giudizio al guardiano: nessun comando viene lanciato.
 """
 import shlex
@@ -180,25 +182,107 @@ class TestPunto52IlProgrammaCheArrivaDaUnTesto(Base):
                      "bash -c 'echo $X'", "$CMD --help", '"$G" -C "$X" status'))
 
 
-class TestPunto53LaListaDiZsh(Base):
-    """Il segno di zsh che spezza una lista (`$=X`, `${=X}`) ferma solo il pezzo che ha git o gh."""
+class TestIlSottocomandoDopoUnNomeDaUnTesto(Base):
+    """Rilettura del 21/12: quando la parola al posto del programma arriva da un testo, una variabile, un `$(…)` o degli
+    apici rovesciati al posto del sottocomando fermano, come dopo `git` scritto in chiaro (`git $X`)."""
 
-    def test_in_un_altro_pezzo_resta_libero(self):
-        self.liberi(("$PY -m unittest ${=MODS}; git status --short", "$PY -m unittest ${=MODS} && gh pr view 5",
-                     "for m in ${=MODS}; do echo $m; done; git log -1", "print -l $=X | sort; git status"))
+    def forme(self):
+        nomi = ("$G", '"$G"', "${G}", "${G:-git}", '"$(echo git)"', "`echo git`", "command $G", "env $G",
+                "noglob $G", "env -u A $G", "sudo -u x $G", "nice -n 5 $G", "timeout 5 $G")
+        sotto = ("$X", '"$X"', "${X}", "$(echo x)", '"$(echo x)"', "`echo x`")
+        coda = ("", f" {INVIO}", " -f origin main")
+        forme = [f"G=git; {n} {s}{c}" for n in nomi for s in sotto for c in coda]
+        forme += [f"G=git; {n} -C . {s}{c}" for n in nomi[:3] for s in sotto for c in coda]
+        forme += [f"G=gh; {n} {s} 5" for n in nomi[:4] for s in sotto]
+        forme += [f"G=gh; {n} pr {s} 5" for n in nomi[:4] for s in sotto]
+        forme += [f"G=gh; {n} -R o/r pr {s} 5" for n in nomi[:4] for s in sotto[:2]]
+        forme += ["if true; then $G $X; fi", "{ $G $X; }", "(cd x && $G $X)", "a | $G $X", "echo $(true; $G $X)",
+                  "X=1 $G $X", "! $G $X", "for f in $L; do $G $X; done"]
+        return forme
+
+    def test_sono_fermi(self):
+        self.fermati(self.forme())
+
+    def test_anche_dentro_un_esecutore(self):
+        self.fermati(("export G=git; bash -c '$G $X'", "export G=git; zsh -c '$G $X origin HEAD:main'",
+                      "export G=git; sh -c '\"$G\" \"$X\"'", "eval '$G $X'", "eval '$G' '$X'", "watch '$G' '$X'", "watch -n 1 '$G' '$X'",
+                      "export G=git; python3 -c 'import os; os.system(\"$G $X\")'"))
+        self.liberi(("prova() { $PY - \"$2\" \"$3\"; }; prova a b", "python3 - \"$1\" <<'X'\nprint(1)\nX",
+                     "bash -c 'echo $1 $2' x $A"))
+
+    def test_il_motivo(self):
+        self.assertEqual(mp.decidi("G=git; $G $X", "ai/x"), ("blocca", mp.MOTIVO_NOME_DA_TESTO))
+
+    def test_senza_il_rimedio_sono_libere(self):
+        with mock.patch.object(mp, "_sotto_da_un_testo", lambda parole: False):
+            liberi = [c for c in self.forme() if mp.decidi(c, "ai/x") is None]
+        self.assertIn("G=git; $G $X", liberi)
+        self.assertIn(f"G=git; $G $X {INVIO}", liberi)
+        self.assertIn("if true; then $G $X; fi", liberi)
+
+    def test_i_comandi_normali_restano_liberi(self):
+        self.liberi(("$PY -m unittest $MOD", "$PY -m unittest tests.test_x $MOD", '"$PY" -m pytest -q "$F"',
+                     '"$EDITOR" f.txt', "echo $A $B", "ls $DIR $ALTRO", "G=git; $G status $X",
+                     'G=git; $G -C "$X" log -1', "G=git; $G log -1 $X", "$CMD --help", "env -u A $PY -m x",
+                     "for f in $L; do echo $f; done", "$PY -c 'print(1)'", "G=gh; $G pr view $X",
+                     "bash -c 'echo $X'", "test -n $X && echo ok", "[ -z $X ] || echo $Y"))
+
+    def test_un_percorso_fra_virgolette_resta_libero(self):
+        # una parola sola con una barra scritta: non può essere il nome di un comando di git o gh
+        self.liberi(('$PY "$S/x.py"', '"$PY" "$S/$N.py" --a', '$PY "$D"/f.py', '"$PY" "${S}/x" $X',
+                     '$PY "$(pwd)/x.py"', 'G=git; $G "$D/x"'))
+        # senza virgolette la shell spezza il valore; senza barra scritta il valore può essere il sottocomando
+        self.fermati(('$PY $S/x.py', '$PY "$S"', '$PY "$S.py"', '$PY "${S/a/b}"', '$PY "$(echo a/b)"',
+                      '$PY $S"/x"', '$PY "$S`/`"'))
+
+    def test_percorso_fra_virgolette(self):
+        pf = mp._percorso_fra_virgolette
+        self.assertTrue(pf('"$S/x.py"'))
+        self.assertTrue(pf('"${S}"/x'))
+        self.assertTrue(pf('"$(a "b")/x"'))
+        self.assertFalse(pf("$S/x"))
+        self.assertFalse(pf('"$S"'))
+        self.assertFalse(pf('"${S/a/b}"'))
+        self.assertFalse(pf('"$(x'))
+        self.assertFalse(pf('"${x'))
+        self.assertFalse(pf('"`x'))
+        self.assertTrue(pf('"\\$x/y"'))
+        self.assertEqual(mp._fine_del_pezzo("$AB/c", 0), 3)
+        self.assertEqual(mp._fine_del_pezzo("$1x", 0), 2)
+        self.assertEqual(mp._fine_del_pezzo("$", 0), 1)
+
+    def test_falsi_allarmi_dalla_parte_sicura(self):
+        # il guardiano non sa se il programma è git: un valore al posto del sottocomando ferma anche qui
+        # (si scrive il nome del programma in chiaro)
+        self.fermati(("$EDITOR $F", "$CMD --help $X", "$PY -c 'print(1)' $X"))
+
+    def test_al_posto_del_programma(self):
+        pos = mp._al_posto_del_programma
+        self.assertEqual(list(pos(mp._parole_grezze("A=1 $G $X; echo $Y | $H $Z"))), [1, 4, 7])
+        self.assertEqual(list(pos(mp._parole_grezze("env -u A nice -n 5 $G $X"))), [0, 3, 6])
+        self.assertEqual(list(pos(mp._parole_grezze("if $A; then $B; fi"))), [1, 4, 6])
+
+
+class TestLaListaDiZshRestaFermaOvunque(Base):
+    """Rilettura del 21/12: il punto 5.3 allentava. Il segno di zsh che spezza una lista (`$=X`, `${=X}`) ferma tutto
+    il comando quando c'è git o gh, anche in un altro pezzo: il programma può arrivare nel pezzo senza il nome scritto."""
+
+    def test_il_programma_che_arriva_senza_nome_resta_fermo(self):
+        self.fermati(("G=git; $G $=X", 'c=git; "$c" $=X', "x=(git); $x $=X", "G=/usr/bin/git; $G $=X",
+                      "typeset -g G=git; $G $=X", "G=git; command $G $=X", "G=git; env $G $=X",
+                      "G=git; noglob $G $=X", "G=git; eval $G $=X", "export G=git; zsh -c '$G $=X'",
+                      "alias g=git\ng $=X", "G=git; $G ${=X}"))
+
+    def test_il_falso_allarme_resta(self):
+        # i fogli dicono «si scrivono in due comandi»: la lista in un altro pezzo resta ferma
+        self.fermati(("$PY -m unittest ${=MODS}; git status --short", "$PY -m unittest ${=MODS} && gh pr view 5",
+                      "for m in ${=MODS}; do echo $m; done; git log -1", "print -l $=X | sort; git status"))
+        self.liberi(("$PY -m unittest ${=MODS}", "print -l $=X"))
 
     def test_nello_stesso_pezzo_resta_fermo(self):
         self.fermati((f"git -C ${{=X}} {INVIO}", "git ${=X}", "gh pr -R ${=Y} 5 --merge",
                       "echo x; git -C . ${=X}", "zsh -c 'git ${=X}'", "git commit -m \";\" ${=X}",
                       "echo ${=X} | xargs git"))
-
-    def test_i_pezzi_tengono_dentro_i_comandi_annidati(self):
-        # un `;` dentro `$(…)` o fra apici rovesciati non stacca la lista dal git che la usa
-        self.assertTrue(mp._spezza_a_richiesta("git log $(true; print ${=X})"))
-        self.assertTrue(mp._spezza_a_richiesta("git log `true; print $=X`"))
-        self.assertFalse(mp._spezza_a_richiesta("print ${=X}; git log -1"))
-        self.assertEqual(mp._pezzi_del_comando("a $(b; c) d; e"), ["a b; c d", "e"])
-        self.assertEqual(mp._pezzi_del_comando("a 'b; c' | d"), ["a 'b; c'", "d"])
 
     def test_spezzare_tutto_resta_fermo_ovunque(self):
         self.fermati(('setopt shwordsplit; git -C "$X" log -1', 'emulate sh; ls; git -C "$X" log -1'))

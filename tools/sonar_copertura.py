@@ -223,17 +223,35 @@ def motivo_promozione(commit: str, token: str | None = None) -> str | None:
         return str(errore)
 
 
+def conflitto_con_main(cartella: Path, esegui=subprocess.run) -> str | None:
+    """Frase se la richiesta sviluppo→main ha conflitti (e per questo la CI non parte), altrimenti None."""
+    r = esegui(["gh", "pr", "view", "sviluppo", "--json", "mergeable,mergeStateStatus"],
+               cwd=str(cartella), capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    pr = json.loads(r.stdout or "{}")
+    if pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY":
+        return "Sonar non ha analizzato sviluppo perché la richiesta sviluppo→main ha dei conflitti con main: vanno sistemati prima, poi la CI riparte"
+    return None
+
+
 def rianalizza(commit: str, cartella: Path, esegui=subprocess.run) -> str | None:
-    """Sviluppo spinto quando la PR verso main non c'era ancora: Sonar non lo analizzerà mai da solo (la PR in
-    conflitto non fa partire la CI). Rilancia, una volta sola per commit, la CI finita di quel commit."""
+    """Sonar non ha analizzato sviluppo: Sonar guarda la richiesta (pull_request) verso main, non il giro push.
+    Rilancia, una volta sola per commit, il giro pull_request già finito di quel commit. Se un giro pull_request non
+    c'è, guarda la richiesta sviluppo→main: se ha conflitti la CI non parte, e lo dice con una frase (nessun rilancio).
+    Il giro push non si rilancia mai: Sonar non lo legge."""
     registro = Path(cartella) / "runs" / RICHIESTE
     try:
         if registro.is_file() and commit in registro.read_text(encoding="utf-8").split():
             return None
-        r = esegui(["gh", "run", "list", "--workflow", "CI", "--branch", "sviluppo", "--event", "push", "--commit", commit,
+        r = esegui(["gh", "run", "list", "--workflow", "CI", "--branch", "sviluppo", "--event", "pull_request", "--commit", commit,
                     "--json", "databaseId,status"], cwd=str(cartella), capture_output=True, text=True)
-        giri = json.loads(r.stdout or "[]") if r.returncode == 0 else []
-        if not giri or giri[0].get("status") != "completed":
+        if r.returncode != 0:
+            return None
+        giri = json.loads(r.stdout or "[]")
+        if not giri:
+            return conflitto_con_main(cartella, esegui)
+        if giri[0].get("status") != "completed":
             return None
         c = esegui(["gh", "run", "rerun", str(int(giri[0]["databaseId"]))], cwd=str(cartella), capture_output=True, text=True)
         if c.returncode != 0:

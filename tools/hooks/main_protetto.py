@@ -128,6 +128,12 @@ MOTIVO_VIRGOLETTE = ("Metti la variabile fra virgolette: senza, la shell la spez
                      "il nome del comando. Scrivi git -C \"$DIR\" log, non git -C $DIR log (e gh pr -R \"$R\"). "
                      "Prima di git e gh niente $=X, ${=X}, \"$@\", \"${A[@]}\", setopt shwordsplit, set -y o "
                      "emulate sh: chiedono alla shell di spezzare la variabile anche fra virgolette.")
+# rilettura del 21/12: il nome del programma arriva da un testo e il sottocomando pure
+MOTIVO_NOME_DA_TESTO = ("Il nome del programma arriva da una variabile o da un $(…) (per esempio $PY) e subito dopo, al "
+                        "posto del sottocomando, c'è un'altra variabile, un $(…) o degli apici inversi: se il programma "
+                        "fosse git o gh, il guardiano non saprebbe che cosa fa. Scrivi il programma in chiaro "
+                        "(python3 x.py, .venv/bin/python \"$S/x.py\"), oppure metti il valore fra virgolette doppie "
+                        "insieme a un pezzo fisso con una barra (\"$PY\" \"$S/x.py\").")
 # G91: un valore che la shell di fuori mette dentro un testo che un esecutore rilegge come comando
 MOTIVO_RILETTO = ("Questo comando dà a un programma che rilegge un testo come comando (bash -c, sh -c, eval, watch, "
                   "python -c, git rebase --exec, …) un testo con git o gh e, dentro, una variabile, un $(…) o degli "
@@ -887,6 +893,114 @@ def _spezzata_nel_testo(testo):
             or any(_spezzata_da(_parole_grezze(testo[trovato.start():])) for trovato in _GIT_O_GH.finditer(testo)))
 
 
+# Rilettura del 21/12 (G96 punto 5.2): le parole che lasciano la parola dopo al posto del programma: parole chiave
+# della shell, e programmi che fanno partire la parola dopo (con le loro opzioni e i loro valori)
+_PAROLE_CHIAVE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time"}
+_FANNO_PARTIRE = {"command", "builtin", "exec", "env", "noglob", "nocorrect", "nice", "nohup", "sudo", "doas",
+                  "eval", "watch", "xargs", "stdbuf", "timeout", "caffeinate"}
+
+
+def _al_posto_del_programma(parole):
+    """Rilettura del 21/12: gli indici delle parole che la shell userebbe come nome del programma: la prima di ogni
+    comando, dopo gli assegnamenti (`X=1`), le parole chiave (`then`, `do`, `!`) e i programmi che fanno partire la
+    parola dopo (`command`, `env -u A`, `nice -n 5`, `timeout 5`)."""
+    inizio, prefisso, dopo_opzione = True, False, False
+    for i, parola in enumerate(parole):
+        if parola in _FINE_COMANDO:
+            inizio, prefisso, dopo_opzione = True, False, False
+            continue
+        if not inizio or parola in _PAROLE_CHIAVE or re.match(r"\w+(\[[^]]*\])?\+?=", parola):
+            continue
+        if prefisso and (parola.startswith("-") or re.fullmatch(r"\d+(\.\d+)?[smhd]?", parola)
+                         or (dopo_opzione and not re.search(r"[$`]", parola))):
+            dopo_opzione = parola.startswith("-") and "=" not in parola
+            continue
+        yield i
+        prefisso, dopo_opzione = os.path.basename(_senza_virgolette(parola)).lower() in _FANNO_PARTIRE, False
+        inizio = prefisso
+
+
+# i gruppi di gh: il nome del comando sono due parole (`gh pr merge`)
+_GH_GRUPPI = {"pr", "issue", "repo", "release", "run", "workflow", "secret", "variable", "gist", "label", "project",
+              "cache", "codespace", "auth", "config", "extension", "alias", "ssh-key", "gpg-key", "org", "ruleset",
+              "search", "attestation", "agent-task", "PR"}
+
+
+def _sotto_da_un_testo(parole):
+    """Rilettura del 21/12 (G96 punto 5.2, porta vecchia): la parola al posto del programma arriva da un testo (`$G`,
+    `"$(echo git)"`: può essere git o gh) e al posto del sottocomando c'è un pezzo che si apre (`$X`, `"$X"`, `$(…)`,
+    apici rovesciati): come dopo `git` scritto in chiaro (`git $X`), non si sa cosa farà il comando. Le opzioni prima
+    del sottocomando si saltano, con il loro valore; per gh conta anche la seconda parola di un gruppo (`pr $X`)."""
+    for i in _al_posto_del_programma(parole):
+        if _programmi_possibili(parole[i]) != ("git", "gh") or not _si_apre_fuori(parole[i]):
+            continue
+        nomi = _nomi_del_comando(parole, i)
+        if any(_si_apre_fuori(nome) and not _percorso_fra_virgolette(nome) for nome in nomi):
+            return True
+    return False
+
+
+def _nomi_del_comando(parole, i):
+    """Rilettura del 21/12: dopo il programma `parole[i]`, le parole del nome del comando: le opzioni prima si saltano,
+    con il loro valore (`-C x`, `-R o/r`); una parola sola, o due se la prima è un gruppo di gh (`pr merge`)."""
+    nomi, j = [], i + 1
+    while j < len(parole) and parole[j] not in _FINE_COMANDO and len(nomi) < 2:
+        nome = _senza_virgolette(parole[j])
+        if nome.startswith("-") and nome != "-":
+            j += 2 if nome in _GIT_CON_VALORE or nome in _GH_CON_VALORE else 1
+            continue
+        nomi.append(parole[j])
+        j += 1
+        if nome not in _GH_GRUPPI:
+            break
+    return nomi
+
+
+def _percorso_fra_virgolette(parola):
+    """Rilettura del 21/12: la parola resta una parola sola (ogni pezzo che si apre sta fra virgolette doppie, così la
+    shell non la spezza) e ha una barra scritta fuori dai pezzi che si aprono: non può essere il nome di un comando di
+    git o gh (`"$S/x.py"`, `"$D"/f`)."""
+    dentro, fissi, i = None, "", 0
+    while i < len(parola):
+        c = parola[i]
+        if c == "\\" and dentro != "'":
+            fissi, i = fissi + parola[i + 1:i + 2], i + 2
+        elif dentro != "'" and c in "$`":
+            i = _fine_del_pezzo(parola, i) if dentro == '"' else None
+            if i is None:
+                return False
+        else:
+            dentro, fisso = _dopo_il_segno(dentro, c)
+            fissi, i = fissi + fisso, i + 1
+    return "/" in fissi
+
+
+def _dopo_il_segno(dentro, c):
+    """Rilettura del 21/12: dopo il segno `c`, fra quali virgolette si è (None, `'` o `"`) e il testo fisso che
+    resta (le virgolette non restano)."""
+    if dentro is None and c in "\"'":
+        return c, ""
+    if c == dentro:
+        return None, ""
+    return dentro, c
+
+
+def _fine_del_pezzo(parola, i):
+    """Rilettura del 21/12: dove finisce il pezzo che si apre in `parola[i]` (`$X`, `${…}`, `$(…)`, apici inversi);
+    None se non si chiude."""
+    if parola[i] == "`":
+        fine = parola.find("`", i + 1)
+        return None if fine < 0 else fine + 1
+    if parola[i + 1:i + 2] in ("{", "("):
+        apre, chiude, livello = parola[i + 1], "}" if parola[i + 1] == "{" else ")", 0
+        for j in range(i + 1, len(parola)):
+            livello += {apre: 1, chiude: -1}.get(parola[j], 0)
+            if livello == 0:
+                return j + 1
+        return None
+    nome = re.match(r"[A-Za-z_]\w*|[0-9#?@*!$-]", parola[i + 1:])
+    return i + 1 + (nome.end() if nome else 0)
+
 # G85 punti 8 e 9: quante volte si toglie un giro di virgolette (`bash -c "python3 -c '…'"` sono due giri)
 _PROFONDITA_TESTI = 4
 # G85 punto 9: i programmi che rimettono insieme le loro parole e le rileggono come un comando (`eval git -C '$X'`)
@@ -977,27 +1091,7 @@ def _spezza_a_richiesta(comando):
     pulito = re.sub(r"[\"'\\]", "", comando)
     if not _GIT_O_GH.search(pulito):
         return False
-    if _SPEZZA_TUTTO.search(pulito.lower().replace("_", "")):
-        return True
-    # G96 punto 5.3: `$=X` e `${=X}` spezzano solo la loro parola: contano nel pezzo che ha git o gh (con dentro i
-    # suoi `$(…)` e apici rovesciati), non in un altro (`$PY -m unittest ${=MODS}; git status`)
-    return any(re.search(r"\$\{?=", pezzo) and _GIT_O_GH.search(re.sub(r"[\"'\\]", "", pezzo))
-               for pezzo in _pezzi_del_comando(comando))
-
-
-def _pezzi_del_comando(comando):
-    """G96 punto 5.3: i pezzi del comando divisi da `;`, `&`, `|` e a capo fuori dalle virgolette, ognuno con il testo
-    intero dei suoi `$(…)`, apici rovesciati e flussi (anche se dentro c'è un `;`)."""
-    testo, dentro = _annidati(comando)
-    pezzi, pezzo = [], []
-    for parola in [*_parole_grezze(testo), ";"]:
-        if parola not in _FINE_COMANDO:
-            pezzo.append(parola)
-            continue
-        pezzi.append(_SEGNAPOSTO_TROVA.sub(lambda m: " ".join(dentro[int(m.group(1)):int(m.group(1)) + 1])
-                                           or m.group(0), " ".join(pezzo)))
-        pezzo = []
-    return pezzi
+    return bool(re.search(r"\$\{?=", comando) or _SPEZZA_TUTTO.search(pulito.lower().replace("_", "")))
 
 
 def _gh_crea_scorciatoia(argomenti):
@@ -2033,6 +2127,8 @@ def _virgolette(comando):
     davanti al nome del comando di git o gh. Dopo la lettura pulita, che quando ferma dà un motivo più preciso."""
     if _spezza_a_richiesta(comando) or _variabile_spezzata(_senza_testi_incorporati(comando)):
         return ("blocca", MOTIVO_VIRGOLETTE)
+    if _sotto_da_un_testo(_parole_grezze(_senza_testi_incorporati(comando))):  # rilettura del 21/12
+        return ("blocca", MOTIVO_NOME_DA_TESTO)
     return None
 
 
@@ -2137,6 +2233,25 @@ def _valore_riletto(comando):
     return False
 
 
+def _sotto_da_un_testo_riletto(comando):
+    """Rilettura del 21/12: `_sotto_da_un_testo` nel testo che un esecutore riceve, con un giro di virgolette tolto:
+    ogni argomento da solo (`bash -c '$G $X'`); tutti insieme per chi li rimette insieme (`eval '$G' '$X'`); per un
+    interprete, i testi del suo codice che possono diventare comandi (`python3 -c "os.system('$G $X')"`). Si guarda il
+    comando e ogni testo riletto, come in `_valore_riletto`."""
+    for testo in (comando, *(_tutti_i_riletti(comando) or ())):
+        parole = _parole_grezze(testo)
+        for i in range(len(parole)):
+            argomenti = _un_giro_di_virgolette(" ".join(_esegue_le_parole(parole, i)))
+            nome = os.path.basename(_senza_virgolette(parole[i])).lower()
+            if _INTERPRETE.fullmatch(nome):
+                argomenti = [r for a in argomenti for r in (_tutti_i_riletti(a) or [a])]
+            elif nome in _RILEGGONO:
+                argomenti.append(" ".join((nome, *argomenti)))  # `watch -n 1 '$G' '$X'`: le sue opzioni si saltano
+            if any(_sotto_da_un_testo(_parole_grezze(a)) for a in argomenti):
+                return True
+    return False
+
+
 def _rete_di_sicurezza(comando, ramo, ramo_di):
     """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
     programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
@@ -2155,6 +2270,10 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_VIRGOLETTE)
     if _valore_riletto(comando):  # G91: un valore della shell di fuori dentro un testo riletto
         return ("blocca", MOTIVO_RILETTO)
+    # rilettura del 21/12: il sottocomando che si apre dopo un nome che arriva da un testo, anche nel testo che un
+    # esecutore rilegge
+    if _sotto_da_un_testo_riletto(comando):
+        return ("blocca", MOTIVO_NOME_DA_TESTO)
     # G85 punti 8 e 9: il nome del comando che arriva da un testo, anche dentro un testo riletto dal programma di
     # dentro (`bash -c '"git" -C <(…) …'`): fuori, le virgolette di fuori lo nascondono
     if any(_GIT_SENZA_NOME.search(testo) or _GIT_SENZA_NOME.search(_senza_virgolette(testo))
