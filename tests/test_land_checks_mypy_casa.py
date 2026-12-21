@@ -174,6 +174,25 @@ class TipiNonSiZittisconoDalCodice(unittest.TestCase):
         self.assertEqual(codice, 0, testo)
         self.assertNotIn("non si zittisce", testo)
 
+    def test_file_rinominato_in_pyi_ferma(self):
+        """Rinominare un .py in .pyi crea un .pyi nuovo: per git è un «rinominato», qui conta come nuovo (--no-renames)."""
+        _git(self.repo, "mv", "vecchio.py", "vecchio.pyi")
+        _git(self.repo, "commit", "-q", "-m", "lavoro")
+        uscita = io.StringIO()
+        with contextlib.redirect_stdout(uscita):
+            codice = land_checks.main("--repo", str(self.repo), "HEAD~1")
+        testo = uscita.getvalue()
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("vecchio.pyi:0  tipi: il controllo non si zittisce dal codice", testo)
+
+    def test_riga_mypy_nuova_in_un_pyi_ferma(self):
+        (self.repo / "altro.pyi").write_text("A: int\n", encoding="utf-8")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "base con pyi")
+        codice, testo = self.lavoro({"altro.pyi": ZITTISCI_FILE + "A: int\n"})
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("altro.pyi:1  tipi: il controllo non si zittisce dal codice", testo)
+
     def test_la_scritta_mypy_dentro_un_testo_non_ferma(self):
         codice, testo = self.lavoro({"conto.py": "X = '" + ZITTISCI_FILE.rstrip("\n") + "'\n"})
         self.assertEqual(codice, 0, testo)

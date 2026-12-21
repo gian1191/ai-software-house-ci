@@ -160,7 +160,7 @@ class ProveDiRegolaDallaBase(unittest.TestCase):
         albero = _git(self.repo, "hash-object", "-t", "tree", "-w", os.devnull).strip()  # l'albero vuoto
         orfano = _git(self.repo, "commit-tree", albero, "-m", "orfano").strip()
         _git(self.repo, "update-ref", "refs/remotes/origin/orfano", orfano)
-        self.assertIsNone(prove_di_regola.punto_di_partenza(self.repo, "origin/orfano"))
+        self.assertIsNone(prove_di_regola.punti_di_partenza(self.repo, "origin/orfano"))
         codice, testo = self.lancia("--base", "origin/orfano")
         self.assertEqual(codice, 1, testo)
         self.assertIn("non riesco a leggere le prove di regola di origin/orfano", testo)
@@ -193,6 +193,56 @@ class ProveDiRegolaDallaBase(unittest.TestCase):
         with mock.patch.object(prove_di_regola, "_git", side_effect=finto):
             self.assertIsNone(prove_di_regola.tolte_nella_base(self.repo, "origin/sviluppo"))
             codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(codice, 1, testo)
+        self.assertIn("non riesco a leggere le prove di regola di origin/sviluppo", testo)
+
+    def incrociato(self) -> None:
+        """Unioni incrociate: base e lavoro hanno due antenati comuni, A1 (porta test_x) e W1 (porta test_y)."""
+        _git(self.repo, "checkout", "-q", "-b", "lavoro")
+        _git(self.repo, "checkout", "-q", "sviluppo")
+        self.scrivi({"tests/test_x.py": MARCATA})
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "A1")
+        a1 = _git(self.repo, "rev-parse", "HEAD").strip()
+        _git(self.repo, "checkout", "-q", "lavoro")
+        self.scrivi({"tests/test_y.py": MARCATA})
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "W1")
+        w1 = _git(self.repo, "rev-parse", "HEAD").strip()
+        _git(self.repo, "checkout", "-q", "sviluppo")
+        _git(self.repo, "merge", "-q", "--no-ff", "-m", "A2", w1)
+        _git(self.repo, "update-ref", "refs/remotes/origin/sviluppo", "HEAD")
+        _git(self.repo, "checkout", "-q", "lavoro")
+        _git(self.repo, "merge", "-q", "--no-ff", "-m", "W2", a1)
+        self.assertEqual(set(_git(self.repo, "merge-base", "--all", "origin/sviluppo", "HEAD").split()), {a1, w1})
+
+    def test_con_unioni_incrociate_conta_ogni_antenato_comune(self):
+        """G45, nota 1 del controllo: con due antenati comuni git ne sceglie uno solo; le prove marcate si prendono
+        da tutti, così togliere una prova di regola ferma qualunque sia l'antenato che git avrebbe scelto."""
+        for prova in ("test_x", "test_y"):
+            with self.subTest(prova=prova):
+                self.setUp()
+                self.incrociato()
+                (self.repo / "tests" / f"{prova}.py").unlink()
+                codice, testo = self.lancia("--base", "origin/sviluppo")
+                self.assertEqual(codice, 1, testo)
+                self.assertIn(f"questo lavoro toglie una prova di regola: tests/{prova}.py", testo)
+
+    def test_con_unioni_incrociate_un_antenato_che_non_si_legge_ferma(self):
+        self.incrociato()
+        vero = prove_di_regola._git
+        visti: list[str] = []
+
+        def finto(cartella, *argomenti):
+            if argomenti[0] == "grep":
+                visti.append(argomenti[-3])
+                if len(visti) == 2:
+                    return subprocess.CompletedProcess(argomenti, 128, "", "rotto")
+            return vero(cartella, *argomenti)
+
+        with mock.patch.object(prove_di_regola, "_git", side_effect=finto):
+            codice, testo = self.lancia("--base", "origin/sviluppo")
+        self.assertEqual(len(visti), 2, visti)
         self.assertEqual(codice, 1, testo)
         self.assertIn("non riesco a leggere le prove di regola di origin/sviluppo", testo)
 

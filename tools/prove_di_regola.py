@@ -8,8 +8,9 @@ decide anche la base: una prova marcata nella base che nel lavoro non è più ma
 tests/prove_di_regola_tolte.txt (file protetto). Senza base il comando guarda solo il lavoro, come prima.
 
 G45: con la base nota valgono solo le righe di quell'elenco già presenti nella base (approvate prima, con una
-richiesta a parte): una riga scritta dallo stesso lavoro non vale. E le prove marcate si prendono dal punto da cui
-il lavoro è partito (`git merge-base`), non dalla punta della base: una prova arrivata dopo non sembra «tolta».
+richiesta a parte): una riga scritta dallo stesso lavoro non vale. E le prove marcate si prendono dai punti da cui
+il lavoro è partito (`git merge-base --all`: tutti gli antenati comuni), non dalla punta della base: una prova
+arrivata dopo non sembra «tolta».
 """
 from __future__ import annotations
 
@@ -56,14 +57,29 @@ def marcate_nella_base(worktree: Path, base: str, cartella: str = "tests") -> se
     return marcati
 
 
-def punto_di_partenza(worktree: Path, base: str) -> str | None:
-    """G45: il salvataggio da cui il lavoro è partito (`git merge-base <base> HEAD`); None se non si trova.
-    Si confronta con questo e non con la punta della base: una prova arrivata dopo nella base non è «tolta»."""
-    trovato = _git(worktree, "merge-base", base, "HEAD")
-    codice = trovato.stdout.strip()
-    if trovato.returncode != 0 or not codice or any(c not in "0123456789abcdef" for c in codice):
+def punti_di_partenza(worktree: Path, base: str) -> list[str] | None:
+    """G45: i salvataggi da cui il lavoro è partito (`git merge-base --all <base> HEAD`); None se non si trovano.
+    Si confronta con questi e non con la punta della base: una prova arrivata dopo nella base non è «tolta».
+    Tutti, non uno solo: con unioni incrociate gli antenati comuni sono più di uno e git ne sceglierebbe uno a caso."""
+    trovato = _git(worktree, "merge-base", "--all", base, "HEAD")
+    codici = trovato.stdout.split()
+    if trovato.returncode != 0 or not codici or any(c not in "0123456789abcdef" for c in "".join(codici)):
         return None
-    return codice
+    return codici
+
+
+def marcate_alla_partenza(worktree: Path, base: str) -> set[str] | None:
+    """Le prove marcate in almeno uno dei punti di partenza (la scelta più severa); None se uno non si legge."""
+    partenze = punti_di_partenza(worktree, base)
+    if partenze is None:
+        return None
+    marcate: set[str] = set()
+    for partenza in partenze:
+        trovate = marcate_nella_base(worktree, partenza)
+        if trovate is None:
+            return None
+        marcate |= trovate
+    return marcate
 
 
 def tolte(worktree: Path, cartella: str = "tests") -> tuple[dict[str, str], set[str]]:
@@ -130,8 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     cartella = Path.cwd()
     trovati = set(moduli(cartella))
     if base:
-        partenza = punto_di_partenza(cartella, base)
-        nella_base = marcate_nella_base(cartella, partenza) if partenza else None
+        nella_base = marcate_alla_partenza(cartella, base)
         approvate = tolte_nella_base(cartella, base)
         if nella_base is None or approvate is None:
             print(f"Prove di regola: non riesco a leggere le prove di regola di {base}: non vado avanti.")
