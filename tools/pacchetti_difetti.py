@@ -10,6 +10,7 @@ Uso: python -m tools.pacchetti_difetti [--requisiti requirements-ci.txt] [--noti
 import argparse
 import datetime
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,8 @@ REQUISITI = RADICE / "requirements-ci.txt"
 FOGLIO_NOTI = RADICE / "tools" / "pacchetti_difetti_noti.txt"
 GIORNI_VALIDI = 60
 ATTESA_SECONDI = 600
+# Il percorso dell'elenco finisce negli argomenti di pip-audit: mai un'opzione (-x), mai «..» (Sonar S8705).
+PERCORSO_RE = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_./][A-Za-z0-9_./-]*$")
 
 
 def _nome(pacchetto):
@@ -53,6 +56,8 @@ def comando(programma, requisiti):
 
 def esegui_audit(requisiti):
     """Il rapporto di pip-audit, o None se non si può avere (programma assente, rete giù, risposta strana)."""
+    if not PERCORSO_RE.match(str(requisiti)):  # consiglio Sonar S8705: valida prima di passarlo al programma
+        raise ValueError(f"il percorso dell'elenco non va bene: {str(requisiti)!r}")
     programma = shutil.which("pip-audit")
     if not programma:
         return None
@@ -106,7 +111,11 @@ def main(argv=None, oggi=None):
     except ValueError as errore:
         print(f"pacchetti con difetti noti: il foglio {argomenti.noti.name} è scritto male, {errore}")
         return 1
-    rapporto = esegui_audit(argomenti.requisiti)
+    try:
+        rapporto = esegui_audit(argomenti.requisiti)
+    except ValueError as errore:
+        print(f"pacchetti con difetti noti: {errore}")
+        return 1
     if rapporto is None:
         print("pacchetti con difetti noti: non verificato (pip-audit assente, rete giù o risposta strana)")
         return 0

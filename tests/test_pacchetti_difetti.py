@@ -115,6 +115,16 @@ class PipAuditFinto(unittest.TestCase):
         self.assertEqual(codice, 1)
         self.assertIn("nel futuro", testo)
 
+    def test_percorso_che_sembra_un_opzione_esce_1_senza_lanciare(self):
+        self.noti.write_text("", encoding="utf-8")
+        for cattivo in ("--index-url=http://x", "a/../b.txt", "a b.txt"):
+            with self.subTest(cattivo=cattivo), mock.patch.object(pd.subprocess, "run") as lancio, \
+                    redirect_stdout(io.StringIO()) as uscita:
+                codice = pd.main([f"--requisiti={cattivo}", "--noti", str(self.noti)], oggi=OGGI)
+            self.assertEqual(codice, 1)
+            self.assertIn("percorso", uscita.getvalue())
+            lancio.assert_not_called()
+
     def test_noto_vecchio_ma_sparito_non_ferma(self):
         # Il difetto non c'è più (pacchetto aggiornato): la riga vecchia non fa più danni.
         self.noti.write_text("CVE-2026-45829 | chromadb | 2026-01-01 | vecchio\n", encoding="utf-8")
