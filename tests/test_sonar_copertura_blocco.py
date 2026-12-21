@@ -52,13 +52,13 @@ class Lettura(unittest.TestCase):
                 sc.copertura("t", branch="main")
 
     def test_token_mancante_blocca(self):
-        with mock.patch.dict(os.environ, {"SONAR_TOKEN": ""}), mock.patch.object(sc, "load_dotenv"):
+        with mock.patch.dict(os.environ, {"SONAR_TOKEN": ""}), mock.patch.object(sc, "_token_dal_foglio", return_value=""):
             with self.assertRaises(sc.CoperturaNonLetta) as e:
                 sc.carica_token()
         self.assertIn("SONAR_TOKEN", str(e.exception))
 
     def test_token_presente(self):
-        with mock.patch.dict(os.environ, {"SONAR_TOKEN": " abc "}), mock.patch.object(sc, "load_dotenv"):
+        with mock.patch.dict(os.environ, {"SONAR_TOKEN": " abc "}), mock.patch.object(sc, "_token_dal_foglio", return_value=""):
             self.assertEqual(sc.carica_token(), "abc")
 
 
