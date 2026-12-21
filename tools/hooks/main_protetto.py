@@ -105,10 +105,11 @@ MOTIVO_LUCCHETTO_TESTO = ("Questo comando nomina il lucchetto di git (no-verify,
                           "barra |, un < o un pezzo che può far diventare comando un testo (read, ., source, eval, $x). "
                           "Nel dubbio il guardiano si ferma. Per leggere un file del lucchetto usa lo strumento di "
                           "lettura, oppure scrivi il comando senza barra e senza <.")
-MOTIVO_GIT_SENZA_NOME = ("Dopo git il nome del comando (push, config, …) arriva da un testo ($(…), apici inversi, $x, "
-                         "\"$@\"), è scritto a pezzi che la shell ricompone ({…}, *, ?, […]) o arriva da xargs git "
-                         "senza nome: il guardiano non sa cosa farà git e si ferma. "
-                         "Scrivi il comando di git per intero, per esempio git push origin ai/x.")
+MOTIVO_GIT_SENZA_NOME = ("Dopo git (o gh) il nome del comando (push, config, pr merge, …) arriva da un testo ($(…), "
+                         "apici inversi, $x, \"$@\"), è scritto a pezzi che la shell ricompone ({…}, *, ?, […], o "
+                         "$ e apici inversi in mezzo alla parola) o arriva da xargs git senza nome: il guardiano non "
+                         "sa cosa farà il comando e si ferma. "
+                         "Scrivi il comando per intero, per esempio git push origin ai/x.")
 MOTIVO_GITHUB = ("Mai cancellare, rinominare o spostare main e sviluppo, cambiarne la protezione, cambiare il ramo "
                  "principale o cancellare, rinominare, archiviare il progetto passando da GitHub (gh api, graphql, "
                  "gh repo). Queste cose le decide Titolare e le fa lui, a mano. Leggere resta libero.")
@@ -681,11 +682,50 @@ def _nome_ricomposto(nome):
                                  for parola in parole for programma in ("git", "gh"))
 
 
+def _opzione_ricomposta(parola, valore):
+    """G82: un'opzione di git prima del sottocomando che la shell ricompone. In un valore (`-C {.,push}`) contano
+    graffe e caratteri jolly, ma non le graffe di una variabile: `-C "${DIR}"` resta libero, come `-C "$DIR"`.
+    G82 bis: nel nome dell'opzione (`-C$X`, `--no-pager$X`) conta anche `$`: git non accetta un valore attaccato,
+    e quello che la variabile aggiunge diventa un'altra parola, magari il sottocomando."""
+    if valore:
+        return bool(_ALLARGA.search(_VARIABILE_GRAFFE.sub("", parola)))
+    nome, uguale, resto = parola.partition("=")
+    return bool(_RICOMPONE.search(nome) or _ALLARGA.search(_VARIABILE_GRAFFE.sub("", uguale + resto)))
+
+
+def _sotto_ricomposto(parola):
+    """G82 bis: la parola del sottocomando (di git o di gh) ha un pezzo che la shell fa sparire, riempie o allarga.
+    Un `$` o un apice inverso all'inizio (`git $C`) lo guardano già la lettura pulita, che legge il valore scritto
+    nel comando e dà il motivo giusto, e `_GIT_SENZA_NOME`: qui conta quello in mezzo alla parola."""
+    return bool(_ALLARGA.search(parola) or _RICOMPONE.search(parola[1:]))
+
+
+def _sotto_gh_ricomposto(argomenti):
+    """G82 bis: il nome del comando di gh (una parola, `gh api`, o due per i gruppi, `gh pr merge`) ha un pezzo che la
+    shell ricompone. Le opzioni prima (`gh pr -R o/r merge`) si saltano, ma il loro nome non deve cambiare."""
+    nomi, i = [], 0
+    while i < len(argomenti) and len(nomi) < 2:
+        parola = argomenti[i]
+        if parola.startswith("-") and parola != "-":
+            if _RICOMPONE.search(parola.partition("=")[0]):
+                return True
+            i += 2 if parola in _GH_CON_VALORE else 1
+            continue
+        nomi.append(parola)
+        i += 1
+        if parola not in _GH_GRUPPI:  # gh non accetta `PR`: le maiuscole non contano
+            break
+    # per gh conta anche il segno all'inizio (`gh pr $(echo merge)`): non c'è un'altra regola che lo guardi
+    return any(_RICOMPONE.search(n) for n in nomi)
+
+
 def _segmento(parole, ramo, ramo_di):
     if "session_sync.sh" in " ".join(parole[:2]):
         return None
     if parole and _nome_ricomposto(parole[0]):  # G82: il nome del programma scritto a pezzi
         return ("blocca", MOTIVO_CHIARO)
+    if parole and os.path.basename(parole[0]) == "gh" and _sotto_gh_ricomposto(parole[1:]):  # G82 bis
+        return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if _variabili_config(parole):
         return ("blocca", MOTIVO_TUTTI)
     if _pr_da_protetto(parole, ramo):
@@ -697,11 +737,13 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", motivo_api)
     if not parole or parole[0] != "git":
         return None
-    resto, valori = parole[1:], []
+    resto, valori, ricomposta = parole[1:], [], False
     while resto and resto[0].startswith("-"):  # git -C cartella ...
         if resto[0] == "-C" and len(resto) > 1 and ramo_di:
             ramo = ramo_di(resto[1])
+        ricomposta = ricomposta or _opzione_ricomposta(resto[0], False)
         if resto[0] in _GIT_CON_VALORE:
+            ricomposta = ricomposta or any(_opzione_ricomposta(v, True) for v in resto[1:2])
             valori.extend(resto[1:2])
             resto = resto[2:]
         else:
@@ -709,8 +751,9 @@ def _segmento(parole, ramo, ramo_di):
             resto = resto[1:]
     if not resto:
         return None
-    # G82: il nome del sottocomando (o un'opzione prima, `-C {.,push}`) scritto a pezzi che la shell ricompone
-    if any(_ALLARGA.search(p) for p in parole[1:len(parole) - len(resto) + 1]):
+    # G82: il nome del sottocomando (o un'opzione prima, `-C {.,push}`) scritto a pezzi che la shell ricompone;
+    # G82 bis: nel sottocomando anche `$` e apici inversi in mezzo alla parola (`pu$()sh`, `pu"$Z"sh`)
+    if ricomposta or _sotto_ricomposto(resto[0]):
         return ("blocca", MOTIVO_GIT_SENZA_NOME)
     if _config_ganci(valori):
         return ("blocca", MOTIVO_GANCI)
@@ -854,6 +897,16 @@ _ALLARGA = re.compile(r"[{*?\[]")
 _GRAFFE = re.compile(r"\{([^{}]*,[^{}]*)\}")  # le graffe più interne con una virgola: `{a,b}`
 _SEQUENZA = re.compile(r"\{[^{}]*\.\.[^{}]*\}")  # `{a..z}`, `{1..9..2}`
 _TETTO_GRAFFE = 256
+# G82 bis: nella parola del sottocomando contano anche `$` e gli apici inversi: la shell fa sparire o riempie quel
+# pezzo e ricompone la parola (`pu$()sh` diventa push). `${DIR}` sono le graffe di una variabile, non da allargare
+_RICOMPONE = re.compile(r"[{*?\[$`]")
+_VARIABILE_GRAFFE = re.compile(r"\$\{\w+\}")
+# i comandi di gh che hanno un sottocomando (`gh pr merge`, `gh repo delete`): lì il nome sono due parole
+_GH_GRUPPI = {"agent-task", "alias", "attestation", "auth", "cache", "codespace", "cs", "config", "discussion",
+              "ext", "extension", "extensions", "gist", "gpg-key", "issue", "label", "org", "pr", "preview",
+              "project", "release", "repo", "rs", "ruleset", "run", "search", "secret", "skill", "ssh-key",
+              "telemetry", "variable", "workflow"}
+_GH_CON_VALORE = ("-R", "--repo")
 # dove git legge le impostazioni (K66) e dove sta il lucchetto (K68), come percorsi
 _FILE_CONFIG = re.compile(r"(^|/)\.git/(worktrees/[^/]+/)?config(\.worktree)?$|(^|/)\.?gitconfig$|(^|/)git/config$")
 _CONFIG_DENTRO_GIT = re.compile(r"(\./)?(worktrees/[^/]+/)?config(\.worktree)?")
@@ -1655,8 +1708,14 @@ def _ricomposto_nel_testo(pulito):
     if any(_nome_ricomposto(p) for p in re.split(r"[\s;|&()<>`$=]+", pulito)):
         return True
     for parole in (pezzo.split() for pezzo in _pezzi_git(pulito)):
-        _, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
-        if parole[0] == "git" and any(_ALLARGA.search(p) for p in parole[1:inizio + 2]):
+        if parole[0] == "gh" and _sotto_gh_ricomposto(parole[1:]):  # G82 bis
+            return True
+        if parole[0] != "git":
+            continue
+        opzioni, inizio = _opzioni_e_resto(parole[1:], _GIT_CON_VALORE)
+        valori = [p for p in parole[1:inizio + 1] if p not in opzioni]
+        if (any(_opzione_ricomposta(p, False) for p in opzioni) or any(_opzione_ricomposta(p, True) for p in valori)
+                or (inizio + 1 < len(parole) and _sotto_ricomposto(parole[inizio + 1]))):  # G82 bis: anche $ e `
             return True
     return False
 
