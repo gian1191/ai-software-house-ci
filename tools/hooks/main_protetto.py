@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash): niente push forzati, niente scritture dirette su main, niente PR che partono da main."""
 import ast
+import codecs
 import fnmatch
 import os
 import re
@@ -723,7 +724,7 @@ def _sotto_gh_ricomposto(argomenti):
             continue
         nomi.append(parola)
         i += 1
-        if parola not in _GH_GRUPPI:  # gh non accetta `PR`: le maiuscole non contano
+        if not _gh_famiglia(parola):  # G86: `PR` (gh non lo accetta) vale come famiglia: dalla parte sicura
             break
     # per gh conta anche il segno all'inizio (`gh pr $(echo merge)`): non c'è un'altra regola che lo guardi
     return any(_RICOMPONE.search(n) for n in nomi)
@@ -734,23 +735,30 @@ _FINE_COMANDO = ";&|\n"
 _FINE_PAROLA = "<>()"
 # G85: la shell spezza una variabile anche fra virgolette doppie: "$@", "${A[@]}", "${!P@}" e, in zsh, "$=X",
 # "${=X}", "${(f)X}" (i segni fra parentesi)
-_SPEZZA_SEMPRE = re.compile(r"\$\{[=@(]|\$[=@]|\[@\]|\$\{![^}]*@")
+_SPEZZA_SEMPRE = re.compile(r"\$\{[=@(]|\$[=@]|\[@\]|\$\{![^}@]*@")
 # G85: chiedere a zsh di spezzare ogni variabile: setopt shwordsplit (anche sh_word_split, set -o, unsetopt no…),
 # set -y o setopt -y, emulate sh o ksh. Il testo è già senza virgolette, in minuscolo e senza `_`; niente `\b` davanti:
-# la parola può stare attaccata a un'opzione (`git grep -Oemulate\ sh…`)
-_SPEZZA_TUTTO = re.compile(r"shwordsplit|set(?:opt)?\s+(?:[-+]\w+\s+)*-\w*y\b|emulate(?:\s+-\S+)*\s+k?sh\b")
+# la parola può stare attaccata a un'opzione (`git grep -Oemulate\ sh…`). Le ripetizioni non si sovrappongono
+# (regola S8786 di Sonar): `[^}@]*@`, `[^\Wy]*y` (la `y` ovunque nel gruppo: `set -yx` vale come `set -y`)
+_SPEZZA_TUTTO = re.compile(r"shwordsplit|set(?:opt)?\s+(?:[-+]\w+\s+)*-[^\Wy]*y|emulate(?:\s+-\S+)*\s+k?sh\b")
 _GIT_O_GH = re.compile(r"(?<![\w.-])(git|gh)(?![\w.-])", re.I)
 
 
 def _parole_grezze(testo):
     """G85: le parole del testo come le divide la shell, con le virgolette ancora dentro (la lettura pulita le
     toglie, e dopo non si sa più se una variabile era fra virgolette). `;`, `&`, `|` e a capo sono parole a sé, così
-    si vede dove finisce un comando; `<`, `>` e le parentesi finiscono solo la parola. Le barre rovesce si tengono."""
+    si vede dove finisce un comando; `<`, `>` e le parentesi finiscono solo la parola. Le barre rovesce si tengono.
+    G85 punti 8 e 9: un flusso (`<(…)`, `>(…)`) lascia la parola `<(` (o `>(`), così si vede che il valore di
+    un'opzione arriva da un altro comando."""
     parole, parola, dentro, i = [], "", None, 0
     while i < len(testo):
         c = testo[i]
         if c == "\\" and dentro != "'":
             parola, i = parola + testo[i:i + 2], i + 2
+            continue
+        if dentro is None and c in "<>" and testo[i + 1:i + 2] == "(":
+            parole += [parola, c + "("] if parola else [c + "("]
+            parola, i = "", i + 2
             continue
         if dentro is None and (c.isspace() or c in _FINE_COMANDO + _FINE_PAROLA):
             parole += [parola] if parola else []
@@ -768,7 +776,10 @@ def _parole_grezze(testo):
 def _si_spezza(parola):
     """G85: la shell spezza la parola in più parole. Fuori dalle virgolette basta un `$` o un apice inverso (anche
     dopo una barra rovescia: nel dubbio); fra virgolette doppie solo le forme di `_SPEZZA_SEMPRE`. Fra virgolette
-    semplici niente: lì la shell non tocca nulla."""
+    semplici niente: lì la shell non tocca nulla. Un flusso (`<(`, vedi `_parole_grezze`) arriva da un altro comando:
+    nel dubbio, come una variabile."""
+    if parola in ("<(", ">("):
+        return True
     fuori, doppie, dentro, i = [], [], None, 0
     while i < len(parola):
         c = parola[i]
@@ -810,7 +821,7 @@ def _progetto_gh_spezzato(parole):
     while i < len(parole) and parole[i] not in _FINE_COMANDO and nomi < 2:
         nome = _senza_virgolette(parole[i])
         if not nome.startswith("-") or nome == "-":
-            if nomi == 0 and nome not in _GH_GRUPPI:
+            if nomi == 0 and not _gh_famiglia(nome):
                 return False
             nomi, i = nomi + 1, i + 1
             continue
@@ -834,13 +845,106 @@ def _variabile_spezzata(comando, tutte=False):
     Si legge il testo grezzo, prima che le virgolette spariscano. Senza `tutte` contano i git e i gh che sono parole
     del comando (anche `"git"`, `g''it`, `/usr/bin/git`, dopo `do`, `env`, `sudo`, …), non quelli dentro un testo
     fra virgolette (un messaggio). Con `tutte` (la rete di sicurezza, quando c'è un esecutore) conta ogni git e gh,
-    anche dentro un testo: può diventare un comando, e lì si legge da capo, come lo leggerebbe la shell di dentro."""
+    anche dentro un testo: può diventare un comando, e lì si legge da capo, come lo leggerebbe la shell di dentro.
+    G85 punti 8 e 9: con `tutte` si rilegge anche ogni testo come lo riceve il programma di dentro, cioè con le
+    virgolette di fuori tolte (`bash -c '"git" -C $X …'`, `g\\it`, `eval git -C '$X' …`), fino a `_PROFONDITA_TESTI`."""
     parole = _parole_grezze(comando)
     if any(os.path.basename(_senza_virgolette(p)).lower() in ("git", "gh") and _spezzata_da(parole[i:])
            for i, p in enumerate(parole)):
         return True
-    return tutte and any(_spezzata_da(_parole_grezze(comando[trovato.start():]))
-                         for trovato in _GIT_O_GH.finditer(comando))
+    if not tutte:
+        return False
+    riletti = _tutti_i_riletti(comando)
+    return riletti is None or any(_spezzata_nel_testo(testo) for testo in (comando, *riletti))
+
+
+def _spezzata_nel_testo(testo):
+    """G85: ogni git e gh del testo, ovunque stia, letto da lì in avanti."""
+    parole = _parole_grezze(testo)
+    return (any(os.path.basename(_senza_virgolette(p)).lower() in ("git", "gh") and _spezzata_da(parole[i:])
+                for i, p in enumerate(parole))
+            or any(_spezzata_da(_parole_grezze(testo[trovato.start():])) for trovato in _GIT_O_GH.finditer(testo)))
+
+
+# G85 punti 8 e 9: quante volte si toglie un giro di virgolette (`bash -c "python3 -c '…'"` sono due giri)
+_PROFONDITA_TESTI = 4
+# G85 punto 9: i programmi che rimettono insieme le loro parole e le rileggono come un comando (`eval git -C '$X'`)
+_RILEGGONO = {"eval", "watch"}
+
+
+def _ansi_c(testo):
+    """`$'…'` di bash e zsh: le sequenze con la barra (`\\x67` è `g`) diventano lettere; nel dubbio resta com'è."""
+    try:
+        return codecs.decode(testo, "unicode_escape")
+    except (UnicodeDecodeError, ValueError):
+        return testo
+
+
+def _fra_doppie(testo, i):
+    """Da `testo[i]` (dopo un `"`) fino al `"` che chiude: il contenuto come lo vede la shell (la barra toglie se
+    stessa solo davanti a `$`, apice inverso, `"`, barra e a capo) e dove riprendere."""
+    pezzi = []
+    while i < len(testo) and testo[i] != '"':
+        if testo[i] == "\\" and testo[i + 1:i + 2] in ('$', '`', '"', "\\", "\n"):
+            pezzi.append("" if testo[i + 1] == "\n" else testo[i + 1])
+            i += 2
+            continue
+        pezzi.append(testo[i])
+        i += 1
+    return "".join(pezzi), i + 1
+
+
+def _un_giro_di_virgolette(testo):
+    """G85 punti 8 e 9: le parole del testo con un giro di virgolette tolto, come le riceve il programma che le legge
+    (`bash -c`, `eval`, un codice in riga). `;`, `&`, `|` e a capo restano parole a sé; `<`, `>` e le parentesi
+    finiscono la parola."""
+    parole, parola, i = [], [], 0
+    while i < len(testo):
+        c = testo[i]
+        if c == "\\":
+            parola.append("" if testo[i + 1:i + 2] == "\n" else testo[i + 1:i + 2])
+            i += 2
+        elif c == "'" or (c == "$" and testo.startswith("$'", i)):
+            inizio = i + (2 if c == "$" else 1)
+            fine = testo.find("'", inizio)
+            fine = len(testo) if fine < 0 else fine
+            parola.append(_ansi_c(testo[inizio:fine]) if c == "$" else testo[inizio:fine])
+            i = fine + 1
+        elif c == '"':
+            dentro, i = _fra_doppie(testo, i + 1)
+            parola.append(dentro)
+        elif c.isspace() or c in _FINE_COMANDO + _FINE_PAROLA:
+            parole += ["".join(parola)] if parola else []
+            parole += [c] if c in _FINE_COMANDO else []
+            parola, i = [], i + 1
+        else:
+            parola.append(c)
+            i += 1
+    return parole + ["".join(parola)] if parola else parole
+
+
+def _testi_riletti(testo):
+    """G85 punti 8 e 9: i testi che un programma di dentro può rileggere come comandi: ogni parola che, tolto un giro
+    di virgolette, ha uno spazio e nomina git o gh, e quello che segue `eval` e `watch`, rimesso insieme."""
+    parole = _un_giro_di_virgolette(testo)
+    testi = [p for p in parole if re.search(r"\s", p) and _GIT_O_GH.search(re.sub(r"[\"'\\]", "", p))]
+    for i, parola in enumerate(parole):
+        if os.path.basename(parola).lower() in _RILEGGONO:
+            fine = next((j for j in range(i + 1, len(parole)) if parole[j] in _FINE_COMANDO), len(parole))
+            testi.append(" ".join(parole[i + 1:fine]))
+    return [t for t in dict.fromkeys(testi) if t != testo]
+
+
+def _tutti_i_riletti(testo):
+    """G85 punti 8 e 9: i testi riletti, un giro di virgolette alla volta, fino a `_PROFONDITA_TESTI` giri. Se sono
+    più di `_LUNGHEZZA` caratteri in tutto, o c'è ancora un giro dopo l'ultimo, ritorna None: nel dubbio fermo."""
+    trovati, giro = [], [testo]
+    for _ in range(_PROFONDITA_TESTI):
+        giro = [t for t in dict.fromkeys(t for g in giro for t in _testi_riletti(g)) if t not in trovati]
+        trovati += giro
+        if sum(map(len, trovati)) > _LUNGHEZZA:
+            return None
+    return None if any(_testi_riletti(g) for g in giro) else trovati
 
 
 def _spezza_a_richiesta(comando):
@@ -1050,12 +1154,19 @@ _TETTO_GRAFFE = 256
 # pezzo e ricompone la parola (`pu$()sh` diventa push). `${DIR}` sono le graffe di una variabile, non da allargare
 _RICOMPONE = re.compile(r"[{*?\[$`]")
 _VARIABILE_GRAFFE = re.compile(r"\$\{\w+\}")
-# i comandi di gh che hanno un sottocomando (`gh pr merge`, `gh repo delete`): lì il nome sono due parole
-# G86: anche gli altri nomi delle famiglie (agent, agents, agent-tasks, at, skills), come li dà `gh help reference`
-_GH_GRUPPI = {"agent", "agent-task", "agent-tasks", "agents", "alias", "at", "attestation", "auth", "cache",
-              "codespace", "cs", "config", "discussion", "ext", "extension", "extensions", "gist", "gpg-key", "issue",
-              "label", "org", "pr", "preview", "project", "release", "repo", "rs", "ruleset", "run", "search",
-              "secret", "skill", "skills", "ssh-key", "telemetry", "variable", "workflow"}
+# i comandi di gh che hanno un sottocomando (`gh pr merge`, `gh repo delete`): lì il nome sono due parole.
+# G86, regola severa: si elencano i pochi comandi di UNA parola sola (`gh help reference` li dà senza «### gh <nome>
+# <sotto>»), e ogni altra prima parola vale come famiglia: una famiglia nuova di gh (`event`), un altro nome, una
+# scorciatoia o un'estensione si leggono con due parole, dalla parte sicura
+_GH_SEMPLICI = {"api", "browse", "co", "completion", "copilot", "help", "licenses", "status", "version"}
+
+
+def _gh_famiglia(nome):
+    """G86: la prima parola dopo `gh` è una famiglia (il nome del comando sono due parole) se non è uno dei comandi
+    di una parola sola."""
+    return nome not in _GH_SEMPLICI
+
+
 _GH_CON_VALORE = ("-R", "--repo")
 # dove git legge le impostazioni (K66) e dove sta il lucchetto (K68), come percorsi
 _FILE_CONFIG = re.compile(r"(^|/)\.git/(worktrees/[^/]+/)?config(\.worktree)?$|(^|/)\.?gitconfig$|(^|/)git/config$")
@@ -1790,8 +1901,31 @@ def _decidi_testo(comando, stato, profondita):
     return None
 
 
+# G89: la barra rovescia a fine riga (anche con il ritorno del carrello davanti all'a capo) fa incollare le righe;
+# dentro un codice in riga (`os.system('gi\\\nt …')`) la stessa cosa è scritta a lettere: `\\` e poi `\n` (o `\r\n`)
+_CONTINUA = re.compile(r"\\\r?\n|\\\\(?:\\r)?\\n")
+
+
+def _righe_incollate(comando):
+    """G89: il comando con le righe che continuano incollate, come fa la shell (`git \\⏎push` è `git push`), anche
+    quando l'a capo è scritto a lettere in un codice in riga. Dove la shell non incolla (fra apici semplici) si incolla
+    lo stesso: nel dubbio, la lettura in più può solo fermare."""
+    return _CONTINUA.sub("", comando)
+
+
 def decidi(comando, ramo_corrente, ramo_di=None):
-    """`ramo_di(cartella)` dà il ramo di una cartella: serve per `cd x && git commit` e `git -C x`."""
+    """`ramo_di(cartella)` dà il ramo di una cartella: serve per `cd x && git commit` e `git -C x`.
+    G89: si giudica il comando com'è scritto e, se ha righe che continuano, anche con le righe incollate; è fermo se
+    lo ferma una delle due letture (tutte le regole: lettura pulita, virgolette, rete di sicurezza, testi dentro)."""
+    comando = comando or ""
+    risultato = _decidi_una_lettura(comando, ramo_corrente, ramo_di)
+    incollato = _righe_incollate(comando)
+    if risultato or incollato == comando:
+        return risultato
+    return _decidi_una_lettura(incollato, ramo_corrente, ramo_di)
+
+
+def _decidi_una_lettura(comando, ramo_corrente, ramo_di):
     ramo, dentro_git, libera = ramo_corrente, False, _stella_libera(comando)
     for pezzo in re.split(r"&&|\|\||;|\||\n", _senza_testi_incorporati(comando)):
         try:
@@ -1895,6 +2029,11 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
         return ("blocca", MOTIVO_CHIARO)
     if _variabile_spezzata(comando, tutte=True):  # G85: ogni git e gh, anche dentro un testo che diventa comando
         return ("blocca", MOTIVO_VIRGOLETTE)
+    # G85 punti 8 e 9: il nome del comando che arriva da un testo, anche dentro un testo riletto dal programma di
+    # dentro (`bash -c '"git" -C <(…) …'`): fuori, le virgolette di fuori lo nascondono
+    if any(_GIT_SENZA_NOME.search(testo) or _GIT_SENZA_NOME.search(_senza_virgolette(testo))
+           for testo in _tutti_i_riletti(comando) or ()):
+        return ("blocca", MOTIVO_GIT_SENZA_NOME)
     # G81: ogni `git` e `gh`, anche dentro un pezzo già trovato (`git rebase -x 'git push …'`): si giudica da solo
     vietati = [_segmento(pezzo.split(), ramo, ramo_di) for pezzo in _pezzi_git(re.sub(r"[(){}`$]", " ", pulito))]
     vietati = [motivo for _, motivo in filter(None, vietati)]
@@ -1912,7 +2051,7 @@ def _rete_di_sicurezza(comando, ramo, ramo_di):
 
 def _forse_interessa(comando):
     """Vale la pena leggerlo: nomina git, gh o i ganci (anche con virgolette in mezzo), o ha un pezzo variabile."""
-    pulito = re.sub(r"[\"'\\]", "", comando).lower()
+    pulito = re.sub(r"[\"'\\]", "", _righe_incollate(comando)).lower()  # G89: `gi\⏎t` è `git`
     return any(p in pulito for p in ("git", "gh", "hook")) or _DINAMICO.search(comando) is not None
 
 

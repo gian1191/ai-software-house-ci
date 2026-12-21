@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
 import main_protetto as mp  # noqa: E402
@@ -78,6 +79,7 @@ A_RICHIESTA = (
     f'setopt SH_WORD_SPLIT; git -C "$X" log -1',
     f'set -o shwordsplit; git -C "$X" log -1',
     f'set -y; git -C "$X" log -1',
+    f'set -yx; git -C "$X" log -1',
     f'setopt -y; git -C "$X" log -1',
     f'emulate sh; git -C "$X" log -1',
     f'emulate -R ksh; git -C "$X" log -1',
@@ -225,6 +227,72 @@ class TestLeParoleGrezze(unittest.TestCase):
         for parola in ('"$X"', '"${X}"', '"\\"$X"', 'a="$X"', '"a=$X"', '"$(pwd)"', "'$X'", '"`pwd`"', "x", "-C", '"$*"'):
             with self.subTest(parola):
                 self.assertFalse(mp._si_spezza(parola))
+
+
+class TestDentroUnEsecutoreConIlNomeScrittoAPezzi(Base):
+    """Punti 8 e 9 della nota sulla PR: dentro il testo di un esecutore, git o gh scritto con virgolette o con una
+    barra (`"git"`, `'git'`, `g\\it`, `gi"t"`, `"/usr/bin/git"`), seguito dall'opzione con la variabile senza
+    virgolette. Le virgolette di fuori nascondevano le opzioni: ora il testo si rilegge come lo riceve la shell di
+    dentro (un giro di virgolette tolto), e `eval` e `watch` rimettono insieme le loro parole."""
+
+    NOMI = ('"git"', "'git'", "g\\it", 'gi"t"', '"/usr/bin/git"', "command git", "$(echo git)")
+    VALORI = ("-C $X", "--git-dir $X", "--super-prefix $X", "-C ${X}", "-C . -C $X", "--exec-path=$X",
+              "--attr-source $X", "--config-env a=$X", "-c a=$X", "-C $X/..", "-C <(echo $X)")
+
+    @staticmethod
+    def esecutori(testo):
+        q = shlex.quote(testo)
+        doppie = '"' + testo.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+        return (f"bash -c {q}", f"sh -c {q}", f"zsh -c {q}", f"eval {q}", f"watch {q}", f"bash <<< {q}",
+                f"echo {q} | bash", f"git rebase --exec {q} HEAD~1", f"bash -c {doppie}",
+                "python3 -c " + shlex.quote(f"import os; os.system({testo!r})"))
+
+    def forme(self):
+        forme = [c for nome in self.NOMI for valore in self.VALORI
+                 for c in self.esecutori(f"X=$(cat f); {nome} {valore} {INVIO}")]
+        for nome in ('"gh"', "'gh'", "g\\h"):
+            forme += self.esecutori(f"Y=$(cat f); {nome} pr -R $Y 5 --merge")
+        due_giri = "bash -c " + shlex.quote("bash -c " + shlex.quote("g\\it -C $X " + INVIO))
+        return forme + [f"eval git -C '$X' {INVIO}", "eval gh pr -R '$Y' 5 --merge", f"watch git -C '$X' {INVIO}",
+                        f"eval \"git\" -C '$X' {INVIO}", due_giri]
+
+    def test_ferme_sui_tre_rami(self):
+        self.fermati(self.forme(), INVOLUCRO)
+
+    def test_senza_il_rimedio_sono_libere(self):
+        # la prova è rossa togliendo il rimedio: senza i testi riletti, e con il flusso letto come prima
+        forme = self.forme()
+        with mock.patch.object(mp, "_tutti_i_riletti", lambda testo: []):
+            liberi = [c for c in forme if mp.decidi(c, "ai/x") is None]
+        self.assertGreater(len(liberi), len(forme) // 2)
+        flussi = [c for c in forme if "<(" in c and "$(echo git)" in c]
+        with mock.patch.object(mp, "_si_spezza", lambda parola, vero=mp._si_spezza: parola not in ("<(", ">(")
+                               and vero(parola)):
+            self.assertTrue(any(mp.decidi(c, "ai/x") is None for c in flussi))
+
+    def test_restano_come_prima(self):
+        # fra virgolette doppie dentro il testo la variabile resta una parola sola: libera come prima
+        self.liberi(("bash -c 'git -C \"$X\" status'", "bash -c 'git -C \"$X\" log --oneline'",
+                     "eval 'git -C \"$X\" status'", "bash -c 'git status'", "eval git status", "watch git status",
+                     "bash -c 'gh pr -R \"$Y\" view 5'", "bash -c 'git log --oneline -3'"), rami=RAMI)
+
+    def test_il_giro_di_virgolette(self):
+        self.assertEqual(mp._un_giro_di_virgolette("bash -c 'g\\it -C $X'"), ["bash", "-c", "g\\it -C $X"])
+        self.assertEqual(mp._un_giro_di_virgolette('a "b \\$X \\" \\\\ \\q" c'), ["a", 'b $X " \\ \\q', "c"])
+        self.assertEqual(mp._un_giro_di_virgolette("a\\ b;c|d"), ["a b", ";", "c", "|", "d"])
+        self.assertEqual(mp._un_giro_di_virgolette("$'\\x67it' -C"), ["git", "-C"])
+        self.assertEqual(mp._un_giro_di_virgolette("a<(b) 'c"), ["a", "b", "c"])
+        self.assertEqual(mp._ansi_c("\\x"), "\\x")  # una sequenza rotta resta com'è
+        self.assertEqual(mp._testi_riletti("eval git -C '$X' log; ls"), ["git -C $X log"])
+        self.assertEqual(mp._testi_riletti("bash -c 'ls -l'"), [])  # niente git né gh: non serve rileggere
+
+    def test_troppi_giri_nel_dubbio_fermo(self):
+        testo = f"git -C $X {INVIO}"
+        for _ in range(mp._PROFONDITA_TESTI + 1):
+            testo = "bash -c " + shlex.quote(testo)
+        self.assertIsNone(mp._tutti_i_riletti(testo))
+        self.assertTrue(mp._variabile_spezzata(testo, tutte=True))
+        self.assertIsNone(mp._tutti_i_riletti("bash -c " + shlex.quote("git log " + "x " * mp._LUNGHEZZA)))
 
 
 @unittest.skipUnless(shutil.which("bash"), "serve bash")

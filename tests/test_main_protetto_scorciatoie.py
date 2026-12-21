@@ -4,9 +4,11 @@ Creare o importare una scorciatoia di gh (`gh alias set`, anche `--shell`, `gh a
 `git config alias.*`: dopo, un nome corto potrebbe unire una richiesta senza che il guardiano lo riconosca. Guardare
 l'elenco (`gh alias list`) e cancellare una scorciatoia (`gh alias delete`) restano liberi.
 
-In fondo, la prova dell'elenco delle famiglie di comandi di gh (`_GH_GRUPPI`): dove gh è installato legge il suo
-riferimento (`gh help reference`, che non esegue nulla) e diventa rossa se trova una famiglia (o un suo altro nome) che
-manca nell'elenco. Dove gh non c'è, la prova si salta e lo dice.
+In fondo, la prova delle famiglie di comandi di gh. Il guardiano elenca i pochi comandi di una parola sola
+(`_GH_SEMPLICI`) e tratta ogni altra prima parola come una famiglia (due parole): una famiglia nuova è coperta da sola.
+Dove gh è installato, la prova legge il suo riferimento (`gh help reference`, che non esegue nulla) e diventa rossa solo
+se una famiglia che gh dichiara (o un suo altro nome) non è trattata come famiglia: una versione di gh con una famiglia
+in più (`event`) non la fa diventare rossa. Dove gh non c'è, quella parte si salta e lo dice.
 """
 import os
 import re
@@ -138,12 +140,27 @@ class TestLeFamiglieDiGh(unittest.TestCase):
     def test_lettura_del_riferimento(self):
         self.assertEqual(famiglie_di_gh(self.ESEMPIO), {"pr", "codespace", "cs", "agent-task", "agent-tasks", "agent"})
 
-    @unittest.skipUnless(shutil.which("gh"), "gh non è installato qui: la prova dell'elenco delle famiglie si salta")
-    def test_nessuna_famiglia_manca_nell_elenco(self):
+    def test_una_famiglia_nuova_e_coperta_da_sola(self):
+        # `event` c'è in una versione di gh più nuova di quella del Mac; `zzz-nuova` non esiste: famiglie lo stesso
+        for nome in ("event", "zzz-nuova", "pr", "repo", "alias", "PR"):
+            self.assertTrue(mp._gh_famiglia(nome), nome)
+        for nome in ("api", "status", "browse", "co"):
+            self.assertFalse(mp._gh_famiglia(nome), nome)
+        for comando in ("gh event -R $Y x", "gh zzz-nuova $(echo merge) 5", "gh event a$(echo b)"):
+            with self.subTest(comando=comando):
+                self.assertEqual((mp.decidi(comando, "ai/x") or ("",))[0], "blocca", comando)
+
+    def test_i_comandi_semplici_sono_pochi_e_non_sono_famiglie(self):
+        self.assertLessEqual(len(mp._GH_SEMPLICI), 12)
+        self.assertEqual(sorted(mp._GH_SEMPLICI & famiglie_di_gh(self.ESEMPIO)), [])
+
+    @unittest.skipUnless(shutil.which("gh"), "gh non è installato qui: la prova con il riferimento di gh si salta")
+    def test_ogni_famiglia_dichiarata_da_gh_e_trattata_come_famiglia(self):
         riferimento = _riferimento_di_gh()
         famiglie = famiglie_di_gh(riferimento)
         self.assertGreater(len(famiglie), 20, "il riferimento di gh non si legge: " + riferimento[:200])
-        self.assertEqual(sorted(famiglie - mp._GH_GRUPPI), [], "famiglie di gh che mancano in _GH_GRUPPI")
+        self.assertEqual(sorted(f for f in famiglie if not mp._gh_famiglia(f)), [],
+                         "famiglie di gh che il guardiano legge con una parola sola (_GH_SEMPLICI)")
 
 
 if __name__ == "__main__":
