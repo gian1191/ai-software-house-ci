@@ -19,10 +19,7 @@ class LoadGuardLimiteTest(unittest.TestCase):
             self.assertEqual(load_guard.secondi_massimi("suite"), 5400)
 
     def test_comando_bloccato_torna_124(self):
-        # K99: sul Mac il sistema accende di continuo processi suoi senza padre, che allo scadere sarebbero un
-        # dubbio (codice 125); qui si guarda solo il codice del tempo scaduto, il dubbio ha le sue prove.
-        with mock.patch.dict(os.environ, {"LOAD_GUARD_LIMITE_SECONDI": "1"}), \
-                mock.patch.object(limite_tempo, "_orfani_nuovi", return_value=[]):
+        with mock.patch.dict(os.environ, {"LOAD_GUARD_LIMITE_SECONDI": "1"}):
             codice = load_guard.main(["run", "suite", "--", "sleep", "30"])
         self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
 
