@@ -105,6 +105,71 @@ def senza_percorsi(profilo):
     return PERCORSI_DEL_PROFILO.sub('"…"', profilo)
 
 
+# G99b: i pezzi di un profilo: un nome fra virgolette (resta com'è), una nota da «;» a fine riga, una
+# parentesi, una parola. Spazi, tabulazioni e a-capo fra un pezzo e l'altro per il Mac non contano.
+PEZZI_DEL_PROFILO = re.compile(r'#?"(?:[^"\\]|\\.)*"|;[^\n]*|[()]|[^\s()";]+')
+
+
+def regole_in_fila(profilo):
+    """Le regole del profilo, una per voce, riscritte tutte allo stesso modo: uno spazio solo fra le parole.
+
+    Chi cerca una regola nel profilo la cerca qui: così la trova comunque sia scritta."""
+    regole, aperte = [], 0
+    for pezzo in PEZZI_DEL_PROFILO.findall(profilo):
+        if pezzo.startswith(";"):
+            continue
+        if aperte == 0:
+            regole.append("")
+        attaccato = pezzo == ")" or regole[-1].endswith("(") or not regole[-1]
+        regole[-1] += pezzo if attaccato else f" {pezzo}"
+        aperte += {"(": 1, ")": -1}.get(pezzo, 0)
+    return regole
+
+
+def testo_in_fila(profilo):
+    """Il profilo intero riscritto in ordine, una regola per riga: per cercarci un pezzo di regola."""
+    return "\n".join(regole_in_fila(profilo))
+
+
+@contextlib.contextmanager
+def con_una_regola_in_piu(regola):
+    """Per le rotture: finché dura, ogni profilo che il recinto scrive finisce con `regola`."""
+    vero = recinto._profilo_mac
+    with mock.patch.object(recinto, "_profilo_mac", side_effect=lambda *a, **k: f"{vero(*a, **k)}{regola}\n"):
+        yield
+
+
+def regole_che_aprono(profilo, porta):
+    """Le regole che aprono una porta il cui nome comincia con `porta`, anche in mezzo ad altre porte."""
+    return [regola for regola in regole_in_fila(profilo) for permesso in regola.split("(allow ")[1:]
+            if any(parola.startswith(porta) for parola in permesso.partition('"')[0].split())]
+
+
+class RegoleInFilaTest(unittest.TestCase):
+    """G99b: una regola si riconosce comunque sia scritta."""
+
+    def test_spazi_a_capo_tabulazioni_e_note_non_contano(self):
+        for scritta in ("(allow network*)", "(allow  network*)", "(allow\n    network*)", "(allow\tnetwork*)",
+                        "( allow network* )", "(allow ; una nota (con parentesi)\n network*)"):
+            with self.subTest(scritta=scritta):
+                self.assertEqual(regole_in_fila(f"(version 1)\n{scritta} (deny default)\n"),
+                                 ["(version 1)", "(allow network*)", "(deny default)"])
+
+    def test_i_nomi_delle_cartelle_restano_come_sono(self):
+        regola = '(allow file-read* (subpath "/a  b;c)(") (literal "/d\\"  e") (regex #"^/f\\.g$"))'
+        self.assertEqual(regole_in_fila(regola), [regola])
+
+    def test_una_porta_si_trova_anche_in_mezzo_alle_altre(self):
+        for regola in ("(allow network-outbound)", "(allow file-read* network*)", "(allow (with report) network*)",
+                       '(if (param "x") (allow network*))', "(begin (allow signal) (allow network*))"):
+            with self.subTest(regola=regola):
+                self.assertEqual(regole_che_aprono(f"(deny network*)\n{regola}", "network"), [regola])
+
+    def test_un_divieto_o_un_nome_di_cartella_non_e_una_porta_aperta(self):
+        profilo = '(deny network*)\n(allow signal)\n(allow file-read* (subpath "/casa/ network"))'
+        self.assertEqual(regole_che_aprono(profilo, "network"), [])
+
+
 class ProfiloTest(unittest.TestCase):
     """Le regole scritte nel profilo: si leggono anche su Linux."""
 
@@ -120,7 +185,7 @@ class ProfiloTest(unittest.TestCase):
 
     def test_niente_rete(self):
         self.assertIn("(deny network*)", self.profilo)
-        self.assertNotIn("(allow network", self.profilo)
+        self.assertEqual(regole_che_aprono(self.profilo, "network"), [])
 
     def test_chiavi_dell_utente_nascoste(self):
         for nome in (".ssh", ".config", ".aws", ".gnupg"):
@@ -155,7 +220,7 @@ class ProfiloTest(unittest.TestCase):
         self.assertIn(riaperture, profilo)
         self.assertGreater(profilo.index(riaperture), chiusa)
         # in sola lettura: nessuna regola di scrittura le nomina
-        for riga in profilo.splitlines():
+        for riga in regole_in_fila(profilo):
             if "file-write*" in riga:
                 self.assertNotIn(".nvm", riga)
                 self.assertNotIn(".pyenv", riga)
@@ -173,14 +238,14 @@ class ProfiloTest(unittest.TestCase):
             str(u / ".ssh" / "bin"), str(u / ".config" / "attrezzo" / "bin"),            # le chiavi mai
             str(u), "", ".", "relativa/bin", "~/bin",                                    # né tutta, né a caso
             str(u / ".orbstack" / "bin")]))                                              # accanto ci sono chiavi
-        permessi = [r for r in profilo.splitlines() if r.startswith("(allow file-read*")]
+        permessi = [r for r in regole_in_fila(profilo) if r.startswith("(allow file-read*")]
         for nome in (f"{u}/Library", f"{u}/.ssh", f"{u}/.config", "relativa"):
             self.assertFalse([r for r in permessi if nome in r], nome)
         self.assertFalse([r for r in permessi if f'(subpath "{u}")' in r])
         # una «bin» che sta subito dentro una cartella della cartella personale: si apre solo lei,
         # non la cartella che la contiene (lì accanto stanno spesso chiavi e impostazioni)
         self.assertTrue([r for r in permessi if f'(subpath "{u}/.orbstack/bin")' in r])
-        self.assertNotIn(f'(subpath "{u}/.orbstack")', profilo)
+        self.assertNotIn(f'(subpath "{u}/.orbstack")', testo_in_fila(profilo))
 
     def test_il_python_che_fa_girare_la_casa_resta_leggibile(self):
         # Quando la casa è una copia di lavoro il suo Python (.venv) sta nella casa vera, sotto la
@@ -203,7 +268,7 @@ class ProfiloTest(unittest.TestCase):
         profilo = self.profilo_con("/opt/homebrew/bin:/opt/bin:/attrezzi/java/21/bin:/:/usr/local/bin")
         riaperti = next(r for r in profilo.splitlines() if r.startswith(f'(allow file-read* (subpath "{self.casa.resolve()}")'))
         self.assertIn('(subpath "/opt/homebrew") (subpath "/opt/bin") (subpath "/attrezzi/java/21")', riaperti)
-        self.assertNotIn('(subpath "/")', profilo)           # mai la radice
+        self.assertNotIn('(subpath "/")', testo_in_fila(profilo))           # mai la radice
         self.assertNotIn('(subpath "/usr/local")', riaperti)  # sta già in /usr
         # accanto ai programmi di Homebrew ci sono i dati dei suoi servizi: richiusi subito dopo
         dati = '(deny file-read* (subpath "/usr/local/var") (subpath "/opt/homebrew/var"))'
@@ -212,7 +277,7 @@ class ProfiloTest(unittest.TestCase):
     def test_una_cartella_che_contiene_la_cartella_personale_non_si_riapre(self):
         u = self.casa_utente.resolve()
         profilo = self.profilo_con(f"{u.parent}:{u.parent.parent}:{u}")
-        self.assertNotIn(f'(subpath "{u.parent}")', profilo.replace(f'(subpath "{u.parent}/', ""))
+        self.assertNotIn(f'(subpath "{u.parent}")', testo_in_fila(profilo).replace(f'(subpath "{u.parent}/', ""))
 
     def test_il_path_si_legge_dall_ambiente_di_chi_chiama(self):
         u = self.casa_utente.resolve()
@@ -238,13 +303,13 @@ class ProfiloTest(unittest.TestCase):
 
     def test_il_profilo_parte_da_tutto_vietato(self):
         self.assertTrue(self.profilo.startswith("(version 1)\n(deny default)\n"), self.profilo[:80])
-        self.assertNotIn("(allow default)", self.profilo)
+        self.assertEqual(regole_che_aprono(self.profilo, "default"), [])
 
     def test_le_porte_aperte_sono_solo_quelle_in_elenco(self):
         # Chi apre una porta nuova deve aggiungerla qui: così nessuna si apre per distrazione.
         import re
         aperte = set()
-        for riga in self.profilo.splitlines():
+        for riga in regole_in_fila(self.profilo):
             if riga.startswith("(allow "):
                 aperte.update(re.match(r"\(allow ((?:[a-z*-]+ ?)+)", riga).group(1).split())
         self.assertEqual(aperte, {"process-fork", "process-exec", "file-map-executable", "signal", "sysctl-read",
@@ -254,21 +319,21 @@ class ProfiloTest(unittest.TestCase):
 
     def test_nessuna_porta_e_aperta_a_tutto(self):
         # letture e scritture hanno sempre un posto preciso; i segnali e le notizie sui programmi solo ai propri figli
-        for riga in self.profilo.splitlines():
+        for riga in regole_in_fila(self.profilo):
             if riga.startswith(("(allow file-read", "(allow file-write")):
                 # una regola a regex vale solo se parte da un percorso preciso (^/…): i .pem delle librerie del lavoro
                 self.assertRegex(riga, r'^\(allow [a-z* -]+ \((subpath "/|literal "/|regex "\^/)', riga)
         self.assertIn("(allow signal (target same-sandbox))", self.profilo)
-        self.assertNotIn("(allow signal)", self.profilo)
+        self.assertNotIn("(allow signal)", regole_in_fila(self.profilo))
         self.assertIn("(deny process-info*)\n(allow process-info* (target same-sandbox))", self.profilo)
-        self.assertNotIn('(subpath "/dev")', self.profilo)  # di /dev solo i file che servono, non il terminale né i dischi
+        self.assertNotIn('(subpath "/dev")', testo_in_fila(self.profilo))  # di /dev solo i file che servono, non il terminale né i dischi
         self.assertNotIn("/dev/tty", self.profilo)
         for chiuso in ("(deny iokit-get-properties)", "(deny nvram*)"):
             self.assertIn(chiuso, self.profilo)
 
     def test_nessun_servizio_del_mac_e_aperto(self):
         self.assertEqual(recinto.SERVIZI_APERTI, ())
-        self.assertNotIn("(allow mach-lookup", self.profilo)
+        self.assertEqual(regole_che_aprono(self.profilo, "mach-lookup"), [])
         # se un giorno ne servisse uno: aperto per nome, e i citofoni restano vietati dopo di lui
         with mock.patch.object(recinto, "SERVIZI_APERTI", ("com.esempio.servizio",)):
             profilo = self.profilo_con("/usr/bin")
@@ -286,7 +351,7 @@ class ProfiloTest(unittest.TestCase):
     def test_le_cartelle_di_sistema_si_leggono_e_non_si_scrivono(self):
         for cartella in ("/System", "/usr", "/bin", "/private/etc"):
             self.assertIn(f'(subpath "{cartella}")', self.profilo)
-        for riga in self.profilo.splitlines():
+        for riga in regole_in_fila(self.profilo):
             if "file-write*" in riga and riga.startswith("(allow"):
                 self.assertNotIn('"/System"', riga)
                 self.assertNotIn('"/usr"', riga)
@@ -310,7 +375,7 @@ class ProfiloTest(unittest.TestCase):
     def test_la_cartella_provvisoria_dell_utente_non_c_e(self):
         # K43: la $TMPDIR vera è in comune con la casa e con ogni altro programma: non si apre.
         vera = Path(tempfile.gettempdir()).resolve()
-        self.assertNotIn(f'(subpath "{vera}")', self.profilo)
+        self.assertNotIn(f'(subpath "{vera}")', testo_in_fila(self.profilo))
         for cartella in ("/private/var/folders", "/private/tmp", "/private/var/tmp"):
             self.assertIn(f'(subpath "{cartella}")', self.profilo)
         # le cartelle comuni si chiudono in lettura prima di riaprire il lavoro e la provvisoria
@@ -321,7 +386,7 @@ class ProfiloTest(unittest.TestCase):
         from tools import cache_controlli
         cache = str(cache_controlli.cartella_cache("mypy").parent.resolve())
         self.assertIn(f'(allow file-read* (subpath "{cache}"))', self.profilo)
-        permesso = [r for r in self.profilo.splitlines() if r.startswith("(allow file-read* file-write* (subpath")]
+        permesso = [r for r in regole_in_fila(self.profilo) if r.startswith("(allow file-read* file-write* (subpath")]
         self.assertEqual(len(permesso), 1)
         self.assertNotIn(cache, permesso[0])
 
@@ -361,7 +426,7 @@ class ProfiloTest(unittest.TestCase):
 
     def controlla_rete_chiusa(self, testo):
         self.assertIn("(deny network*)", testo)
-        self.assertNotIn("(allow network", testo)
+        self.assertEqual(regole_che_aprono(testo, "network"), [])
         # G99: la porta si cerca nelle regole, non nei nomi delle cartelle (nel cloud uno ha «443» dentro)
         self.assertNotIn("443", senza_percorsi(testo))
 
@@ -386,7 +451,7 @@ class ProfiloTest(unittest.TestCase):
         # G99: la rottura vera, scritta dal recinto stesso, in ogni modo di scriverla: la prova resta rossa
         regole = ('(allow network-outbound (remote tcp "*:443"))',
                   '(allow network* (remote ip "localhost:443"))',
-                  '(allow  network-outbound (remote tcp "*:443"))',  # due spazi: sfugge a «(allow network»
+                  '(allow  network-outbound (remote tcp "*:443"))',  # due spazi
                   '(allow\n    network-outbound\n    (remote ip "*:443"))',  # su più righe
                   '(allow network-outbound (remote tcp "*:443") (literal "/usr/bin/curl"))')
         for regola in regole:
@@ -398,6 +463,54 @@ class ProfiloTest(unittest.TestCase):
                     self.controlla_rete_chiusa(profilo)
                 self.assertIn("443", senza_percorsi(profilo))  # la porta resta visibile anche senza i nomi
 
+    def test_una_regola_che_apre_una_porta_e_presa_comunque_sia_scritta(self):
+        # G99b: qui la regola non nomina nessuna porta «443»: la deve vedere chi cerca la regola stessa
+        rete = (self.test_niente_rete, self.test_le_porte_aperte_sono_solo_quelle_in_elenco,
+                lambda: self.controlla_rete_chiusa(self.profilo))
+        casi = [(regola, rete) for regola in (
+            "(allow network*)", "(allow  network-outbound)", "(allow\n    network-outbound)", "(allow\tnetwork-bind)",
+            "( allow network*)", "(allow ; nota\n  network*)", "(allow file-read*  network*)")]
+        casi += [("(allow  default)", (self.test_il_profilo_parte_da_tutto_vietato,)),
+                 ("(allow\n  signal)", (self.test_nessuna_porta_e_aperta_a_tutto,)),
+                 ("(allow\n  file-read*)", (self.test_nessuna_porta_e_aperta_a_tutto,)),
+                 ('(allow  mach-lookup (global-name "x"))', (self.test_nessun_servizio_del_mac_e_aperto,))]
+        for regola, controlli in casi:
+            for controllo in controlli:
+                self.la_rottura_e_presa(regola, controllo)
+
+    def test_un_posto_aperto_per_sbaglio_e_preso_comunque_sia_scritto(self):
+        # G99b: tutto il disco, tutta /dev e i posti chiusi della cartella personale, con due spazi o l'a-capo
+        from tools import cache_controlli
+        u = self.casa_utente.resolve()
+        cache = cache_controlli.cartella_cache("mypy").parent.resolve()
+        scorta = (self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti").resolve()
+        disco, path = self.test_gli_strumenti_del_path_fuori_dalla_cartella_personale, self.test_le_cartelle_del_path_che_non_si_riaprono
+        for regola, controllo in (
+                ('(allow file-read* (subpath  "/"))', disco),
+                ('(allow file-read* (subpath\n "/"))', disco),
+                ('(allow file-write* (subpath  "/"))', disco),
+                ('(allow file-read* (subpath  "/dev"))', self.test_nessuna_porta_e_aperta_a_tutto),
+                ('(allow\n file-write* (subpath "/usr"))', self.test_le_cartelle_di_sistema_si_leggono_e_non_si_scrivono),
+                (f'(allow file-write*\n (subpath "{u}/.nvm"))',
+                 self.test_gli_strumenti_del_path_sotto_la_cartella_personale_si_riaprono_in_sola_lettura),
+                (f'(allow\n file-read* (subpath "{u}/Library"))', path),
+                (f'(allow file-read* (subpath  "{u}/.orbstack"))', path),
+                (f'(allow file-read* (subpath  "{u.parent}"))',
+                 self.test_una_cartella_che_contiene_la_cartella_personale_non_si_riapre),
+                (f'(allow file-read* (subpath  "{Path(tempfile.gettempdir()).resolve()}"))',
+                 self.test_la_cartella_provvisoria_dell_utente_non_c_e),
+                (f'(allow  file-read* file-write* (subpath "{cache}"))',
+                 self.test_la_memoria_dei_controlli_si_legge_ma_non_si_scrive),
+                (f'(allow file-write*  (subpath "{scorta}"))', self.test_la_scorta_si_legge_ma_non_si_scrive)):
+            self.la_rottura_e_presa(regola, controllo)
+
+    def la_rottura_e_presa(self, regola, controllo):
+        with self.subTest(regola=regola, controllo=getattr(controllo, "__name__", "")):
+            controllo()  # senza la regola in più è verde
+            with con_una_regola_in_piu(regola), mock.patch.object(self, "profilo", f"{self.profilo}{regola}\n"), \
+                    self.assertRaises(AssertionError):
+                controllo()
+
     def test_la_scorta_si_legge_ma_non_si_scrive(self):
         scorta = self.casa / "runs" / "s1" / "lavoro.scorta-pacchetti"
         profilo = recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria", casa_utente=self.casa_utente,
@@ -406,7 +519,7 @@ class ProfiloTest(unittest.TestCase):
         self.assertIn(regola, profilo)
         # dopo il divieto sulle parti private della casa (runs), che altrimenti la nasconderebbe
         self.assertGreater(profilo.index(regola), profilo.index("(deny file-read* (subpath"))
-        self.assertNotIn(f'file-write* (subpath "{scorta.resolve()}")', profilo)
+        self.assertNotIn(f'file-write* (subpath "{scorta.resolve()}")', testo_in_fila(profilo))
 
     def test_il_parametro_rete_non_esiste_piu(self):
         with self.assertRaises(TypeError):
@@ -525,7 +638,12 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
         with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
             profilo = profilo_di(dentro)
             self.assertIn(f'(subpath "{dentro.provvisoria}")', profilo)
-            self.assertNotIn(f'(subpath "{vera}")', profilo)
+            self.assertNotIn(f'(subpath "{vera}")', testo_in_fila(profilo))
+
+    def test_la_tmpdir_vera_aperta_e_presa_comunque_sia_scritta_la_regola(self):
+        regola = f'(allow file-read* (subpath  "{Path(tempfile.gettempdir()).resolve()}"))'
+        with con_una_regola_in_piu(regola), self.assertRaises(AssertionError):  # G99b
+            self.test_il_profilo_ha_la_provvisoria_del_comando_e_non_la_tmpdir_vera()
 
     def test_due_chiamate_due_cartelle_diverse(self):
         with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as uno, \
@@ -1756,7 +1874,11 @@ class RifinitureDelProfiloTest(unittest.TestCase):
     def test_i_semafori_solo_con_i_nomi_di_python(self):
         profilo = self.profilo("/usr/bin")
         self.assertIn('(allow ipc-posix-sem (ipc-posix-name-prefix "/mp-"))', profilo)
-        self.assertNotIn("(allow ipc-posix-sem)", profilo)
+        self.assertNotIn("(allow ipc-posix-sem)", regole_in_fila(profilo))
+
+    def test_i_semafori_aperti_a_tutti_sono_presi_comunque_sia_scritta_la_regola(self):
+        with con_una_regola_in_piu("(allow  ipc-posix-sem)"), self.assertRaises(AssertionError):  # G99b
+            self.test_i_semafori_solo_con_i_nomi_di_python()
 
     def test_una_cartella_vista_due_volte_resta_una_e_profonda(self):
         profondo = self.utente / "attrezzi" / "pitone" / "v3"
@@ -1951,9 +2073,13 @@ class ChiaviDellaCasaTest(unittest.TestCase):
                 self.assertEqual(bool(espressione.match(percorso)), aperto)
 
     def test_in_dev_si_scrive_solo_in_dev_null_e_nei_canali_aperti(self):
-        scritture = [riga for riga in self.profilo().splitlines()
+        scritture = [riga for riga in regole_in_fila(self.profilo())
                      if riga.startswith("(allow") and "file-write" in riga and '"/dev' in riga]
         self.assertEqual(scritture, ['(allow file-read* file-write* (literal "/dev/null") (subpath "/dev/fd"))'])
+
+    def test_un_altro_posto_di_dev_in_scrittura_e_preso_comunque_sia_scritta_la_regola(self):
+        with con_una_regola_in_piu('(allow file-write*\n (literal "/dev/disk0"))'), self.assertRaises(AssertionError):  # G99b
+            self.test_in_dev_si_scrive_solo_in_dev_null_e_nei_canali_aperti()
 
 
 class CaseDellaCasaTest(unittest.TestCase):
