@@ -499,3 +499,19 @@ tools/sonar_copertura.py
 # 21/12/2026: Titolare il 21/12 alle 19:12 ha scritto «vai» nel thread della sessione per queste righe (sessione L182, ordine B76)
 tools/pacchetti_difetti.py
 .github/workflows/ci.yml
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L225, ordine G25)
+tools/promozione_verifica.py
+tools/sonar_copertura.py
+# 21/12/2026: Titolare il 21/12 alle 21:29 ha scritto due volte «sì» nel thread della sessione per queste righe, dopo il salvataggio 3f709b2e (sessione L232, ordine G35)
+tools/unione_pr.py
+tools/verde_per_unire.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L226, ordini G26, G29)
+tools/rami_locali.py
+tools/rami_locali_pubblica.sh
+tools/workspace.py
+# 21/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, ore 02:13: «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L254, ordine G45)
+tools/prove_di_regola.py
+tools/land_checks.py
+# 22/12/2026: nessun «sì» scritto per questa sessione: i file entrano in sviluppo dopo controllore e lettura del thread del file (sessione L330, ordine B76b)
+tools/pacchetti_difetti_noti.txt
+tests/test_pillow_imagemath.py

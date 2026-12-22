@@ -595,6 +595,8 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
             self.assertEqual(cartella, copia / "runs" / ".provvisorie")
             with self.assertRaises(recinto.LavoroNonAmmesso):
                 recinto._controlla_lavoro(cartella / "x")
+            with self.assertRaises(recinto.LavoroNonAmmesso):  # G25: anche «contenere» la casa, non solo starci dentro
+                recinto._controlla_lavoro(copia.parent)
             with recinto.chiuso("true", self.lavoro, piattaforma="darwin") as dentro:
                 self.assertEqual(dentro.provvisoria.parent, cartella)
                 with self.assertRaises(recinto.LavoroNonAmmesso):
