@@ -22,6 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from tools import revisione_firma, unione_pr  # noqa: E402
+from tests import lavoro_della_casa  # noqa: E402  (G63: il giro prende solo i lavori della casa)
 from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
 
 CHIAVE = b"c" * 32
@@ -93,12 +94,14 @@ class RamiLocaliConControlloAcceso(unittest.TestCase):
         self.env.update({"HOME": str(self.casa), "CASA_RADICE": str(self.root), "RAMO_BASE": "main",
                          "PATH": f"{comandi}:{os.environ['PATH']}", "DOC_CMD": "true", "CHECK_CMD": "true",
                          "TEST_CMD": "true", "REGOLE_CMD": "true", "SONAR_CORREZIONE": "1"})
-        subprocess.run([str(self.root / "tools" / "session_sync.sh"), "start", "lavoro"], check=True,
+        ramo = lavoro_della_casa.ramo_della_casa(git, self.root, 21, "nuovo.txt", "lavoro nuovo\n", "main")
+        subprocess.run([str(self.root / "tools" / "session_sync.sh"), "start", "pr-21"], check=True,
                        capture_output=True, text=True, cwd=self.root, env=self.env)
-        self.wt = self.root / "work" / "lavoro"
-        (self.wt / "nuovo.txt").write_text("lavoro nuovo\n")
-        git(self.wt, "add", "-A")
-        git(self.wt, "commit", "-q", "-m", "lavoro nuovo")
+        self.wt = self.root / "work" / "pr-21"
+        lavoro_della_casa.unisci(git, self.wt, 21, ramo)
+        # per un lavoro della casa il Revisore vuole anche il sì della sessione che l'ha fatto (tools/unione_giudizio.py)
+        (self.root / "runs" / "cotti-ordini" / "fila-stato.txt").write_text(
+            "ordine: finito 2026-12-08 13:39:40 ✅ approvato dopo 4 cicli (sessione 'prova-21')\n", encoding="utf-8")
         self.commit = git(self.wt, "rev-parse", "HEAD").strip()
 
     def pubblica_rami(self, approvato: bool) -> subprocess.CompletedProcess:
@@ -113,11 +116,11 @@ class RamiLocaliConControlloAcceso(unittest.TestCase):
         return (self.root / "runs" / "cotti-ordini" / "rami-stato.txt").read_text()
 
     def foglio(self) -> dict:
-        return json.loads((self.root / revisione_firma.CARTELLA / "lavoro.json").read_text())
+        return json.loads((self.root / revisione_firma.CARTELLA / "pr-21.json").read_text())
 
     def test_approvato_si_pubblica_con_il_foglio_nuovo(self):
         esito = self.pubblica_rami(True)
-        self.assertIn("lavoro: pubblicato in main", self.stato(), esito.stdout + esito.stderr)
+        self.assertIn("pr-21: pubblicato in main", self.stato(), esito.stdout + esito.stderr)
         self.assertTrue(self.pubblicato())
         foglio = self.foglio()
         self.assertEqual((foglio["versione"], foglio["commit"], foglio["esito"]["approvato"]),
@@ -128,11 +131,11 @@ class RamiLocaliConControlloAcceso(unittest.TestCase):
 
     def test_bocciato_non_si_pubblica(self):
         esito = self.pubblica_rami(False)
-        self.assertIn("lavoro: il Revisore non ha approvato", self.stato(), esito.stdout + esito.stderr)
+        self.assertIn("pr-21: il Revisore non ha approvato", self.stato(), esito.stdout + esito.stderr)
         self.assertFalse(self.pubblicato())
         self.assertEqual((self.foglio()["versione"], self.foglio()["esito"]["approvato"]),
                          (revisione_firma.VERSIONE, False))
-        land = subprocess.run([str(self.root / "tools" / "session_sync.sh"), "land", "lavoro"], capture_output=True,
+        land = subprocess.run([str(self.root / "tools" / "session_sync.sh"), "land", "pr-21"], capture_output=True,
                               text=True, cwd=self.root, env=self.env, timeout=300)
         self.assertNotEqual(land.returncode, 0)
         self.assertIn("il Revisore ha bocciato", land.stderr)

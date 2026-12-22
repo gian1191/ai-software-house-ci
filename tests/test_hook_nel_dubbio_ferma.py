@@ -18,6 +18,8 @@ sys.path.insert(0, str(RADICE / "tools" / "hooks"))
 import comune  # noqa: E402
 
 FERMANO = ("main_protetto", "revisione_land", "land_verde_pubblico", "dati_privati", "sonar_falsi_positivi")
+# G52: anche gli altri guardiani che nel dubbio fermano, se il loro file manca, fermano (tests/test_guardiano_rotto_ferma.py)
+FERMANO_SE_MANCA = (*FERMANO, "revisione_protetta", "cartella_condivisa", "comandi_distruttivi_hook")
 MANCA_FERMA = '[ -f "$f" ] || exit 2'
 MANCA_PASSA = '[ -f "$f" ] || exit 0'
 
@@ -81,9 +83,9 @@ class NelDubbioFerma(unittest.TestCase):
                 self.assertEqual(uscita.returncode, 2, uscita.stderr)
                 self.assertIn(f"Il guardiano {nome} non è riuscito a controllare", uscita.stderr)
 
-    def test_settings_file_mancante_ferma_solo_i_cinque(self):
+    def test_settings_file_mancante_ferma_solo_chi_nel_dubbio_ferma(self):
         for nome in sorted(tutti_i_nomi()):
-            atteso = MANCA_FERMA if nome in FERMANO else MANCA_PASSA
+            atteso = MANCA_FERMA if nome in FERMANO_SE_MANCA else MANCA_PASSA
             for comando in comandi_di(nome):
                 with self.subTest(nome=nome):
                     self.assertIn(atteso, comando)

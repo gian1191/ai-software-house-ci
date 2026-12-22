@@ -484,6 +484,184 @@ class ParolineDavantiAlComando(unittest.TestCase):
                          [["'g'it", "\\reset", '"--hard"'], ["git", "reset", "--hard"]])
 
 
+class LaParteDavantiComeLaShell(unittest.TestCase):
+    """Ordine G49: la parte davanti al comando si legge come la legge la shell.
+
+    Ogni caso parte davvero: la prova sotto lo fa girare nelle shell indicate (dove ci sono) con un git finto.
+    `@GIT@` è il percorso completo di git: `/usr/bin/git` per il guardiano, quello finto per le shell.
+    """
+
+    TUTTE, NO_DASH = ("bash", "zsh", "sh", "dash"), ("bash", "zsh")
+    # nome del punto: ((comando, shell dove parte davvero), …)
+    PUNTI = {
+        "1 separatore fra apici": (
+            ("x='a;b' git reset --hard", TUTTE), ("x='a|b' git reset --hard", TUTTE),
+            ("x='a)b' git reset --hard", TUTTE), ("x='a&b' git reset --hard", TUTTE),
+            ('x="a;b" git clean -fd', TUTTE), (">'a;b' git reset --hard", TUTTE),
+            ("x=a\\;b git reset --hard", TUTTE), ("x='a\nb' git reset --hard", TUTTE),
+            ('x="$(echo a) b" git reset --hard', TUTTE), ('x="`echo a` b" git reset --hard', TUTTE),
+            ('x="a \\"b;c\\" d" git reset --hard', TUTTE), ("x=${y:-'a;b'}c git reset --hard", TUTTE),
+            ("x=\"${y:-'}\" z='a;b' git reset --hard", ("zsh", "dash")),
+            ("x=\"${y:-\"a;b\"} c\" git reset --hard", TUTTE),
+            ("true; { x='a;b' git reset --hard; }", TUTTE), ("(x='a;b' git reset --hard)", TUTTE),
+            ("echo \"$(x='a;b' git reset --hard)\"", TUTTE), ("echo `x='a;b' git reset --hard`", TUTTE),
+            ("echo a # l'x\nx='a;b' git reset --hard # l'x", TUTTE),
+            ("echo a#'b' ; x='a;b' git reset --hard", TUTTE),
+            ("cat <(x='a;b' git reset --hard)", NO_DASH), ("cat <(echo a); $'git' reset --hard", NO_DASH),
+            ("echo \"$( (true); x='a;b' git reset --hard )\"", TUTTE), ("cat <<<'a;b' >'c;d'; x='a;b' git reset --hard", NO_DASH),
+            ("/bin/bash -o pipefail -c \"x='a;b' git reset --hard\"", TUTTE),
+            ("bash -o pipefail -c \"x=\\'; y='a;b' git reset --hard; echo \\'\"", TUTTE),
+            ("bash -c \"x='a;b' git reset --hard\"", TUTTE), ("bash -c \"x=\\\"a;b\\\" git reset --hard\"", TUTTE),
+            ("eval \"x='a;b'\" \"git reset --hard\"", TUTTE), ("eval 'eval \"x=\\\"a;b\\\" git reset --hard\"'", TUTTE),
+        ),
+        "2 redirezioni con una parola dopo": (
+            ("<<- EOF git reset --hard\nx\nEOF", TUTTE), ("<< EOF git reset --hard\nx\nEOF", TUTTE),
+            ("<<- 'E;F' git reset --hard\nx\nE;F", TUTTE), (">| 'a;b' git reset --hard", TUTTE),
+            (">& 'a;b' git reset --hard", NO_DASH), ("2>'a;b' git reset --hard", TUTTE),
+            ("x='a;b' >&- git reset --hard", TUTTE), ("x='a;b' 2>&1 git reset --hard", TUTTE),
+        ),
+        "3 il valore di env -S": (
+            ("env -S'git reset --hard'", TUTTE), ('env -S"git reset --hard"', TUTTE),
+            ("env -Sgit\\ reset\\ --hard", TUTTE), ("env -S 'x=1 git reset --hard'", TUTTE),
+            ("env -S 'x=a;b git reset --hard'", TUTTE), ("env -vS 'x=1 git reset --hard'", TUTTE),
+            ("env -S 'x=1 git reset' --hard", TUTTE), ("env -u HOME -S 'x=1 git reset --hard'", TUTTE),
+            ("env -S \"env -S 'x=1 git reset --hard'\"", TUTTE), ("env -S 'x=\"a b\" git reset --hard'", TUTTE),
+            ("env -S 'x=1\\_git\\_reset --hard'", TUTTE),
+        ),
+        "4 opzioni corte unite": (
+            ("env -iu HOME PATH=\"$PATH\" git reset --hard", TUTTE), ("echo HEAD | xargs -tn 1 git reset --hard", TUTTE),
+            ("echo HEAD | xargs -tI % git reset --hard %", TUTTE), ("exec -la nome git reset --hard", NO_DASH),
+            ("echo HEAD | xargs -tn1 git reset --hard", TUTTE), ("env -uP git reset --hard", TUTTE),
+            ("x='a;b' exec -a \"\" git reset --hard", NO_DASH),
+        ),
+        "5 apici con il dollaro": (
+            ("$'git' reset --hard", NO_DASH), ("$'\\x67it' reset --hard", NO_DASH), ("$'\\147it' reset --hard", NO_DASH),
+            ("$'\\u0067it' reset --hard", ("zsh",)), ("$'\\U00000067it' reset --hard", ("zsh",)),
+            ('$"git" reset --hard', ("bash",)), ("git $'reset' --hard", NO_DASH),
+            ("x=$'a\\';b' git reset --hard", NO_DASH), ("bash -c $'echo a\\ngit reset --hard'", NO_DASH),
+            ("$'git\\0x' reset --hard", ("bash",)),
+        ),
+        "6 git con il percorso": (
+            ("@GIT@ reset --hard", TUTTE), ("x='a;b' @GIT@ reset --hard", TUTTE), ("'@GIT@' clean -fd", TUTTE),
+            ("/usr/bin/env git reset --hard", TUTTE), ("/usr/bin/nice -n 5 git reset --hard", TUTTE),
+            ("/bin/bash -c \"x='a;b' git reset --hard\"", TUTTE),
+        ),
+    }
+    # Punto 7, la rete: un programma che il guardiano non conosce può lanciare il git scritto dopo.
+    LANCIATI_DA_ALTRI = (
+        ("find . -maxdepth 0 -exec git reset --hard \\;", TUTTE), ("noglob git reset --hard", ("zsh",)),
+        ("nocorrect git reset --hard", ("zsh",)), ("builtin command git reset --hard", NO_DASH),
+        ("find . -maxdepth 0 -exec @GIT@ clean -fd {} +", TUTTE),
+    )
+    # Il resto del punto 7: qui non si fanno girare (non ci sono su tutte le macchine, o vogliono una parola chiave).
+    LANCIATI_SOLO_LETTI = (
+        "coproc git reset --hard", "caffeinate -i git reset --hard", "arch -arm64 git reset --hard",
+        "nice --adjustment 5 git reset --hard", "xargs --max-args 1 git reset --hard", "sudo --user x git clean -f",
+        "bash -c \"timeout 5 git reset --hard\"", "x='a;b' caffeinate git reset --hard",
+    )
+
+    def test_ogni_punto_e_fermato(self):
+        for punto, casi in self.PUNTI.items():
+            for comando, _ in casi:
+                with self.subTest(punto=punto, comando=comando):
+                    atteso = ("chiedi", regola.MOTIVO_PULIZIA) if "clean" in comando else ("blocca", regola.MOTIVO_RESET)
+                    self.assertEqual(decidi(comando.replace("@GIT@", "/usr/bin/git")), atteso)
+
+    def test_lanciato_da_un_altro_programma_chiede_il_si(self):
+        for comando in [caso for caso, _ in self.LANCIATI_DA_ALTRI] + list(self.LANCIATI_SOLO_LETTI):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando.replace("@GIT@", "/usr/bin/git")), ("chiedi", regola.MOTIVO_ALTRO))
+
+    def test_i_casi_partono_davvero_nelle_shell(self):
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as base:
+            finti, vuota, registro = (os.path.join(base, nome) for nome in ("bin", "vuota", "registro"))
+            os.mkdir(finti)
+            os.mkdir(vuota)
+            git_finto = os.path.join(finti, "git")
+            with open(git_finto, "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\necho "$*" >> "%s"\n' % registro)
+            os.chmod(git_finto, 0o755)
+            ambiente = dict(os.environ, PATH=finti + os.pathsep + os.environ.get("PATH", ""),
+                            GIT_CEILING_DIRECTORIES=base)
+            provati = 0
+            for comando, shell in [caso for casi in self.PUNTI.values() for caso in casi] + list(self.LANCIATI_DA_ALTRI):
+                for nome in filter(shutil.which, shell):
+                    with self.subTest(comando=comando, shell=nome):
+                        with open(registro, "w", encoding="utf-8"):
+                            pass
+                        subprocess.run([shutil.which(nome), "-c", comando.replace("@GIT@", git_finto)], cwd=vuota,
+                                       env=ambiente, stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=False)
+                        with open(registro, encoding="utf-8") as f:
+                            self.assertRegex(f.read(), r"reset .*--hard|clean .*-f")
+                        provati += 1
+            if not provati:
+                self.skipTest("nessuna shell fra bash, zsh, sh e dash")
+
+    def test_le_correzioni_di_g48_senza_una_prova(self):
+        """Giudizio 952: otto pezzi di G48 si potevano rompere senza una prova rossa."""
+        for comando in ("env -C cartella git reset --hard", "env --chdir cartella git reset --hard",
+                        "env --unset HOME git reset --hard", "env -P /bin git reset --hard",
+                        "xargs -L 1 git reset --hard", "a[1]=x git reset --hard", "x+=1 git reset --hard",
+                        "/usr/bin/nohup git reset --hard", "/usr/bin/time -o f git reset --hard",
+                        "xargs -iL git reset --hard", ">& file git reset --hard", ">| file git reset --hard", 'A="a \\"b\\" c" git reset --hard'):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", regola.MOTIVO_RESET))
+
+    def test_nel_dubbio_si_ferma(self):
+        """Forme solo di Linux, o testi che restano aperti: nel dubbio si guarda quello che c'è."""
+        for comando in ("env --split-string='x=1 git reset --hard'", "env --split-string 'x=1 git reset --hard'",
+                        "env --split 'x=1 git reset --hard'", "env -S \"x=1 git reset --hard 'a\"",
+                        "echo \"$(x='a;b' git reset --hard"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", regola.MOTIVO_RESET))
+
+    def test_redirezioni_anche_per_il_guardiano_della_cartella_condivisa(self):
+        """`_senza_prefissi` serve anche a lui: `<<-` prende la parola dopo, `>&-` no."""
+        self.assertEqual(regola._senza_prefissi(["<<-", "EOF", "git", "status"]), ["git", "status"])
+        self.assertEqual(regola._senza_prefissi([">&-", "git", "status"]), ["git", "status"])
+
+    def test_anche_i_comandi_che_fermano_programmi(self):
+        for comando in ('"kill" 1234', 'A="a b" kill 1234', "x='a;b' kill 1234", "/bin/kill 1234", "$'pkill' -f casa",
+                        "bash -c \"x='a;b' kill 3\""):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("chiedi", regola.MOTIVO_FERMA))
+        self.assertEqual(decidi("echo $'\\''\nkill 3\necho \\'"), ("chiedi", regola.MOTIVO_FERMA))
+
+    def test_comandi_puliti_passano(self):
+        for comando in ("x='a;b' git status", "echo 'a;b' | git add x", "/usr/bin/git status", "/usr/bin/git reset --soft HEAD~1",
+                        "env -S 'git status'", "env -S'x=1 git log' --oneline", "env -iu HOME git status", "$'git' log",
+                        "<<- EOF git commit -F -\nNon usare git reset --hard\nEOF", "/usr/bin/env python3 tools/x.py",
+                        'echo "git reset --hard"', "grep -rn 'git reset --hard' tools",
+                        "rg \"x='a;b' git clean -f\" tests", "echo ok # mai git reset --hard", "tools/kill-vecchi.sh",
+                        "find . -name '*.py' -exec git add {} +", "find . -name .git -prune -o -print", "bash -c 'git status'",
+                        "bash tools/session_sync.sh status", "echo $((1<<2)) \"${x:-'}\" ok", "command -v git reset --hard",
+                        "env -S 'echo \"aperto'", "env -S", "bash -c", "echo 'aperto", "echo $'aperto", "echo $'\\UFFFFFFFF'", 'echo "$(ls',
+                        "case x in a) echo ok;; esac", "echo `ls \"a` b", "awk '{print $1}' f > g 2>&1", "echo $",
+                        "git log --format='%h;%s' | head -3", "echo a\\", "cat <<'EOF'\nmai git reset --hard\nEOF"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+
+    def test_nel_messaggio_incorporato_la_rete_vede_la_parte_davanti(self):
+        """Un testo che le shell leggono in modo diverso: la rete vede il comando anche dopo un `;` fra apici."""
+        for comando in ("x='a;b' git reset --hard", "timeout 5 bash -c 'git reset --hard'"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi("cat <<'A' <<'B'\nx\nA\ncat <<'C'\nB\n" + comando + "\nC"), rete())
+        # Una frase che nomina il comando a metà riga resta una frase.
+        self.assertIsNone(decidi("cat <<'A'\nil comando git reset --hard è vietato\nA"))
+
+    def test_un_testo_lunghissimo_non_rallenta(self):
+        import time
+        for pezzo in ("$(", "`", "\"${x:-", "x='a;b' ", "eval ", "env -S ", "$'a' ", "git ", "<<- E ", "\\\""):
+            with self.subTest(pezzo=pezzo):
+                inizio = time.monotonic()
+                decidi(pezzo * 20000 + "``" * 5000)
+                self.assertLess(time.monotonic() - inizio, 10)
+
+
 class FileSenzaAvvisi(unittest.TestCase):
     def test_python_non_avvisa_quando_legge_il_file(self):
         """Quinto giro 945, nota 4: nessuna barra sbagliata nei testi (SyntaxWarning in Python 3.14)."""

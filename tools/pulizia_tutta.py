@@ -11,7 +11,7 @@ from pathlib import Path
 from tools import attese_ferme, cartella_neutra, promozione_giro, pulizia_automatica, pulizia_cestino, pulizia_fila, pulizia_rami_inutili, pulizia_rami_locali
 from tools import pulizia_non_pronti, pulizia_runs
 from tools import pulizia_sessioni_inutili, pulizia_sessioni_superate, pulizia_superate, tetto_runs
-from tools import pulizia_sessioni_archivia, ramo_cervello
+from tools import allarme_rami_casa, pulizia_sessioni_archivia, ramo_cervello
 
 
 def _fase_sviluppo_rosso(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
@@ -39,6 +39,15 @@ def _fase_promozione(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     if not applica:
         return []
     righe = promozione_giro.passo(cwd)
+    pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
+def _fase_allarme_rami(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """G51: il campanello di main e sviluppo, gratis e a ogni giro (dopo la promozione, che scrive in main)."""
+    if not applica:
+        return []
+    righe = allarme_rami_casa.passo(cwd, esegui=esegui)
     pulizia_automatica.registra(cwd, righe)
     return righe
 
@@ -145,7 +154,7 @@ def _fase_tetto_runs(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return tetto_runs.passo(cwd, oggi, applica=applica)
 
 
-FASI = [("promozione", _fase_promozione), ("cartella condivisa", _fase_cartella), ("secondo cervello", _fase_cervello),
+FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), ("cartella condivisa", _fase_cartella), ("secondo cervello", _fase_cervello),
         ("sviluppo rosso", _fase_sviluppo_rosso), ("PR superate", _fase_pr_superate), ("rami e PR già in main", _fase_rami_e_pr),
         ("rami locali già in main", _fase_rami_locali), ("rami locali inutili", _fase_rami_inutili),
         ("cartelle runs/ senza ramo", _fase_cartelle_runs), ("ordini non pronti", _fase_non_pronti),

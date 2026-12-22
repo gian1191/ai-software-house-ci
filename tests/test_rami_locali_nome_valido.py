@@ -3,7 +3,7 @@
 Git vero: una casa con origin (main e sviluppo) e tre rami con lavoro e cartella in work/:
 - `ai/--help` e `ai/-x`: il nome comincia con «-», il Revisore lo prenderebbe per un'istruzione.
   Non si chiama né il Revisore né `land`: finiscono in rami-da-rivedere.txt con il motivo.
-- `ai/normale`: passa come prima (Revisore, poi `land`).
+- `ai/pr-14`: un lavoro della casa (G63), passa come prima (Revisore, poi `land`).
 Il Revisore finto approva tutto (come `--help`, che esce con 0) e lascia un segno nel registro.
 """
 import os
@@ -16,6 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests import lavoro_della_casa
+from tests.ambiente_della_casa import senza_claude
 from tools import rami_locali
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -51,7 +53,7 @@ class RamiLocaliNomeValido(unittest.TestCase):
         self.casa = self.dir / "casa"
         self.registro = self.dir / "registro.log"
         self.registro.write_text("", encoding="utf-8")
-        self.env = {**os.environ, "GIT_AUTHOR_NAME": "prova", "GIT_AUTHOR_EMAIL": "p@p", "GIT_COMMITTER_NAME": "prova",
+        self.env = {**senza_claude(), "GIT_AUTHOR_NAME": "prova", "GIT_AUTHOR_EMAIL": "p@p", "GIT_COMMITTER_NAME": "prova",
                     "GIT_COMMITTER_EMAIL": "p@p", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.dir)}
         self.env.pop("PYTHONPATH", None)
         self._prepara_casa()
@@ -83,11 +85,12 @@ class RamiLocaliNomeValido(unittest.TestCase):
         (c / ".gitignore").write_text("work/\nruns/\n.venv/\n__pycache__/\n", encoding="utf-8")
         self.commit(c, "leggimi.txt", "casa\n")
         self.git(c, "branch", "sviluppo")
-        for i, tema in enumerate((*STRANI, "normale")):
+        for i, tema in enumerate(STRANI):
             cartella = c / "work" / tema
             self.git(c, "worktree", "add", "-q", "-b", f"ai/{tema}", str(cartella), "sviluppo")
             self.commit(cartella, f"lavoro{i}.txt", f"lavoro {i}\n")
         self.git(c, "push", "-q", "origin", "main", "sviluppo")
+        lavoro_della_casa.prepara(self.git, c, 14, "casa.txt", "lavoro della casa\n")
         (c / "runs" / "cotti-ordini").mkdir(parents=True)
         (c / "runs" / "ramo-base.txt").write_text("sviluppo\n", encoding="utf-8")
         (c / ".venv" / "bin").mkdir(parents=True)
@@ -119,10 +122,10 @@ class RamiLocaliNomeValido(unittest.TestCase):
 
     def test_ramo_normale_passa_come_prima(self):
         registro, stato, rivedere = self.lancia()
-        self.assertIn('revisore --richiesta Revisione del ramo locale normale -- normale', registro)
-        self.assertIn("sync land normale", registro)
-        self.assertIn("normale: pubblicato in main", stato)
-        self.assertNotIn("normale", rivedere.splitlines())
+        self.assertIn('revisore --richiesta Revisione del ramo locale pr-14 -- pr-14', registro)
+        self.assertIn("sync land pr-14", registro)
+        self.assertIn("pr-14: pubblicato in main", stato)
+        self.assertNotIn("pr-14", rivedere.splitlines())
 
     def test_al_secondo_giro_non_si_scrive_due_volte(self):
         self.lancia()
@@ -133,7 +136,7 @@ class RamiLocaliNomeValido(unittest.TestCase):
     def test_elenco_non_propone_i_nomi_strani(self):
         with mock.patch.dict(os.environ, {"RAMO_BASE": "sviluppo"}):
             temi = [r["tema"] for r in rami_locali.elenco(self.casa)]
-        self.assertEqual(temi, ["normale"])
+        self.assertEqual(temi, ["pr-14"])
         self.assertEqual(sorted(rami_locali.non_validi(self.casa)), sorted(STRANI))
 
 
