@@ -16,6 +16,7 @@ import re
 import struct
 import subprocess
 import tarfile
+import unicodedata
 import zipfile
 import zlib
 
@@ -69,6 +70,11 @@ CARTE_DI_PROVA = {"4111111111111111", "4242424242424242", "5555555555554444", "3
 NOMI_VIETATI = (r"(?i)(^|/)(\.env(\.(?!example|sample|template|esempio)[^/]*)?|\.netrc|\.npmrc|\.pypirc|id_rsa|id_ed25519"
                 r"|credentials(\.json)?|cookies\.txt|[^/]+\.(pem|p12|pfx|key|keychain|mobileprovision|ovpn))$")
 OPACHI = r"(?i)\.(db|sqlite3?|7z|rar|dmg|iso|pages|numbers|keynote|doc|xls|ppt|pkl|bin|wallet|kdbx)$"
+# Segni che non si vedono ma che Unicode non mette fra quelli «di formato» (Cf): riempitivi e selettori di forma.
+INVISIBILI = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0") | {
+    chr(c) for c in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))}
+MINIMO_PAROLA = 3  # come in pubblico_giro: sotto le tre lettere una parola privata non si cerca
+MINIMO_SENZA_ACCENTI = 4  # una parola più corta, senza accenti, somiglia a troppe parole comuni
 SENSIBILI = r"KEY|TOKEN|SECRET|PASS|AUTH|EMAIL|CHAT|PHONE|HOST|WEBHOOK|DATABASE_URL"
 
 
@@ -198,6 +204,46 @@ def contenuti(percorso, dati, livello=0):
         yield percorso, b"", "archivio illeggibile"
 
 
+def togli(testo, via):
+    """Il testo senza i caratteri per cui `via` è vero (ogni carattere diverso si guarda una volta: i file sono grandi)."""
+    return testo.translate({ord(c): None for c in set(testo) if via(c)})
+
+
+def come_si_legge(testo):
+    """K89: il testo come lo vede una persona. Via i segni invisibili, poi una sola scrittura per ogni lettera (NFKC)."""
+    return unicodedata.normalize("NFKC", togli(testo, lambda c: unicodedata.category(c) == "Cf" or c in INVISIBILI))
+
+
+def senza_accenti(testo):
+    return togli(unicodedata.normalize("NFD", testo), unicodedata.combining)
+
+
+def inizio_riga(testo, forma, dove):
+    """Dove comincia, nel testo vero, la riga che in `forma` contiene la posizione `dove`.
+
+    Ripulire il testo sposta le posizioni ma non tocca mai gli a capo: il numero di riga resta quello vero.
+    """
+    inizio = 0
+    for _ in range(forma.count("\n", 0, dove)):
+        inizio = testo.index("\n", inizio) + 1
+    return inizio
+
+
+def parola_nascosta(testo, letto, nudo, valore):
+    """K89: la parola privata scritta in un altro modo. `letto` e `nudo` sono il testo già ripulito. Dà -1 se non c'è."""
+    parola = come_si_legge(valore).strip().casefold()
+    if len(parola) < MINIMO_PAROLA:  # fatta quasi solo di segni invisibili: la troverebbe dappertutto
+        return -1
+    dove = letto.find(parola)
+    if dove >= 0:
+        return inizio_riga(testo, letto, dove)
+    parola = senza_accenti(parola)
+    if sum(c.isalpha() for c in parola) < MINIMO_SENZA_ACCENTI:
+        return -1
+    dove = nudo.find(parola)
+    return inizio_riga(testo, nudo, dove) if dove >= 0 else -1
+
+
 def casi_nel_testo(testo, percorso, personali):
     """Dà (categoria, posizione, valore)."""
     for categoria, regola in [*SEGRETI, ("parola-vietata", PAROLE), *ALTRI]:
@@ -218,9 +264,16 @@ def casi_nel_testo(testo, percorso, personali):
     for m in re.finditer(CARTA_RE, testo):
         if luhn(m.group()) and re.sub(r"\D", "", m.group()) not in CARTE_DI_PROVA:
             yield "carta", m.start(), m.group()
-    basso = testo.lower()
+    letto = come_si_legge(testo)
+    nudo = senza_accenti(letto)
+    for forma in (letto, nudo):
+        for m in re.finditer(PAROLE, forma):
+            yield "parola-vietata", inizio_riga(testo, forma, m.start()), m.group()
+    basso, letto, nudo = testo.lower(), letto.casefold(), nudo.casefold()
     for valore, categoria in personali.items():
         dove = basso.find(valore.lower())
+        if dove < 0:
+            dove = parola_nascosta(testo, letto, nudo, valore)
         if dove >= 0:
             yield categoria, dove, valore
 

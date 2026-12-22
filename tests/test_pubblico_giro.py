@@ -559,6 +559,25 @@ class TitoloConLeParolePrivateTest(Banco):
         messaggio = git(self.tmp / "copia.git", "log", "-1", "--format=%B", "casa/prova-2")
         self.assertNotIn("parolafinta", messaggio.lower())
 
+    def test_la_richiesta_gia_aperta_non_riceve_la_parola_privata(self):
+        """K89: la richiesta nella copia c'è già e le si cambia solo il titolo (gh pr edit)."""
+        albero = self.scrivi_e_invia({"b.py": "x = 6\n"}, ramo="lavoro")
+        self.gh.pr = [{"number": 9}]
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.zitto(giro.candidata, albero, "casa/prova-3", "Verde per: il lavoro di Parolafinta")
+        cambiate = [c for c in self.gh.comandi if c[1:3] == ["pr", "edit"]]
+        self.assertEqual([c[c.index("--title") + 1] for c in cambiate], ["Promozione in main (automatica)"])
+        self.assertNotIn("parolafinta", json.dumps(self.gh.comandi).lower())
+
+    def test_parola_privata_scritta_in_un_altro_modo_da_il_titolo_generico(self):
+        """K89: accento in più, segno invisibile o spazio speciale non fanno passare la parola nel titolo."""
+        (self.casa / "privati.txt").write_text("Borgo Fint\u00e8llo\n", encoding="utf-8")
+        for forma in ("parol\u00e0finta", "parola\u0300finta", "parola\u200bfinta", "borgo fintello",
+                      "borgo\u00a0finte\u0300llo"):
+            titolo, registro = self.titolo(f"Per: sistemare {forma} nel giro")
+            self.assertEqual(titolo, "Lavoro della casa", ascii(forma))
+            self.assertNotIn(forma, registro)
+
 
 class ErroreDiFilaTest(Banco):
     """G40: il portiere scrive l'impronta dell'errore e da quanti giri di fila è lo stesso; un giro riuscito azzera."""
