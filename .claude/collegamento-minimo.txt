@@ -560,3 +560,7 @@ scripts/import_project.sh
 tools/chiedi_cervello.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L308, ordine G87)
 tools/untrusted.py
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L326, ordine G26b)
+tools/rami_locali.py
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L316, ordine G95)
+tools/cartella_neutra.py
