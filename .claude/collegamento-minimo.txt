@@ -506,3 +506,6 @@ tools/verde_per_unire.py
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
 tools/workspace.py
+# 21/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, ore 02:13: «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L254, ordine G45)
+tools/prove_di_regola.py
+tools/land_checks.py
