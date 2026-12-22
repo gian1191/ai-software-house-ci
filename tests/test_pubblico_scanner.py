@@ -22,6 +22,7 @@ CHIAVE = "gh" + "p_" + "A" * 36
 EMAIL = "mario.rossi" + "@" + "posta.it"
 IP = ".".join(("10", "1", "2", "3"))
 CASA_VERA = "/Us" + "ers/mario/x"
+PRIVATE = {"Zorb\u00e8llo": "dato-tuo", "Borgo Fint\u00e8llo": "dato-tuo"}  # parole inventate, mai quelle vere
 
 
 def scansiona(file: dict[str, bytes], ammessi=(), personali=None):
@@ -99,6 +100,64 @@ class TestoTest(unittest.TestCase):
         self.assertEqual([(t[0], t[3]) for t in trovati], [("dato-tuo", "Par…(nascosto)")])
         self.assertEqual(scansiona({"a.txt": b"parolasegreta qui"}, ammessi=[trovati[0][4]],
                                    personali={"ParolaSegreta": "dato-tuo"}), [])
+
+    def test_parola_privata_scritta_in_un_altro_modo(self):
+        """K89: accento staccato, accento mancante, segno invisibile o spazio speciale non nascondono la parola."""
+        forme = {
+            "accento staccato": "zorbe\u0300llo", "accento mancante": "Zorbello", "accento diverso": "zorb\u00e9llo",
+            "spazio di larghezza zero": "zor\u200bb\u00e8llo", "trattino invisibile": "zorb\u00e8l\u00adlo",
+            "direzione del testo": "zor\u202eb\u00e8llo", "selettore di forma": "zor\ufe0fb\u00e8llo",
+            "invisibile tra lettera e accento": "zorbe\u200b\u0300llo", "invisibile e senza accento": "zor\u2060bello",
+            "lettere larghe": "\uff3a\uff4f\uff52\uff42\u00e8llo",
+            "spazio non separabile": "borgo\u00a0fint\u00e8llo", "spazio stretto": "borgo\u202ffint\u00e8llo",
+        }
+        for nome, forma in forme.items():
+            with self.subTest(forma=nome):
+                trovati = scansiona({"n.md": f"uno\ndue\nqui {forma} e poi\nfine\n".encode()}, personali=PRIVATE)
+                self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("dato-tuo", "n.md", 3)])
+                self.assertNotIn(forma, trovati[0][3])
+                self.assertEqual(categorie(scansiona({f"c/{forma}.md": b"pulito\n"}, personali=PRIVATE)), ["dato-tuo"])
+
+    def test_anche_la_parola_dell_elenco_puo_essere_scritta_in_un_altro_modo(self):
+        for scritta in ("Zorbe\u0300llo", "Zorbello", "Zor\u200bb\u00e8llo"):
+            with self.subTest(scritta=ascii(scritta)):
+                trovati = scansiona({"n.md": "qui zorb\u00e8llo\n".encode()}, personali={scritta: "dato-tuo"})
+                self.assertEqual(categorie(trovati), ["dato-tuo"])
+
+    def test_la_riga_segnalata_e_quella_del_testo_vero(self):
+        prima = "e\u0300\u200b\u200b\u200b caffe\u0300 \ufb01ne\r\n" * 5  # righe che, ripulite, cambiano lunghezza
+        for forma in ("zorbe\u0300llo", "zorbello"):
+            testo = f"{prima}\n{forma}\n{prima}"
+            self.assertEqual([t[2] for t in scansiona({"n.md": testo.encode()}, personali=PRIVATE)], [7])
+            dove = [d for _, d, _ in scanner.casi_nel_testo(testo, "n.md", PRIVATE)]
+            self.assertEqual(dove, [testo.index(forma)])  # l'inizio della riga 7 del testo vero
+
+    def test_parole_simili_ma_diverse_non_sono_segnalate(self):
+        frase = "Zorbollo, zorbell e orbello; borgofintello, borgo e fintello; perche\u0301 no\u200b?\n"
+        self.assertEqual(scansiona({"n.md": frase.encode()}, personali=PRIVATE), [])
+
+    def test_parola_corta_senza_la_passata_senza_accenti(self):
+        """Sotto le quattro lettere, togliere gli accenti farebbe scattare parole comuni."""
+        corta, lunga = {"Ab\u00e0": "dato-tuo"}, {"Abb\u00e0": "dato-tuo"}
+        self.assertEqual(scansiona({"n.md": b"aba e abaco\n"}, personali=corta), [])
+        self.assertEqual(categorie(scansiona({"n.md": "aba\u0300\n".encode()}, personali=corta)), ["dato-tuo"])
+        self.assertEqual(categorie(scansiona({"n.md": b"abba\n"}, personali=lunga)), ["dato-tuo"])
+
+    def test_parola_fatta_di_segni_invisibili_non_ferma_tutto(self):
+        for vuota in ("\u200b\u200b\u200b", "a\u200b\u200bb"):
+            self.assertEqual(scansiona({"n.md": b"abaco e ab\n"}, personali={vuota: "dato-tuo"}), [])
+
+    def test_parole_della_regola_fissa_spezzate_o_con_accento(self):
+        nome = "Gian" + "luca"
+        for forma in (nome[:4] + "\u200b" + nome[4:], nome[:-1] + "\u00e0", nome[:-1] + "a\u0300"):
+            with self.subTest(forma=ascii(forma)):
+                testo = "\u200b" * 30 + f"uno\nda {forma} qui\n"  # segni prima della parola: la riga resta quella vera
+                trovati = scansiona({"n.md": testo.encode()})
+                self.assertEqual([(t[0], t[2]) for t in trovati], [("parola-vietata", 2)])
+        # la forma nascosta si vede anche se nello stesso file ce n'è una normale, e quella normale non si conta due volte
+        testo = f"{nome}\n{nome[:4].upper()}\u200b{nome[4:].upper()}\n".encode()
+        self.assertEqual([(t[0], t[2], t[3]) for t in scansiona({"n.md": testo})],
+                         [("parola-vietata", 1, nome), ("parola-vietata", 2, nome.upper())])
 
     def test_nome_del_file_e_tipi_opachi(self):
         self.assertEqual(categorie(scansiona({".env": b"", "dati.db": b"", "x/" + EMAIL + ".txt": b""})),

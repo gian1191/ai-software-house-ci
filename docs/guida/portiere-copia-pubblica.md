@@ -43,6 +43,20 @@ Appena il file c'è, tutto riparte da solo.
 
 Lo stesso vale quando GitHub non risponde: per la sentinella è un'attesa, non un rosso.
 
+## Una parola privata scritta in un altro modo si riconosce lo stesso
+
+Il portiere cerca le tue parole private nei file, nei nomi dei file e nei titoli. Le riconosce anche se:
+
+- sono in maiuscolo o in minuscolo;
+- l'accento manca, è diverso o è scritto come un segno staccato;
+- in mezzo c'è un segno che non si vede;
+- al posto dello spazio normale c'è uno spazio speciale.
+
+Se ne trova una scritta così in un file, non manda niente e ti dice file e riga. Se la trova in un titolo, usa un
+titolo generico. Le parole con meno di quattro lettere fanno eccezione: lì l'accento deve esserci, altrimenti
+scatterebbero parole comuni. Restano fuori due casi: la parola divisa da uno spazio normale, e le lettere di un altro
+alfabeto che sembrano uguali alle nostre.
+
 ## Se il portiere resta fermo sullo stesso errore, te lo dice
 
 Un problema di rete passa da solo, e la sentinella aspetta. Ma un errore che non passa da solo non deve

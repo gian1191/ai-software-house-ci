@@ -280,6 +280,45 @@ class TestByteZeroInOgniFileDiTesto(Copia):
             diff = workspace.git(self.copia, "diff", "-U0", prima, "HEAD", check=False)
         self.assertEqual(workspace.find_secrets(diff), [])
 
+    def test_il_limite_di_grandezza_e_cinque_milioni_di_byte(self):
+        """Il numero vero, non uno finto messo dalla prova: a 5.000.000 si legge ancora, con un byte in più no."""
+        riga = b"a" * 99 + b"\n"
+        self.scrivi("giusto.dat", b"\x00" + riga * 49_999 + riga[1:])
+        self.scrivi("di_troppo.dat", b"\x00" + riga * 50_000)
+        self.assertEqual([(self.copia / nome).stat().st_size for nome in ("giusto.dat", "di_troppo.dat")],
+                         [5_000_000, 5_000_001])
+        self.assertIsNotNone(self.salva())
+        self.assertEqual(workspace.codice_nascosto(self.diff_dei_controlli()), ["di_troppo.dat"])
+
+    def test_un_immagine_tolta_non_copre_il_file_che_viene_dopo(self):
+        """«Questo file è stato tolto» vale per un file solo: quello dopo, con il nome furbo, si segnala lo stesso."""
+        furbo = "x.png and /dev/null"
+        self.scrivi("a.png", IMMAGINE)
+        self.assertIsNotNone(self.salva())
+        prima = _git(self.copia, "rev-parse", "HEAD").strip()
+        (self.copia / "a.png").unlink()
+        self.scrivi(furbo, b"\x00\n" + self.RIGA.encode())
+        self.assertIsNotNone(self.salva())
+        diff = _git(self.copia, "diff", prima, "HEAD")
+        self.assertLess(diff.index("Binary files a/a.png and /dev/null differ"),  # premessa: prima quella tolta
+                        diff.index(f"Binary files /dev/null and b/{furbo} differ"))
+        self.assertEqual(len(workspace.codice_nascosto(diff)), 1)
+
+    def test_nei_testi_consegnati_non_resta_nessun_byte_zero(self):
+        """Il diff annullato va nell'archivio della casa, che rifiuta il byte zero: la sessione si fermava."""
+        self.scrivi("dati.db", b"SQLite format 3\x00\x10\x00\x01\x01\x00\nutente\x00rossi\n")
+        self.scrivi("conf.json", b'{"a": "\x00uno"}\n')
+        self.assertIsNotNone(self.salva())
+        self.assertIn("\0", self.diff_dei_controlli())  # premessa: i controlli leggono il testo com'è
+        rilettura = workspace.review_diff(self.copia, self.base)
+        annullato = workspace.reset_to(self.copia, self.base)
+        for testo in (rilettura, annullato):
+            self.assertNotIn("\0", testo)
+            self.assertIn("+utenterossi", testo)  # le righe ci sono ancora tutte
+            self.assertIn('+{"a": "uno"}', testo)
+        self.assertEqual(_git(self.copia, "rev-parse", "HEAD").strip(), self.base)
+        self.assertFalse((self.copia / "dati.db").exists())
+
 
 class TestIlControlloFallisce(Copia):
     """Se le righe di un file di codice non si riescono proprio a leggere, il controllo dice «rosso», non «niente»."""

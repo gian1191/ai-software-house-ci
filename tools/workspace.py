@@ -1288,7 +1288,7 @@ def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
     stat = git(worktree, "diff", "--stat", since, "HEAD", check=False).rstrip()
     parts, skipped, used = [], [], 0
     for path in git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines():
-        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False)
+        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False).replace("\0", "")  # G39: vedi reset_to
         if used + len(piece) > budget:
             skipped.append(path)
             continue
@@ -1584,10 +1584,13 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
 
 
 def reset_to(worktree: Path, sha: str) -> str:
-    """Riporta il worktree della sessione al commit sha e restituisce il diff annullato."""
+    """Riporta il worktree della sessione al commit sha e restituisce il diff annullato.
+
+    G39: senza i byte zero, che da quando si leggono tutti i file come testo possono arrivare fin qui. Questo testo
+    finisce nell'archivio della casa (PostgreSQL), che li rifiuta: la sessione si fermerebbe con un errore."""
     undone = git(worktree, "diff", sha, "HEAD", check=False)
     git(worktree, "reset", "--hard", "--quiet", sha)
-    return undone
+    return undone.replace("\0", "")
 
 
 UNITTEST_FAIL_RE = re.compile(r"^(?:ERROR|FAIL): (\w+) \(([\w.]+)\)", re.M)
