@@ -393,7 +393,6 @@ tools/hooks/main_protetto.py
 tools/hooks/comandi_distruttivi_hook.py
 tools/hooks/cartella_condivisa.py
 tools/comandi_distruttivi_regola.py
-tools/hooks/settings.esempio.json
 # 14/12/2026: sessione L199, ordine B96
 start_house.py
 tools/workspace.py
@@ -433,7 +432,6 @@ tools/session_sync.sh
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L183, ordine B77)
 tools/hooks/cartella_condivisa.py
 .claude/settings.json
-tools/hooks/settings.esempio.json
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L96, ordini K66, K67 e K68)
 tools/hooks/main_protetto.py
 tools/git-hooks/pre-push
@@ -499,6 +497,9 @@ tools/sonar_copertura.py
 # 21/12/2026: Titolare il 21/12 alle 19:12 ha scritto «vai» nel thread della sessione per queste righe (sessione L182, ordine B76)
 tools/pacchetti_difetti.py
 .github/workflows/ci.yml
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L225, ordine G25)
+tools/promozione_verifica.py
+tools/sonar_copertura.py
 # 21/12/2026: Titolare il 21/12 alle 21:29 ha scritto due volte «sì» nel thread della sessione per queste righe, dopo il salvataggio 3f709b2e (sessione L232, ordine G35)
 tools/unione_pr.py
 tools/verde_per_unire.py
@@ -509,3 +510,13 @@ tools/workspace.py
 # 21/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, ore 02:13: «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L254, ordine G45)
 tools/prove_di_regola.py
 tools/land_checks.py
+# 22/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L278, ordini G51, G52)
+tools/allarme_rami_casa.py
+tests/test_allarme_rami_casa.py
+tools/pulizia_tutta.py
+.claude/settings.json
+tools/hooks/cartella_condivisa.py
+tests/test_guardiano_rotto_ferma.py
+tests/test_hook_nel_dubbio_ferma.py
+tests/test_hook_configurazione.py
+tests/test_rete_rami_protetti.py

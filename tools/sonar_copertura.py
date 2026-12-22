@@ -17,7 +17,9 @@ non entra comunque: lì il blocco della promozione si scavalca solo con --accett
 
 Uso:
     python -m tools.sonar_copertura land [base]   # prima di pubblicare (base predefinita: origin/main)
+    python -m tools.sonar_copertura righe <base>  # le sessioni, prima di chiedere l'unione (senza Sonar)
     python -m tools.sonar_copertura promozione    # prima di promuovere sviluppo in main
+Con land e righe, dopo le righe nuove parte anche la prova del lavoro come la fa la pubblicazione (G25).
 Per le correzioni (aggiungere test a un ramo già sotto) si lancia con SONAR_CORREZIONE=1.
 """
 from __future__ import annotations
@@ -36,8 +38,8 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
-from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, promuovi, prove_di_regola, recinto,
-                   riferimento_git, test_mirati)
+from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, promozione_verifica, promuovi, prove_di_regola,
+                   recinto, riferimento_git, test_mirati)
 
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
@@ -522,14 +524,21 @@ def motivo_diff(worktree: Path, base: str) -> str | None:
     return motivo_righe_nuove(worktree, base)
 
 
+def come_la_pubblicazione(base: str) -> str | None:
+    """G25: dopo le righe nuove, la stessa prova della pubblicazione (copia nella provvisoria), così le sessioni e il
+    land hanno un comando solo e una prova rossa solo lì si vede prima di entrare."""
+    print("Prova del lavoro come la fa la pubblicazione (copia nella cartella provvisoria) ...", flush=True)
+    return promozione_verifica.come_la_pubblicazione(Path.cwd(), main=base)
+
+
 def main(argv: list[str]) -> int:
     modo = argv[0] if argv else ""
     if modo == "land":
         base = argv[1] if len(argv) > 1 else "origin/main"
         motivo = motivo_land(Path.cwd(), base, correzione=os.environ.get("SONAR_CORREZIONE") == "1")
-        motivo = motivo or motivo_righe_nuove(Path.cwd(), base)
+        motivo = motivo or motivo_righe_nuove(Path.cwd(), base) or come_la_pubblicazione(base)
     elif modo == "righe" and len(argv) > 1:
-        motivo = motivo_diff(Path.cwd(), argv[1])
+        motivo = motivo_diff(Path.cwd(), argv[1]) or come_la_pubblicazione(argv[1])
     elif modo == "promozione":
         commit = subprocess.run(["git", "rev-parse", "origin/sviluppo"], capture_output=True, text=True, check=False).stdout.strip()
         motivo = motivo_promozione(commit)

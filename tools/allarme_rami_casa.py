@@ -1,0 +1,193 @@
+"""Il campanello dei due rami principali, suonato dalla casa a ogni giro: gratis, uguale sul Mac e su Oracle.
+
+A ogni giro della pulizia (tools/pulizia_tutta.py) guarda `main` e `sviluppo` su GitHub e legge i commit nuovi
+dall'ultimo visto. Per ognuno chiede a GitHub le richieste che lo contengono (`commits/<sha>/pulls`) e tace solo se:
+- una richiesta unita proprio in quel ramo lo contiene;
+- è un commit della promozione già riconosciuto (in `main` «Promozione da sviluppo …» con un solo genitore, in
+  `sviluppo` «Unisce main in sviluppo …» con due genitori);
+- sta in `sviluppo` ma è già in `main` (ci è arrivato con la promozione, e `main` ha il suo controllo).
+Suona anche se il ramo è tornato indietro (push forzato) o è sparito. Nel dubbio suona: GitHub che non risponde, una
+risposta strana, un commit che non si legge. Ogni avviso suona una volta sola: le chiavi già dette si ricordano.
+
+La memoria (ultimo commit visto e avvisi già dati) sta in un file della casa, mai nella repo:
+`~/.house-notify/allarme-rami.json`. L'avviso parte con la stessa notifica delle promozioni (tools.notifica_esito)
+e non contiene segreti: solo ramo, commit, autore e titolo.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from tools import notifica_esito
+
+RAMI = ("main", "sviluppo")
+MEMORIA = Path.home() / ".house-notify" / "allarme-rami.json"
+TITOLO = "Casa: scrittura diretta"
+PROMOZIONE_MAIN = ("Promozione da sviluppo", "Promozione sviluppo")  # come tools/promozione_giro.PROMOZIONI
+PROMOZIONE_SVILUPPO = "Unisce main in sviluppo"
+TETTO_COMMIT = 200  # oltre, un avviso solo: «troppi commit nuovi, guarda tu»
+TETTO_CHIAVI = 500  # avvisi già dati che si ricordano
+_SHA = re.compile(r"^[0-9a-f]{40}$")
+_REPO = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+
+
+def _comando(esegui, argomenti: list[str], cwd: Path) -> tuple[int, str]:
+    """(codice, uscita) di un comando; un programma che manca o non torna vale come errore (codice 1)."""
+    try:
+        r = esegui(argomenti, cwd=str(cwd), capture_output=True, text=True, timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return r.returncode, r.stdout or ""
+
+
+def repo_di(cwd: Path, esegui=subprocess.run) -> str | None:
+    """«proprietario/nome» del progetto su GitHub, letto dall'indirizzo di origin; None se non si capisce."""
+    _codice, uscita = _comando(esegui, ["git", "remote", "get-url", "origin"], cwd)
+    trovato = _REPO.search(uscita.strip())
+    return trovato.group(1) if trovato else None
+
+
+def basi_unite(repo: str | None, sha: str, cwd: Path, esegui=subprocess.run) -> list[str] | None:
+    """I rami in cui è stata unita una richiesta che contiene `sha`; None nel dubbio (rete, risposta strana)."""
+    if not repo:
+        return None
+    codice, uscita = _comando(esegui, ["gh", "api", f"repos/{repo}/commits/{sha}/pulls"], cwd)
+    if codice != 0:
+        return None
+    try:
+        dati = json.loads(uscita)
+    except ValueError:
+        return None
+    if not isinstance(dati, list) or not all(isinstance(r, dict) and isinstance(r.get("base"), dict) for r in dati):
+        return None
+    return [str(r["base"].get("ref")) for r in dati if r.get("merged_at")]
+
+
+def _testa(cwd: Path, ramo: str, esegui) -> tuple[str, str | None]:
+    """("ok", sha), ("sparito", None) o ("dubbio", None) per il ramo su GitHub."""
+    codice, uscita = _comando(esegui, ["git", "ls-remote", "--heads", "origin", f"refs/heads/{ramo}"], cwd)
+    if codice != 0:
+        return "dubbio", None
+    for riga in uscita.splitlines():
+        parti = riga.split()
+        if len(parti) == 2 and parti[1] == f"refs/heads/{ramo}":
+            return ("ok", parti[0]) if _SHA.match(parti[0]) else ("dubbio", None)
+    return ("sparito", None) if not uscita.strip() else ("dubbio", None)
+
+
+def _promozione(ramo: str, genitori: list[str], titolo: str) -> bool:
+    if ramo == "main":
+        return len(genitori) == 1 and titolo.startswith(PROMOZIONE_MAIN)
+    return len(genitori) == 2 and titolo.startswith(PROMOZIONE_SVILUPPO)
+
+
+def _giudica(cwd: Path, ramo: str, sha: str, repo: str | None, in_main: str | None, esegui) -> str | None:
+    """Il testo dell'avviso per un commit nuovo, None se tace."""
+    codice, uscita = _comando(esegui, ["git", "log", "-1", "--format=%P%x1f%an%x1f%s", sha], cwd)
+    parti = uscita.rstrip("\n").split("\x1f")
+    if codice != 0 or len(parti) != 3:
+        return f"{ramo}: il commit {sha[:8]} non si legge, guarda tu se viene da una richiesta unita."
+    genitori, autore, titolo = parti[0].split(), parti[1], parti[2]
+    if _promozione(ramo, genitori, titolo):
+        return None
+    if in_main and _comando(esegui, ["git", "merge-base", "--is-ancestor", sha, in_main], cwd)[0] == 0:
+        return None
+    basi = basi_unite(repo, sha, cwd, esegui)
+    chi = f"commit {sha[:8]} di {autore[:40]} «{titolo[:80]}»"
+    if basi is None:
+        return f"{ramo}: non ho potuto chiedere a GitHub se il {chi} viene da una richiesta unita: guarda tu."
+    if ramo in basi:
+        return None
+    return f"{ramo}: il {chi} non viene da una richiesta unita in {ramo}."
+
+
+def controlla_ramo(cwd: Path, ramo: str, visto: str | None, repo: str | None, in_main: str | None = None,
+                   esegui=subprocess.run) -> tuple[str | None, list[tuple[str, str]]]:
+    """(nuovo ultimo visto, [(chiave, testo dell'avviso)]) per un ramo; la chiave serve a non ripetere l'avviso."""
+    stato, testa = _testa(cwd, ramo, esegui)
+    if stato == "sparito":
+        return visto, [(f"sparito:{ramo}:{visto}", f"Il ramo {ramo} non c'è più su GitHub.")]
+    if stato == "dubbio" or testa is None:
+        return visto, [(f"rete:{ramo}:{visto}", f"Non riesco a leggere {ramo} su GitHub: guarda tu se qualcuno ci ha scritto.")]
+    if visto is None or testa == visto:
+        return testa, []
+    rifiuto = (f"rete:{ramo}:{testa}", f"Non riesco a scaricare {ramo} da GitHub: guarda tu il commit {testa[:8]}.")
+    if _comando(esegui, ["git", "fetch", "-q", "origin", f"+refs/heads/{ramo}:refs/remotes/origin/{ramo}"], cwd)[0] != 0:
+        return visto, [rifiuto]
+    avvisi: list[tuple[str, str]] = []
+    avanti = _comando(esegui, ["git", "merge-base", "--is-ancestor", visto, testa], cwd)[0]
+    if avanti == 1:
+        avvisi.append((f"indietro:{ramo}:{visto}:{testa}",
+                       f"Il ramo {ramo} è tornato indietro (push forzato): da {visto[:8]} a {testa[:8]}."))
+    elif avanti != 0:
+        return testa, [(f"confronto:{ramo}:{visto}:{testa}",
+                        f"Non riesco a confrontare {ramo} con l'ultimo visto ({visto[:8]}): guarda tu.")]
+    codice, uscita = _comando(esegui, ["git", "rev-list", "--reverse", testa, "--not", visto], cwd)
+    nuovi = uscita.split()
+    if codice != 0 or not all(_SHA.match(sha) for sha in nuovi):
+        return testa, avvisi + [(f"confronto:{ramo}:{visto}:{testa}", f"Non riesco a leggere i commit nuovi di {ramo}: guarda tu.")]
+    if len(nuovi) > TETTO_COMMIT:
+        return testa, avvisi + [(f"troppi:{ramo}:{visto}:{testa}",
+                                 f"{ramo} ha {len(nuovi)} commit nuovi tutti insieme: troppi da controllare, guarda tu.")]
+    for sha in nuovi:
+        if testo := _giudica(cwd, ramo, sha, repo, in_main, esegui):
+            avvisi.append((f"commit:{ramo}:{sha}", testo))
+    return testa, avvisi
+
+
+def leggi_memoria(percorso: Path) -> tuple[dict, bool]:
+    """(memoria, rotta): un file che manca è una memoria vuota; uno illeggibile è vuoto e «rotto»."""
+    try:
+        dati = json.loads(Path(percorso).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}, False
+    except (OSError, ValueError):
+        return {}, True
+    if not isinstance(dati, dict) or not isinstance(dati.get("visti", {}), dict) \
+            or not isinstance(dati.get("avvisati", []), list):
+        return {}, True
+    return dati, False
+
+
+def scrivi_memoria(percorso: Path, dati: dict) -> None:
+    percorso = Path(percorso)
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+    provvisorio = percorso.with_name(percorso.name + ".nuovo")
+    provvisorio.write_text(json.dumps(dati, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(provvisorio, percorso)
+
+
+def passo(cwd: Path, esegui=subprocess.run, avvisa=None, memoria: Path | None = None) -> list[str]:
+    """Un giro del campanello: righe per il registro della pulizia. Gli avvisi nuovi partono in una notifica sola."""
+    avvisa = avvisa or notifica_esito.manda
+    percorso = Path(memoria or MEMORIA)
+    dati, rotta = leggi_memoria(percorso)
+    visti = {r: v for r, v in dati.get("visti", {}).items() if isinstance(v, str) and _SHA.match(v)}
+    gia_detti = [str(k) for k in dati.get("avvisati", [])]
+    righe: list[str] = []
+    avvisi: list[tuple[str, str]] = []
+    if rotta:
+        avvisi.append(("memoria-rotta", "La memoria del campanello dei rami non si leggeva: riparto da adesso, guarda tu gli ultimi commit."))
+    repo = repo_di(Path(cwd), esegui)
+    for ramo in RAMI:
+        primo = ramo not in visti
+        nuovo, del_ramo = controlla_ramo(Path(cwd), ramo, visti.get(ramo), repo, visti.get("main") if ramo != "main" else None, esegui)
+        if nuovo:
+            visti[ramo] = nuovo
+        if primo and nuovo:
+            righe.append(f"Allarme rami: comincio a guardare {ramo} da {nuovo[:8]}.")
+        avvisi += del_ramo
+    nuovi = [(chiave, testo) for chiave, testo in avvisi if chiave not in gia_detti]
+    gia_detti = (gia_detti + [chiave for chiave, _ in nuovi])[-TETTO_CHIAVI:]
+    try:
+        scrivi_memoria(percorso, {"visti": visti, "avvisati": gia_detti})
+    except OSError as errore:
+        righe.append(f"Allarme rami: non riesco a salvare la memoria ({type(errore).__name__}): gli avvisi potrebbero ripetersi.")
+    if nuovi:
+        testi = [testo for _, testo in nuovi]
+        avvisa(TITOLO, "\n".join(testi))
+        righe += [f"Allarme rami: {testo}" for testo in testi]
+    return righe
