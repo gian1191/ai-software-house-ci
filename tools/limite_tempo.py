@@ -341,8 +341,8 @@ def _acceso_dal_sistema(numero: int) -> bool:
       (launchd). Un orfano adottato da launchd ha come primo padre chi lo ha acceso davvero.
     - Linux: gira in un servizio di systemd diverso dal nostro. Un figlio nasce sempre nel gruppo di chi lo accende.
 
-    Limite: se un pezzo del comando chiede al gestore di accendere un programma (`launchctl submit`,
-    `systemd-run --user`), quel programma risulta acceso dal gestore e non diventa un dubbio."""
+    Limite: se un pezzo del comando chiede al gestore (launchd o systemd) di accendere un programma, quel
+    programma risulta acceso dal gestore e non diventa un dubbio."""
     suo, primo = _identita(numero), _identita(1)
     if suo and primo:
         return 0 < primo.versione == suo.versione_primo_padre
