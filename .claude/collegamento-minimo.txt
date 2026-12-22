@@ -519,3 +519,5 @@ tests/test_pillow_imagemath.py
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
 AGENTS.md
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L324, ordine G70b
+tools/chiedi_cervello.py
