@@ -52,7 +52,7 @@ def della_casa(radice, tema: str, base: str) -> bool:
     """
     rc, uscita = _git(radice, "log", "--format=%P%x09%T%x09%s", f"{base}..refs/heads/ai/{tema}")
     salvataggi = uscita.splitlines()
-    if rc != 0 or len(salvataggi) != 1:
+    if rc != 0 or len(salvataggi) != 1 or salvataggi[0].count("\t") < 2:  # meno di due: salvataggio senza titolo
         return False
     genitore, albero, titolo = salvataggi[0].split("\t", 2)
     segno = UNIONE_CASA.fullmatch(titolo)

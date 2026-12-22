@@ -147,6 +147,22 @@ class SoloLavoriDellaCasa(unittest.TestCase):
         lavoro_della_casa.unisci(self.git, cartella, 37, ramo)
         self.solo_la_casa("pr-37")
 
+    def test_salvataggio_della_casa_fatto_da_un_ramo_di_sessione(self):
+        """Tutto uguale alla casa (nome, numero, titolo, contenuto), ma il ramo portato dentro è ai/…, non ai-house/…"""
+        lavoro = self.cartella("nome-qualunque")
+        self.salva(lavoro, "s.txt", "lavoro di una sessione")
+        self.git(lavoro, "push", "-q", "origin", "ai/nome-qualunque")
+        lavoro_della_casa.unisci(self.git, self.cartella("pr-40"), 40, "ai/nome-qualunque")
+        self.solo_la_casa("nome-qualunque pr-40")
+
+    def test_un_salvataggio_senza_titolo_non_ferma_il_giro(self):
+        """Il ramo strano resta fermo, ma il lavoro della casa parte lo stesso."""
+        lavoro = self.cartella("senza-titolo")
+        (lavoro / "s.txt").write_text("s\n", encoding="utf-8")
+        self.git(lavoro, "add", "-A")
+        self.git(lavoro, "commit", "-q", "--allow-empty-message", "-m", "")
+        self.solo_la_casa("senza-titolo")
+
     def test_numero_del_messaggio_e_nome_del_ramo_devono_coincidere(self):
         ramo = lavoro_della_casa.ramo_della_casa(self.git, self.casa, 35, "vero.txt", "vero\n", "sviluppo")
         lavoro_della_casa.unisci(self.git, self.cartella("pr-36"), 35, ramo)
