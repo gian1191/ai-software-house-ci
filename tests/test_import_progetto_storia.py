@@ -412,6 +412,130 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.assertNotEqual(esito.returncode, 0, esito.stdout)
         self.assertIn("un ramo è rotto, non posso controllare la storia", esito.stderr)
 
+    # Ordine G74: le prove che mancavano (note 1, 2 e 3 del giudizio sulla 982) e le frasi nostre nei casi strani.
+
+    def chiave_rinominata(self) -> None:
+        """Un file già salvato che sul disco prende un nome da chiave, dove una sottocartella riaccende le chiavi."""
+        self.salva("sotto/appunti.txt")
+        (self.progetto / "sotto" / ".gitignore").write_text("!*.key\n", encoding="utf-8")
+        (self.progetto / "sotto" / "appunti.txt").rename(self.progetto / "sotto" / "viva.key")
+
+    def test_file_salvato_che_prende_un_nome_da_chiave_non_viene_salvato(self):
+        self.non_salvata(self.chiave_rinominata, "sotto/viva.key")
+
+    def test_file_salvato_che_prende_un_nome_da_chiave_con_l_opzione(self):
+        self.non_salvata(self.chiave_rinominata, "sotto/viva.key", OPZIONE)
+
+    def test_alla_fine_non_resta_nessun_file_provvisorio(self):
+        self.salva(".env")
+        temporanea = self.a.dir / "temporanea"
+        temporanea.mkdir()
+        extra = {**FIRMA, "TMPDIR": str(temporanea)}
+        for opzioni, codice in ((["--no-github"], 0), ([], 1)):  # arriva in fondo; si ferma per la chiave
+            esito = self.a.lancia(self.script, *opzioni, str(self.progetto), extra=extra)
+            self.assertEqual(esito.returncode, codice, esito.stderr)
+            self.assertIn(".env", esito.stdout + esito.stderr)
+            self.assertEqual(list(temporanea.iterdir()), [])
+
+    def test_non_posso_spingere_elenca_i_file(self):
+        self.salva(".env", "conf/server.pem")
+        self.git("checkout", "-q", "--detach")
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn("non posso spingere: il progetto non è su un ramo", esito.stderr)
+        for nome in (".env", "conf/server.pem"):
+            self.assertIn(f"file trovato: {nome} (ramo main, salvataggio attuale, fuori dai rami)", esito.stderr)
+
+    def non_si_toglie(self, nome: str) -> None:
+        """Git non lascia togliere la chiave dal salvataggio: ci si ferma prima di salvare e lo si dice in italiano;
+        il comando consigliato funziona davvero."""
+        remoto = self.remoto()
+        prima = self.git("rev-parse", "HEAD")
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn(f"Errore: non riesco a togliere dal salvataggio questa chiave: {nome}", esito.stderr)
+        self.assertIn("Non ho salvato niente e non ho spinto niente su GitHub", esito.stderr)
+        self.assertNotIn("non la salvo", esito.stdout)
+        self.assertEqual(self.git("rev-parse", "HEAD"), prima)
+        self.assertFalse(self.spinto(remoto))
+        self.assertIn("git rm --cached --sparse -- <file>", esito.stderr)
+        self.git("rm", "-q", "--cached", "--sparse", "--", nome)
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn(nome, self.git("ls-tree", "-r", "--name-only", "main", cartella=remoto).split("\n"))
+
+    def test_chiave_segnata_da_saltare_lo_dice_in_italiano(self):
+        self.chiave_messa_da_parte()
+        self.git("update-index", "--skip-worktree", "parte.pem")
+        self.non_si_toglie("parte.pem")
+
+    def test_chiave_fuori_dalla_parte_scaricata_lo_dice_in_italiano(self):
+        self.salva("dentro/file.txt")
+        (self.progetto / "fuori").mkdir()
+        (self.progetto / "fuori" / "x.pem").write_text("SEGRETO=1\n", encoding="utf-8")
+        self.git("add", "-f", "--", "fuori/x.pem")
+        self.git("sparse-checkout", "set", "dentro")
+        self.non_si_toglie("fuori/x.pem")
+
+    def test_head_staccato_senza_chiavi_lo_dice_in_italiano(self):
+        self.git("checkout", "-q", "--detach")
+        remoto = self.remoto()
+        for opzioni in ([OPZIONE], []):
+            esito = self.importa(*opzioni)
+            self.assertEqual(esito.returncode, 1, esito.stdout)
+            self.assertIn("non posso spingere: il progetto non è su un ramo", esito.stderr)
+            self.assertIn("Torna su un ramo (git switch <ramo>) e rilancia", esito.stderr)
+            self.assertNotIn("chiav", esito.stderr)
+            self.assertNotIn("5/5", esito.stdout)
+            self.assertFalse(self.spinto(remoto))
+
+    def test_head_staccato_senza_github_arriva_in_fondo(self):
+        self.git("checkout", "-q", "--detach")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("Fatto. Backup:", esito.stdout)
+
+    def test_git_troppo_vecchio_si_ferma_prima_di_salvare(self):
+        prima = self.git("rev-parse", "HEAD")
+        vero = shutil.which("git")
+        # un git di prima del 2022: «worktree list» non conosce -z e risponde con l'errore d'uso (129)
+        self.a.finto("git", f'case " $* " in *" worktree list "*" -z "*) echo "usage: git" >&2; exit 129;; esac\n'
+                            f'exec "{vero}" "$@"')
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn("Errore: questo git è troppo vecchio", esito.stderr)
+        self.assertIn("2.36", esito.stderr)
+        self.assertNotIn("usage", esito.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), prima)
+        self.assertFalse((self.progetto / ".gitignore").exists())
+        self.assertNotIn("repo create", self.a.registro())
+
+    def test_consiglia_di_ignorare_la_chiave_non_salvata(self):
+        self.chiave_riaccesa()
+        self.chiave_messa_da_parte()
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual(esito.stdout.count("non la salvo"), 2)
+        self.assertEqual(esito.stdout.count("mettila fra i file ignorati (nel .gitignore della sua cartella)"), 1)
+
+    def test_con_tante_etichette_la_riga_resta_corta(self):
+        self.salva(".env")
+        for n in range(1, 8):
+            self.git("tag", f"v{n}")
+        self.fermato(self.importa(), "file trovato: .env (ramo main, etichetta v1, etichetta v2, etichetta v3, "
+                                     "etichetta v4 e altri 3)\n")
+
+    def test_la_riga_corta_non_nasconde_cosa_parte(self):
+        for n in range(1, 8):
+            self.git("branch", f"a{n}")
+        self.salva("mia.key")
+        for n in range(1, 8):
+            self.git("branch", "-f", f"a{n}")  # «main» finisce in fondo all'elenco, fra gli «altri»
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("parte con questa spinta: mia.key (ramo a1, ramo a2, ramo a3, ramo a4, ramo a5 e altri 3)\n",
+                      esito.stdout)
+
     def albero_con(self, nome: str) -> str:
         """Un albero (una fotografia di cartella) con dentro `nome`, senza nessun salvataggio che lo usi."""
         file = self.git("hash-object", "-w", "--stdin", input_="SEGRETO=1\n").strip()

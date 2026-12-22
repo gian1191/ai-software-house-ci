@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash): blocca land se codice cambia senza riga nel registro novità."""
+from __future__ import annotations
+
 import os
 import sys
 

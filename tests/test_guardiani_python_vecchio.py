@@ -27,10 +27,6 @@ from pathlib import Path
 RADICE = Path(__file__).resolve().parents[1]
 PATH_CORTO = "/usr/bin:/bin:/usr/local/bin"
 
-# File protetti dove restano solo `list[...]`/`dict[...]` e simili, che il 3.9 capisce: si correggono con il sì di
-# Titolare. Una `|` o un `match` sono rossi anche qui.
-PROTETTI_IN_ATTESA = {"tools/hooks/registro_novita.py"}
-
 # Guardiani che caricano a mano un file il cui percorso è calcolato, e quale file caricano.
 CARICATI_A_MANO = {
     "tools/hooks/copertura_totale.py": {"tools/ambiente_pulito.py"},
@@ -179,7 +175,7 @@ def errori(radice, a_mano=None):
         for riga, forma in righe_nuove(file):
             if forma in SEMPRE_ROTTE:
                 trovati.append(f"{nome}:{riga} usa {forma}: il 3.9 non lo capisce neppure con la riga __future__")
-            elif forma == "|" or nome not in PROTETTI_IN_ATTESA:
+            else:
                 trovati.append(f"{nome}:{riga} usa {forma} senza «from __future__ import annotations»")
     return trovati
 
@@ -303,16 +299,21 @@ class GuardianiConPythonVecchio(unittest.TestCase):
         ])
         self.assertEqual(non_letti, {"tools/hooks/guardia.py": 1})
 
-    def test_nel_file_protetto_restano_rosse_le_scritture_che_il_39_non_capisce(self):
+    def test_nessun_guardiano_resta_in_attesa_anche_il_registro_novita_e_come_gli_altri(self):
         with tempfile.TemporaryDirectory() as cartella:
             radice = Path(cartella)
             _scrivi(radice, "tools/hooks/registro_novita.py",
                     "def f(a: list[str]) -> str | None:\n    return isinstance(a, int | str)\n")
             trovati = errori(radice, {})
-        self.assertEqual([e.split(": il 3.9")[0].split(" senza ")[0] for e in trovati], [
-            "tools/hooks/registro_novita.py:1 usa |",
+        self.assertEqual([e.split(": il 3.9")[0] for e in trovati], [
+            "tools/hooks/registro_novita.py:1 usa list[...] senza «from __future__ import annotations»",
+            "tools/hooks/registro_novita.py:1 usa | senza «from __future__ import annotations»",
             "tools/hooks/registro_novita.py:2 usa | in isinstance",
         ])
+
+    def test_il_registro_novita_vero_ha_la_riga_future_in_cima(self):
+        testo = (RADICE / "tools/hooks/registro_novita.py").read_text(encoding="utf-8")
+        self.assertIn("from __future__ import annotations", testo.split("\nimport os", 1)[0])
 
 
 @unittest.skipUnless(python_vecchio(), "su questo computer non c'è un Python 3.9: vale la prova che legge il codice")

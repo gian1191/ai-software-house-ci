@@ -1,7 +1,12 @@
 """Comandi che buttano via il lavoro o fermano programmi, ovunque comincino in una riga di Bash.
 
 Un comando può cominciare all'inizio, dopo un a capo, dopo `;`, `&`, `|`, `(`, `{`, l'accento grave e `$(`, e
-dopo le parole `then`, `do`, `else`, `elif`, `!`, `eval`, `exec`, `nohup`, `time` e `sudo` con le sue opzioni.
+dopo le parole `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!` ed `eval`, dopo le variabili (`x=1`) e le
+redirezioni, e dopo i comandi che ne lanciano un altro (`sudo`, `command`, `env`, `nice`, `nohup`, `time`, `xargs`,
+`exec`) con le loro opzioni, anche scritti con il percorso (`/usr/bin/env`).
+La parte davanti si legge come la legge la shell (G49, classe `_Lettore`): un `;` fra apici non separa, `$'…'` e
+`$"…"` si sciolgono, il valore di `env -S` è un comando. Questa lettura si aggiunge a quella che spezza a ogni segno.
+Se `git reset --hard` o `git clean -f` sta dopo un programma che non conosciamo (`find -exec`), si chiede il sì.
 Il testo tra virgolette dato a `bash -c`, `sh -c` o `eval` si guarda come un comando a sé. I testi incorporati
 (`<<EOF … EOF`) sono testo, tranne quando vanno a una shell (`bash <<EOF`), quando la riga di fine non arriva o
 quando la parola di fine è senza apici e dentro c'è `$(` o l'accento grave: lì la shell esegue quei comandi.
@@ -24,29 +29,44 @@ senza togliere i testi: se lì c'è `git reset --hard` o `git clean -f` all'iniz
 Si lavora a pezzi e a parole, senza formule che tornano indietro: un testo lunghissimo non rallenta il guardiano.
 """
 import re
+import shlex
 
 MOTIVO_RESET = "Mai «git reset --hard»: cancella lavoro senza poterlo riavere. Usa un ramo nuovo o chiedi a Titolare."
 MOTIVO_PULIZIA = "«git clean» cancella i file non salvati: serve il sì di Titolare."
 MOTIVO_FERMA = "I programmi non tuoi (casa, ufficio, fila) li ferma Titolare: serve il suo sì."
 MOTIVO_RETE = ("Nel comando c'è «git reset --hard» o «git clean -f» dentro un testo che le shell possono leggere in modo "
                "diverso: nel dubbio serve il sì di Titolare.")
+MOTIVO_ALTRO = ("Nel comando c'è «git reset --hard» o «git clean -f» scritto dopo un altro programma, che può lanciarlo: "
+                "nel dubbio serve il sì di Titolare.")
 SEPARATORI = re.compile(r"\$\(|[;|(){}\n`]|(?<![<>])&")  # in «2>&1» la «&» non separa
-PRIMA = {"then", "do", "else", "elif", "!", "eval", "nohup", "if", "while", "until"}
+PRIMA = {"then", "do", "else", "elif", "!", "eval", "if", "while", "until"}
 # Comandi che lanciano il comando scritto dopo, con le loro opzioni che prendono un valore (G48).
 LANCIATORI = {
     "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"},
-    "command": set(), "time": set(), "exec": {"-a"}, "nice": {"-n"},
+    "command": set(), "time": {"-o", "-f"}, "exec": {"-a"}, "nice": {"-n"}, "nohup": set(),
     "env": {"-u", "-C", "-P", "--unset", "--chdir"},
     "xargs": {"-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "-a", "-d"},
 }
+# Opzioni corte con un valore che, se c'è, è attaccato: il resto della parola è suo (`xargs -iL` di Linux).
+VALORE_ATTACCATO = {"xargs": "iel"}
+# `env -S testo`, `-S'testo'`, `-iS testo`, `--split-string=testo` (anche accorciato): il testo è un comando.
+ENV_SPEZZA = re.compile(r"-[^-SuCPa]*S(.*)|--s[a-z-]*(?:=(.*))?", re.S)
 ASSEGNAZIONE = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
 REDIREZIONE = re.compile(r"\d*[<>]")
-SOLO_REDIREZIONE = re.compile(r"\d*[<>]+[&|]?")
+SOLO_REDIREZIONE = re.compile(r"\d*(?:<<-|[<>]+[&|]?)")  # `<<-` sì, `>&-` no: lì il `-` chiude e basta
 PAROLA = re.compile(r"""(?:[^\s'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+""", re.S)
 PEZZO_DI_PAROLA = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.S)
 PULIZIA_FORZATA = re.compile(r"-[a-zA-Z]*f")
 DENTRO_SHELL = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za-z]*c[A-Za-z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")"""
                           r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
+# La lettura come la shell (G49): pezzi senza segni speciali, segni di redirezione, sequenze di `$'…'`.
+TRATTO = re.compile(r"""[^\s'"\\$`;&|()<>{}#]+""")
+SEGNO_REDIREZIONE = re.compile(r"<<-?|<[>&]?|>>?&?[|!]?")
+APICE_DOLLARO = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)
+SEQUENZA = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|(.))", re.S)
+SEQUENZE_CORTE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+SHELL = {"bash", "sh", "zsh", "dash"}
+OPZIONE_C = re.compile(r"-[abd-zA-Z]*c[A-Za-z]*")
 FINE_PAROLA = " \t;&|<>()"
 ESEGUE_DENTRO = ("$(", "`")
 CONTI_E_VALORI = ("${", "((", "$[", "[", "{", "(c", "[v", "{v")  # "(c": tonda in un conto; "[v": in un ${…}
@@ -295,12 +315,30 @@ def _viste(pezzo):
         yield _parole_vere(pezzo)
 
 
+def _nome(parola):
+    """Il nome del programma senza il percorso: `/usr/bin/git` è `git` (G49)."""
+    return parola.rsplit("/", 1)[-1]
+
+
+def _vuole_la_parola_dopo(opzione, lanciatore):
+    """Vero se il valore dell'opzione è la parola dopo: `-n`, ma anche `-tn` (G49); in `-n1` e `-uP` è attaccato."""
+    con_valore = LANCIATORI[lanciatore]
+    if opzione.startswith("--"):
+        return opzione in con_valore
+    for posto, lettera in enumerate(opzione[1:], 2):
+        if "-" + lettera in con_valore:
+            return posto == len(opzione)
+        if lettera in VALORE_ATTACCATO.get(lanciatore, ""):
+            return False
+    return False
+
+
 def _senza_prefissi(parole):
     """Le parole del comando vero, senza quello che sta davanti e lo lancia soltanto.
 
     Si tolgono `then`, `do`, `if`, `while`, `until` e simili, le variabili (`x=1`), le redirezioni (`>/dev/null`,
-    `2>&1`, `> file`) e i comandi che lanciano il comando dopo (`sudo`, `command`, `env`, `nice`, `time -p`,
-    `xargs`, `exec`) con le loro opzioni. `command -v` e `-V` dicono solo dov'è il comando: non lo lanciano.
+    `2>&1`, `> file`) e i comandi che lanciano il comando dopo (`sudo`, `command`, `env`, `nice`, `nohup`, `time -p`,
+    `xargs`, `exec`, anche con il percorso) con le loro opzioni. `command -v` e `-V` dicono solo dov'è il comando: non lo lanciano.
     """
     i = 0
     while i < len(parole):
@@ -309,13 +347,13 @@ def _senza_prefissi(parole):
             i += 1
         elif REDIREZIONE.match(parola):
             i += 2 if SOLO_REDIREZIONE.fullmatch(parola) else 1  # «> file»: anche la parola dopo è della redirezione
-        elif parola in LANCIATORI:
-            con_valore = LANCIATORI[parola]
+        elif _nome(parola) in LANCIATORI:
+            lanciatore = _nome(parola)
             i += 1
             while i < len(parole) and parole[i].startswith("-"):  # anche «--», la fine delle opzioni
-                if parola == "command" and re.search("[vV]", parole[i]):
+                if lanciatore == "command" and re.search("[vV]", parole[i]):
                     return []
-                i += 2 if parole[i] in con_valore else 1
+                i += 2 if _vuole_la_parola_dopo(parole[i], lanciatore) else 1
         else:
             break
     return parole[i:]
@@ -329,8 +367,9 @@ def _accorciata(parola, lunga):
 def _risposta(parole):
     if not parole:
         return None
-    nome = re.sub(r"['\"\\]", "", parole[0])  # «\git», «"git"» e «g''it» sono sempre git
-    if re.match(r"(?:kill|pkill|killall)\b", nome):
+    scritto = re.sub(r"['\"\\]", "", parole[0])  # «\git», «"git"» e «g''it» sono sempre git
+    nome = _nome(scritto)
+    if re.match(r"(?:kill|pkill|killall)\b", scritto) or nome in ("kill", "pkill", "killall"):
         return ("chiedi", MOTIVO_FERMA)
     if nome != "git":
         return None
@@ -350,6 +389,238 @@ def _risposte(pezzo):
             yield risposta
 
 
+class _Comando:
+    """Un comando mentre si legge: le parole finite e quella aperta (None fra una parola e l'altra)."""
+
+    def __init__(self):
+        self.parole, self.aperta, self.redirezione = [], None, False
+
+    def aggiungi(self, testo):
+        self.aperta = self.aperta or []
+        self.aperta.append(testo)
+
+    def chiudi_parola(self):
+        if self.aperta is None:
+            return
+        parola, self.aperta = "".join(self.aperta), None
+        if self.redirezione:
+            self.redirezione = False  # il file di `> file` o la parola di fine di `<<- EOF`: non è del comando
+        elif parola == "{":
+            self.parole = []  # un gruppo: dopo comincia un comando nuovo
+        else:
+            self.parole.append(parola)
+
+
+class _Lettore:
+    """Legge un testo come la shell e ne dà i comandi, ognuno come lista di parole già senza apici (G49).
+
+    `pila` dice dove siamo: `(` per un comando fra parentesi o dentro `$(…)`, l'accento grave, `"` e `${`. Ogni posto
+    porta con sé il comando che si sta leggendo lì. Le redirezioni e i commenti si tolgono. Si va avanti un segno alla
+    volta, senza tornare indietro. Se qualcosa resta aperto, si danno i comandi letti fin lì.
+    """
+
+    def __init__(self, testo):
+        self.testo, self.i, self.comandi, self.in_accento = testo, 0, [], False
+        self.pila = [("", _Comando())]
+
+    def leggi(self):
+        while self.i < len(self.testo):
+            dove = self.pila[-1][0]
+            if dove == '"':
+                self._fra_virgolette()
+            elif dove == "${":
+                self._dentro_un_valore()
+            else:
+                self._fuori()
+        for _, comando in self.pila:
+            self._fine_comando(comando)
+        return self.comandi
+
+    def _fine_comando(self, comando):
+        comando.chiudi_parola()
+        if comando.parole:
+            self.comandi.append(comando.parole)
+        comando.parole, comando.redirezione = [], False
+
+    def _prendi(self, quanti):
+        """I prossimi segni, e si va avanti."""
+        self.i += quanti
+        return self.testo[self.i - quanti:self.i]
+
+    def _letterale(self):
+        """Un pezzo senza segni speciali, o un segno solo che qui è una lettera."""
+        tratto = TRATTO.match(self.testo, self.i)
+        self.pila[-1][1].aggiungi(self._prendi(len(tratto.group()) if tratto else 1))
+
+    def _apre(self):
+        """`$(`, `${` e l'accento grave valgono anche fra virgolette: vero se ce n'era uno."""
+        comando = self.pila[-1][1]
+        if self.testo.startswith("$(", self.i):
+            comando.aggiungi(self._prendi(2))
+            self.pila.append(("(", _Comando()))
+        elif self.testo.startswith("${", self.i):
+            comando.aggiungi(self._prendi(2))
+            self.pila.append(("${", comando))
+        elif self.testo[self.i] == "`":
+            self._accento_grave(comando)
+        else:
+            return False
+        return True
+
+    def _accento_grave(self, comando):
+        self.i += 1
+        if not self.in_accento:
+            comando.aggiungi("`")
+            self.pila.append(("`", _Comando()))
+            self.in_accento = True
+            return
+        dove = None
+        while dove != "`":  # chiude anche quello che lì dentro era rimasto aperto
+            dove, comando = self.pila.pop()
+            self._fine_comando(comando)
+        self.in_accento = False
+
+    def _apici(self):
+        """Apici, virgolette, `$'…'` e barra rovescia fuori dalle virgolette: vero se ce n'era uno."""
+        c, comando = self.testo[self.i], self.pila[-1][1]
+        dollaro = APICE_DOLLARO.match(self.testo, self.i) if c == "$" else None
+        if dollaro:
+            comando.aggiungi(SEQUENZA.sub(_sequenza, dollaro.group(1)).split("\0")[0])  # bash si ferma allo zero
+            self.i = dollaro.end()
+        elif c == "\\":
+            comando.aggiungi(self._prendi(2)[1:])
+        elif c == "'":
+            chiude = self.testo.find("'", self.i + 1)
+            chiude = len(self.testo) if chiude < 0 else chiude
+            comando.aggiungi(self.testo[self.i + 1:chiude])
+            self.i = chiude + 1
+        elif c == '"' or self.testo.startswith('$"', self.i):
+            comando.aggiungi("")
+            self.i += 1 if c == '"' else 2
+            self.pila.append(('"', comando))
+        else:
+            return False
+        return True
+
+    def _fra_virgolette(self):
+        c = self.testo[self.i]
+        if c == '"':
+            self.i += 1
+            self.pila.pop()
+        elif c == "\\":
+            coppia = self._prendi(2)
+            self.pila[-1][1].aggiungi(coppia[1:] if coppia[1:] in ('"', "\\", "$", "`") else coppia)
+        elif not self._apre():
+            self._letterale()
+
+    def _dentro_un_valore(self):
+        if self.testo[self.i] == "}":
+            self.pila[-1][1].aggiungi(self._prendi(1))
+            self.pila.pop()
+        elif self.testo[self.i] == "'" and self.pila[-2][0] == '"':
+            self._letterale()  # in "${x:-'}" l'apice è una lettera
+        elif not self._apici() and not self._apre():
+            self._letterale()
+
+    def _fuori(self):
+        if self._apici() or self._apre():
+            return
+        c, comando = self.testo[self.i], self.pila[-1][1]
+        if c in "<>":
+            self._redirezione(comando)
+        elif c in ";&|\n()":
+            self._separatore(c, comando)
+        elif c.isspace():
+            comando.chiudi_parola()
+            self.i += 1
+        elif c == "#" and comando.aperta is None:
+            fine = self.testo.find("\n", self.i)
+            self.i = len(self.testo) if fine < 0 else fine
+        else:
+            self._letterale()
+
+    def _separatore(self, c, comando):
+        self.i += 1
+        self._fine_comando(comando)
+        if c == "(":
+            self.pila.append(("(", _Comando()))
+        elif c == ")" and self.pila[-1][0] == "(":
+            self.pila.pop()
+
+    def _redirezione(self, comando):
+        if comando.aperta is not None and "".join(comando.aperta).isdigit():
+            comando.aperta = None  # il `2` di `2>file`
+        comando.chiudi_parola()
+        comando.redirezione = True
+        self.i = SEGNO_REDIREZIONE.match(self.testo, self.i).end()
+
+
+def _sequenza(trovato):
+    """Una sequenza di `$'…'` sciolta come fa la shell: `\\x67` e `\\147` sono `g`, `\\n` è un a capo."""
+    esadecimale, ottale, altro = trovato[1] or trovato[2] or trovato[3], trovato[4], trovato[5]
+    if esadecimale:
+        return chr(min(int(esadecimale, 16), 0x10FFFF))
+    return chr(int(ottale, 8)) if ottale else SEQUENZE_CORTE.get(altro, altro)
+
+
+def _parole_di_env(valore):
+    """Il testo di `env -S` in parole, come fa env: apici e barre contano, `;` e `|` sono lettere, `\\_` è uno spazio."""
+    valore = valore.replace("\\_", " ")
+    try:
+        return shlex.split(valore)
+    except ValueError:  # un apice lasciato aperto
+        return valore.split()
+
+
+def _apri_env(parole):
+    """Le parole con il valore del primo `env -S` messo al suo posto, già spezzato."""
+    for inizio in (n for n, parola in enumerate(parole) if _nome(parola) == "env"):
+        i = inizio + 1
+        while i < len(parole) and parole[i].startswith("-"):
+            spezza = ENV_SPEZZA.fullmatch(parole[i])
+            if spezza:
+                attaccato = spezza[1] or spezza[2]
+                resto = ([attaccato] if attaccato else []) + parole[i + 1:]
+                return parole[:inizio + 1] + _parole_di_env("".join(resto[:1])) + resto[1:]
+            i += 2 if _vuole_la_parola_dopo(parole[i], "env") else 1
+    return parole
+
+
+def _testi_da_eseguire(parole):
+    """I testi che il comando fa leggere di nuovo a una shell: quelli di `eval` e quello di `bash -c`."""
+    vere = _senza_prefissi(parole)
+    davanti = parole[:len(parole) - len(vere)]
+    testi = [" ".join(parole[davanti.index("eval") + 1:])] if "eval" in davanti else []
+    if vere and _nome(vere[0]) in SHELL:
+        dopo_c = vere[next((n for n, parola in enumerate(vere) if OPZIONE_C.fullmatch(parola)), len(vere)):]
+        testi += [parola for parola in dopo_c if not parola.startswith("-")][:1]
+    return testi
+
+
+def _risposta_in_mezzo(parole):
+    """La rete del punto 7 di G49: un programma che non conosciamo può lanciare il `git` scritto dopo di lui."""
+    posto = next((n for n, parola in enumerate(parole) if _nome(parola) == "git"), 0)
+    return ("chiedi", MOTIVO_ALTRO) if posto and _risposta(parole[posto:]) else None
+
+
+def _risposte_come_la_shell(testo, visti, profondita=0):
+    """Le risposte leggendo il testo con `_Lettore`; `visti` sono i testi già letti: ognuno si guarda una volta sola."""
+    if testo in visti or profondita > 5:
+        return
+    visti.add(testo)
+    for parole in _Lettore(testo).leggi():
+        for _ in range(5):
+            parole = _apri_env(parole)
+        vere = _senza_prefissi(parole)
+        yield from filter(None, (_risposta(vere) or _risposta_in_mezzo(vere),))
+        for sotto, _ in (coppia for interno in _testi_da_eseguire(parole) for coppia in _testi(interno)):
+            yield from _risposte_come_la_shell(sotto, visti, profondita + 1)
+
+
+def _di_git(risposta):
+    return risposta[1] != MOTIVO_FERMA
+
+
 def _righe_riunite_tutte(testo):
     """Il testo con ogni barra + a capo tolta, senza guardare apici, commenti o testi: la lettura più larga."""
     fuori, i = [], 0
@@ -363,28 +634,33 @@ def _righe_riunite_tutte(testo):
     return "".join(fuori)
 
 
-def _rete(comando, profondita=0):
+def _rete(comando, visti, profondita=0):
     """Rete di sicurezza: «git reset --hard» o «git clean -f» all'inizio di un comando, senza togliere nessun testo.
 
     Si guarda il comando così com'è e con le righe spezzate dalla barra riunite, e dentro i testi dati a
-    `bash -c`, `sh -c` o `eval`. `kill` no: in un messaggio è una parola comune.
+    `bash -c`, `sh -c` o `eval`. `kill` no: in un messaggio è una parola comune. Per lo stesso motivo qui non conta
+    un «git» in mezzo alle parole (MOTIVO_ALTRO): in un messaggio è solo una frase.
     """
     for testo in (comando, _righe_riunite_tutte(comando)):
         for pezzo in SEPARATORI.split(testo):
-            if any(risposta[1] != MOTIVO_FERMA for risposta in _risposte(pezzo)):
+            if any(_di_git(risposta) for risposta in _risposte(pezzo)):
                 return True
-        if profondita < 5 and any(_rete(next(g for g in trovato.groups() if g is not None), profondita + 1)
+        if any(_di_git(risposta) and risposta[1] != MOTIVO_ALTRO for risposta in _risposte_come_la_shell(testo, visti)):
+            return True
+        if profondita < 5 and any(_rete(next(g for g in trovato.groups() if g is not None), visti, profondita + 1)
                                   for trovato in DENTRO_SHELL.finditer(testo)):
             return True
     return False
 
 
 def decidi(comando):
-    risposte = set()
+    risposte, visti = set(), set()
     for testo, per_tutti in _testi(comando or ""):
         for pezzo in SEPARATORI.split(testo):
-            risposte.update(r for r in _risposte(pezzo) if per_tutti or r[1] != MOTIVO_FERMA)
-    for azione, motivo in (("blocca", MOTIVO_RESET), ("chiedi", MOTIVO_PULIZIA), ("chiedi", MOTIVO_FERMA)):
-        if (azione, motivo) in risposte:
-            return (azione, motivo)
-    return ("chiedi", MOTIVO_RETE) if _rete(comando or "") else None
+            risposte.update(r for r in _risposte(pezzo) if per_tutti or _di_git(r))
+        risposte.update(_risposte_come_la_shell(testo, visti))  # qui gli apici si leggono bene: vale anche per kill
+    for risposta in (("blocca", MOTIVO_RESET), ("chiedi", MOTIVO_PULIZIA), ("chiedi", MOTIVO_FERMA),
+                     ("chiedi", MOTIVO_ALTRO)):
+        if risposta in risposte:
+            return risposta
+    return ("chiedi", MOTIVO_RETE) if _rete(comando or "", visti) else None

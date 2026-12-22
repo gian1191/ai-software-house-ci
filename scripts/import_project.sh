@@ -55,6 +55,15 @@ else
   echo "2/5 git init"
   git init -q -b main
 fi
+# Più avanti serve «worktree list -z», che git conosce dalla versione 2.36 (2022): uno più vecchio risponde con
+# l'errore d'uso (129). Meglio saperlo adesso, prima di toccare i file del progetto e di salvare.
+vecchio=0
+git worktree list --porcelain -z >/dev/null 2>&1 || vecchio=$?
+if [[ $vecchio -eq 129 ]]; then
+  echo "Errore: questo git è troppo vecchio ($(git version)): serve la versione 2.36 o una più nuova." >&2
+  echo "Non ho salvato niente e non ho spinto niente su GitHub. Aggiorna git e rilancia." >&2
+  exit 1
+fi
 
 # I nomi dei file che di solito contengono chiavi: un punto solo, per il .gitignore e per il controllo della storia.
 NOMI_CHIAVE=(".env" ".env.*" "*.env" "*.pem" "*.key" "credentials*.json")
@@ -111,7 +120,7 @@ leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (no
   exec 3<&-
 }
 ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-trap 'rm -f "$ELENCO" "$ELENCO.tipi"' EXIT  # gli elenchi spariscono anche se lo script si ferma a metà
+trap 'rm -f "$ELENCO" "$ELENCO.tipi"' EXIT  # gli elenchi spariscono alla fine, anche se lo script si ferma a metà
 
 # 4. Commit
 echo "4/5 Commit"
@@ -121,9 +130,18 @@ git add -A
 git_vero diff --cached --name-only --diff-filter=A --no-renames -z > "$ELENCO"
 leggi_chiavi
 for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
-  git --literal-pathspecs rm -q --cached -- "$file"
+  if ! motivo="$(git --literal-pathspecs rm -q --cached -- "$file" 2>&1)"; then
+    echo "Errore: non riesco a togliere dal salvataggio questa chiave: $file" >&2
+    echo "Di solito succede perché il file è segnato da saltare (skip-worktree) o sta fuori dalla parte del progetto scaricata (sparse-checkout)." >&2
+    echo "Non ho salvato niente e non ho spinto niente su GitHub. Toglila tu, il file resta sul disco: git rm --cached --sparse -- <file>. Poi rilancia." >&2
+    printf 'Il messaggio di git: %s\n' "$motivo" >&2
+    exit 1
+  fi
   echo "   l'ho trovata sul disco: non la salvo: $file"
 done
+if [[ ${#TROVATE[@]} -gt 0 ]]; then
+  echo "   Consiglio: mettila fra i file ignorati (nel .gitignore della sua cartella), altrimenti un salvataggio fatto a mano la riprende."
+fi
 if git diff --cached --quiet; then
   echo "   Niente da committare"
 else
@@ -148,16 +166,18 @@ luogo() {  # dove sta un riferimento, in parole
     *) echo "riferimento $1" ;;
   esac
 }
-elenca() {  # una riga per file, con dove sta; con «spinta» dice anche se parte con questa spinta
-  local i j luoghi parte riga
+elenca() {  # una riga per file, con i primi 5 posti dove sta; con «spinta» dice anche se parte con questa spinta
+  local i j luoghi quanti parte riga
   for i in ${CHIAVI[@]+"${!CHIAVI[@]}"}; do
-    luoghi="" parte=0
+    luoghi="" quanti=0 parte=0
     for j in ${DOVE_FILE[@]+"${!DOVE_FILE[@]}"}; do
       if [[ "${DOVE_FILE[$j]}" == "${CHIAVI[$i]}" ]]; then
-        luoghi="${luoghi:+$luoghi, }${DOVE_LUOGO[$j]}"
+        quanti=$((quanti + 1))
+        if [[ $quanti -le 5 ]]; then luoghi="${luoghi:+$luoghi, }${DOVE_LUOGO[$j]}"; fi
         if [[ "${DOVE_LUOGO[$j]}" == "$ATTUALE" ]]; then parte=1; fi
       fi
     done
+    if [[ $quanti -gt 5 ]]; then luoghi="$luoghi e altri $((quanti - 5))"; fi
     riga="file trovato"
     if [[ "${1:-}" == spinta ]]; then
       riga="resta fuori da questa spinta"; [[ $parte -eq 0 ]] || riga="parte con questa spinta"
@@ -176,13 +196,14 @@ fi
 CHIAVI=(${TROVATE[@]+"${TROVATE[@]}"}) DOVE_FILE=() DOVE_LUOGO=() ILLEGGIBILI=() RIFERIMENTI=() TIPI=() POSTI=()
 ATTUALE="$(luogo "$(git symbolic-ref -q HEAD || echo HEAD)")"  # il ramo che parte con la spinta dello script
 # Tutti i riferimenti in un colpo solo, e in un altro colpo solo il tipo di quello a cui puntano, aperto fino in
-# fondo (un'etichetta di un'etichetta di un albero è un albero), con qualunque versione di git.
+# fondo (un'etichetta di un'etichetta di un albero è un albero).
 git_vero for-each-ref --format='%(refname)' > "$ELENCO"
 while IFS= read -r rif; do RIFERIMENTI+=("$rif") POSTI+=("$(luogo "$rif")"); done < "$ELENCO"
 sed 's/$/^{}/' "$ELENCO" | git_vero cat-file --batch-check='%(objecttype)' > "$ELENCO.tipi"
 while IFS= read -r tipo; do TIPI+=("$tipo"); done < "$ELENCO.tipi"
 if ! git symbolic-ref -q HEAD >/dev/null; then RIFERIMENTI+=(HEAD) TIPI+=(commit) POSTI+=("$(luogo HEAD)"); fi
 # Il salvataggio attuale di un altro worktree, fuori dai rami: «log --all» lo legge, for-each-ref no.
+# «-z» chiede git 2.36 o più nuovo: il controllo è all'inizio, prima del salvataggio.
 git_vero worktree list --porcelain -z > "$ELENCO"
 exec 3< "$ELENCO"
 while IFS= read -r -d '' riga <&3; do
@@ -213,7 +234,6 @@ for i in ${RIFERIMENTI[@]+"${!RIFERIMENTI[@]}"}; do
     [[ $nuovo -eq 0 ]] || CHIAVI+=("$file")
   done
 done
-rm -f "$ELENCO" "$ELENCO.tipi"
 if [[ ${#CHIAVI[@]} -gt 0 || ${#ILLEGGIBILI[@]} -gt 0 ]]; then
   if [[ $NO_GITHUB -eq 1 ]]; then
     echo "   ATTENZIONE: nella storia c'è una chiave: prima di spingere a mano, cambiala e ripulisci la storia."
@@ -232,9 +252,13 @@ if [[ ${#CHIAVI[@]} -gt 0 || ${#ILLEGGIBILI[@]} -gt 0 ]]; then
     echo "Non ho spinto niente su GitHub. Se hai già cambiato le chiavi, rilancia con --ho-cambiato-le-chiavi." >&2
     exit 1
   fi
+elif [[ $NO_GITHUB -eq 0 && "$ATTUALE" == "$(luogo HEAD)" ]]; then
+  echo "Errore: non posso spingere: il progetto non è su un ramo (il salvataggio attuale è fuori dai rami) e git non sa con che nome mandarlo su GitHub." >&2
+  echo "Non ho spinto niente su GitHub. Torna su un ramo (git switch <ramo>) e rilancia." >&2
+  exit 1
 fi
 
-# 5. Repository GitHub privato
+# 5.Repository GitHub privato
 if [[ $NO_GITHUB -eq 1 ]]; then
   echo "5/5 --no-github: salto la creazione del repository"
 elif git remote get-url origin >/dev/null 2>&1; then
