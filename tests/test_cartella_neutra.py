@@ -8,6 +8,7 @@ from unittest import mock
 
 from tools import cartella_neutra
 
+GANCIO_SALVATO = Path("tools/git-hooks/post-checkout")
 SCRIPT = Path(__file__).parent.parent / "tools" / "session_sync.sh"
 AUTORE = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
 
@@ -131,6 +132,77 @@ class CartellaIndietro(unittest.TestCase):
     def test_su_un_altro_ramo_non_fa_niente(self):
         git(self.repo, "switch", "-q", "-c", "appoggio")
         self.assertEqual(self.passo(), [])
+
+    def gancio_in_arrivo(self, testo=cartella_neutra.GANCIO):
+        """G95: qui il gancio c'è ma non è salvato in git; nella pubblicazione nuova arriva salvato."""
+        git(self.repo, "config", "core.hooksPath", "tools/git-hooks")
+        (self.repo / GANCIO_SALVATO).parent.mkdir(parents=True)
+        (self.repo / GANCIO_SALVATO).write_text(testo, encoding="utf-8")
+        (self.repo / GANCIO_SALVATO).chmod(0o755)
+        (self.altro / GANCIO_SALVATO).parent.mkdir(parents=True)
+        (self.altro / GANCIO_SALVATO).write_text(cartella_neutra.GANCIO, encoding="utf-8")
+        (self.altro / GANCIO_SALVATO).chmod(0o755)
+        self.pubblica("gancio")
+
+    def gancio_al_suo_posto(self):
+        file = self.repo / GANCIO_SALVATO
+        return file.read_text(encoding="utf-8") == cartella_neutra.GANCIO and os.access(file, os.X_OK)
+
+    def pulita_e_aggiornata(self):
+        self.assertTrue(self.aggiornata())
+        self.assertTrue(self.gancio_al_suo_posto())
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), git(self.altro, "rev-parse", "HEAD"))
+
+    def test_il_gancio_che_arriva_salvato_non_ferma_l_aggiornamento(self):
+        self.gancio_in_arrivo()
+        self.assertIn(GANCIO_SALVATO.parent.as_posix(), git(self.repo, "status", "--porcelain"))
+        self.assertIn("aggiornata", self.passo()[-1])
+        self.pulita_e_aggiornata()
+        prima = (self.repo / GANCIO_SALVATO).stat().st_mtime_ns
+        self.assertEqual(self.passo(), [])  # già uguale: non scrive niente e la cartella resta pulita
+        self.assertEqual((self.repo / GANCIO_SALVATO).stat().st_mtime_ns, prima)
+        self.pulita_e_aggiornata()
+        self.pubblica("dopo")  # con il gancio già salvato le pubblicazioni dopo passano come prima
+        self.assertIn("aggiornata", self.passo()[-1])
+        self.pulita_e_aggiornata()
+
+    def test_il_gancio_che_arriva_salvato_non_ferma_il_ritorno_dal_ramo_main(self):
+        self.gancio_in_arrivo()
+        git(self.repo, "-c", "core.hooksPath=/dev/null", "checkout", "-q", "main")
+        self.assertIn("rimessa", self.passo()[-1])  # la novità non era ancora letta da GitHub: arriva al giro dopo
+        self.assertTrue(self.gancio_al_suo_posto())
+        self.assertIn("aggiornata", self.passo()[-1])
+        self.pulita_e_aggiornata()
+
+    def test_se_l_aggiornamento_non_riesce_il_gancio_torna_al_suo_posto(self):
+        self.gancio_in_arrivo()
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "solo qui")
+        self.assertIn("non è riuscito", self.passo()[-1])
+        self.assertFalse(self.aggiornata())
+        self.assertTrue(self.gancio_al_suo_posto())
+
+    def test_se_l_aggiornamento_scade_il_gancio_torna_al_suo_posto(self):
+        def lento(comando, **altro):
+            if comando[0] == "bash":
+                raise subprocess.TimeoutExpired(comando, 1)
+            return subprocess.run(comando, **altro)
+        self.gancio_in_arrivo()
+        self.assertIn("non riuscito", self.passo(esegui=lento)[-1])
+        self.assertTrue(self.gancio_al_suo_posto())
+
+    def test_un_gancio_di_altri_non_si_toglie_mai(self):
+        self.gancio_in_arrivo("#!/bin/sh\n# di qualcun altro\n")
+        righe = self.passo()
+        self.assertIn("di altri", righe[0])
+        self.assertIn("non è riuscito", righe[-1])
+        self.assertIn("di qualcun altro", (self.repo / GANCIO_SALVATO).read_text(encoding="utf-8"))
+
+    def test_se_il_gancio_non_arriva_salvato_resta_dov_e(self):
+        git(self.repo, "config", "core.hooksPath", "tools/git-hooks")
+        self.passo()
+        self.assertTrue(self.aggiornata())
+        self.assertTrue(self.gancio_al_suo_posto())
 
 
 if __name__ == "__main__":
