@@ -1,4 +1,4 @@
-"""Il campanello dei due rami principali, suonato dalla casa a ogni giro: gratis, uguale sul Mac e su Oracle.
+"""Il campanello dei due rami principali, suonato dalla casa a ogni giro: gratis, senza GitHub Actions.
 
 A ogni giro della pulizia (tools/pulizia_tutta.py) guarda `main` e `sviluppo` su GitHub e legge i commit nuovi
 dall'ultimo visto. Per ognuno chiede a GitHub le richieste che lo contengono (`commits/<sha>/pulls`) e tace solo se:
@@ -11,7 +11,9 @@ risposta strana, un commit che non si legge. Ogni avviso suona una volta sola: l
 
 La memoria (ultimo commit visto e avvisi già dati) sta in un file della casa, mai nella repo:
 `~/.house-notify/allarme-rami.json`. L'avviso parte con la stessa notifica delle promozioni (tools.notifica_esito)
-e non contiene segreti: solo ramo, commit, autore e titolo.
+e non contiene segreti: solo ramo, commit, autore e titolo. Arriva già nel formato semplice («Serve te: …» in cima,
+«Tu: …» in fondo), così tools/telegram_testi.py non lo riscrive come una buona notizia. Dove non c'è il Mac
+(Oracle, cloud) arriva solo su Telegram: ci pensa tools/notifica_mac.py.
 """
 from __future__ import annotations
 
@@ -25,11 +27,16 @@ from tools import notifica_esito
 
 RAMI = ("main", "sviluppo")
 MEMORIA = Path.home() / ".house-notify" / "allarme-rami.json"
-TITOLO = "Casa: scrittura diretta"
+SICURI = ("commit", "indietro")  # inizio delle chiavi degli avvisi certi; gli altri sono dubbi o rami spariti
+FARE_SICURO = "Tu: guarda se è voluto"
+FARE_DUBBIO = "Tu: guarda su GitHub se è tutto a posto"
 PROMOZIONE_MAIN = ("Promozione da sviluppo", "Promozione sviluppo")  # come tools/promozione_giro.PROMOZIONI
 PROMOZIONE_SVILUPPO = "Unisce main in sviluppo"
 TETTO_COMMIT = 200  # oltre, un avviso solo: «troppi commit nuovi, guarda tu»
 TETTO_CHIAVI = 500  # avvisi già dati che si ricordano
+TETTO_RIGHE = 10  # avvisi scritti in una notifica: se è troppo lunga perde l'ultima riga («Tu: …»)
+_PAROLE_AVVISO = re.compile(r"(tu|esito)\s*:", re.IGNORECASE)
+_TAGLIO = re.compile(r"(with) (title)", re.IGNORECASE)  # dove notifica_cliccabile.voce separa il testo dal titolo
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _REPO = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 
@@ -84,24 +91,35 @@ def _promozione(ramo: str, genitori: list[str], titolo: str) -> bool:
     return len(genitori) == 2 and titolo.startswith(PROMOZIONE_SVILUPPO)
 
 
-def _giudica(cwd: Path, ramo: str, sha: str, repo: str | None, in_main: str | None, esegui) -> str | None:
-    """Il testo dell'avviso per un commit nuovo, None se tace."""
+def _innocuo(testo: str, massimo: int) -> str:
+    """Titolo o autore di un commit, scritti da chiunque: qui non possono fingersi righe dell'avviso.
+
+    Via le barre rovesciate (un «\\n» scritto in lettere diventa un a capo vero in telegram_testi), i caratteri che non
+    si vedono, i due punti dopo «Tu» ed «Esito» (le parole con cui l'avviso dice com'è andata e cosa fare) e lo spazio
+    dentro «with title», che taglierebbe la notifica a metà."""
+    pulito = "".join(c if c.isprintable() and c != "\\" else " " for c in testo)
+    return _TAGLIO.sub(r"\1-\2", _PAROLE_AVVISO.sub(r"\1", " ".join(pulito.split())))[:massimo]
+
+
+def _giudica(cwd: Path, ramo: str, sha: str, repo: str | None, in_main: str | None, esegui) -> tuple[str, str] | None:
+    """(chiave, testo dell'avviso) per un commit nuovo, None se tace."""
+    dubbio = f"dubbio:{ramo}:{sha}"
     codice, uscita = _comando(esegui, ["git", "log", "-1", "--format=%P%x1f%an%x1f%s", sha], cwd)
     parti = uscita.rstrip("\n").split("\x1f")
     if codice != 0 or len(parti) != 3:
-        return f"{ramo}: il commit {sha[:8]} non si legge, guarda tu se viene da una richiesta unita."
+        return dubbio, f"{ramo}: il commit {sha[:8]} non si legge, guarda tu se viene da una richiesta unita."
     genitori, autore, titolo = parti[0].split(), parti[1], parti[2]
     if _promozione(ramo, genitori, titolo):
         return None
     if in_main and _comando(esegui, ["git", "merge-base", "--is-ancestor", sha, in_main], cwd)[0] == 0:
         return None
     basi = basi_unite(repo, sha, cwd, esegui)
-    chi = f"commit {sha[:8]} di {autore[:40]} «{titolo[:80]}»"
+    chi = f"commit {sha[:8]} di {_innocuo(autore, 40)} «{_innocuo(titolo, 80)}»"
     if basi is None:
-        return f"{ramo}: non ho potuto chiedere a GitHub se il {chi} viene da una richiesta unita: guarda tu."
+        return dubbio, f"{ramo}: non ho potuto chiedere a GitHub se il {chi} viene da una richiesta unita: guarda tu."
     if ramo in basi:
         return None
-    return f"{ramo}: il {chi} non viene da una richiesta unita in {ramo}."
+    return f"commit:{ramo}:{sha}", f"{ramo}: il {chi} non viene da una richiesta unita in {ramo}."
 
 
 def controlla_ramo(cwd: Path, ramo: str, visto: str | None, repo: str | None, in_main: str | None = None,
@@ -133,8 +151,8 @@ def controlla_ramo(cwd: Path, ramo: str, visto: str | None, repo: str | None, in
         return testa, avvisi + [(f"troppi:{ramo}:{visto}:{testa}",
                                  f"{ramo} ha {len(nuovi)} commit nuovi tutti insieme: troppi da controllare, guarda tu.")]
     for sha in nuovi:
-        if testo := _giudica(cwd, ramo, sha, repo, in_main, esegui):
-            avvisi.append((f"commit:{ramo}:{sha}", testo))
+        if avviso := _giudica(cwd, ramo, sha, repo, in_main, esegui):
+            avvisi.append(avviso)
     return testa, avvisi
 
 
@@ -158,6 +176,18 @@ def scrivi_memoria(percorso: Path, dati: dict) -> None:
     provvisorio = percorso.with_name(percorso.name + ".nuovo")
     provvisorio.write_text(json.dumps(dati, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     os.replace(provvisorio, percorso)
+
+
+def notifica(avvisi: list[tuple[str, str]]) -> tuple[str, str]:
+    """(titolo, testo) di una notifica sola, già nel formato semplice: mai «Riuscito», mai «Tu: niente»."""
+    sicuri = [chiave for chiave, _ in avvisi if chiave.startswith(SICURI)]
+    toccati = {parte for chiave in sicuri or [c for c, _ in avvisi] for parte in chiave.split(":")[1:2]}
+    rami = " e ".join(ramo for ramo in RAMI if ramo in toccati) or " e ".join(RAMI)
+    righe = [testo for _, testo in avvisi[:TETTO_RIGHE]]
+    if len(avvisi) > TETTO_RIGHE:
+        righe.append(f"E altri {len(avvisi) - TETTO_RIGHE} avvisi: sono nel registro della pulizia.")
+    titolo = f"Serve te: scrittura diretta su {rami}" if sicuri else f"Serve te: controlla {rami}"
+    return titolo, "\n".join([*righe, FARE_SICURO if sicuri else FARE_DUBBIO])
 
 
 def passo(cwd: Path, esegui=subprocess.run, avvisa=None, memoria: Path | None = None) -> list[str]:
@@ -187,7 +217,6 @@ def passo(cwd: Path, esegui=subprocess.run, avvisa=None, memoria: Path | None = 
     except OSError as errore:
         righe.append(f"Allarme rami: non riesco a salvare la memoria ({type(errore).__name__}): gli avvisi potrebbero ripetersi.")
     if nuovi:
-        testi = [testo for _, testo in nuovi]
-        avvisa(TITOLO, "\n".join(testi))
-        righe += [f"Allarme rami: {testo}" for testo in testi]
+        avvisa(*notifica(nuovi))
+        righe += [f"Allarme rami: {testo}" for _, testo in nuovi]
     return righe

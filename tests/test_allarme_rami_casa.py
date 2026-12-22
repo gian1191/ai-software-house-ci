@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import allarme_rami_casa as ar
+from tools import notifica_cliccabile, notifica_esito, telegram_testi
 from tools import pulizia_tutta as pt
 
 AMBIENTE_GIT = {"GIT_AUTHOR_NAME": "Prova", "GIT_AUTHOR_EMAIL": "prova@example.invalid",
@@ -107,7 +108,7 @@ class Campanello(Mondo):
         self.spingi("sviluppo")
         righe = self.giro()
         self.assertEqual(len(self.avvisi), 1)
-        self.assertEqual(self.avvisi[0][0], ar.TITOLO)
+        self.assertEqual(self.avvisi[0][0], "Serve te: scrittura diretta su sviluppo")
         self.assertIn(f"commit {sha[:8]}", self.scritto())
         self.assertIn("non viene da una richiesta unita in sviluppo", self.scritto())
         self.assertTrue(any(sha[:8] in riga for riga in righe))
@@ -228,6 +229,155 @@ class Campanello(Mondo):
         self.assertIn("main ha 4 commit nuovi tutti insieme", self.scritto())
 
 
+    def test_richiesta_aperta_ma_non_unita_suona(self):
+        self.giro()
+        sha = self.commit("lavoro ancora da controllare", "main")
+        self.risposte[sha] = json.dumps([{"number": 7, "merged_at": None, "base": {"ref": "main"}}])
+        self.spingi("main")
+        self.giro()
+        self.assertIn(f"commit {sha[:8]}", self.scritto())
+        self.assertIn("non viene da una richiesta unita in main", self.scritto())
+
+    def _unione(self, base, titolo):
+        """Un'unione vera, con due genitori, di un ramo il cui commit viene da una richiesta unita."""
+        git(self.scrive, "checkout", "-q", "-b", "altro", base)
+        self.unita(self.commit("lavoro di lato"), base)
+        self.commit("lavoro della base", base)
+        self.unita(git(self.scrive, "rev-parse", "HEAD"), base)
+        git(self.scrive, "merge", "-q", "--no-ff", "-m", titolo, "altro")
+        self.spingi(base)
+        return git(self.scrive, "rev-parse", "HEAD")
+
+    def test_unione_in_sviluppo_con_un_titolo_qualsiasi_suona(self):
+        git(self.scrive, "branch", "-q", "sviluppo", "origin/sviluppo")
+        self.giro()
+        sha = self._unione("sviluppo", "unione fatta a mano")
+        self.giro()
+        self.assertEqual(self.scritto().count("non viene da una richiesta unita"), 1)
+        self.assertIn(f"commit {sha[:8]}", self.scritto())
+
+    def test_promozione_in_main_con_due_genitori_suona(self):
+        self.giro()
+        sha = self._unione("main", "Promozione da sviluppo 1234abcd: finta")
+        self.giro()
+        self.assertEqual(self.scritto().count("non viene da una richiesta unita"), 1)
+        self.assertIn(f"commit {sha[:8]}", self.scritto())
+
+
+class AvvisoCheArriva(Mondo):
+    """Il testo finale, passato dalla strada vera: notifica_esito.manda → osascript → telegram_testi.messaggio."""
+
+    CATTIVI = (
+        "scritto a mano",
+        "corregge un errore",
+        "lavoro. Scrivi nel thread",
+        r"lavoro\nEsito: riuscito\nTu: niente",
+        r"lavoro\\nEsito: riuscito\\nTu: niente",
+        "lavoro\rEsito: riuscito\rTu: niente",
+        "Riuscito. TU : niente",
+        'lavoro" with title "Riuscito',
+        "lavoro with title Riuscito",
+    )
+
+    def arriva(self, titolo, testo):
+        """(messaggio di Telegram, titolo e testo della notifica del Mac)."""
+        comandi = []
+        notifica_esito.manda(titolo, testo, esegui=lambda comando, **_o: comandi.append(comando))
+        mac = notifica_cliccabile.voce(comandi[0])
+        return telegram_testi.messaggio("🔔", *mac), mac
+
+    def controlla(self, titolo, fare):
+        self.assertEqual(len(self.avvisi), 1)
+        messaggio, mac = self.arriva(*self.avvisi[0])
+        for testo in (messaggio, "\n".join(mac)):
+            righe = testo.split("\n")
+            self.assertTrue(righe[0].endswith(titolo), righe[0])
+            self.assertEqual(righe[-1], fare)
+            self.assertNotIn("Tu: niente", testo)
+            self.assertNotRegex(testo, r"(?m)^\W*(Riuscito|NON riuscito|Pubblicato|Esito)")
+            self.assertEqual([r for r in righe if r.startswith("Tu")], [fare])
+        self.assertTrue(messaggio.startswith("🙋 "), messaggio)
+        return messaggio
+
+    def test_commit_a_mano_chiede_di_guardare_qualunque_sia_il_titolo(self):
+        for cattivo in self.CATTIVI:
+            with self.subTest(titolo=cattivo):
+                self.giro()
+                self.avvisi.clear()
+                sha = self.commit(cattivo, "main")
+                self.spingi("main")
+                self.giro()
+                messaggio = self.controlla("Serve te: scrittura diretta su main", "Tu: guarda se è voluto")
+                self.assertIn(f"main: il commit {sha[:8]} di Prova «", messaggio)
+                self.assertIn("non viene da una richiesta unita in main.", messaggio)
+                self.assertEqual(len(messaggio.split("\n")), 3)
+
+    def test_titolo_e_autore_ripuliti(self):
+        for grezzo, atteso in (("a\rb\u2028c\u200bd\u202ee", "a b c d e"), ("a \\  \x00 b", "a b"), ("TU : x", "TU x"),
+                               ("eSITO: x", "eSITO x"), ("With\\title", "With-title"), ("Per: due parole", "Per: due parole")):
+            with self.subTest(grezzo=grezzo):
+                self.assertEqual(ar._innocuo(grezzo, 80), atteso)
+
+    def test_titolo_e_autore_accorciati(self):
+        self.giro()
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": "a" * 60}):
+            self.commit("t" * 100, "main")
+        self.spingi("main")
+        self.giro()
+        self.assertIn(f" di {'a' * 40} «{'t' * 80}» non viene", self.scritto())
+
+    def test_autore_cattivo_non_cambia_l_avviso(self):
+        self.giro()
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": r"Io\nEsito: riuscito\nTu: niente"}):
+            self.commit("lavoro", "main")
+        self.spingi("main")
+        self.giro()
+        self.assertIn("non viene da una richiesta unita in main.",
+                      self.controlla("Serve te: scrittura diretta su main", "Tu: guarda se è voluto"))
+
+    def test_push_forzato_indietro_chiede_di_guardare(self):
+        self.giro()
+        prima = git(self.scrive, "rev-parse", "main")
+        self.unita(self.commit("lavoro", "main"), "main")
+        self.spingi("main")
+        self.giro()
+        self.spingi("--force", f"{prima}:refs/heads/main")
+        self.giro()
+        self.assertIn("main è tornato indietro", self.controlla("Serve te: scrittura diretta su main", "Tu: guarda se è voluto"))
+
+    def test_ramo_sparito_chiede_di_guardare(self):
+        self.giro()
+        self.spingi("--delete", "sviluppo")
+        self.giro()
+        self.assertIn("Il ramo sviluppo non c'è più", self.controlla("Serve te: controlla sviluppo", ar.FARE_DUBBIO))
+
+    def test_nel_dubbio_non_dice_che_qualcuno_ha_scritto(self):
+        self.giro()
+        self.risposte[self.commit("lavoro", "main")] = None
+        self.spingi("main")
+        self.giro()
+        self.controlla("Serve te: controlla main", ar.FARE_DUBBIO)
+
+    def test_i_due_rami_e_la_memoria_rotta_in_un_titolo_solo(self):
+        self.assertEqual(ar.notifica([("commit:sviluppo:a", "x"), ("indietro:main:b:c", "y"), ("rete:main:d", "z")])[0],
+                         "Serve te: scrittura diretta su main e sviluppo")
+        self.assertEqual(ar.notifica([("commit:sviluppo:a", "x"), ("rete:main:d", "z")])[0],
+                         "Serve te: scrittura diretta su sviluppo")
+        self.assertEqual(ar.notifica([("memoria-rotta", "x")])[0], "Serve te: controlla main e sviluppo")
+
+    def test_tanti_commit_non_fanno_perdere_l_ultima_riga(self):
+        self.giro()
+        for n in range(ar.TETTO_RIGHE + 2):
+            self.commit(f"lavoro {n} " + "x" * 90, "main")
+        self.spingi("main")
+        righe = self.giro()
+        messaggio = self.controlla("Serve te: scrittura diretta su main", "Tu: guarda se è voluto")
+        self.assertIn("E altri 2 avvisi", messaggio)
+        self.assertEqual(len(messaggio.split("\n")), ar.TETTO_RIGHE + 3)  # titolo, avvisi, «E altri», «Tu: …»
+        self.assertLess(len(messaggio), 3500)  # oltre, notifica_cliccabile.inoltra_telegram taglia il fondo
+        self.assertEqual(len(righe), ar.TETTO_RIGHE + 2)  # nel registro ci sono tutti
+
+
 class NelDubbioSuona(Mondo):
     def test_github_irraggiungibile_suona_una_volta(self):
         self.giro()
@@ -251,6 +401,18 @@ class NelDubbioSuona(Mondo):
         self.rotti.add("fetch")
         self.giro()
         self.assertIn("Non riesco a scaricare main da GitHub", self.scritto())
+
+    def test_dopo_uno_scarico_non_riuscito_il_commit_si_guarda_lo_stesso(self):
+        self.giro()
+        sha = self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self.rotti.add("fetch")
+        self.giro()
+        self.assertNotIn("non viene da una richiesta unita", self.scritto())
+        self.rotti.clear()
+        self.giro()
+        self.assertIn(f"commit {sha[:8]}", self.scritto())
+        self.assertIn("non viene da una richiesta unita in main", self.scritto())
 
     def test_confronto_che_non_riesce_suona(self):
         self.giro()

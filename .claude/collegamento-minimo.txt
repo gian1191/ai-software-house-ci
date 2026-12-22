@@ -393,6 +393,7 @@ tools/hooks/main_protetto.py
 tools/hooks/comandi_distruttivi_hook.py
 tools/hooks/cartella_condivisa.py
 tools/comandi_distruttivi_regola.py
+tools/hooks/settings.esempio.json
 # 14/12/2026: sessione L199, ordine B96
 start_house.py
 tools/workspace.py
@@ -432,6 +433,7 @@ tools/session_sync.sh
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L183, ordine B77)
 tools/hooks/cartella_condivisa.py
 .claude/settings.json
+tools/hooks/settings.esempio.json
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L96, ordini K66, K67 e K68)
 tools/hooks/main_protetto.py
 tools/git-hooks/pre-push
@@ -520,6 +522,11 @@ tests/test_guardiano_rotto_ferma.py
 tests/test_hook_nel_dubbio_ferma.py
 tests/test_hook_configurazione.py
 tests/test_rete_rami_protetti.py
+# 22/12/2026: Titolare alle 11:35 ha scritto nel thread della sessione: «Deve funzionare anche in cloud»; il file protetto entra con la regola del 15/12/2026, dopo controllore e lettura del thread del file (sessione L278, ordine G51)
+tools/notifica_mac.py
+tests/test_notifica_telegram.py
 # 22/12/2026: nessun «sì» scritto per questa sessione: i file entrano in sviluppo dopo controllore e lettura del thread del file (sessione L330, ordine B76b)
 tools/pacchetti_difetti_noti.txt
 tests/test_pillow_imagemath.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L324, ordine G70b
+tools/chiedi_cervello.py
