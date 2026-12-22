@@ -50,12 +50,26 @@ Il portiere cerca le tue parole private nei file, nei nomi dei file e nei titoli
 - sono in maiuscolo o in minuscolo;
 - l'accento manca, è diverso o è scritto come un segno staccato;
 - in mezzo c'è un segno che non si vede;
-- al posto dello spazio normale c'è uno spazio speciale.
+- al posto dello spazio normale c'è uno spazio speciale;
+- è fatta di due o più parole e fra una e l'altra ci sono più spazi, un tab o un a capo (la riga che ti dice è quella
+  dove la parola comincia).
 
 Se ne trova una scritta così in un file, non manda niente e ti dice file e riga. Se la trova in un titolo, usa un
 titolo generico. Le parole con meno di quattro lettere fanno eccezione: lì l'accento deve esserci, altrimenti
-scatterebbero parole comuni. Restano fuori due casi: la parola divisa da uno spazio normale, e le lettere di un altro
-alfabeto che sembrano uguali alle nostre.
+scatterebbero parole comuni. Restano fuori tre casi: una parola sola spezzata a metà da uno spazio normale, da un tab, da
+un a capo o dal trattino di fine riga; due parole separate da un altro segno, per esempio il `>` o il `#` all'inizio
+della riga dopo, un `<br>` o gli asterischi del grassetto; e le lettere di un altro alfabeto che sembrano uguali alle
+nostre.
+
+### Se il portiere si ferma su una parola comune
+
+Può succedere con una parola privata corta, di quattro lettere o poco più e senza accento. Il portiere non guarda gli
+accenti, quindi si ferma anche sulla parola comune che cambia solo per l'accento. Esempio: se in elenco c'è «Meta», si
+ferma anche su «metà»; se c'è «Sara», anche su «sarà».
+
+È voluto: meglio fermarsi una volta di troppo che far uscire un tuo dato. Non è un guasto. Guarda file e riga scritti
+nell'elenco dei casi: se è davvero la parola comune, la cosa più sicura è cambiare la frase. Si può anche aggiungere quel
+caso a `ammessi.txt`, ma da quel momento in quel file il portiere non ferma più nemmeno la parola privata vera.
 
 ## Se il portiere resta fermo sullo stesso errore, te lo dice
 

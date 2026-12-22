@@ -663,6 +663,13 @@ class ProveCheMancavano(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertEqual(decidi(comando), ("blocca", guardiano.MOTIVO_COMANDO))
 
+    def test_testo_dato_a_ksh(self):
+        """Ordine G49b: la regola dei comandi ora conosce ksh, ma qui i testi si leggono come prima."""
+        for dentro in ("$(rm -rf ~/Ai-Software-House/tools)", "`rm -rf ~/Ai-Software-House/tools`",
+                       "$(echo x > ~/Ai-Software-House/tools/a.py)"):
+            with self.subTest(dentro=dentro):
+                self.assertEqual(decidi(f"ksh <<E\ncat <<'F'\n{dentro}\nF\nE"), ("blocca", guardiano.MOTIVO_COMANDO))
+
     def test_cartella_sopra_con_asterisco(self):
         self.assertEqual(decidi("cp /tmp/x /cas*/"), ("blocca", guardiano.MOTIVO_COMANDO))
         self.assertEqual(decidi("echo x > /cas*/a"), ("blocca", guardiano.MOTIVO_COMANDO))
