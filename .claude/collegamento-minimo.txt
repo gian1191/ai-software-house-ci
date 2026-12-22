@@ -573,3 +573,9 @@ tools/cartella_neutra.py
 scripts/import_project.sh
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L336, ordine G80b)
 tools/hooks/main_protetto.py
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L35, ordine K14)
+.github/workflows/ci.yml
+pyproject.toml
+tools/mypy_tetto.txt
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L351, ordine O12)
+tools/oracle_posto.py
