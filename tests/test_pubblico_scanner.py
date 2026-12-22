@@ -273,13 +273,35 @@ class TestoTest(unittest.TestCase):
         self.assertEqual([(t[0], t[2], t[3]) for t in scansiona({"n.md": testo})],
                          [("parola-vietata", 1, nome), ("parola-vietata", 2, nome.upper())])
 
-    def test_ventimila_righe_con_la_parola_fissa_non_rallentano_il_portiere(self):
-        """K89b: prima ogni caso ricontava le righe dall'inizio del testo (22 secondi). Il limite è largo apposta."""
+    def secondi_per_leggere(self, righe, volte=1):
+        """Il tempo di processore che il portiere spende per leggere `volte` volte un file di `righe` righe."""
         riga = "da " + "Gian" + "luc\u00e0 a tutti, con un saluto " + "\u00e8" * 80 + "\n"
+        dati = (riga * righe).encode()
         inizio = time.process_time()
-        trovati = scansiona({"n.md": (riga * 20000).encode()})
-        self.assertLess(time.process_time() - inizio, 5)
-        self.assertEqual([(t[0], t[2]) for t in trovati], [("parola-vietata", 1)])
+        letture = [scansiona({"n.md": dati}) for _ in range(volte)]
+        secondi = time.process_time() - inizio
+        for trovati in letture:
+            self.assertEqual([(t[0], t[2]) for t in trovati], [("parola-vietata", 1)])
+        return secondi
+
+    def test_ventimila_righe_con_la_parola_fissa_non_rallentano_il_portiere(self):
+        """K89b: prima ogni caso ricontava le righe dall'inizio del testo, e dieci volte più righe costavano molto di più.
+
+        K89d: niente limite stretto in secondi, perché dipende da quanto è veloce o occupato il computer. Si leggono
+        ventimila righe in due modi, uno subito dopo l'altro: dieci file da duemila e un file solo. Un portiere sano ci
+        mette lo stesso tempo (1 volta); uno che riconta dall'inizio ce ne mette da 4 a 7 volte tanto. Vale il tempo
+        migliore di più giri, e appena basta ci si ferma. Il tetto in secondi serve solo per un blocco vero.
+        """
+        volte_in_piu, tetto, giri = 2.2, 60, 3
+        a_pezzi = intero = float("inf")
+        for _ in range(giri):
+            a_pezzi = min(a_pezzi, self.secondi_per_leggere(2000, volte=10))
+            intero = min(intero, self.secondi_per_leggere(20000))
+            if intero < a_pezzi * volte_in_piu:
+                break
+        misura = f"file solo {intero:.2f} secondi, dieci pezzi {a_pezzi:.2f}: {intero / a_pezzi:.1f} volte"
+        self.assertLess(intero, a_pezzi * volte_in_piu, misura)
+        self.assertLess(intero, tetto, misura)
 
     def test_ogni_caso_della_parola_fissa_ha_la_sua_riga(self):
         nome = "gian" + "luc\u00e0"
