@@ -33,14 +33,26 @@ def tema_da_ramo(ramo: str) -> str:
     return tema if TEMA_VALIDO.fullmatch(tema) else ""
 
 
-def _rami_ai(radice) -> list[str]:
-    _, uscita = _git(radice, "for-each-ref", "--format=%(refname:short)", "refs/heads/ai/")
-    return [r.strip() for r in uscita.splitlines() if r.strip()]
+def _rami_ai(radice) -> dict[str, str]:
+    """Ogni ramo locale ai/<nome>, con il suo nome vero -> il suo tema, oppure '' se va messo da parte.
+
+    G26b: il nome si legge nella forma lunga (refs/heads/ai/x). Quella corta serve solo da confronto: git la scrive
+    diversa («heads/ai/x», o tutta intera) quando «ai/x» indica anche altro, per esempio un'etichetta con lo stesso
+    nome. Allora il ramo resta da parte: i comandi di dopo potrebbero guardare l'etichetta al posto del lavoro.
+    """
+    _, uscita = _git(radice, "for-each-ref", "--format=%(refname)%09%(refname:short)", "refs/heads/ai/")
+    rami = {}
+    for riga in filter(None, uscita.split("\n")):  # non splitlines: spezzerebbe i nomi con un a capo speciale
+        lungo, *corto = riga.split("\t")
+        ramo = lungo.removeprefix("refs/heads/")  # solo dalla lunga: con due doppioni anche la corta è per intero
+        concordi = corto in ([ramo], [])  # git dà sempre le due forme; una sola la dà il git finto delle prove
+        rami[ramo] = tema_da_ramo(ramo) if concordi else ""
+    return rami
 
 
 def non_validi(radice) -> list[str]:
-    """Rami locali ai/<nome> con un nome non valido: non vanno né al Revisore né a land (G26)."""
-    return [ramo[3:] for ramo in _rami_ai(Path(radice)) if not tema_da_ramo(ramo)]
+    """Rami locali ai/<nome> da mettere da parte (G26, G26b): non vanno né al Revisore né a land."""
+    return [ramo[3:] for ramo, tema in _rami_ai(Path(radice)).items() if not tema]
 
 
 def della_casa(radice, tema: str, base: str) -> bool:
@@ -83,8 +95,7 @@ def elenco(radice) -> list[dict]:
     radice = Path(radice)
     base = riferimento()  # il ramo dove land pubblica oggi (origin/sviluppo), non origin/main fisso
     rami = []
-    for ramo in _rami_ai(radice):
-        tema = tema_da_ramo(ramo)
+    for ramo, tema in _rami_ai(radice).items():
         if not tema:
             continue
         _, cherry = _git(radice, "cherry", base, ramo)

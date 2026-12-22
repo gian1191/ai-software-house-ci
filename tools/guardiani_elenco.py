@@ -56,14 +56,17 @@ def nomi(foglio: dict) -> list[str]:
 
 
 def esempio_da(foglio: dict) -> dict:
-    """Lo stesso foglio con percorsi generici e senza il salto silenzioso se il file manca."""
+    """Lo stesso foglio con percorsi generici e senza il salto silenzioso se il file manca.
+
+    Il tempo massimo e la voce che ferma (G52c) restano: chi copia l'esempio deve avere le stesse difese."""
     uscita: dict[str, list] = {}
     for evento, gruppi in foglio.get("hooks", {}).items():
         nuovi = []
         for gruppo in gruppi:
             nuovo = {k: v for k, v in gruppo.items() if k != "hooks"}
             nuovo["hooks"] = [
-                {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR"/tools/hooks/{nome_guardiano(h["command"])}.py'}
+                {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR"/tools/hooks/{nome_guardiano(h["command"])}.py',
+                 **{k: h[k] for k in ("timeout", "onFailure") if k in h}}
                 for h in gruppo.get("hooks", [])
             ]
             nuovi.append(nuovo)

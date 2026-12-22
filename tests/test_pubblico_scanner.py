@@ -2,6 +2,8 @@
 
 I valori finti sono composti a pezzi: questo file va anche nella copia pubblica e lo scanner non deve trovarli qui.
 """
+import contextlib
+import errno
 import gzip
 import hashlib
 import io
@@ -10,6 +12,8 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import time
+import unicodedata
 import unittest
 import zipfile
 import zlib
@@ -26,14 +30,39 @@ PRIVATE = {"Zorb\u00e8llo": "dato-tuo", "Borgo Fint\u00e8llo": "dato-tuo"}  # pa
 
 
 def scansiona(file: dict[str, bytes], ammessi=(), personali=None):
+    """Scrive i file e li passa al portiere.
+
+    Il disco del Mac rifiuta nei nomi i posti che Unicode tiene riservati. Il portiere giudica il nome che riceve,
+    non quello sul disco: se il disco rifiuta il nome, il contenuto va in un file dal nome neutro e il nome vero si
+    dichiara soltanto.
+    """
     with tempfile.TemporaryDirectory() as d:
         coppie = []
-        for nome, dati in file.items():
+        for numero, (nome, dati) in enumerate(file.items()):
             intero = Path(d) / nome
-            intero.parent.mkdir(parents=True, exist_ok=True)
-            intero.write_bytes(dati)
+            try:
+                intero.parent.mkdir(parents=True, exist_ok=True)
+                intero.write_bytes(dati)
+            except OSError:  # se il guasto è un altro (disco pieno), si ripete qui sotto e la prova diventa rossa
+                intero = Path(d) / f"nome-neutro-{numero}"
+                intero.write_bytes(dati)
             coppie.append((str(intero), nome))
         return scanner.scansiona(coppie, set(ammessi), personali or {})
+
+
+@contextlib.contextmanager
+def disco_del_mac():
+    """Finge il disco del Mac: rifiuta i nomi con un posto riservato di Unicode (Cn). Dà l'elenco dei nomi rifiutati."""
+    rifiutati, scrivi = [], Path.write_bytes
+
+    def scrivi_o_rifiuta(percorso, dati):
+        if any(unicodedata.category(c) == "Cn" for c in percorso.name):
+            rifiutati.append(percorso.name)
+            raise OSError(errno.EILSEQ, "Illegal byte sequence", str(percorso))
+        return scrivi(percorso, dati)
+
+    with mock.patch.object(Path, "write_bytes", scrivi_o_rifiuta):
+        yield rifiutati
 
 
 def categorie(trovati):
@@ -109,6 +138,10 @@ class TestoTest(unittest.TestCase):
             "direzione del testo": "zor\u202eb\u00e8llo", "selettore di forma": "zor\ufe0fb\u00e8llo",
             "invisibile tra lettera e accento": "zorbe\u200b\u0300llo", "invisibile e senza accento": "zor\u2060bello",
             "lettere larghe": "\uff3a\uff4f\uff52\uff42\u00e8llo",
+            "riempitivo": "zor\u3164b\u00e8llo", "selettore del secondo gruppo": "zor\U000e0100b\u00e8llo",
+            "segno riservato": "zor\u2065b\u00e8llo", "braille vuoto": "zor\u2800b\u00e8llo",
+            "posto riservato": "zor\ufff0b\u00e8llo", "posto riservato in fondo": "zor\U000e0fffb\u00e8llo",
+            "cerchio attorno alla lettera": "zor\u20ddb\u00e8llo",
             "spazio non separabile": "borgo\u00a0fint\u00e8llo", "spazio stretto": "borgo\u202ffint\u00e8llo",
         }
         for nome, forma in forme.items():
@@ -117,6 +150,83 @@ class TestoTest(unittest.TestCase):
                 self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("dato-tuo", "n.md", 3)])
                 self.assertNotIn(forma, trovati[0][3])
                 self.assertEqual(categorie(scansiona({f"c/{forma}.md": b"pulito\n"}, personali=PRIVATE)), ["dato-tuo"])
+
+    def test_un_nome_che_il_disco_del_mac_rifiuta_e_giudicato_lo_stesso(self):
+        """L350: si giudicano il nome dichiarato e il contenuto, anche se il file sul disco si chiama altro."""
+        for segno in ("\u2065", "\ufff0", "\U000e0fff"):
+            sporco, pulito = f"c/zor{segno}b\u00e8llo.md", f"c/ciao{segno}.md"
+            with self.subTest(segno=ascii(segno)), disco_del_mac() as rifiutati:
+                trovati = scansiona({sporco: b"pulito\n", pulito: b"pulito\n"}, personali=PRIVATE)
+                self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("dato-tuo", sporco, 0)])
+                trovati = scansiona({pulito: f"uno\n{CHIAVE}\n".encode()})
+                self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("token-github", pulito, 2)])
+                self.assertEqual(rifiutati, [Path(n).name for n in (sporco, pulito, pulito)])
+
+    def test_le_forme_della_parola_privata_passano_anche_sul_disco_del_mac(self):
+        with disco_del_mac() as rifiutati:
+            self.test_parola_privata_scritta_in_un_altro_modo()
+        self.assertEqual(len(rifiutati), 3)  # segno riservato, posto riservato, posto riservato in fondo
+
+    def test_segno_di_controllo_in_mezzo_alla_parola(self):
+        """K89b: tutti i segni di controllo, tranne l'a capo e il tab."""
+        for codice in (*range(9), *range(11, 32), *range(127, 160)):
+            with self.subTest(codice=hex(codice)):
+                testo = f"uno\ndue\nqui zor{chr(codice)}b\u00e8llo\n"
+                trovati = scansiona({"n.md": testo.encode()}, personali=PRIVATE)
+                self.assertEqual([(t[0], t[2]) for t in trovati], [("dato-tuo", 3)])
+        for separa in ("\n", "\t", " "):
+            self.assertEqual(scansiona({"n.md": f"zor{separa}b\u00e8llo\n".encode()}, personali=PRIVATE), [])
+
+    def test_ogni_segno_invisibile_in_mezzo_alla_parola_o_al_posto_dello_spazio(self):
+        """K89b: tutti i gruppi di segni, uno per uno. Fra due parole valgono i segni di controllo e i riempitivi."""
+        controllo = (*range(9), *range(11, 32), *range(127, 160))
+        riempitivi = (0x115F, 0x1160, 0x3164, 0xFFA0)
+        altri = (0x034F, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F, 0x2065, 0x2800, 0x20DD, 0x0488, 0xFE00, 0xFE0F,
+                 0xFFF0, 0xFFF8, 0xE0000, 0xE0080, 0xE0100, 0xE01EF, 0xE01F0, 0xE0FFF)
+        for codice in (*controllo, *riempitivi, *altri):
+            with self.subTest(codice=hex(codice)):
+                dentro = f"zor{chr(codice)}b\u00e8llo"
+                self.assertEqual([v for _, _, v in scanner.casi_nel_testo(dentro, "n.md", PRIVATE)], ["Zorb\u00e8llo"])
+        for codice in (*controllo, *riempitivi):
+            with self.subTest(fra_due_parole=hex(codice)):
+                fra = f"borgo{chr(codice)}fint\u00e8llo"
+                self.assertEqual([v for _, _, v in scanner.casi_nel_testo(fra, "n.md", PRIVATE)], ["Borgo Fint\u00e8llo"])
+        corta = {"A B\u00e0": "dato-tuo"}  # tre lettere: l'accento deve esserci, anche nella rilettura
+        self.assertEqual(categorie(scansiona({"n.md": "A\x0cB\u00c0\n".encode()}, personali=corta)), ["dato-tuo"])
+        self.assertEqual(scansiona({"n.md": b"a\x0cba\n"}, personali=corta), [])
+
+    def test_la_parola_fissa_resta_staccata_da_quella_vicina(self):
+        """K89b: togliere un segno non deve incollare il nome della rete alla parola accanto, e così nasconderlo."""
+        rete = "tail" + "0a1b2c"
+        spezzata = rete[:6] + "\u200b" + rete[6:]
+        for codice in (0x0D, 0x00, 0x0C, 0x7F, 0x20DD, 0x2800, 0x2065, 0xFFF0, 0xE0FFF):
+            segno = chr(codice)
+            for forma in (f"{spezzata}{segno}ciao", f"ciao{segno}{spezzata}", f"\u3164{rete}{segno}ciao",
+                          f"{rete[:6]}\u3164{rete[6:]}{segno}ciao"):
+                with self.subTest(forma=ascii(forma)):
+                    trovati = scansiona({"n.md": f"uno\n{forma}\n".encode()})
+                    self.assertEqual([(t[0], t[2], t[3]) for t in trovati], [("parola-vietata", 2, rete)])
+
+    def test_parola_privata_di_piu_parole_con_qualunque_spazio_in_mezzo(self):
+        """K89b: vale qualunque fila di spazi, tab e a capo; la riga segnalata è quella dove la parola comincia."""
+        spazi = {"a capo": "\n", "a capo di Windows": "\r\n", "a capo e rientro": "\n    ", "due spazi": "  ",
+                 "tab": "\t", "riga vuota": " \n\n\t", "a capo del vecchio Mac": "\r", "salto di pagina": "\x0c",
+                 "separatore di riga": "\u2028", "a capo e segno invisibile": "\n\u200b", "NUL e a capo": "\0\n",
+                 "riempitivo al posto dello spazio": "\u3164", "braille vuoto al posto dello spazio": "\u2800"}
+        for nome, spazio in spazi.items():
+            for forma in (f"Borgo{spazio}Fint\u00e8llo", f"borgo{spazio}fintello", f"borgo{spazio}fint\u00e9llo"):
+                with self.subTest(spazio=nome, forma=ascii(forma)):
+                    testo = f"borgo\nuno\nqui {forma} e poi\nfine\n"
+                    trovati = scansiona({"n.md": testo.encode()}, personali=PRIVATE)
+                    self.assertEqual([(t[0], t[2]) for t in trovati], [("dato-tuo", 3)])
+        for scritta in ("Borgo  Fint\u00e8llo", "Borgo\nFint\u00e8llo"):  # anche nell'elenco vale qualunque spazio
+            trovati = scansiona({"n.md": "qui borgo fint\u00e8llo\n".encode()}, personali={scritta: "dato-tuo"})
+            self.assertEqual(categorie(trovati), ["dato-tuo"])
+
+    def test_punti_e_parentesi_in_una_parola_di_piu_parole_valgono_come_scritti(self):
+        parola = {"Borgo (F.)": "dato-tuo"}
+        self.assertEqual(categorie(scansiona({"n.md": b"qui borgo\n(f.) e poi\n"}, personali=parola)), ["dato-tuo"])
+        self.assertEqual(scansiona({"n.md": b"qui borgo\nfo e poi\n"}, personali=parola), [])
 
     def test_anche_la_parola_dell_elenco_puo_essere_scritta_in_un_altro_modo(self):
         for scritta in ("Zorbe\u0300llo", "Zorbello", "Zor\u200bb\u00e8llo"):
@@ -141,7 +251,11 @@ class TestoTest(unittest.TestCase):
         corta, lunga = {"Ab\u00e0": "dato-tuo"}, {"Abb\u00e0": "dato-tuo"}
         self.assertEqual(scansiona({"n.md": b"aba e abaco\n"}, personali=corta), [])
         self.assertEqual(categorie(scansiona({"n.md": "aba\u0300\n".encode()}, personali=corta)), ["dato-tuo"])
+        self.assertEqual(categorie(scansiona({"n.md": "ABA\u0300\n".encode()}, personali=corta)), ["dato-tuo"])
         self.assertEqual(categorie(scansiona({"n.md": b"abba\n"}, personali=lunga)), ["dato-tuo"])
+        con_un_segno = {"Ab-\u00e0": "dato-tuo"}  # quattro caratteri ma tre lettere: contano solo le lettere
+        self.assertEqual(scansiona({"n.md": b"qui ab-a\n"}, personali=con_un_segno), [])
+        self.assertEqual(categorie(scansiona({"n.md": "ab-a\u0300\n".encode()}, personali=con_un_segno)), ["dato-tuo"])
 
     def test_parola_fatta_di_segni_invisibili_non_ferma_tutto(self):
         for vuota in ("\u200b\u200b\u200b", "a\u200b\u200bb"):
@@ -158,6 +272,20 @@ class TestoTest(unittest.TestCase):
         testo = f"{nome}\n{nome[:4].upper()}\u200b{nome[4:].upper()}\n".encode()
         self.assertEqual([(t[0], t[2], t[3]) for t in scansiona({"n.md": testo})],
                          [("parola-vietata", 1, nome), ("parola-vietata", 2, nome.upper())])
+
+    def test_ventimila_righe_con_la_parola_fissa_non_rallentano_il_portiere(self):
+        """K89b: prima ogni caso ricontava le righe dall'inizio del testo (22 secondi). Il limite è largo apposta."""
+        riga = "da " + "Gian" + "luc\u00e0 a tutti, con un saluto " + "\u00e8" * 80 + "\n"
+        inizio = time.process_time()
+        trovati = scansiona({"n.md": (riga * 20000).encode()})
+        self.assertLess(time.process_time() - inizio, 5)
+        self.assertEqual([(t[0], t[2]) for t in trovati], [("parola-vietata", 1)])
+
+    def test_ogni_caso_della_parola_fissa_ha_la_sua_riga(self):
+        nome = "gian" + "luc\u00e0"
+        testo = f"\u200buno\n{nome} e {nome}\n\n\u200b\u200bqui {nome}\nfine\n{nome}"
+        righe = [testo.count("\n", 0, dove) + 1 for _, dove, _ in scanner.casi_nel_testo(testo, "n.md", {})]
+        self.assertEqual(righe, [2, 2, 4, 6])
 
     def test_nome_del_file_e_tipi_opachi(self):
         self.assertEqual(categorie(scansiona({".env": b"", "dati.db": b"", "x/" + EMAIL + ".txt": b""})),
