@@ -93,10 +93,16 @@ def leggi(nome):
 
 
 def vivo(pid):
-    """Vero se il processo gira ancora (uno già finito e non ancora raccolto non conta)."""
-    stato = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False,
-                           timeout=30).stdout.strip()
-    return bool(stato) and not stato.startswith("Z")
+    """Vero se il processo gira ancora. Niente `ps`: nel recinto del Mac non può partire."""
+    try:
+        os.kill(pid, 0)  # non manda niente: chiede solo se c'è
+    except OSError:  # non c'è più, oppure quel numero ora è di un processo non nostro
+        return False
+    stato = Path(f"/proc/{pid}/stat")
+    try:  # dove c'è /proc, uno già finito e non ancora raccolto (Z) non conta
+        return stato.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return not Path("/proc/self/stat").exists()
 
 
 def finisce(pid, secondi):
