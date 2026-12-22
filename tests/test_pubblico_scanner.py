@@ -2,6 +2,8 @@
 
 I valori finti sono composti a pezzi: questo file va anche nella copia pubblica e lo scanner non deve trovarli qui.
 """
+import contextlib
+import errno
 import gzip
 import hashlib
 import io
@@ -11,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import time
+import unicodedata
 import unittest
 import zipfile
 import zlib
@@ -27,14 +30,39 @@ PRIVATE = {"Zorb\u00e8llo": "dato-tuo", "Borgo Fint\u00e8llo": "dato-tuo"}  # pa
 
 
 def scansiona(file: dict[str, bytes], ammessi=(), personali=None):
+    """Scrive i file e li passa al portiere.
+
+    Il disco del Mac rifiuta nei nomi i posti che Unicode tiene riservati. Il portiere giudica il nome che riceve,
+    non quello sul disco: se il disco rifiuta il nome, il contenuto va in un file dal nome neutro e il nome vero si
+    dichiara soltanto.
+    """
     with tempfile.TemporaryDirectory() as d:
         coppie = []
-        for nome, dati in file.items():
+        for numero, (nome, dati) in enumerate(file.items()):
             intero = Path(d) / nome
-            intero.parent.mkdir(parents=True, exist_ok=True)
-            intero.write_bytes(dati)
+            try:
+                intero.parent.mkdir(parents=True, exist_ok=True)
+                intero.write_bytes(dati)
+            except OSError:  # se il guasto è un altro (disco pieno), si ripete qui sotto e la prova diventa rossa
+                intero = Path(d) / f"nome-neutro-{numero}"
+                intero.write_bytes(dati)
             coppie.append((str(intero), nome))
         return scanner.scansiona(coppie, set(ammessi), personali or {})
+
+
+@contextlib.contextmanager
+def disco_del_mac():
+    """Finge il disco del Mac: rifiuta i nomi con un posto riservato di Unicode (Cn). Dà l'elenco dei nomi rifiutati."""
+    rifiutati, scrivi = [], Path.write_bytes
+
+    def scrivi_o_rifiuta(percorso, dati):
+        if any(unicodedata.category(c) == "Cn" for c in percorso.name):
+            rifiutati.append(percorso.name)
+            raise OSError(errno.EILSEQ, "Illegal byte sequence", str(percorso))
+        return scrivi(percorso, dati)
+
+    with mock.patch.object(Path, "write_bytes", scrivi_o_rifiuta):
+        yield rifiutati
 
 
 def categorie(trovati):
@@ -122,6 +150,22 @@ class TestoTest(unittest.TestCase):
                 self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("dato-tuo", "n.md", 3)])
                 self.assertNotIn(forma, trovati[0][3])
                 self.assertEqual(categorie(scansiona({f"c/{forma}.md": b"pulito\n"}, personali=PRIVATE)), ["dato-tuo"])
+
+    def test_un_nome_che_il_disco_del_mac_rifiuta_e_giudicato_lo_stesso(self):
+        """L350: si giudicano il nome dichiarato e il contenuto, anche se il file sul disco si chiama altro."""
+        for segno in ("\u2065", "\ufff0", "\U000e0fff"):
+            sporco, pulito = f"c/zor{segno}b\u00e8llo.md", f"c/ciao{segno}.md"
+            with self.subTest(segno=ascii(segno)), disco_del_mac() as rifiutati:
+                trovati = scansiona({sporco: b"pulito\n", pulito: b"pulito\n"}, personali=PRIVATE)
+                self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("dato-tuo", sporco, 0)])
+                trovati = scansiona({pulito: f"uno\n{CHIAVE}\n".encode()})
+                self.assertEqual([(t[0], t[1], t[2]) for t in trovati], [("token-github", pulito, 2)])
+                self.assertEqual(rifiutati, [Path(n).name for n in (sporco, pulito, pulito)])
+
+    def test_le_forme_della_parola_privata_passano_anche_sul_disco_del_mac(self):
+        with disco_del_mac() as rifiutati:
+            self.test_parola_privata_scritta_in_un_altro_modo()
+        self.assertEqual(len(rifiutati), 3)  # segno riservato, posto riservato, posto riservato in fondo
 
     def test_segno_di_controllo_in_mezzo_alla_parola(self):
         """K89b: tutti i segni di controllo, tranne l'a capo e il tab."""
