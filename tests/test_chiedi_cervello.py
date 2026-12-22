@@ -88,8 +88,10 @@ class ProgettoFinto(unittest.TestCase):
         self.scrivi_ramo(DATI)
         self.fonte = cc.Fonte("origin/cervello", str(self.progetto))
 
-    def scrivi_ramo(self, file, modo="100644", quando=QUANDO):
-        """Un ramo senza storia in comune con il codice, scritto senza cambiare ramo (come fa il generatore)."""
+    def scrivi_ramo(self, file, modi=None, quando=QUANDO):
+        """Un ramo senza storia in comune con il codice, scritto senza cambiare ramo (come fa il generatore).
+
+        `modi` dà a un nome qualsiasi il suo modo di git (100755 eseguibile, 120000 collegamento); gli altri: 100644."""
         indice = str(self.tmp / "indice")
         ambiente = {"GIT_INDEX_FILE": indice, "GIT_COMMITTER_DATE": f"{quando} +0000",
                     "GIT_AUTHOR_DATE": f"{quando} +0000"}
@@ -97,8 +99,8 @@ class ProgettoFinto(unittest.TestCase):
         for nome, testo in file.items():
             oggetto = subprocess.run(["git", "-C", str(self.progetto), "hash-object", "-w", "--stdin"], input=testo,
                                      capture_output=True, text=True, check=True).stdout.strip()
-            git(self.progetto, "update-index", "--add", "--cacheinfo", f"{modo if nome.endswith('.sh') else '100644'},"
-                f"{oggetto},{nome}", ambiente=ambiente)
+            modo = (modi or {}).get(nome, "100644")
+            git(self.progetto, "update-index", "--add", "--cacheinfo", f"{modo},{oggetto},{nome}", ambiente=ambiente)
         albero = git(self.progetto, "write-tree", ambiente=ambiente).strip()
         commit = git(self.progetto, "commit-tree", albero, "-m", "cervello", ambiente=ambiente).strip()
         git(self.progetto, "update-ref", "refs/remotes/origin/cervello", commit)
@@ -210,14 +212,31 @@ class RamoTest(ProgettoFinto):
     def test_un_programma_nel_ramo_si_dice_nella_prima_riga(self):
         self.assertEqual(cc.programmi(self.fonte), [])
         self.scrivi_ramo({**DATI, "cervello/chiedi.sh": "echo ciao\n", "cervello/aiuto.py": "print(1)\n"},
-                         modo="100755")
+                         modi={"cervello/chiedi.sh": "100755"})
         self.assertEqual(cc.programmi(self.fonte), ["cervello/aiuto.py", "cervello/chiedi.sh"])
         prima = self.chiedi("ordine", "A01").split("\n")[0]
         self.assertTrue(prima.startswith("ATTENZIONE: nel ramo origin/cervello ci sono 2 file che non sono dati"), prima)
 
-    def test_eseguibile_con_nome_da_dato_non_passa(self):
-        self.scrivi_ramo({**DATI, "biglietti/x.sh": "x"}, modo="100755")
+    def test_eseguibile_con_nome_da_programma_non_passa(self):
+        self.scrivi_ramo({**DATI, "biglietti/x.sh": "x"}, modi={"biglietti/x.sh": "100755"})
         self.assertEqual(cc.programmi(self.fonte), ["biglietti/x.sh"])
+
+    def controlla_fermato_per_il_modo(self, modo, contenuto):
+        """Il nome è quello di un dato: a fermarlo può essere solo il controllo del modo (ordine G83)."""
+        for nome in ("biglietti/x.md", "cervello/x.json", "x.txt"):
+            with self.subTest(nome):
+                self.scrivi_ramo({**DATI, nome: contenuto})
+                self.assertEqual(cc.programmi(self.fonte), [])  # stesso nome, file normale: è un dato
+                self.scrivi_ramo({**DATI, nome: contenuto}, modi={nome: modo})
+                self.assertEqual(cc.programmi(self.fonte), [nome])
+                prima = self.chiedi("ordine", "A01").split("\n")[0]
+                self.assertIn(f"ci sono 1 file che non sono dati ({nome})", prima)
+
+    def test_nome_da_dato_con_il_permesso_di_esecuzione_non_passa(self):
+        self.controlla_fermato_per_il_modo("100755", "#!/bin/sh\necho ciao\n")
+
+    def test_collegamento_con_nome_da_dato_non_passa(self):
+        self.controlla_fermato_per_il_modo("120000", "../codice.py")
 
     def test_git_che_manca(self):
         with mock.patch.object(cc.subprocess, "run", side_effect=OSError("niente git")):
@@ -242,8 +261,25 @@ class ComandoTest(ProgettoFinto):
         self.assertTrue(self.lancia("consegna", "L01")[1].startswith("Biglietto L01"))
         self.assertTrue(self.lancia("--git", "origin/cervello", "900")[1].startswith("# Scheda richiesta 900"))
 
+    def test_domanda_pr_in_un_pezzo_solo(self):
+        self.assertTrue(self.lancia("pr 900")[1].startswith("# Scheda richiesta 900"))
+        self.assertEqual(self.lancia("pr 900"), self.lancia("pr", "900"))
+
+    def test_domanda_consegna_in_un_pezzo_solo(self):
+        self.assertTrue(self.lancia("consegna L01")[1].startswith("Biglietto L01"))
+        self.assertEqual(self.lancia("consegna L01"), self.lancia("consegna", "L01"))
+
+    def test_domanda_ordine_in_un_pezzo_solo(self):
+        self.assertTrue(self.lancia("ordine A01")[1].startswith("# Scheda ordine A01"))
+        self.assertEqual(self.lancia("ordine A01"), self.lancia("ordine", "A01"))
+
+    def test_domanda_in_un_pezzo_solo_con_corto_ramo_e_spazi_in_piu(self):
+        self.assertTrue(self.lancia("  ordine   A01 --corto ")[1].startswith("# A01 corta"))
+        self.assertTrue(self.lancia("--git", "origin/cervello", "pr 900")[1].startswith("# Scheda richiesta 900"))
+        self.assertIn("Non trovo il file «nome con spazi.py»", self.lancia("nome con spazi.py")[1])
+
     def test_aiuto(self):
-        for argomenti in ((), ("-h",), ("--help",)):
+        for argomenti in ((), ("-h",), ("--help",), ("",)):
             codice, testo = self.lancia(*argomenti)
             self.assertEqual(codice, 0)
             self.assertIn("Uso:", testo)
