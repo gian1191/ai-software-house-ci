@@ -74,8 +74,10 @@ class TestMainProtetto(unittest.TestCase):
     def test_permessi(self):
         d = main_protetto.decidi
         for comando in ("git push origin --delete ai/x", "tools/session_sync.sh land x",
-                        "git push -u origin ai/x", "git status", "echo git push -f", ""):
+                        "git push -u origin ai/x", "git status", "echo 'git push -f'", ""):
             self.assertIsNone(d(comando, "ai/x"), comando)
+        # G96a: senza virgolette git è una parola a sé, e quello che c'è davanti potrebbe lanciarlo
+        self.assertEqual(d("echo git push -f", "ai/x")[0], "blocca")
         self.assertIsNone(d("git commit -m x", "ai/x"))
 
     def test_cartella_diversa(self):
