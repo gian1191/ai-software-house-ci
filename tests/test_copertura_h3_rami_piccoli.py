@@ -89,7 +89,7 @@ class RamiTest(unittest.TestCase):
 
     def test_differenze_rispetto_a_una_base(self):
         finto = risposta(0, "diff --git a b\n")
-        with mock.patch.object(copertura_righe_nuove.subprocess, "run", return_value=finto), \
+        with mock.patch.object(copertura_righe_nuove.workspace, "lancia_git", return_value=finto), \
                 mock.patch.object(copertura_righe_nuove.riferimento_git, "sicuro", side_effect=lambda b: b):
             self.assertEqual(copertura_righe_nuove.diff_rispetto("origin/main"), "diff --git a b\n")
 

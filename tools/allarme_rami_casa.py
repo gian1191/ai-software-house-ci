@@ -23,7 +23,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from tools import notifica_esito
+from tools import notifica_esito, workspace
 
 RAMI = ("main", "sviluppo")
 MEMORIA = Path.home() / ".house-notify" / "allarme-rami.json"
@@ -41,18 +41,26 @@ _SHA = re.compile(r"^[0-9a-f]{40}$")
 _REPO = re.compile(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 
 
-def _comando(esegui, argomenti: list[str], cwd: Path) -> tuple[int, str]:
+def _comando(esegui, argomenti: list[str], cwd: Path, ambiente: dict[str, str] | None = None) -> tuple[int, str]:
     """(codice, uscita) di un comando; un programma che manca o non torna vale come errore (codice 1)."""
     try:
-        r = esegui(argomenti, cwd=str(cwd), capture_output=True, text=True, timeout=120, check=False)
+        r = esegui(argomenti, cwd=str(cwd), capture_output=True, text=True, timeout=120, check=False, env=ambiente)
     except (OSError, subprocess.SubprocessError):
         return 1, ""
     return r.returncode, r.stdout or ""
 
 
+def _git(esegui, cwd: Path, *argomenti: str) -> tuple[int, str]:
+    """Come _comando, per git: con le difese della casa (G38: niente ganci, niente chiavi della casa).
+
+    Comando e ambiente li dà workspace.git_sicuro, come fa workspace.lancia_git; chi lancia resta `esegui`."""
+    comando, ambiente = workspace.git_sicuro(*argomenti)
+    return _comando(esegui, comando, cwd, ambiente)
+
+
 def repo_di(cwd: Path, esegui=subprocess.run) -> str | None:
     """«proprietario/nome» del progetto su GitHub, letto dall'indirizzo di origin; None se non si capisce."""
-    _codice, uscita = _comando(esegui, ["git", "remote", "get-url", "origin"], cwd)
+    _codice, uscita = _git(esegui, cwd, "remote", "get-url", "origin")
     trovato = _REPO.search(uscita.strip())
     return trovato.group(1) if trovato else None
 
@@ -75,7 +83,7 @@ def basi_unite(repo: str | None, sha: str, cwd: Path, esegui=subprocess.run) -> 
 
 def _testa(cwd: Path, ramo: str, esegui) -> tuple[str, str | None]:
     """("ok", sha), ("sparito", None) o ("dubbio", None) per il ramo su GitHub."""
-    codice, uscita = _comando(esegui, ["git", "ls-remote", "--heads", "origin", f"refs/heads/{ramo}"], cwd)
+    codice, uscita = _git(esegui, cwd, "ls-remote", "--heads", "origin", f"refs/heads/{ramo}")
     if codice != 0:
         return "dubbio", None
     for riga in uscita.splitlines():
@@ -104,14 +112,14 @@ def _innocuo(testo: str, massimo: int) -> str:
 def _giudica(cwd: Path, ramo: str, sha: str, repo: str | None, in_main: str | None, esegui) -> tuple[str, str] | None:
     """(chiave, testo dell'avviso) per un commit nuovo, None se tace."""
     dubbio = f"dubbio:{ramo}:{sha}"
-    codice, uscita = _comando(esegui, ["git", "log", "-1", "--format=%P%x1f%an%x1f%s", sha], cwd)
+    codice, uscita = _git(esegui, cwd, "log", "-1", "--format=%P%x1f%an%x1f%s", sha)
     parti = uscita.rstrip("\n").split("\x1f")
     if codice != 0 or len(parti) != 3:
         return dubbio, f"{ramo}: il commit {sha[:8]} non si legge, guarda tu se viene da una richiesta unita."
     genitori, autore, titolo = parti[0].split(), parti[1], parti[2]
     if _promozione(ramo, genitori, titolo):
         return None
-    if in_main and _comando(esegui, ["git", "merge-base", "--is-ancestor", sha, in_main], cwd)[0] == 0:
+    if in_main and _git(esegui, cwd, "merge-base", "--is-ancestor", sha, in_main)[0] == 0:
         return None
     basi = basi_unite(repo, sha, cwd, esegui)
     chi = f"commit {sha[:8]} di {_innocuo(autore, 40)} «{_innocuo(titolo, 80)}»"
@@ -133,17 +141,17 @@ def controlla_ramo(cwd: Path, ramo: str, visto: str | None, repo: str | None, in
     if visto is None or testa == visto:
         return testa, []
     rifiuto = (f"rete:{ramo}:{testa}", f"Non riesco a scaricare {ramo} da GitHub: guarda tu il commit {testa[:8]}.")
-    if _comando(esegui, ["git", "fetch", "-q", "origin", f"+refs/heads/{ramo}:refs/remotes/origin/{ramo}"], cwd)[0] != 0:
+    if _git(esegui, cwd, "fetch", "-q", "origin", f"+refs/heads/{ramo}:refs/remotes/origin/{ramo}")[0] != 0:
         return visto, [rifiuto]
     avvisi: list[tuple[str, str]] = []
-    avanti = _comando(esegui, ["git", "merge-base", "--is-ancestor", visto, testa], cwd)[0]
+    avanti = _git(esegui, cwd, "merge-base", "--is-ancestor", visto, testa)[0]
     if avanti == 1:
         avvisi.append((f"indietro:{ramo}:{visto}:{testa}",
                        f"Il ramo {ramo} è tornato indietro (push forzato): da {visto[:8]} a {testa[:8]}."))
     elif avanti != 0:
         return testa, [(f"confronto:{ramo}:{visto}:{testa}",
                         f"Non riesco a confrontare {ramo} con l'ultimo visto ({visto[:8]}): guarda tu.")]
-    codice, uscita = _comando(esegui, ["git", "rev-list", "--reverse", testa, "--not", visto], cwd)
+    codice, uscita = _git(esegui, cwd, "rev-list", "--reverse", testa, "--not", visto)
     nuovi = uscita.split()
     if codice != 0 or not all(_SHA.match(sha) for sha in nuovi):
         return testa, avvisi + [(f"confronto:{ramo}:{visto}:{testa}", f"Non riesco a leggere i commit nuovi di {ramo}: guarda tu.")]
