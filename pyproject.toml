@@ -10,6 +10,15 @@ extend-exclude = ["riferimenti", "skills-sorgenti", "work", "runs", "databases"]
 # Stesse regole dei controlli della casa: errori di sintassi e nomi non definiti.
 select = ["E9", "F63", "F7", "F82"]
 
+# Le regole di sicurezza (famiglia «S», ordine K14) valgono solo sulle righe nuove: le accende il passo «Errori di
+# sicurezza nelle righe nuove» di .github/workflows/ci.yml. Qui non sono in «select» perché «ruff check .» guarda
+# anche il codice vecchio. Qui sotto c'è solo dove non servono.
+[tool.ruff.lint.per-file-ignores]
+# S603 e S607 segnano ogni programma lanciato, anche in modo giusto (la casa lancia git e gh dappertutto).
+"*.py" = ["S603", "S607"]
+# Le prove usano chiavi finte e cartelle finte: lì i segreti veri li cerca gitleaks.
+"tests/**" = ["S"]
+
 [tool.mypy]
 python_version = "3.14"
 ignore_missing_imports = true
