@@ -35,7 +35,7 @@ MAX_VIDEOS = 500
 TRANSCRIPT_CHARS = 12000   # quanto di una trascrizione va al modello per il riassunto
 SUMMARIES_PER_BATCH = 8    # oltre, il rapporto si fa a blocchi e poi si uniscono
 PAUSE_BETWEEN_VIDEOS = 3   # secondi: senza pause YouTube smette di dare le trascrizioni dopo una decina
-SUMMARY_VERSION = 3       # cambia quando cambia il modo di riassumere: i riassunti vecchi si rifanno
+SUMMARY_VERSION = 4       # cambia quando cambia il modo di riassumere: i riassunti vecchi si rifanno
 SHARED_CACHE = ".ricerca"  # in runs/: trascrizioni e riassunti restano tra una sessione e l'altra
 REPORT_TOKENS = 8000       # un rapporto su 50 video con 3000 token si fermava a metà
 
@@ -66,7 +66,7 @@ NORMALIZE_TITLE_RE = re.compile(r"[^a-z0-9]+", re.I)
 NOTES_PROMPT = (
     "Raccogli in appunti, in italiano, quello che dei riassunti risponde alla domanda della ricerca. "
     "Per ogni punto indica tra parentesi quadre i video da cui viene, con il loro numero [V3]. Scrivi nomi "
-    "di persone, canali, strumenti, skill e repository esattamente come nei riassunti. Non inventare nulla.")
+    "di persone, canali, strumenti, skill e repository esattamente come nei riassunti. Non inventare nulla.") + "\n\n" + RULE
 
 OUTLINE_PROMPT = (
     "Dividi la domanda di una ricerca nelle cose che chiede. I video sono già stati guardati e riassunti: "
@@ -81,11 +81,11 @@ SECTION_PROMPT = (
     "Scrivi UNA sezione del rapporto finale di una ricerca su YouTube, in italiano e in Markdown, senza il "
     "titolo della sezione. Usa solo gli appunti. Per ogni punto indica i video da cui viene [V3]. Scrivi "
     "nomi di persone, canali, strumenti, skill e repository esattamente come negli appunti. Se gli appunti "
-    "non dicono nulla su questa sezione, scrivi una riga che lo dice.")
+    "non dicono nulla su questa sezione, scrivi una riga che lo dice.") + "\n\n" + RULE
 
 SUMMARY_PROMPT = (
     "Scrivi in italiano 3-5 righe di sintesi di un rapporto di ricerca, con le conclusioni più utili. "
-    "Scrivi i nomi esattamente come nel rapporto.")
+    "Scrivi i nomi esattamente come nel rapporto.") + "\n\n" + RULE
 
 
 def _youtube():
@@ -250,10 +250,13 @@ def summarize_video(video: dict, question: str, ask: Ask, cache: Path, tools, re
             text = visual.describe_video(url, question) or ""
         except Exception as err:  # noqa: BLE001
             log.info("parte visiva non disponibile per %s: %s", url, err)
+    # G87b: titolo e canale li sceglie chi pubblica il video, come la descrizione: stanno nel recinto anche loro.
+    channel = info.get("channel") or video.get("channel") or ""
+    wrapped_names = wrap(f"Titolo: {title}\nCanale: {channel}", "titolo e canale")
     description = (info.get('description') or '')[:1500]
     wrapped_description = wrap(description, "descrizione")
     wrapped_content = wrap(text[:TRANSCRIPT_CHARS] or '(non disponibile)', f"contenuto ({source})")
-    material = (f"Titolo: {title}\nCanale: {info.get('channel') or video.get('channel') or ''}\n"
+    material = (f"Titolo e canale:\n{wrapped_names}\n"
                 f"Descrizione: {wrapped_description}\n\n"
                 f"Contenuto ({source}):\n{wrapped_content}")
     try:
@@ -263,7 +266,7 @@ def summarize_video(video: dict, question: str, ask: Ask, cache: Path, tools, re
     except Exception as err:  # noqa: BLE001
         log.warning("riassunto non riuscito per %s: %s", url, err)
         summary = ""
-    result = {"url": url, "title": title, "channel": info.get("channel") or video.get("channel") or "",
+    result = {"url": url, "title": title, "channel": channel,
               "summary": summary.strip(), "source": source if text.strip() else "solo metadati"}
     if result["summary"]:
         path.write_text(json.dumps(result, ensure_ascii=False, indent=1))
@@ -386,7 +389,7 @@ SEZIONE_CASA_PROMPT = (
     "compaiono. Chiudi con 'Consigli': al massimo 5 cose da fare, in ordine di priorità, ognuna con il perché. "
     "Cita solo nomi che compaiono nell'inventario e solo idee che compaiono nel rapporto: non inventare niente. "
     "Se il rapporto non parla di niente che riguardi la casa, scrivilo in una riga."
-)
+) + "\n\n" + RULE
 
 
 def _sezione_casa(question: str, body: str, ask: Ask) -> str:
@@ -395,7 +398,7 @@ def _sezione_casa(question: str, body: str, ask: Ask) -> str:
     try:
         return _answer(ask, [{"role": "system", "content": SEZIONE_CASA_PROMPT},
                              {"role": "user", "content": f"Domanda: {question}\n\nInventario della casa:\n{inventario()}"
-                              f"\n\nRapporto:\n{body[:12000]}"}], 1500).strip()
+                              f"\n\nRapporto:\n{wrap(body[:12000], 'rapporto')}"}], 1500).strip()
     except Exception as err:  # noqa: BLE001 - la sezione è un di più, il rapporto esce comunque
         log.warning("sezione sulla casa non riuscita: %s", err)
         return ""
@@ -414,7 +417,8 @@ def write_report(question: str, summaries: list[dict], ask: Ask, task: str = "",
     numbered = [f"[V{i}] {s['title']} ({s['channel']}) {s['url']}\n{s['summary']}"
                 for i, s in enumerate(useful, 1)]
     channels = sorted({s["channel"] for s in useful if s["channel"]})
-    names = f"\nCanali, da scrivere esattamente così: {', '.join(channels)}" if channels else ""
+    # G87b: nomi dei canali, riassunti, appunti e rapporto nascono da testi di altri: al modello vanno nel recinto.
+    names = f"\nCanali, da scrivere esattamente così:\n{wrap(', '.join(channels), 'canali')}" if channels else ""
     batches = [numbered[i:i + SUMMARIES_PER_BATCH] for i in range(0, len(numbered), SUMMARIES_PER_BATCH)]
     if say:
         say(f"✍️ Scrivo gli appunti sui video utili ({len(useful)} video)")
@@ -423,8 +427,8 @@ def write_report(question: str, summaries: list[dict], ask: Ask, task: str = "",
     else:
         notes = [ask([{"role": "system", "content": NOTES_PROMPT},
                       {"role": "user", "content": f"Domanda: {question}{names}\n\nRiassunti dei video:\n\n"
-                       + "\n\n".join(batch)}], max_tokens=REPORT_TOKENS // 2) for batch in batches]
-    material = "\n\n---\n\n".join(notes)
+                       + wrap("\n\n".join(batch), "riassunti dei video")}], max_tokens=REPORT_TOKENS // 2) for batch in batches]
+    material = wrap("\n\n---\n\n".join(notes), "appunti")
     parts = []
     for title in _outline(question, ask):
         if say:
@@ -447,7 +451,8 @@ def write_report(question: str, summaries: list[dict], ask: Ask, task: str = "",
     if say:
         say("🧩 Preparo la sintesi finale")
     summary = _answer(ask, [{"role": "system", "content": SUMMARY_PROMPT},
-                            {"role": "user", "content": f"Domanda: {question}{names}\n\nRapporto:\n\n{body}"}], 800)
+                            {"role": "user", "content": f"Domanda: {question}{names}\n\nRapporto:\n\n"
+                             + wrap(body, "rapporto")}], 800)
     sources = "\n".join(f"- [V{i}] [{s['title']}]({s['url']})" + (f" ({s['channel']})" if s["channel"] else "")
                         + (f", da {s['source']}" if s.get("source") else "") for i, s in enumerate(useful, 1))
     heading = f"# Ricerca: {', '.join(channels)}" if channels else "# Ricerca"
