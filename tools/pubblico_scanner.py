@@ -7,10 +7,12 @@ dati veri e niente scritte che lo scanner troverebbe su se stesso (gli indirizzi
 """
 from __future__ import annotations
 
+import bisect
 import gzip
 import hashlib
 import io
 import ipaddress
+import itertools
 import os
 import re
 import struct
@@ -71,8 +73,15 @@ NOMI_VIETATI = (r"(?i)(^|/)(\.env(\.(?!example|sample|template|esempio)[^/]*)?|\
                 r"|credentials(\.json)?|cookies\.txt|[^/]+\.(pem|p12|pfx|key|keychain|mobileprovision|ovpn))$")
 OPACHI = r"(?i)\.(db|sqlite3?|7z|rar|dmg|iso|pages|numbers|keynote|doc|xls|ppt|pkl|bin|wallet|kdbx)$"
 # Segni che non si vedono ma che Unicode non mette fra quelli «di formato» (Cf): riempitivi e selettori di forma.
-INVISIBILI = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0") | {
+RIEMPITIVI = frozenset("\u115f\u1160\u3164\uffa0")  # lasciano un vuoto largo quanto una lettera
+INVISIBILI = RIEMPITIVI | frozenset("\u034f\u17b4\u17b5\u180b\u180c\u180d\u180f") | {
     chr(c) for c in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))}
+# K89b: segni che non si vedono ma che per una regola separano due parole: quelli di controllo (Cc), quelli che
+# circondano una lettera (Me), il braille vuoto e i posti che Unicode tiene riservati (Cn).
+CATEGORIE_CHE_SEPARANO = frozenset(("Cc", "Me"))
+CHE_SEPARANO = frozenset("\u2800") | {
+    c for c in map(chr, (0x2065, *range(0xFFF0, 0xFFF9), *range(0xE0000, 0xE1000))) if unicodedata.category(c) == "Cn"}
+A_CAPO_E_TAB = frozenset("\n\t")  # sono segni di controllo, ma separano le parole e contano le righe: restano
 MINIMO_PAROLA = 3  # come in pubblico_giro: sotto le tre lettere una parola privata non si cerca
 MINIMO_SENZA_ACCENTI = 4  # una parola più corta, senza accenti, somiglia a troppe parole comuni
 SENSIBILI = r"KEY|TOKEN|SECRET|PASS|AUTH|EMAIL|CHAT|PHONE|HOST|WEBHOOK|DATABASE_URL"
@@ -209,39 +218,86 @@ def togli(testo, via):
     return testo.translate({ord(c): None for c in set(testo) if via(c)})
 
 
+def separa(c):
+    return c in CHE_SEPARANO or (unicodedata.category(c) in CATEGORIE_CHE_SEPARANO and c not in A_CAPO_E_TAB)
+
+
+def vale_uno_spazio(c):
+    return separa(c) or c in RIEMPITIVI
+
+
+def non_si_vede(c):
+    return unicodedata.category(c) == "Cf" or c in INVISIBILI or separa(c)
+
+
 def come_si_legge(testo):
     """K89: il testo come lo vede una persona. Via i segni invisibili, poi una sola scrittura per ogni lettera (NFKC)."""
-    return unicodedata.normalize("NFKC", togli(testo, lambda c: unicodedata.category(c) == "Cf" or c in INVISIBILI))
+    return unicodedata.normalize("NFKC", togli(testo, non_si_vede))
 
 
 def senza_accenti(testo):
     return togli(unicodedata.normalize("NFD", testo), unicodedata.combining)
 
 
-def inizio_riga(testo, forma, dove):
-    """Dove comincia, nel testo vero, la riga che in `forma` contiene la posizione `dove`.
+def inizi_riga(testo, forma, posizioni):
+    """Per ogni posizione di `forma` (in ordine crescente): dove comincia, nel testo vero, la riga che la contiene.
 
     Ripulire il testo sposta le posizioni ma non tocca mai gli a capo: il numero di riga resta quello vero.
+    K89b: ogni posizione riparte da dove era arrivata quella prima, così il testo si percorre una volta sola.
     """
-    inizio = 0
-    for _ in range(forma.count("\n", 0, dove)):
-        inizio = testo.index("\n", inizio) + 1
-    return inizio
+    inizio = arrivato = 0
+    for dove in posizioni:
+        for _ in range(forma.count("\n", arrivato, dove)):
+            inizio = testo.index("\n", inizio) + 1
+        arrivato = dove
+        yield inizio
 
 
-def parola_nascosta(testo, letto, nudo, valore):
-    """K89: la parola privata scritta in un altro modo. `letto` e `nudo` sono il testo già ripulito. Dà -1 se non c'è."""
+def cerca_parola(forma, parola):
+    """K89b: dove comincia la parola in `forma`; fra i suoi pezzi vale qualunque fila di spazi, tab e a capo. -1 se manca."""
+    pezzi = parola.split()
+    if len(pezzi) == 1 or pezzi[0] not in forma:
+        return forma.find(pezzi[0])
+    m = re.search(r"\s+".join(map(re.escape, pezzi)), forma)
+    return m.start() if m else -1
+
+
+def riletture(testo, quali):
+    """K89b: un segno che non si vede può spezzare una parola (e allora si toglie) oppure stare fra due parole.
+
+    Per il secondo caso il testo si rilegge con uno spazio al posto dei segni per cui `quali` è vero. Dà la coppia
+    (testo ripulito, lo stesso senza accenti), o niente se quei segni non ci sono.
+    """
+    segni = {ord(c): " " for c in set(testo) if quali(c)}
+    if segni:
+        letto = come_si_legge(testo.translate(segni))
+        yield letto, senza_accenti(letto)
+
+
+def parola_nascosta(testo, da_leggere, valore):
+    """K89: la parola privata scritta in un altro modo. `da_leggere`: coppie di testi ripuliti. Dà -1 se non c'è."""
     parola = come_si_legge(valore).strip().casefold()
     if len(parola) < MINIMO_PAROLA:  # fatta quasi solo di segni invisibili: la troverebbe dappertutto
         return -1
-    dove = letto.find(parola)
-    if dove >= 0:
-        return inizio_riga(testo, letto, dove)
-    parola = senza_accenti(parola)
-    if sum(c.isalpha() for c in parola) < MINIMO_SENZA_ACCENTI:
-        return -1
-    dove = nudo.find(parola)
-    return inizio_riga(testo, nudo, dove) if dove >= 0 else -1
+    nuda = senza_accenti(parola)
+    abbastanza_lunga = sum(c.isalpha() for c in nuda) >= MINIMO_SENZA_ACCENTI
+    for letto, nudo in da_leggere:
+        for forma, cercata in ((letto, parola), (nudo, nuda))[:1 + abbastanza_lunga]:
+            dove = cerca_parola(forma, cercata)
+            if dove >= 0:
+                return next(inizi_riga(testo, forma, [dove]))
+    return -1
+
+
+def parole_private(testo, da_leggere, personali):
+    """Dà (categoria, posizione, valore) per ogni parola dell'elenco che c'è: prima com'è scritta, poi nascosta."""
+    basso = testo.lower()
+    for valore, categoria in personali.items():
+        dove = basso.find(valore.lower())
+        if dove < 0:
+            dove = parola_nascosta(testo, da_leggere, valore)
+        if dove >= 0:
+            yield categoria, dove, valore
 
 
 def casi_nel_testo(testo, percorso, personali):
@@ -265,17 +321,23 @@ def casi_nel_testo(testo, percorso, personali):
         if luhn(m.group()) and re.sub(r"\D", "", m.group()) not in CARTE_DI_PROVA:
             yield "carta", m.start(), m.group()
     letto = come_si_legge(testo)
-    nudo = senza_accenti(letto)
-    for forma in (letto, nudo):
-        for m in re.finditer(PAROLE, forma):
-            yield "parola-vietata", inizio_riga(testo, forma, m.start()), m.group()
-    basso, letto, nudo = testo.lower(), letto.casefold(), nudo.casefold()
-    for valore, categoria in personali.items():
-        dove = basso.find(valore.lower())
-        if dove < 0:
-            dove = parola_nascosta(testo, letto, nudo, valore)
-        if dove >= 0:
-            yield categoria, dove, valore
+    ripuliti = [(letto, senza_accenti(letto))]
+    for forma in itertools.chain(*ripuliti, *riletture(testo, separa)):
+        trovate = list(re.finditer(PAROLE, forma))
+        for m, dove in zip(trovate, inizi_riga(testo, forma, [m.start() for m in trovate])):
+            yield "parola-vietata", dove, m.group()
+    if personali:
+        ripuliti += riletture(testo, vale_uno_spazio)
+        da_leggere = [(letto.casefold(), nudo.casefold()) for letto, nudo in ripuliti]
+        yield from parole_private(testo, da_leggere, personali)
+
+
+def casi_con_riga(testo, percorso, personali):
+    """Come `casi_nel_testo`, ma con il numero di riga. K89b: gli a capo si contano una volta sola per testo."""
+    casi = list(casi_nel_testo(testo, percorso, personali))
+    a_capo = [m.start() for m in re.finditer("\n", testo)] if casi else []
+    for categoria, dove, valore in casi:
+        yield categoria, bisect.bisect_left(a_capo, dove) + 1, valore
 
 
 def scansiona(file_trovati, ammessi, personali):
@@ -309,6 +371,6 @@ def scansiona(file_trovati, ammessi, personali):
             if pezzo[:2] in (b"\xff\xfe", b"\xfe\xff"):
                 testi.append(pezzo.decode("utf-16", errors="replace"))
             for testo in testi:
-                for categoria, dove, valore in casi_nel_testo(testo, rel, personali):
-                    segna(categoria, nome, testo.count("\n", 0, dove) + 1, valore)
+                for categoria, riga, valore in casi_con_riga(testo, rel, personali):
+                    segna(categoria, nome, riga, valore)
     return trovati

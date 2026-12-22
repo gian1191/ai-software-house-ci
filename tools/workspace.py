@@ -64,6 +64,34 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
                      *(modello for nome in sorted(sys.stdlib_module_names)
                        for modello in (f"{nome}.py", f"{nome}.pyc", f"{nome}.so", f"{nome}.*.so", f"{nome}/__init__.*"))]
+# G53: i programmi che un guardiano (tools/hooks) o un controllo protetto carica o lancia mentre lavora. Python li
+# esegue prima che il guardiano risponda: se si potessero cambiare, il lucchetto sul guardiano non servirebbe.
+# L'elenco non si tiene a memoria: tests/test_guardiani_import_protetti.py lo confronta con gli import veri e
+# diventa rossa se ne manca uno. Le eccezioni, ognuna con il suo motivo, sono scritte in quella prova.
+PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
+    avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola controllo_utf8 copertura_js
+    copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
+    doc_prima_della_pr fila_precedenza fila_scadenze file_nuovo_sessione fix_con_prova land_senza_rifare
+    limite_claude limite_tempo load_guard modifica_per_ancora modifica_per_funzione notifica_cliccabile
+    notifica_esito ordine_da_eseguire ordine_nomi_file ordine_semplice pacchetti_difetti percorsi
+    percorsi_ordini percorso_sicuro pr_aperte pr_solo_vuoti promozione_avviso promozione_ci
+    promozione_elenco promozione_passi promozione_pubblica promozione_verifica promuovi prove_di_regola
+    prove_senza_suite pubblico_giro pubblico_scanner push_unico qa_verdetto rami_protetti ramo_cervello
+    recinto revisioni_web ricrea_cartella_lavoro riferimento_git riscrittura_sicura risposta_file_intero
+    safe_shell scarico_pacchetti sistema sonar_dopo_land sonar_duplicazione sonar_gate_condizioni sonar_main
+    sonar_segnalazioni sovrascrivibile
+    spazio_disco stima_coda telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
+    verde_pubblico_prova
+""".split())
+# Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
+# verrebbe caricato al posto di quello vero (che sta in tools/hooks o fra i pacchetti installati).
+NOMI_RISERVATI_IN_CIMA = ("comune", "copertura_mutazioni", "copertura_shell", "copertura_totale", "documentazione",
+                          "dotenv", "requests", "tetto_pr_aperte")
+DEFAULT_PROTECTED += [*PROGRAMMI_DEI_GUARDIANI, *(f"{nome}.py" for nome in NOMI_RISERVATI_IN_CIMA)]
+# Accanto a «x.py» Python preferisce «x/__init__.py» o la libreria «x.so»: per ogni programma protetto lo sono anche loro.
+DEFAULT_PROTECTED += [modello.removesuffix(".py") + finale for modello in DEFAULT_PROTECTED
+                      if modello.endswith(".py") and modello.removesuffix(".py") not in sys.stdlib_module_names
+                      for finale in (".pyc", ".so", ".*.so", "/__init__.*")]
 # Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
 # potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
 ECCEZIONI_PROTETTI: frozenset[str] = frozenset()
@@ -117,9 +145,14 @@ def git_sicuro(*args: str) -> tuple[list[str], dict[str, str]]:
     return ["git", *OPZIONI_GIT_SICURE, *args], ambiente
 
 
-def lancia_git(cwd: Path, *args: str, **opzioni: Any) -> subprocess.CompletedProcess:
-    """Lancia git come dice git_sicuro e ne cattura l'uscita (in byte; testo con text=True)."""
+def lancia_git(cwd: Path, *args: str, voci: dict[str, str] | None = None, **opzioni: Any) -> subprocess.CompletedProcess:
+    """Lancia git come dice git_sicuro e ne cattura l'uscita (in byte; testo con text=True).
+
+    voci: variabili da aggiungere per questa sola chiamata (per esempio GIT_INDEX_FILE, un indice provvisorio).
+    G38: è la strada di tutti gli attrezzi che guardano un lavoro (tests/test_git_sicuro_regola.py).
+    """
     comando, ambiente = git_sicuro(*args)
+    ambiente.update(voci or {})
     return subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente, **opzioni)
 
 
@@ -178,26 +211,43 @@ def ferma_depositi_nuovi(worktree: Path) -> None:
 
 
 # B87: un foglio .gitattributes («*.py -diff») o un byte zero fanno dire a git «Binary files … differ» al posto
-# delle righe. Per un'immagine va bene; per un file di codice vuol dire che i controlli non vedono niente.
+# delle righe. Per un'immagine va bene; per un file di testo vuol dire che i controlli non vedono niente.
 BINARIO_INIZIO, BINARIO_FINE = "Binary files ", " differ"
-ESTENSIONI_CODICE = (".py", ".js", ".sh", ".html", ".css")
+# G39: si legge come testo tutto, anche i file senza estensione, tranne questi, che sono davvero binari.
+# Un disegno .svg è testo, e non c'è.
+ESTENSIONI_BINARIE = (
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".heic", ".ico", ".icns", ".bmp", ".tif", ".tiff",  # immagini
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",  # caratteri di stampa
+    ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".whl", ".jar", ".docx", ".xlsx", ".pptx",  # archivi
+    ".mp3", ".m4a", ".wav", ".ogg", ".mp4", ".mov", ".webm",  # suoni e filmati
+    ".pdf", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm")  # documenti chiusi e programmi già tradotti
+MASSIMO_COME_TESTO = 5_000_000  # byte: un file più grande non si legge, e i controlli lo dicono (rosso)
+FILE_TOLTO = "deleted file mode "
+INDICE_RE = re.compile(r"(?m)^index [0-9a-f]+\.\.([0-9a-f]+)")  # nel diff di un file: com'era e com'è il contenuto
 
 
 def codice_nascosto(diff: str) -> list[str]:
-    """I file di codice che in un diff compaiono solo come «Binary files … differ», senza le loro righe.
+    """I file di testo che in un diff compaiono solo come «Binary files … differ», senza le loro righe.
+
+    G39: di testo è ogni file che non ha una delle ESTENSIONI_BINARIE.
 
     K84 bis: le righe finiscono solo con «\\n», come per git. Con splitlines() un carattere invisibile dentro una
     riga del file («\\x0c», «\\r», «\\x85»…) poteva far nascere un finto «Binary files» con il nome di un altro
     file, e _diff_leggibile metteva al posto del file cattivo il diff dell'altro: il file cattivo spariva.
     """
     nascosti: list[str] = []
+    tolto = False
     for riga in diff.split("\n"):
         riga = riga.removesuffix("\r")  # a capo di Windows
+        if riga.startswith(("diff --git ", FILE_TOLTO)):
+            tolto = riga.startswith(FILE_TOLTO)
         if not (riga.startswith(BINARIO_INIZIO) and riga.endswith(BINARIO_FINE)):
             continue
         vecchio, _, nuovo = riga[len(BINARIO_INIZIO):-len(BINARIO_FINE)].rpartition(" and ")
         nome = _nome_in_patch(vecchio if nuovo == "/dev/null" else nuovo)
-        if nome.lower().endswith(ESTENSIONI_CODICE) and nome not in nascosti:
+        # Un file può chiamarsi «x.png and /dev/null»: sembra un'immagine tolta. Vale solo se git dice che è tolta.
+        binario = nome.lower().endswith(ESTENSIONI_BINARIE) and (tolto or nuovo != "/dev/null")
+        if not binario and nome not in nascosti:
             nascosti.append(nome)
     return nascosti
 
@@ -210,20 +260,27 @@ def _righe_come_testo(cwd: Path, args: tuple[str, ...], nome: str) -> str | None
     return testo if res.returncode == 0 and testo.startswith("diff --git ") else None
 
 
-def _diff_leggibile(cwd: Path, args: tuple[str, ...], diff: str) -> str:
-    """Il diff con le righe vere dei file di codice che git aveva nascosto; gli altri file restano come sono.
+def _troppo_grande(cwd: Path, pezzo: str) -> bool:
+    """Vero se il contenuto nuovo del file (la riga «index» del suo diff) supera MASSIMO_COME_TESTO.
 
-    Se per un file le righe non si riescono ad avere, la riga «Binary files» resta: chi legge il diff
+    Un file tolto non ha contenuto nuovo, e di uno non ancora salvato git non sa la grandezza: quelli si leggono.
+    """
+    indice = INDICE_RE.search(pezzo)
+    misura = lancia_git(cwd, "cat-file", "-s", indice[1], text=True).stdout.strip() if indice else ""
+    return int(misura or 0) > MASSIMO_COME_TESTO
+
+
+def _diff_leggibile(cwd: Path, args: tuple[str, ...], diff: str) -> str:
+    """Il diff con le righe vere dei file di testo che git aveva nascosto; gli altri file restano come sono.
+
+    Se un file è troppo grande, o se per un file le righe non si riescono ad avere, la riga «Binary files» resta: chi legge il diff
     (find_secrets, review_diff) la riconosce e fallisce.
     """
-    nascosti = codice_nascosto(diff)
-    if not nascosti:
-        return diff
     pezzi = re.split(r"(?m)^(?=diff --git )", diff)
-    for nome in nascosti:
-        testo = _righe_come_testo(cwd, args, nome)
-        if testo is not None:
-            pezzi = [testo if codice_nascosto(pezzo) == [nome] else pezzo for pezzo in pezzi]
+    for posto, pezzo in enumerate(pezzi):
+        nascosti = codice_nascosto(pezzo)
+        if len(nascosti) == 1 and not _troppo_grande(cwd, pezzo):
+            pezzi[posto] = _righe_come_testo(cwd, args, nascosti[0]) or pezzo
     return "".join(pezzi)
 
 
@@ -1259,7 +1316,7 @@ def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
     stat = git(worktree, "diff", "--stat", since, "HEAD", check=False).rstrip()
     parts, skipped, used = [], [], 0
     for path in git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines():
-        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False)
+        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False).replace("\0", "")  # G39: vedi reset_to
         if used + len(piece) > budget:
             skipped.append(path)
             continue
@@ -1267,7 +1324,7 @@ def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
         used += len(piece)
     if nascosti := codice_nascosto("".join(parts)):
         raise WorkspaceError("git non mostra le righe di " + ", ".join(nascosti) + ": il QA non può giudicare un "
-                             "file di codice che non vede (guarda .gitattributes)")
+                             "file che non vede (guarda .gitattributes, o se il file è troppo grande)")
     text = f"File cambiati (tutti):\n{stat}\n\n```diff\n{''.join(parts)}```"
     if skipped:
         text += ("\n\nEsistono e sono cambiati, ma il diff non entra nello spazio: "
@@ -1555,10 +1612,13 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
 
 
 def reset_to(worktree: Path, sha: str) -> str:
-    """Riporta il worktree della sessione al commit sha e restituisce il diff annullato."""
+    """Riporta il worktree della sessione al commit sha e restituisce il diff annullato.
+
+    G39: senza i byte zero, che da quando si leggono tutti i file come testo possono arrivare fin qui. Questo testo
+    finisce nell'archivio della casa (PostgreSQL), che li rifiuta: la sessione si fermerebbe con un errore."""
     undone = git(worktree, "diff", sha, "HEAD", check=False)
     git(worktree, "reset", "--hard", "--quiet", sha)
-    return undone
+    return undone.replace("\0", "")
 
 
 UNITTEST_FAIL_RE = re.compile(r"^(?:ERROR|FAIL): (\w+) \(([\w.]+)\)", re.M)
@@ -1653,7 +1713,11 @@ PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|\{[^{}]{1,60}\}|your
 
 
 def _tipo_segreto(riga: str) -> str | None:
-    """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano)."""
+    """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano).
+
+    G39: i byte zero non si vedono e si saltano: messi in mezzo a una chiave (o fra tutte le lettere, come nei testi
+    a due byte di Windows) la spezzerebbero."""
+    riga = riga.replace("\0", "")
     for kind, pattern in SECRET_PATTERNS:
         match = pattern.search(riga)
         if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
@@ -1697,7 +1761,7 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
     found, path, line_no = [], None, 0
     for nascosto in codice_nascosto(diff):  # B87: righe che non si vedono non si possono dire pulite
         found.append({"file": nascosto, "line": 0,
-                      "kind": "file di codice che git non mostra: le righe nuove non si possono leggere"})
+                      "kind": "file che git non mostra: le righe nuove non si possono leggere"})
     words_lower = [w.lower() for w in words] if words else []
     for path, line_no, line in _righe_aggiunte(diff):
         if line is None:
@@ -1706,7 +1770,7 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
         if kind := _tipo_segreto(line[1:]):
             found.append({"file": path, "line": line_no, "kind": kind})
         if words_lower:
-            line_lower = line[1:].lower()
+            line_lower = line[1:].replace("\0", "").lower()
             for w in words_lower:
                 if w in line_lower:
                     found.append({"file": path, "line": line_no, "kind": "parola riservata"})

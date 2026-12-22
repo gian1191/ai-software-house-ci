@@ -305,7 +305,7 @@ class IlGiroDellaCopiaPubblica(unittest.TestCase):
     def test_il_nome_del_passo_di_sonar_e_quello_della_ci(self):
         ci = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn(f"- name: {vpu.PASSO_SONAR}", ci)
-        self.assertIn("-Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}", ci)
+        self.assertIn("-Dsonar.qualitygate.wait=true", ci)
 
 
 class LeRigheDecidonoDopoIlVerde(unittest.TestCase):

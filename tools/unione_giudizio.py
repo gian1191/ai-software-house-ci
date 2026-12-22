@@ -7,11 +7,11 @@ Uso: python -m tools.unione_giudizio <numero PR> <ramo>   (esce 0 = si può unir
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tools import workspace
 from tools.percorsi_ordini import cartella_ordini
 from tools.ramo_base import riferimento
 
@@ -170,8 +170,8 @@ def permessa(numero: int, ramo: str, righe_stato, diff: str, si_di_titolare) -> 
 
 def _ultimo_commit(radice: str, numero: int) -> str:
     # Il ramo si costruisce dal numero (un intero), mai dal testo del tema: niente argomenti strani per git.
-    risposta = subprocess.run(["git", "-C", radice, "log", "-1", "--format=%s", "--end-of-options", f"ai/pr-{int(numero)}", "--"],
-                              capture_output=True, text=True, check=False)
+    risposta = workspace.lancia_git(Path(radice), "log", "-1", "--format=%s", "--end-of-options",
+                                    f"ai/pr-{int(numero)}", "--", text=True)
     return risposta.stdout.strip() if risposta.returncode == 0 else ""
 
 
@@ -200,8 +200,8 @@ def _leggi(percorso: Path) -> list[str]:
 def _ramo_remoto(cartella: str, ramo: str) -> str:
     """«origin/<ramo>» come lo scrive git stesso, se quel ramo è stato scaricato; altrimenti stringa vuota.
     A git va il nome letto dal suo elenco, non il testo arrivato dalla riga di comando."""
-    elenco = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"],
-                            cwd=cartella, capture_output=True, text=True, check=False)
+    elenco = workspace.lancia_git(Path(cartella), "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/",
+                                  text=True)
     cercato = f"origin/{ramo}"
     return next((nome for nome in elenco.stdout.splitlines() if nome == cercato), "")
 
@@ -213,9 +213,8 @@ def main(argomenti: list[str], cartella: str = ".") -> int:
     numero, ramo = int(argomenti[0]), argomenti[1]
     ordini = cartella_ordini(Path(cartella) / "runs")
     remoto = _ramo_remoto(cartella, ramo)
-    risposta = subprocess.run(["git", "diff", "--no-color", "--no-ext-diff", "-U1000000", "--end-of-options",
-                               f"{riferimento()}...{remoto}", "--"],
-                              cwd=cartella, capture_output=True, text=True, check=False) if remoto else None
+    risposta = workspace.lancia_git(Path(cartella), "diff", "--no-color", "--no-ext-diff", "-U1000000", "--end-of-options",
+                                    f"{riferimento()}...{remoto}", "--", text=True) if remoto else None
     if risposta is None or risposta.returncode != 0:
         print(f"non unito: non riesco a leggere il lavoro del ramo {ramo} (PR {numero})")
         return 1
