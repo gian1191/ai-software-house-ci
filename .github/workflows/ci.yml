@@ -24,12 +24,50 @@ jobs:
     name: Test e controlli
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Da dove partono le righe nuove
+        # PR: il commit di prova di GitHub, il cui primo genitore è la base. Invio a un ramo: quello che c'era prima.
+        env:
+          PRIMA: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          base="HEAD^1"
+          if [ -n "$PRIMA" ] && git merge-base --is-ancestor "$PRIMA" HEAD; then base="$PRIMA"; fi
+          commit="$(git rev-parse --verify "$base^{commit}")"
+          echo "BASE_CONTROLLI=$commit" >> "$GITHUB_ENV"
+      - name: Segreti nel codice (gitleaks)
+        # Il programma libero, a versione fissa e con la sua impronta. Le eccezioni stanno qui e non in un file del
+        # progetto, così un lavoro non può spegnere il controllo: per questo «.gitleaksignore» non è ammesso.
+        env:
+          VERSIONE: "8.30.1"
+          IMPRONTA: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          GITLEAKS_CONFIG_TOML: |
+            [extend]
+            useDefault = true
+            [[allowlists]]
+            description = "nome di un progetto Sonar, non una chiave"
+            condition = "AND"
+            paths = ['''^house-config\.example\.json$''']
+            regexes = ['''^gian1191_Pianificatore$''']
+            [[allowlists]]
+            description = "nome di un file finto, non una chiave"
+            condition = "AND"
+            paths = ['''^tests/test_recinto\.py$''']
+            regexes = ['''^certificato\.p12$''']
+        run: |
+          if [ -e .gitleaksignore ]; then
+            echo "Il file .gitleaksignore non è ammesso: spegne la ricerca dei segreti."
+            exit 1
+          fi
+          pacco="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --proto "=https" -sSfL --retry 3 --max-time 60 -o "$pacco" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSIONE/gitleaks_${VERSIONE}_linux_x64.tar.gz"
+          echo "$IMPRONTA  $pacco" | sha256sum --check --strict -
+          tar -xzf "$pacco" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --redact --verbose --no-banner --ignore-gitleaks-allow
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
@@ -42,9 +80,48 @@ jobs:
         run: python -m tools.pacchetti_difetti
       - name: Stile (ruff)
         run: python -m ruff check .
-      - name: Tipi (mypy), solo informativo
-        continue-on-error: true
-        run: python -m mypy tools orchestrator.py model_gateway.py
+      - name: Errori di sicurezza nelle righe nuove (bandit e regole S di ruff)
+        # Il codice vecchio non blocca: conta solo una segnalazione che tocca una riga nuova o cambiata.
+        run: |
+          pip install --quiet --only-binary :all: --no-deps --require-hashes --target "$RUNNER_TEMP/bandit" \
+            -r /dev/stdin <<'FINE'
+          bandit==1.9.4 --hash=sha256:f89ffa663767f5a0585ea075f01020207e966a9c0f2b9ef56a57c7963a3f6f8e
+          stevedore==5.10.0 --hash=sha256:47c48dc09e75933106c1bba0a7690eef3b5acecdb807df6d47cc40b2532fa927
+          FINE
+          # 1 vuol dire «trovato qualcosa» (lo guarda il pezzo sotto); ogni altro numero è un guasto e ferma
+          PYTHONPATH="$RUNNER_TEMP/bandit" python -m bandit -r tools orchestrator.py model_gateway.py -ll -q \
+            -f json -o "$RUNNER_TEMP/bandit.json" || [ $? -eq 1 ]
+          python -m ruff check . --extend-select S --output-format json -o "$RUNNER_TEMP/ruff.json" || [ $? -eq 1 ]
+          python - <<'FINE'
+          import json, os, sys
+          from pathlib import Path
+          from tools import copertura_righe_nuove
+          cartella = Path(os.environ["RUNNER_TEMP"])
+          nuove = copertura_righe_nuove.righe_nuove(copertura_righe_nuove.diff_rispetto(os.environ["BASE_CONTROLLI"]))
+          bandit = json.loads((cartella / "bandit.json").read_text(encoding="utf-8"))
+          ruff = json.loads((cartella / "ruff.json").read_text(encoding="utf-8"))
+          casi = [(v["filename"], v["line_range"], v["test_id"], v["issue_text"]) for v in bandit["results"]]
+          casi += [(os.path.relpath(v["filename"]), range(v["location"]["row"], v["end_location"]["row"] + 1),
+                    v["code"], v["message"]) for v in ruff]
+          male = [f"non letto da bandit: {v['filename']} ({v['reason']})" for v in bandit["errors"]]
+          male += [f"{nome}:{min(righe)}: {codice} {testo}" for nome, righe, codice, testo in casi
+                   if nuove.get(os.path.normpath(nome), set()).intersection(righe)]
+          print("\n".join(male) or "Nessun errore di sicurezza nelle righe nuove.")
+          sys.exit(1 if male else 0)
+          FINE
+      - name: Tipi (mypy), informativo ma gli errori non possono aumentare
+        # Il tetto sta in tools/mypy_tetto.txt. Vale anche quello della base: un lavoro non può alzarlo da solo.
+        run: |
+          uscita=0
+          python -m mypy tools orchestrator.py model_gateway.py > "$RUNNER_TEMP/mypy.txt" || uscita=$?
+          cat "$RUNNER_TEMP/mypy.txt"
+          [ "$uscita" -le 1 ]
+          errori="$(grep -c ': error: ' "$RUNNER_TEMP/mypy.txt" || true)"
+          tetto="$(cat tools/mypy_tetto.txt)"
+          prima="$(git show "$BASE_CONTROLLI:tools/mypy_tetto.txt" 2>/dev/null || echo "$tetto")"
+          if [ "$prima" -lt "$tetto" ]; then tetto="$prima"; fi
+          echo "Errori di tipo: $errori, tetto: $tetto"
+          [ "$errori" -le "$tetto" ]
       - name: Test con misura della copertura
         run: |
           python -m coverage run -m unittest discover -s tests
@@ -60,6 +137,8 @@ jobs:
         if: ${{ env.SONAR_TOKEN != '' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
+          # la chiave sta solo qui: le prove e gli altri passi non la vedono (ordine K14)
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: https://sonarcloud.io
         with:
           args: >
@@ -68,7 +147,7 @@ jobs:
             -Dsonar.python.version=3.14
             -Dsonar.python.coverage.reportPaths=coverage-reports/coverage-python.xml
             -Dsonar.coverage.exclusions=tests/**,templates/**/*.js,riferimenti/**,skills-sorgenti/**,work/**,runs/**
-            -Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' }}
+            -Dsonar.qualitygate.wait=true
       - name: Copertura delle righe nuove (informativa, non blocca)
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
