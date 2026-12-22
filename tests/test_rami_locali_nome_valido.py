@@ -5,6 +5,9 @@ Git vero: una casa con origin (main e sviluppo) e tre rami con lavoro e cartella
   Non si chiama né il Revisore né `land`: finiscono in rami-da-rivedere.txt con il motivo.
 - `ai/pr-14`: un lavoro della casa (G63), passa come prima (Revisore, poi `land`).
 Il Revisore finto approva tutto (come `--help`, che esce con 0) e lascia un segno nel registro.
+
+Ordine G26b: le chiamate al Revisore finto si contano, così un nome strano si vede in qualunque forma arrivi; e un ramo
+che ha un'etichetta (tag) con lo stesso nome resta da parte, scritto nel foglio con il suo nome giusto.
 """
 import os
 import shutil
@@ -29,6 +32,7 @@ with open(os.environ["REGISTRO_PROVA"], "a", encoding="utf-8") as f:
 sys.exit(0)
 """
 STRANI = ("--help", "-x")
+REVISORE_PR_14 = "revisore --richiesta Revisione del ramo locale pr-14 -- pr-14"
 
 
 def _eseguibile(percorso: Path, testo: str) -> None:
@@ -112,17 +116,17 @@ class RamiLocaliNomeValido(unittest.TestCase):
 
     def test_nome_con_il_trattino_non_va_dal_revisore_ne_a_land(self):
         registro, stato, rivedere = self.lancia()
+        # G26b: si contano le chiamate. Una sola al Revisore e una sola a land, quelle del lavoro con il nome normale.
+        self.assertEqual([r for r in registro.splitlines() if r.startswith("revisore")], [REVISORE_PR_14])
+        self.assertEqual([r for r in registro.splitlines() if r.startswith("sync land")], ["sync land pr-14"])
         for tema in STRANI:
-            self.assertNotIn(f"-- {tema}\n", registro)
-            self.assertNotIn(f"land {tema}", registro)
             self.assertIn(tema, rivedere.splitlines())
             self.assertIn(f"ai/{tema}: nome del ramo non valido", stato)
             self.assertIn(f"# ai/{tema}: nome del ramo non valido", rivedere)
-        self.assertNotIn("revisore --help", registro)  # nemmeno come primo argomento
 
     def test_ramo_normale_passa_come_prima(self):
         registro, stato, rivedere = self.lancia()
-        self.assertIn('revisore --richiesta Revisione del ramo locale pr-14 -- pr-14', registro)
+        self.assertIn(REVISORE_PR_14, registro)
         self.assertIn("sync land pr-14", registro)
         self.assertIn("pr-14: pubblicato in main", stato)
         self.assertNotIn("pr-14", rivedere.splitlines())
@@ -132,6 +136,49 @@ class RamiLocaliNomeValido(unittest.TestCase):
         _, _, rivedere = self.lancia()
         for tema in STRANI:
             self.assertEqual(rivedere.splitlines().count(tema), 1)
+
+    def _pr_14_resta_da_parte(self, *doppioni: str) -> None:
+        """Con questi doppioni, che indicano un altro lavoro, ai/pr-14 non parte ed è nel foglio con il nome giusto."""
+        for doppione in doppioni:
+            self.git(self.casa, "update-ref", doppione, "refs/heads/ai/-x")
+        registro, stato, rivedere = self.lancia()
+        self.assertEqual(registro, "")  # né Revisore né land
+        self.assertEqual(sorted(r for r in rivedere.splitlines() if not r.startswith("#")), sorted([*STRANI, "pr-14"]))
+        self.assertIn("# ai/pr-14: nome del ramo non valido", rivedere.splitlines())
+        self.assertIn("ai/pr-14: nome del ramo non valido", stato)
+
+    def test_etichetta_con_lo_stesso_nome_ramo_da_parte_con_il_nome_giusto(self):
+        self._pr_14_resta_da_parte("refs/tags/ai/pr-14")
+
+    def test_due_etichette_doppione(self):
+        """Con due doppioni git scrive per intero anche la forma corta (refs/heads/ai/pr-14)."""
+        self._pr_14_resta_da_parte("refs/tags/ai/pr-14", "refs/tags/heads/ai/pr-14")
+
+    def test_una_etichetta_e_un_ramo_doppione(self):
+        self._pr_14_resta_da_parte("refs/tags/ai/pr-14", "refs/heads/heads/ai/pr-14")
+
+    def test_etichetta_con_lo_stesso_nome_di_un_nome_strano(self):
+        self.git(self.casa, "update-ref", "refs/tags/ai/-x", "ai/pr-14")
+        self.assertEqual(sorted(rami_locali.non_validi(self.casa)), sorted(STRANI))
+
+    def test_senza_rami_ai_non_c_e_niente_da_mettere_da_parte(self):
+        vuota = self.dir / "vuota"
+        self.git(self.dir, "init", "-q", str(vuota))
+        self.assertEqual(rami_locali.non_validi(vuota), [])
+
+    def test_etichetta_vista_anche_con_l_avviso_di_git_spento(self):
+        self.git(self.casa, "config", "core.warnAmbiguousRefs", "false")
+        self.git(self.casa, "tag", "ai/pr-14", "sviluppo")
+        self.assertEqual(sorted(rami_locali.non_validi(self.casa)), sorted([*STRANI, "pr-14"]))
+
+    def test_un_a_capo_o_uno_spazio_speciale_nel_nome_non_lo_cambiano(self):
+        """Git accetta questi segni: il nome resta quello vero, non diventa il nome di un altro lavoro."""
+        speciali = ("a\u2028ai", "pr-14\u00a0", "zz\u00a0")
+        for tema in speciali:
+            self.git(self.casa, "update-ref", f"refs/heads/ai/{tema}", "sviluppo")
+        self.assertEqual(sorted(rami_locali.non_validi(self.casa)), sorted([*STRANI, *speciali]))
+        with mock.patch.dict(os.environ, {"RAMO_BASE": "sviluppo"}):
+            self.assertEqual([r["tema"] for r in rami_locali.elenco(self.casa)], ["pr-14"])
 
     def test_elenco_non_propone_i_nomi_strani(self):
         with mock.patch.dict(os.environ, {"RAMO_BASE": "sviluppo"}):

@@ -5,12 +5,11 @@ Uso: python -m tools.copertura_righe_nuove [--base origin/main] [--rapporto cove
 Informativo: esce sempre con 0, a meno di --blocca (allora esce con 1 se la percentuale è sotto la soglia).
 """
 import re
-import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from tools import percorso_sicuro, riferimento_git
+from tools import percorso_sicuro, riferimento_git, workspace
 
 RAPPORTO = "coverage-reports/coverage-python.xml"
 INTESTAZIONE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -72,9 +71,9 @@ def percentuale(totale: int, coperte: int) -> float:
 
 
 def diff_rispetto(base: str) -> str:
-    risultato = subprocess.run(
-        ["git", *riferimento_git.diff_testo("-U0", riferimento_git.sicuro(base), "--", "*.py")],
-        capture_output=True, text=True, errors="replace", check=False,
+    risultato = workspace.lancia_git(
+        Path.cwd(), *riferimento_git.diff_testo("-U0", riferimento_git.sicuro(base), "--", "*.py"),
+        text=True, errors="replace",
     )
     return risultato.stdout
 

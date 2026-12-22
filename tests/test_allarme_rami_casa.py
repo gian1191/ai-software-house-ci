@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import allarme_rami_casa as ar
-from tools import notifica_cliccabile, notifica_esito, telegram_testi
+from tools import notifica_cliccabile, notifica_esito, telegram_testi, workspace
 from tools import pulizia_tutta as pt
 
 AMBIENTE_GIT = {"GIT_AUTHOR_NAME": "Prova", "GIT_AUTHOR_EMAIL": "prova@example.invalid",
@@ -67,7 +67,7 @@ class Mondo(unittest.TestCase):
             if risposta is None:
                 return subprocess.CompletedProcess(argomenti, 1, "", "HTTP 502")
             return subprocess.CompletedProcess(argomenti, 0, risposta, "")
-        if argomenti[:3] == ["git", "remote", "get-url"]:
+        if argomenti[-3:] == ["remote", "get-url", "origin"]:
             return subprocess.CompletedProcess(argomenti, 0, "git@github.com:io/progetto.git\n", "")
         if any(parola in argomenti for parola in self.rotti):
             return subprocess.CompletedProcess(argomenti, 128, "", "rotto")
@@ -463,6 +463,56 @@ class NelDubbioSuona(Mondo):
         self.memoria.mkdir()  # una cartella al posto del file: né leggere né scrivere
         righe = self.giro()
         self.assertTrue(any("non riesco a salvare la memoria" in riga for riga in righe))
+
+
+class GitConLeDifese(Mondo):
+    """G38: ogni git del campanello parte con le difese della casa; `gh` resta com'era."""
+
+    def test_ogni_git_ha_le_difese_e_gh_resta_com_era(self):
+        lanciati = []
+
+        def spia(argomenti, **opzioni):
+            lanciati.append((argomenti, opzioni["env"]))
+            return Mondo.esegui(self, argomenti, **opzioni)
+
+        self.esegui = spia
+        with mock.patch.dict(os.environ, {"CHIAVE_DELLA_CASA": "segreta"}):
+            self.giro()
+            self.commit("scritto a mano", "main")
+            self.commit("scritto a mano", "sviluppo")
+            self.spingi("main", "sviluppo")
+            self.giro()
+        difese = ["git", *workspace.OPZIONI_GIT_SICURE]
+        visti = set()
+        for argomenti, ambiente in lanciati:
+            if argomenti[0] == "gh":
+                self.assertIsNone(ambiente)  # eredita tutto: gli servono le credenziali
+                visti.add("gh")
+                continue
+            self.assertEqual(argomenti[:len(difese)], difese)
+            comando = argomenti[len(difese)]
+            visti.add(comando)
+            self.assertEqual(ambiente["GIT_TERMINAL_PROMPT"], "0")
+            if comando not in workspace.COMANDI_GIT_DI_RETE:
+                self.assertNotIn("CHIAVE_DELLA_CASA", ambiente)
+        self.assertEqual(visti, {"gh", "remote", "ls-remote", "fetch", "merge-base", "rev-list", "log"})
+        self.assertEqual(len(self.avvisi), 1)  # e il campanello suona come prima
+
+    def test_un_gancio_nascosto_nella_cartella_non_parte(self):
+        self.giro()
+        segno = self.casa.parent / "gancio-partito"
+        gancio = self.casa / ".git" / "hooks" / "reference-transaction"
+        gancio.parent.mkdir(exist_ok=True)
+        gancio.write_text(f"#!/bin/sh\ntouch '{segno}'\n", encoding="utf-8")
+        gancio.chmod(0o755)
+        self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self.giro()
+        self.assertFalse(segno.exists())
+        self.assertEqual(len(self.avvisi), 1)
+        git(self.casa, "update-ref", "refs/heads/prova", "HEAD")
+        if not segno.exists():
+            self.skipTest("premessa impossibile qui: il «git» di questa macchina non esegue i ganci di un deposito")
 
 
 class FaseDellaPulizia(unittest.TestCase):

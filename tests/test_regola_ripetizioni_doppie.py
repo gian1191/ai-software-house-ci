@@ -33,9 +33,6 @@ _ALL_INDIETRO = (C.MAX_REPEAT, C.MIN_REPEAT)  # le ripetizioni possessive non to
 # (file, espressione) già nel progetto quando è nata questa prova: non si toccano qui, non si aggiungono.
 GIA_PRESENTI = {
     ("tests/test_workflow_mutazioni.py", r"^([ \t]*)permissions:(.*)\n((?:\1[ \t]+.*\n)*)"),
-    ("tools/comandi_distruttivi_regola.py",
-     r"""\b(?:bash|sh|zsh|dash)\s+(?:-[A-Za-z]+\s+)*?-[A-Za-z]*c[A-Za-z]*\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")"""
-     r"""|\beval\s+(?:'([^']*)'|"((?:[^"\\]|\\.)*)")"""),
     ("tools/hooks/cartella_condivisa.py",
      r"""([^\s;&|(){}<>'\"`]*)\{([^{}\s'\"]*,[^{}\s'\"]*|[^{}\s'\".]+\.\.[^{}\s'\".]+)\}([^\s;&|(){}<>'\"`]*)"""),
     ("tools/pubblico_giro.py", r"/Users/|/home/|~/|@\S+\.\S+|https?://"),
