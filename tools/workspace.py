@@ -64,6 +64,34 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
                      *(modello for nome in sorted(sys.stdlib_module_names)
                        for modello in (f"{nome}.py", f"{nome}.pyc", f"{nome}.so", f"{nome}.*.so", f"{nome}/__init__.*"))]
+# G53: i programmi che un guardiano (tools/hooks) o un controllo protetto carica o lancia mentre lavora. Python li
+# esegue prima che il guardiano risponda: se si potessero cambiare, il lucchetto sul guardiano non servirebbe.
+# L'elenco non si tiene a memoria: tests/test_guardiani_import_protetti.py lo confronta con gli import veri e
+# diventa rossa se ne manca uno. Le eccezioni, ognuna con il suo motivo, sono scritte in quella prova.
+PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
+    avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola controllo_utf8 copertura_js
+    copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
+    doc_prima_della_pr fila_precedenza fila_scadenze file_nuovo_sessione fix_con_prova land_senza_rifare
+    limite_claude limite_tempo load_guard modifica_per_ancora modifica_per_funzione notifica_cliccabile
+    notifica_esito ordine_da_eseguire ordine_nomi_file ordine_semplice pacchetti_difetti percorsi
+    percorsi_ordini percorso_sicuro pr_aperte pr_solo_vuoti promozione_avviso promozione_ci
+    promozione_elenco promozione_passi promozione_pubblica promozione_verifica promuovi prove_di_regola
+    prove_senza_suite pubblico_giro pubblico_scanner push_unico qa_verdetto rami_protetti ramo_cervello
+    recinto revisioni_web ricrea_cartella_lavoro riferimento_git riscrittura_sicura risposta_file_intero
+    safe_shell scarico_pacchetti sistema sonar_dopo_land sonar_duplicazione sonar_gate_condizioni sonar_main
+    sonar_segnalazioni sovrascrivibile
+    spazio_disco stima_coda telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
+    verde_pubblico_prova
+""".split())
+# Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
+# verrebbe caricato al posto di quello vero (che sta in tools/hooks o fra i pacchetti installati).
+NOMI_RISERVATI_IN_CIMA = ("comune", "copertura_mutazioni", "copertura_shell", "copertura_totale", "documentazione",
+                          "dotenv", "requests", "tetto_pr_aperte")
+DEFAULT_PROTECTED += [*PROGRAMMI_DEI_GUARDIANI, *(f"{nome}.py" for nome in NOMI_RISERVATI_IN_CIMA)]
+# Accanto a «x.py» Python preferisce «x/__init__.py» o la libreria «x.so»: per ogni programma protetto lo sono anche loro.
+DEFAULT_PROTECTED += [modello.removesuffix(".py") + finale for modello in DEFAULT_PROTECTED
+                      if modello.endswith(".py") and modello.removesuffix(".py") not in sys.stdlib_module_names
+                      for finale in (".pyc", ".so", ".*.so", "/__init__.*")]
 # Nessuna eccezione (7/12/2026, ordine K01): prima ci.yml e sonar-project.properties si
 # potevano scrivere, così un aiutante poteva cambiare le regole con cui viene giudicato.
 ECCEZIONI_PROTETTI: frozenset[str] = frozenset()

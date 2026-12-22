@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import signal
 import unittest
@@ -34,8 +35,8 @@ def _zombie(pid: int) -> bool:
 
 
 def _senza_dubbi():
-    # K99: allo scadere un orfano nato durante il lavoro è un dubbio (codice 125). Sul Mac il sistema accende di
-    # continuo processi suoi senza padre: dove la prova guarda altro, il dubbio si spegne (ha prove sue, sotto).
+    # K99: allo scadere un orfano nato durante il lavoro è un dubbio (codice 125). Dove la prova guarda altro, il
+    # dubbio si spegne (ha prove sue, sotto). G92: le prove più vecchie non ne hanno più bisogno.
     return mock.patch.object(limite_tempo, "_orfani_nuovi", return_value=[])
 
 
@@ -48,8 +49,7 @@ class LimiteTempoTest(unittest.TestCase):
 
     def test_scaduto(self):
         inizio = time.time()
-        with _senza_dubbi():
-            codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
+        codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
         self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
         self.assertLess(time.time() - inizio, 15)
 
@@ -62,8 +62,7 @@ class LimiteTempoTest(unittest.TestCase):
                 f"open({file_pid!r},'w').write(str(f.pid));"
                 "f.wait()"
             )
-            with _senza_dubbi():
-                codice = limite_tempo.esegui_con_limite([sys.executable, "-c", codice_figlio], 2)
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", codice_figlio], 2)
             self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
             with open(file_pid, encoding="utf-8") as f:
                 pid = int(f.read())
@@ -99,8 +98,7 @@ class FiglioStaccatoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cartella:
             file_pid = os.path.join(cartella, "pid")
             inizio = time.time()
-            with _senza_dubbi():
-                codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
             pid = _leggi_numero(file_pid)
             vivo = _esiste(pid)
             if vivo:  # non lasciarlo acceso nemmeno se la prova è rossa
@@ -111,7 +109,7 @@ class FiglioStaccatoTest(unittest.TestCase):
 
     def test_figlio_staccato_trovato_anche_solo_col_segno(self):
         # Senza l'elenco preso allo scadere resta il segno nell'ambiente, che il figlio eredita.
-        with tempfile.TemporaryDirectory() as cartella, _senza_dubbi(), \
+        with tempfile.TemporaryDirectory() as cartella, \
                 mock.patch.object(limite_tempo, "_discendenti", side_effect=OSError("niente elenco")):
             file_pid = os.path.join(cartella, "pid")
             codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
@@ -174,6 +172,20 @@ class ElenchiProcessiTest(unittest.TestCase):
                                     12: (1, "")})
         self.assertIn("-E", run.call_args.args[0])
 
+    def test_elenco_ps_con_il_gruppo(self):
+        uscita = "  10     1    10 /bin/sh -c 7 A=1\n  11    10    10 sleep 30\n  12     1    12\nPID PPID PGID x\n"
+        with mock.patch.object(limite_tempo.subprocess, "run") as run:
+            run.return_value.stdout = uscita
+            processi = limite_tempo._elenco_ps()
+        self.assertEqual(processi, {10: (1, "/bin/sh -c 7 A=1"), 11: (10, "sleep 30"), 12: (1, "")})
+        self.assertEqual(processi.gruppi, {10: 10, 11: 10, 12: 12})
+        self.assertIn("pid=,ppid=,pgid=,command=", run.call_args.args[0])
+
+    def test_elenco_vero_ha_il_gruppo_di_ogni_processo(self):
+        processi = limite_tempo._processi()
+        self.assertEqual(set(processi.gruppi), set(processi))
+        self.assertEqual(processi.gruppi[os.getpid()], os.getpgid(0))
+
     def test_elenco_proc(self):
         with tempfile.TemporaryDirectory() as radice:
             radice = Path(radice)
@@ -192,6 +204,16 @@ class ElenchiProcessiTest(unittest.TestCase):
         self.assertEqual(sorted(processi), [20, 21])
         self.assertEqual(processi[21][0], 20)
         self.assertIn("ASH_LIMITE_TEMPO_SEGNO=xyz", processi[21][1])
+
+    def test_elenco_proc_legge_anche_chi_nasce_mentre_si_legge(self):
+        nomi = [["20"], ["20", "21"], ["20", "21"]]
+        radice = mock.MagicMock()
+        radice.iterdir.side_effect = [[Path(n) for n in giro] for giro in nomi]
+        radice.__truediv__.side_effect = Path
+        with mock.patch.object(limite_tempo, "_leggi_proc", side_effect=lambda c: (1, 9, c.name)) as leggi:
+            elenco = limite_tempo._elenco_proc(radice)
+        self.assertEqual((elenco, elenco.gruppi), ({20: (1, "20"), 21: (1, "21")}, {20: 9, 21: 9}))
+        self.assertEqual(leggi.call_count, 2)  # ognuno una volta sola
 
     def test_processi_sceglie_la_strada(self):
         with mock.patch.object(limite_tempo, "_elenco_proc", return_value={1: (0, "a")}) as proc, \
@@ -418,6 +440,464 @@ class DubbiTest(unittest.TestCase):
         self.assertEqual(noti, {8: "comando", 20: "nipote", 21: "pronipote"})
         limite_tempo._aggiungi_discendenti(8, {8: (1, "comando"), 20: (1, "un altro col suo numero")}, noti)
         self.assertEqual(noti[20], "nipote")  # numero riusato da un altro: non diventa del comando
+
+
+def _identita(versione: int, versione_primo_padre: int):
+    return limite_tempo._Identita(versione=versione, versione_primo_padre=versione_primo_padre)
+
+
+class EstraneoTest(unittest.TestCase):
+    """G92: un orfano nuovo non è un dubbio solo se c'è la prova che non può essere un pezzo del comando."""
+
+    def _scegli(self, padre=1, sessione=51, sistema=False, ancora_acceso=True):
+        """Il 51 è nuovo; il 40 è un processo di prima, solo nella sua sessione; il 900 raccoglie gli orfani."""
+        prima, di_altri = {40: (1, "di prima")}, set()
+        adesso = {**prima, **({51: (padre, "nuovo")} if ancora_acceso else {})}
+        with mock.patch.object(limite_tempo.os, "getsid", side_effect=lambda n: 40 if n == 40 else sessione), \
+                mock.patch.object(limite_tempo, "_processi", return_value=adesso), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=900), \
+                mock.patch.object(limite_tempo, "_nome", return_value="prova"), \
+                mock.patch.object(limite_tempo, "_acceso_dal_sistema", return_value=sistema):
+            dubbi, finiti = limite_tempo._scegli([51], prima, di_altri)
+        return dubbi, finiti, di_altri
+
+    def test_senza_prove_resta_un_dubbio(self):
+        dubbio = ({51: "prova"}, {}, set())
+        self.assertEqual(self._scegli(), dubbio)
+        self.assertEqual(self._scegli(sessione=77), dubbio)  # la sessione di un altro pezzo nuovo
+        self.assertEqual(self._scegli(padre=900), dubbio)  # adottato da chi raccoglie, che non è il processo 1
+
+    def test_con_una_prova_e_di_altri(self):
+        di_altri = ({}, {}, {51})
+        self.assertEqual(self._scegli(padre=40), di_altri)  # l'ha acceso un antenato
+        self.assertEqual(self._scegli(sessione=40), di_altri)
+        self.assertEqual(self._scegli(sistema=True), di_altri)
+
+    def test_la_prova_vale_anche_se_poi_il_programma_finisce(self):
+        self.assertEqual(self._scegli(sessione=40, ancora_acceso=False), ({}, {}, {51}))
+        self.assertEqual(self._scegli(sistema=True, ancora_acceso=False), ({}, {}, {51}))
+        self.assertEqual(self._scegli(ancora_acceso=False), ({}, {51: "prova"}, set()))
+
+    def test_finito_prima_ancora_del_primo_sguardo(self):
+        with mock.patch.object(limite_tempo.os, "getsid", side_effect=ProcessLookupError):
+            di_altri = set()
+            self.assertEqual(limite_tempo._guarda_subito([51], di_altri), {51: None})
+        self.assertEqual(di_altri, set())
+        with mock.patch.object(limite_tempo, "_guarda_subito", return_value={51: None}), \
+                mock.patch.object(limite_tempo, "_processi", return_value={51: (1, "numero preso da un altro")}), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=1), \
+                mock.patch.object(limite_tempo, "_nome", return_value="prova"):
+            self.assertEqual(limite_tempo._scegli([51], {}, set()), ({}, {51: "prova"}))
+
+    def test_sessione_di_prima_solo_se_dentro_c_e_ancora_un_processo_di_prima(self):
+        prima = {10: (1, "sempre acceso"), 20: (1, "finito"), 30: (1, "numero preso da un altro"), 40: (1, "")}
+        adesso = {10: (1, "sempre acceso"), 30: (1, "un altro"), 40: (1, ""), 51: (1, "nuovo")}
+        with mock.patch.object(limite_tempo.os, "getsid", side_effect=lambda n: n + 1000):
+            self.assertEqual(limite_tempo._sessioni_di_prima(prima, adesso), {1010})
+
+    def test_sul_mac_conta_il_primo_padre(self):
+        for launchd, suo, atteso in ((_identita(7, 0), _identita(90, 7), True),  # l'ha acceso launchd
+                                     (_identita(7, 0), _identita(90, 88), False),  # launchd l'ha solo adottato
+                                     (_identita(0, 0), _identita(90, 0), False)):  # macOS che non lo dice: dubbio
+            with self.subTest(atteso=atteso), mock.patch.object(
+                    limite_tempo, "_identita", side_effect=lambda n, u=launchd, s=suo: u if n == 1 else s):
+                self.assertIs(limite_tempo._acceso_dal_sistema(51), atteso)
+
+    def test_identita_letta_dal_sistema(self):
+        def riempi(numero, domanda, _zero, dove, quanto):
+            self.assertEqual((numero, domanda, quanto), (51, 17, 56))
+            dove._obj.versione_primo_padre = 7
+            return 56
+        with mock.patch.object(limite_tempo.ctypes, "CDLL") as libreria:
+            libreria.return_value.proc_pidinfo = mock.Mock(side_effect=riempi)
+            self.assertEqual(limite_tempo._identita(51).versione_primo_padre, 7)
+            libreria.return_value.proc_pidinfo = mock.Mock(return_value=0)  # finito, o vietato
+            self.assertIsNone(limite_tempo._identita(51))
+            libreria.return_value = object()  # Linux: la domanda non esiste
+            self.assertIsNone(limite_tempo._identita(51))
+
+    def test_su_linux_conta_il_servizio(self):
+        with tempfile.TemporaryDirectory() as radice, mock.patch.object(limite_tempo, "PROC", Path(radice)), \
+                mock.patch.object(limite_tempo, "_identita", return_value=None):
+            for numero, gruppo in ((os.getpid(), "0::/system.slice/casa.service\n"),
+                                   (51, "0::/system.slice/casa.service\n"),
+                                   (52, "4:memory:/x.service\n1:name=systemd:/system.slice/altro.service\n0::/\n"),
+                                   (53, "0::/user.slice/user-1000.slice/session-3.scope\n"),
+                                   (54, "4:memory:/altro.service\n")):
+                (Path(radice) / str(numero)).mkdir()
+                (Path(radice) / str(numero) / "cgroup").write_text(gruppo)
+            sistema = {n: limite_tempo._acceso_dal_sistema(n) for n in (51, 52, 53, 54, 55)}
+        self.assertEqual(sistema, {51: False, 52: True, 53: False, 54: False, 55: False})
+
+    def test_sessioni_salta_chi_e_finito(self):
+        with mock.patch.object(limite_tempo.os, "getsid", side_effect=[8, ProcessLookupError, 9]):
+            self.assertEqual(limite_tempo._sessioni([1, 2, 3]), {8, 9})
+
+
+class GiroDeiDubbiTest(unittest.TestCase):
+    """Ogni voce di `giri` è quello che succede in un giro: candidati, dubbi, finiti, di altri."""
+
+    def _dubbi(self, *giri):
+        vuoti = [([], {}, {}, set())] * (limite_tempo.GIRI_DI_CONTROLLO - len(giri))
+        risposte = iter([giro for giro in giri if giro[0]])
+        self.guardati = []
+
+        def scegli(candidati, _prima, di_altri):
+            _, dubbi, finiti, altri = next(risposte)
+            self.guardati.append(candidati)
+            di_altri |= altri
+            return dubbi, {n: nome for n, nome in finiti.items() if n in candidati}
+
+        with mock.patch.object(limite_tempo, "_orfani_nuovi", side_effect=[g[0] for g in [*giri, *vuoti]]) as orfani, \
+                mock.patch.object(limite_tempo.time, "sleep") as pausa, \
+                mock.patch.object(limite_tempo, "_scegli", side_effect=scegli):
+            dubbi = limite_tempo._dubbi({})
+        self.attesa = sum(chiamata.args[0] for chiamata in pausa.call_args_list)
+        return dubbi, orfani.call_count
+
+    def test_un_dubbio_ferma_subito_la_ricerca(self):
+        self.assertEqual(self._dubbi(([51, 52], {52: "a"}, {}, {51})), ({52: "a"}, 1))
+
+    def test_nessun_dubbio_solo_dopo_dieci_giri_con_una_pausa(self):
+        self.assertEqual(self._dubbi(), ({}, 10))
+        self.assertGreaterEqual(self.attesa, 0.4)
+        self.assertEqual(self._dubbi(*[([], {}, {}, set())] * 9, ([51], {51: "a"}, {}, set())), ({51: "a"}, 10))
+
+    def test_chi_finisce_in_uno_o_due_giri_non_e_un_dubbio(self):
+        tanti = {51: "a", 52: "b", 53: "c"}  # tre finiti, ma nello stesso giro
+        self.assertEqual(self._dubbi(([51, 52, 53], {}, tanti, set()), ([54], {}, {54: "d"}, set())), ({}, 10))
+
+    def test_chi_finisce_in_tre_giri_e_un_pezzo_che_si_riaccende(self):
+        self.assertEqual(self._dubbi(([51], {}, {51: "a"}, set()), ([], {}, {}, set()), ([52], {}, {52: "b"}, set()),
+                                     ([53], {}, {53: "c"}, set())), ({51: "a", 52: "b", 53: "c"}, 4))
+
+    def test_chi_e_risultato_di_altri_non_si_guarda_piu(self):
+        # Nei giri dopo il 51 finisce mentre lo si guarda: si sa già che è di altri, non conta.
+        finito = ([51, 52], {}, {51: "a"}, set())
+        self.assertEqual(self._dubbi(([51], {}, {}, {51}), finito, finito, finito), ({}, 10))
+        self.assertEqual(self.guardati, [[51], [52], [52], [52]])
+
+
+class GruppoTest(unittest.TestCase):
+    """G92: il gruppo si legge insieme all'elenco, così si sa di chi è anche un programma che finisce subito dopo."""
+
+    def _orfani(self, gruppo, testo_adesso="di prima"):
+        adesso = limite_tempo._Elenco()
+        adesso.update({40: (1, testo_adesso), 51: (1, "nuovo")} if testo_adesso else {51: (1, "nuovo")})
+        adesso.gruppi.update({40: 400, 51: gruppo} if testo_adesso else {51: gruppo})
+        with mock.patch.object(limite_tempo, "_processi", return_value=adesso), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=1):
+            return limite_tempo._orfani_nuovi({40: (1, "di prima")})
+
+    def test_chi_finisce_subito_dopo_l_elenco_a_ogni_giro(self):
+        for gruppo, atteso in ((400, {}), (51, {51: "prova"})):  # di altri; un pezzo che si riaccende
+            adesso = type("Elenco", (dict,), {})({40: (1, "di prima"), 51: (1, "nuovo")})
+            adesso.gruppi = {40: 400, 51: gruppo}
+            with self.subTest(gruppo=gruppo), \
+                    mock.patch.object(limite_tempo, "_processi", return_value=adesso), \
+                    mock.patch.object(limite_tempo, "_raccoglitore", return_value=1), \
+                    mock.patch.object(limite_tempo, "_nome", return_value="prova"), \
+                    mock.patch.object(limite_tempo, "PAUSA_FRA_I_GIRI", 0), \
+                    mock.patch.object(limite_tempo.os, "getsid", side_effect=ProcessLookupError):
+                self.assertEqual(limite_tempo._dubbi({40: (1, "di prima")}), atteso)
+
+    def test_nel_gruppo_di_un_processo_di_prima_e_di_altri(self):
+        self.assertEqual(self._orfani(400), [])
+
+    def test_in_un_gruppo_nuovo_resta_un_candidato(self):
+        self.assertEqual(self._orfani(51), [51])
+
+    def test_gruppo_di_prima_senza_piu_un_processo_di_prima_non_e_una_prova(self):
+        self.assertEqual(self._orfani(400, testo_adesso=None), [51])  # finito
+        self.assertEqual(self._orfani(400, testo_adesso="un altro"), [51])  # numero preso da un altro
+
+    def test_senza_gruppo_resta_un_candidato(self):
+        with mock.patch.object(limite_tempo, "_processi", return_value={40: (1, "di prima"), 51: (1, "nuovo")}), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=1):
+            self.assertEqual(limite_tempo._orfani_nuovi({40: (1, "di prima")}), [51])
+
+
+class RaccoglitoreTest(unittest.TestCase):
+    def test_orfano_di_chi_raccoglie_e_un_dubbio_anche_se_non_e_un_antenato_visibile(self):
+        io = os.getpid()
+        adesso = {io: (40, "io"), 51: (900, "pezzo adottato"), 53: (99, "nuovo con un padre vivo")}
+        with mock.patch.object(limite_tempo, "_processi", return_value=adesso), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=900):
+            self.assertEqual(limite_tempo._orfani_nuovi({}), [51])
+
+    def test_adottato_dal_processo_1_e_un_dubbio_anche_se_oggi_raccoglie_un_altro(self):
+        # Fa un antenato solo (40), così il processo 1 non entra per altra strada.
+        adesso = {os.getpid(): (40, "io"), 51: (1, "pezzo adottato dal processo 1")}
+        with mock.patch.object(limite_tempo, "_processi", return_value=adesso), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=900), \
+                mock.patch.object(limite_tempo.os, "getsid", return_value=51), \
+                mock.patch.object(limite_tempo, "_nome", return_value="prova"), \
+                mock.patch.object(limite_tempo, "_acceso_dal_sistema", return_value=False):
+            self.assertEqual(limite_tempo._orfani_nuovi({}), [51])
+            self.assertEqual(limite_tempo._scegli([51], {}, set()), ({51: "prova"}, {}))
+
+    def test_se_la_risposta_su_chi_raccoglie_arriva_tardi_l_elenco_si_rifa(self):
+        # Fra l'elenco e il primo sguardo non deve passare tempo: chi è di altri potrebbe finire.
+        for ritardo, elenchi, atteso in ((0, [{51: (1, "a")}], [51]),
+                                         (0.02, [{51: (1, "a")}, {52: (1, "b")}], [52])):
+            with self.subTest(ritardo=ritardo), \
+                    mock.patch.object(limite_tempo, "ELENCO_VECCHIO", 0.01), \
+                    mock.patch.object(limite_tempo, "_processi", side_effect=elenchi), \
+                    mock.patch.object(limite_tempo, "_raccoglitore", side_effect=lambda r=ritardo: time.sleep(r) or 1):
+                self.assertEqual(limite_tempo._orfani_nuovi({}), atteso)
+
+    def test_l_orfano_di_prova_si_accende_una_volta_ogni_pochi_secondi(self):
+        with mock.patch.object(limite_tempo, "_orfano_di_prova", return_value=1) as prova, \
+                mock.patch.object(limite_tempo.time, "monotonic", side_effect=[100, 104.9, 105]):
+            for _ in range(3):
+                self.assertEqual(limite_tempo._raccoglitore(), 1)
+        self.assertEqual([c.args for c in prova.call_args_list], [(20,), (20,), (21,)])
+        limite_tempo._orfano_di_prova.cache_clear()
+        with mock.patch.object(limite_tempo.subprocess, "run") as run:
+            run.return_value.stdout = "7\n"
+            self.assertEqual([limite_tempo._orfano_di_prova(20) for _ in range(3)], [7, 7, 7])
+        limite_tempo._orfano_di_prova.cache_clear()
+        run.assert_called_once()
+
+    def test_orfano_di_prova_finito_male_non_vale(self):
+        limite_tempo._orfano_di_prova.cache_clear()
+        with mock.patch.object(limite_tempo, "ORFANO_DI_PROVA", "print(7); raise SystemExit(1)"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                limite_tempo._orfano_di_prova()
+
+    def test_risposta_che_non_si_capisce_non_vale_come_nessun_dubbio(self):
+        limite_tempo._orfano_di_prova.cache_clear()
+        with mock.patch.object(limite_tempo.subprocess, "run") as run:
+            run.return_value.stdout = ""
+            with self.assertRaises(OSError):
+                limite_tempo._orfano_di_prova()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux ha un raccoglitore diverso dal processo 1")
+    def test_linux_pezzo_adottato_da_un_raccoglitore_che_non_si_vede(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            if os.getuid() == 0:  # da amministratore si legge tutto: la scena passa a un utente qualunque
+                os.chown(cartella, 65534, 65534)
+            file_pid = os.path.join(cartella, "pid")
+            uscita = Path(cartella) / "uscita"  # un file, non un tubo: il nipote acceso terrebbe aperto il tubo
+            with uscita.open("w") as dove:
+                codice = subprocess.run(
+                    [sys.executable, "-c", CODICE_RACCOGLITORE, sys.executable, "-c", CODICE_LIMITE,
+                     CODICE_NIPOTE, file_pid, NIPOTE_DORME], stdout=dove, stderr=subprocess.STDOUT,
+                    timeout=60, check=False, cwd=Path(__file__).resolve().parent.parent).returncode
+            scritto = uscita.read_text()
+            if codice == 77:
+                self.skipTest(f"qui la scena non si può preparare: {scritto.strip()}")
+            pid = _leggi_numero(file_pid)
+            vivo = _spegni(pid)
+        self.assertTrue(vivo)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO, scritto)
+        self.assertIn(f"{pid} = ", scritto)
+
+
+# G92, solo Linux. Tre processi in fila: il primo raccoglie gli orfani (PR_SET_CHILD_SUBREAPER, 36); il secondo non
+# si lascia leggere (PR_SET_DUMPABLE, 4) e così nasconde il primo a chi segue i padri; il terzo è il limite di tempo.
+CODICE_RACCOGLITORE = (
+    "import ctypes,os,subprocess,sys\n"
+    "if os.getuid() == 0:\n"
+    "    os.setgroups([]); os.setgid(65534); os.setuid(65534)\n"
+    "if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:\n"
+    "    print('il sistema non lascia raccogliere gli orfani'); sys.exit(77)\n"
+    "figlio = os.fork()\n"
+    "if figlio == 0:\n"
+    "    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+    "    os._exit(subprocess.run(sys.argv[1:]).returncode)\n"
+    "sys.exit(os.waitstatus_to_exitcode(os.waitpid(figlio, 0)[1]))\n"
+)
+CODICE_LIMITE = (
+    "import os,sys\n"
+    "from tools import limite_tempo\n"
+    "if os.getppid() in limite_tempo._processi():\n"
+    "    print('il secondo processo si lascia leggere'); sys.exit(77)\n"
+    "limite_tempo.INTERVALLO_ELENCO = 100\n"  # nessuno vede il nipote mentre il comando lavora
+    "sys.exit(limite_tempo.esegui_con_limite([sys.executable, '-c', sys.argv[1], sys.argv[2], '0', sys.argv[3]], 3))\n"
+)
+
+
+# G92: un programma di altri, nato durante il lavoro e rimasto senza padre, ma nella sessione di chi lancia le prove.
+CODICE_DI_ALTRI = (
+    "import os,sys,time\n"
+    "if os.fork()==0:\n"
+    "    open(sys.argv[1],'w').write(str(os.getpid()))\n"
+    "    time.sleep(30)\n"
+    "os._exit(0)\n"
+)
+# Un programma di altri che accende di continuo orfani che durano 5 centesimi di secondo.
+CODICE_BREVI_DI_ALTRI = (
+    "import os,time\n"
+    "fine = time.time() + 20\n"
+    "while time.time() < fine:\n"
+    "    figlio = os.fork()\n"
+    "    if figlio == 0:\n"
+    "        if os.fork() == 0:\n"
+    "            time.sleep(0.05)\n"
+    "        os._exit(0)\n"
+    "    os.waitpid(figlio, 0)\n"
+    "    time.sleep(0.05)\n"
+)
+# Il modo classico di mettersi da parte: sessione nuova, poi un altro figlio, e il capo della sessione muore. Il
+# pezzo che resta sta quindi in una sessione nuova che ha il numero di un altro.
+CODICE_DUE_VOLTE_STACCATO = (
+    "import os,sys,time\n"
+    "if os.fork()==0:\n"
+    "    os.setsid()\n"
+    "    if os.fork()==0:\n"
+    "        os.chdir('/')\n"
+    "        os.execve(sys.executable, [sys.executable, '-c', sys.argv[2], sys.argv[1]], {})\n"
+    "    os._exit(0)\n"
+    "time.sleep(30)\n"
+)
+
+
+# Un pezzo staccato che si riaccende di continuo: ogni volta accende una copia di sé, con un numero nuovo, e finisce.
+STAFFETTA = (
+    "import os,sys,time\n"
+    "fine = time.time() + 12\n"
+    "while time.time() < fine and not os.path.exists(sys.argv[1] + '.basta'):\n"
+    "    if os.fork(): os._exit(0)\n"
+    "    time.sleep(0.02)\n"
+    "    open(sys.argv[1],'w').write(str(os.getpid()))\n"
+    "open(sys.argv[1] + '.finita','w').close()\n"
+)
+
+
+class LavoroVeroTest(unittest.TestCase):
+    def _scade(self, cartella, comando):
+        with mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 100), mock.patch("sys.stderr") as errore:
+            codice = limite_tempo.esegui_con_limite(comando, 2)
+        scritto = "".join(c.args[0] for c in errore.write.call_args_list)
+        pid = _leggi_numero(os.path.join(cartella, "pid"))
+        return codice, pid, _spegni(pid), scritto
+
+    def test_programma_di_altri_nato_durante_il_lavoro_non_e_un_dubbio(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            altro = [sys.executable, "-c", CODICE_DI_ALTRI, os.path.join(cartella, "pid")]
+            avvio = threading.Timer(0.5, subprocess.run, [altro])
+            avvio.start()
+            codice, pid, vivo, scritto = self._scade(cartella, ["sleep", "30"])
+            avvio.join()
+        self.assertTrue(vivo, "il programma di altri doveva essere acceso: la prova non guarda niente")
+        self.assertNotIn(str(pid), scritto)
+        self.assertEqual(codice, limite_tempo.CODICE_SCADUTO, scritto)
+
+    def test_programmi_di_altri_che_finiscono_subito_dopo_un_elenco_lento_non_sono_un_dubbio(self):
+        # Come sul Mac, dove l'elenco è più lento: quando si guarda, il programma di altri è già finito.
+        vero = limite_tempo._processi
+
+        def lento():
+            elenco = vero()
+            time.sleep(0.06)
+            return elenco
+
+        with mock.patch.object(limite_tempo, "_processi", side_effect=lento):
+            self.test_programmi_di_altri_che_nascono_e_finiscono_di_continuo_non_sono_un_dubbio()
+
+    def test_programmi_di_altri_che_nascono_e_finiscono_di_continuo_non_sono_un_dubbio(self):
+        with subprocess.Popen([sys.executable, "-c", CODICE_BREVI_DI_ALTRI], start_new_session=True) as altri:
+            try:
+                with mock.patch("sys.stderr") as errore:
+                    codici = [limite_tempo.esegui_con_limite(["sleep", "30"], 1) for _ in range(2)]
+                self.assertIsNone(altri.poll(), "i programmi di altri dovevano essere accesi")
+            finally:
+                altri.kill()
+        scritto = "".join(c.args[0] for c in errore.write.call_args_list)
+        self.assertEqual(codici, [limite_tempo.CODICE_SCADUTO] * 2, scritto)
+
+    def test_pezzo_staccato_due_volte_e_un_dubbio(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            codice, pid, vivo, scritto = self._scade(cartella, [
+                sys.executable, "-c", CODICE_DUE_VOLTE_STACCATO, os.path.join(cartella, "pid"), NIPOTE_DORME])
+        self.assertTrue(vivo)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+        self.assertRegex(scritto, rf"{pid} = \w")
+
+    def test_pezzo_che_si_riaccende_di_continuo_e_un_dubbio(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            file_pid = os.path.join(cartella, "pid")
+            with mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 100), mock.patch("sys.stderr"):
+                codice = limite_tempo.esegui_con_limite(
+                    [sys.executable, "-c", CODICE_DUE_VOLTE_STACCATO, file_pid, STAFFETTA], 2)
+            finita = Path(file_pid + ".finita")
+            accesa = not finita.exists()
+            Path(file_pid + ".basta").touch()
+            for _ in range(100):  # non lasciarla accesa
+                if finita.exists():
+                    break
+                time.sleep(0.05)
+        self.assertTrue(accesa)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+
+    def test_pezzo_nella_sessione_che_ha_preso_un_numero_tornato_libero_e_un_dubbio(self):
+        # Una sessione di prima finisce durante il lavoro. Il pezzo, vero, sta in una sessione nuova con lo stesso
+        # numero: la coincidenza si finge, perché solo un amministratore può scegliere il numero.
+        vero = os.getsid
+        with tempfile.TemporaryDirectory() as cartella, \
+                subprocess.Popen(["sleep", "1"], start_new_session=True) as vecchio:
+            file_pid = Path(cartella) / "pid"
+            for _ in range(50):  # aspetta che la sessione di prima ci sia davvero
+                if vero(vecchio.pid) == vecchio.pid:
+                    break
+                time.sleep(0.02)
+
+            def sessione(numero):
+                pezzo = file_pid.read_text() if file_pid.exists() else ""
+                return vecchio.pid if str(numero) == pezzo else vero(numero)
+
+            with mock.patch.object(limite_tempo.os, "getsid", side_effect=sessione):
+                codice, pid, vivo, scritto = self._scade(cartella, [
+                    sys.executable, "-c", CODICE_DUE_VOLTE_STACCATO, str(file_pid), NIPOTE_DORME])
+        self.assertTrue(vivo)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO, scritto)
+        self.assertIn(f"{pid} = ", scritto)
+
+
+class NomeTest(unittest.TestCase):
+    def test_nome_di_un_processo_vero_senza_argomenti(self):
+        with subprocess.Popen(["sleep", "30"]) as p:
+            try:
+                scritto = limite_tempo._nomi({p.pid: limite_tempo._nome(p.pid)})
+            finally:
+                p.kill()
+        self.assertEqual(scritto, f"{p.pid} ({p.pid} = sleep)")
+
+    def test_nome_che_non_si_lascia_leggere(self):
+        with tempfile.TemporaryDirectory() as radice, mock.patch.object(limite_tempo, "PROC", Path(radice)):
+            (Path(radice) / "5").mkdir()
+            (Path(radice) / "5" / "comm").write_bytes(b"\xff\xfe\n")
+            self.assertEqual(limite_tempo._nome(5), "nome sconosciuto")
+
+    def test_nome_da_ps_senza_cartella_e_senza_segni_strani(self):
+        with mock.patch.object(limite_tempo, "PROC", Path("/non/esiste")), \
+                mock.patch.object(limite_tempo.subprocess, "run") as run:
+            run.return_value.stdout = "/usr/libexec/un nome\x1b[31m\n"
+            self.assertEqual(limite_tempo._nome(5), "un nome[31m")
+            run.side_effect = subprocess.CalledProcessError(1, "ps")
+            self.assertEqual(limite_tempo._nome(5), "nome sconosciuto")
+
+
+class SpentoTest(unittest.TestCase):
+    def test_finito_e_non_raccolto_non_e_acceso(self):
+        def campi(stato, fili):
+            return [stato, "1"] + ["0"] * 15 + [fili]
+        self.assertTrue(limite_tempo._spento(campi("Z", "1")))
+        self.assertTrue(limite_tempo._spento(campi("Z", "0")))
+        self.assertFalse(limite_tempo._spento(campi("Z", "3")))  # finito solo il primo filo: lavora ancora
+        self.assertFalse(limite_tempo._spento(campi("S", "1")))
+        self.assertTrue(limite_tempo._spento(["Z", "1"]))
+
+    def test_elenco_proc_salta_chi_e_finito(self):
+        with tempfile.TemporaryDirectory() as radice:
+            for numero, stato in (("20", "S 1 20"), ("21", "Z 1 20"), ("22", "S 1")):  # l'ultimo è una riga tronca
+                cartella = Path(radice) / numero
+                cartella.mkdir()
+                (cartella / "stat").write_text(f"{numero} (x) {stato}")
+                (cartella / "cmdline").write_bytes(b"x")
+                (cartella / "environ").write_bytes(b"")
+            self.assertEqual(sorted(limite_tempo._elenco_proc(Path(radice))), [20])
 
 
 if __name__ == "__main__":

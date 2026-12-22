@@ -1,0 +1,368 @@
+"""O12: il programmino che chiede a Oracle la macchina gratuita. Qui l'attrezzo di Oracle è finto."""
+import fcntl
+import io
+import json
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from tools import oracle_posto as op
+
+SEGRETO = "CHIAVEFINTARICONOSCIBILE"
+CONTO = f"ocid1.tenancy.oc1..{SEGRETO}conto"
+ADESSO = datetime(2027, 1, 20, 12, 0, tzinfo=timezone.utc)
+A1 = "VM.Standard.A1.Flex"
+ESAURITI = ("InternalError", "Out of host capacity.", 500)
+
+
+def esito(dati=None, codice=0, errore=""):
+    # L'attrezzo vero, quando l'elenco è vuoto, non scrive niente.
+    uscita = json.dumps({"data": dati}) if dati else ""
+    return subprocess.CompletedProcess([], codice, uscita, errore)
+
+
+def rifiuto(codice, messaggio, stato):
+    corpo = {"code": codice, "message": messaggio, "status": stato, "opc-request-id": SEGRETO}
+    return esito(codice=1, errore=f"Warning: {SEGRETO}\nServiceError:\n{json.dumps(corpo, indent=4)}\n")
+
+
+def macchina(nome=op.NOME, stato="RUNNING", forma=A1):
+    return {"display-name": nome, "lifecycle-state": stato, "shape": forma, "id": f"ocid1.instance.{SEGRETO}",
+            "availability-domain": "Xy:EU-MILAN-1-AD-1"}
+
+
+def copia(giorni, stato="AVAILABLE", disco="ocid1.bootvolume.x", nome=None):
+    quando = ADESSO - timedelta(days=giorni)
+    return {"id": f"ocid1.bootvolumebackup.{giorni}", "display-name": nome or f"{op.NOME_COPIA}{giorni}",
+            "lifecycle-state": stato, "time-created": quando.isoformat(), "boot-volume-id": disco}
+
+
+class Finto:
+    """L'attrezzo «oci» finto: risponde secondo il comando e ricorda tutto quello che gli viene chiesto."""
+
+    def __init__(self, *lanci, **cambi):
+        self.lanci = list(lanci)
+        self.chiamate = []
+        self.opzioni = []
+        self.risposte = {
+            "iam region-subscription list": esito([{"region-name": "eu-parigi-1", "is-home-region": False},
+                                                   {"region-name": "eu-milan-1", "is-home-region": True}]),
+            "iam availability-domain list": esito([{"compartment-id": CONTO, "name": "Xy:EU-MILAN-1-AD-1"}]),
+            "compute image list": esito([{"id": "ocid1.image.x"}]),
+            "network subnet list": esito([{"id": "ocid1.subnet.chiusa", "prohibit-public-ip-on-vnic": True},
+                                          {"id": "ocid1.subnet.x", "prohibit-public-ip-on-vnic": False}]),
+            "compute instance list": esito(),
+            "compute boot-volume-attachment list": esito([{"boot-volume-id": "ocid1.bootvolume.x"}]),
+            "bv boot-volume-backup list": esito(),
+            "bv backup list": esito(),
+            "bv boot-volume-backup create": esito({"id": "ocid1.bootvolumebackup.nuova"}),
+            "bv boot-volume-backup delete": esito(),
+            **{nome.replace("_", " ").replace("  ", "-"): r for nome, r in cambi.items()},
+        }
+
+    def __call__(self, comando, **opzioni):
+        self.chiamate.append(comando)
+        self.opzioni.append(opzioni)
+        parti = comando[comando.index("--no-retry") + 1:]
+        if parti[0] == "--region":
+            parti = parti[2:]
+        nome = " ".join(parti[:3])
+        risposta = self.lanci.pop(0) if nome == "compute instance launch" else self.risposte[nome]
+        if isinstance(risposta, list):
+            risposta = risposta.pop(0)
+        if isinstance(risposta, BaseException):
+            raise risposta
+        return risposta
+
+    def quante(self, nome):
+        return [c for c in self.chiamate if nome in " ".join(c)]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        temporanea = tempfile.TemporaryDirectory()
+        self.addCleanup(temporanea.cleanup)
+        self.cartella = Path(temporanea.name)
+        self.chiave = self.cartella / "chiave.pub"
+        self.chiave.write_text(f"ssh-ed25519 {SEGRETO}\n", encoding="utf-8")
+        self.pause = []
+        self.avvisi = []
+
+    def lancia(self, finto, *argomenti, dormi=None):
+        uscita = io.StringIO()
+        if "copia" not in argomenti and "--chiave-pubblica" not in argomenti:
+            argomenti = (*argomenti, "--chiave-pubblica", str(self.chiave))
+        with redirect_stdout(uscita), redirect_stderr(uscita), \
+                mock.patch.object(op.sistema, "cartella_registri", return_value=self.cartella):
+            codice = op.main(list(argomenti), esegui=finto, dormi=dormi or self.pause.append,
+                             avvisa=lambda *a: self.avvisi.append(a), adesso=lambda: ADESSO)
+        registro = self.cartella / op.REGISTRO
+        self.scritto = uscita.getvalue() + (registro.read_text(encoding="utf-8") if registro.exists() else "")
+        # In ogni prova: niente chiavi e niente codici del conto, né a video, né nel registro, né nell'avviso.
+        for testo in (self.scritto, str(self.avvisi)):
+            self.assertNotIn(SEGRETO, testo)
+            self.assertNotIn("ocid1.", testo)
+        return codice
+
+
+class ChiediTest(Base):
+    def test_creata_avvisa_una_volta_e_si_ferma(self):
+        finto = Finto(esito(macchina(stato="PROVISIONING")))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [])
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertIn("la macchina Oracle c'è", self.avvisi[0][0])
+        self.assertIn("compute instance launch", " ".join(finto.chiamate[-1]))
+
+    def test_il_comando_chiede_solo_la_misura_gratuita(self):
+        finto = Finto(esito(macchina(stato="PROVISIONING")))
+        self.lancia(finto, "--profilo", "CASA")
+        lancio = finto.chiamate[-1]
+        self.assertEqual(lancio[:6], ["oci", "--profile", "CASA", "--no-retry", "--region", "eu-milan-1"])
+        coppie = dict(zip(lancio[9::2], lancio[10::2], strict=True))
+        self.assertEqual(coppie["--shape"], A1)
+        self.assertEqual(json.loads(coppie["--shape-config"]), {"ocpus": 2, "memoryInGBs": 12})
+        self.assertEqual(coppie["--compartment-id"], CONTO)
+        self.assertEqual(coppie["--image-id"], "ocid1.image.x")
+        self.assertEqual(coppie["--subnet-id"], "ocid1.subnet.x")
+        self.assertEqual(coppie["--ssh-authorized-keys-file"], str(self.chiave))
+        self.assertEqual(coppie["--display-name"], op.NOME)
+        self.assertEqual(finto.opzioni[-1]["stdin"], subprocess.DEVNULL)
+        self.assertGreater(finto.opzioni[-1]["timeout"], 0)
+
+    def test_posti_esauriti_riprova_con_le_pause_giuste(self):
+        esauriti = [rifiuto(*ESAURITI) for _ in range(5)]
+        finto = Finto(*esauriti, esito(macchina(stato="PROVISIONING")))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [300, 600, 1200, 1800, 1800])
+        self.assertEqual(len(finto.quante("instance launch")), 6)
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertIn("riprovo fra 5 minuti", self.scritto)
+        self.assertIn("riprovo fra 30 minuti", self.scritto)
+
+    def test_anche_l_altra_frase_di_posti_esauriti(self):
+        altra = rifiuto("InternalError", f"Out of capacity for shape {A1} in availability domain AD-1.", 500)
+        self.assertEqual(self.lancia(Finto(altra, esito(macchina()))), 0)
+        self.assertEqual(self.pause, [300])
+
+    def test_prova_ogni_zona_prima_di_aspettare(self):
+        zone = esito([{"compartment-id": CONTO, "name": n} for n in ("AD-1", "AD-2")])
+        finto = Finto(rifiuto(*ESAURITI), esito(macchina()), iam_availability__domain_list=zone)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [])
+        self.assertIn("AD-2", finto.chiamate[-1])
+
+    def test_un_altro_errore_si_ferma_e_lo_dice(self):
+        casi = {"NotAuthenticated": 401, "LimitExceeded": 400, "TooManyRequests": 429, SEGRETO: 500,
+                "InternalError": 500}
+        for codice, stato in casi.items():
+            with self.subTest(codice=codice):
+                self.avvisi.clear()
+                finto = Finto(rifiuto(codice, f"guasto {SEGRETO}", stato))
+                self.assertEqual(self.lancia(finto), 1)
+                self.assertEqual(self.pause, [])
+                self.assertEqual(len(finto.quante("instance launch")), 1)
+                self.assertEqual(len(self.avvisi), 1)
+                self.assertTrue(self.avvisi[0][0].startswith("Serve te"))
+        self.assertIn("LimitExceeded", self.scritto)
+
+    def test_errori_che_non_sono_di_oracle(self):
+        casi = (esito(codice=2, errore=f"Usage: oci {SEGRETO}"), esito(codice=1, errore="ServiceError:\n{rotto"),
+                subprocess.CompletedProcess([], 0, f"non è json {SEGRETO}", ""),
+                subprocess.CompletedProcess([], 0, f'["{SEGRETO}"]', ""),
+                subprocess.TimeoutExpired(["oci", CONTO], 1, output=SEGRETO), FileNotFoundError(SEGRETO),
+                RuntimeError(SEGRETO))
+        for guasto in casi:
+            with self.subTest(guasto=type(guasto).__name__):
+                self.avvisi.clear()
+                self.assertEqual(self.lancia(Finto(guasto)), 1)
+                self.assertEqual((self.pause, len(self.avvisi)), ([], 1))
+
+    def test_dice_posti_esauriti_solo_se_lo_dice_il_messaggio(self):
+        # La frase in un altro campo, o fuori dalla risposta, non basta per riprovare.
+        corpo = {"code": "NotAuthenticated", "message": "no", "altro": "Out of host capacity."}
+        finto = Finto(esito(codice=1, errore=f"Out of host capacity.\nServiceError:\n{json.dumps(corpo)}"))
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual(self.pause, [])
+
+    def test_la_macchina_creata_ma_gia_spenta_non_vale(self):
+        self.assertEqual(self.lancia(Finto(esito(macchina(stato="TERMINATED")))), 1)
+        self.assertTrue(self.avvisi[0][0].startswith("Serve te"))
+
+    def test_forma_a_pagamento_rifiutata_prima_di_chiedere(self):
+        for forma in ("VM.Standard.E5.Flex", "VM.Standard.A2.Flex", "vm.standard.a1.flex", ""):
+            with self.subTest(forma=forma):
+                finto = Finto()
+                self.assertEqual(self.lancia(finto, "--forma", forma), 1)
+                self.assertEqual(finto.chiamate, [])
+        self.assertIn("a pagamento", self.scritto)
+        with self.assertRaises(op.Fermo):
+            op.misure("BM.GPU4.8")
+
+    def test_se_la_macchina_c_e_gia_non_ne_chiede_un_altra(self):
+        finto = Finto(compute_instance_list=esito([macchina(stato="STOPPED")]))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(finto.quante("instance launch"), [])
+        self.assertEqual(len(self.avvisi), 1)
+
+    def test_ricontrolla_prima_di_ogni_richiesta(self):
+        elenchi = [esito(), esito([macchina()])]
+        finto = Finto(rifiuto(*ESAURITI), compute_instance_list=elenchi)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+
+    def test_un_altra_macchina_arm_farebbe_pagare(self):
+        finto = Finto(compute_instance_list=esito([macchina(nome="altra")]))
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual(finto.quante("instance launch"), [])
+        self.assertIn("si pagherebbe", self.scritto)
+
+    def test_macchine_cancellate_o_di_altra_forma_non_contano(self):
+        vecchie = esito([macchina(stato="TERMINATED"), macchina(nome="micro", forma="VM.Standard.E2.1.Micro")])
+        finto = Finto(esito(macchina()), compute_instance_list=vecchie)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+
+    def test_due_copie_insieme_la_seconda_esce(self):
+        with open(self.cartella / op.TURNO, "w", encoding="utf-8") as prima:
+            fcntl.flock(prima, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finto = Finto()
+            self.assertEqual(self.lancia(finto), 3)
+            self.assertEqual((finto.chiamate, self.avvisi), ([], []))
+        self.assertIn("già acceso", self.scritto)
+        self.assertEqual(self.lancia(Finto(esito(macchina()))), 0)
+
+    def test_il_turno_resta_preso_mentre_aspetta(self):
+        secondi = []
+
+        def dormi(_):
+            dentro = Finto()
+            with redirect_stdout(io.StringIO()):
+                secondi.append(op.main(["--chiave-pubblica", str(self.chiave)], esegui=dentro))
+            self.assertEqual(dentro.chiamate, [])
+
+        self.assertEqual(self.lancia(Finto(rifiuto(*ESAURITI), esito(macchina())), dormi=dormi), 0)
+        self.assertEqual(secondi, [3])
+
+    def test_chiave_e_profilo_sbagliati_si_fermano_prima(self):
+        privata = self.cartella / "chiave"
+        privata.write_text(SEGRETO, encoding="utf-8")
+        for argomenti in (("--chiave-pubblica", str(privata)), ("--chiave-pubblica", str(self.cartella / "no.pub")),
+                          ("--profilo", f"--{SEGRETO}"), ("--profilo", f"a {SEGRETO}")):
+            with self.subTest(argomenti=argomenti[0]):
+                finto = Finto()
+                argomenti = argomenti if argomenti[0] == "--chiave-pubblica" else (
+                    f"{argomenti[0]}={argomenti[1]}",)
+                self.assertEqual(self.lancia(finto, *argomenti), 1)
+                self.assertEqual(finto.chiamate, [])
+
+    def test_quello_che_manca_su_oracle_si_dice(self):
+        casi = {"iam_region__subscription_list": "zona di casa", "compute_image_list": "Ubuntu",
+                "network_subnet_list": "rete", "iam_availability__domain_list": "strana"}
+        for comando, parola in casi.items():
+            with self.subTest(comando=comando):
+                finto = Finto(**{comando: esito()})
+                self.assertEqual(self.lancia(finto), 1)
+                self.assertIn(parola, self.avvisi[-1][1])
+                self.assertEqual(finto.quante("instance launch"), [])
+
+    def test_fermato_da_tastiera(self):
+        self.assertEqual(self.lancia(Finto(rifiuto(*ESAURITI)), dormi=mock.Mock(side_effect=KeyboardInterrupt)), 130)
+        self.assertEqual(self.avvisi, [])
+
+
+class CopiaTest(Base):
+    def copia(self, *copie, blocchi=(), **cambi):
+        self.finto = Finto(compute_instance_list=esito([macchina()]), bv_boot__volume__backup_list=esito(list(copie)),
+                           bv_backup_list=esito(list(blocchi)), **cambi)
+        codice = self.lancia(self.finto, "copia")
+        self.fatte = len(self.finto.quante("boot-volume-backup create"))
+        self.tolte = [c[c.index("--boot-volume-backup-id") + 1] for c in self.finto.quante("boot-volume-backup delete")]
+        return codice
+
+    def test_la_prima_copia(self):
+        self.assertEqual(self.copia(), 0)
+        self.assertEqual((self.fatte, self.tolte, self.avvisi), (1, [], []))
+        nuova = self.finto.chiamate[-1]
+        self.assertIn("ocid1.bootvolume.x", nuova)
+        self.assertIn(f"{op.NOME_COPIA}2027-01-20", nuova)
+
+    def test_meno_di_una_settimana_non_fa_niente(self):
+        self.assertEqual(self.copia(copia(3), copia(10)), 0)
+        self.assertEqual((self.fatte, self.tolte), (0, []))
+
+    def test_una_copia_rotta_non_conta_come_copia_della_settimana(self):
+        self.assertEqual(self.copia(copia(3, stato="FAULTY"), copia(10)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, []))
+
+    def test_alla_quinta_toglie_la_piu_vecchia_e_poi_copia(self):
+        self.assertEqual(self.copia(copia(14), copia(35), copia(7), copia(28), copia(21)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.35"]))
+        ordine = [" ".join(c) for c in self.finto.chiamate[-2:]]
+        self.assertIn("delete", ordine[0])
+        self.assertIn("--wait-for-state TERMINATED", ordine[0])
+        self.assertIn("create", ordine[1])
+
+    def test_se_togliere_non_riesce_non_copia(self):
+        no = rifiuto("NotAuthorizedOrNotFound", SEGRETO, 404)
+        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28, 35)), bv_boot__volume__backup_delete=no), 1)
+        self.assertEqual((self.fatte, len(self.avvisi)), (0, 1))
+
+    def test_le_copie_di_altri_non_si_toccano(self):
+        # Contano nel tetto di cinque, ma il programma cancella solo le sue.
+        altre = [copia(40, nome="a mano"), copia(41, disco="ocid1.bootvolume.altro")]
+        self.assertEqual(self.copia(*altre, copia(7), copia(14), blocchi=[copia(50)]), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.14"]))
+
+    def test_mai_togliere_l_unica_copia_nostra_ne_superare_cinque(self):
+        altre = [copia(g, nome="a mano") for g in (40, 41, 42, 43)]
+        for nostre in ([copia(7)], [copia(7), copia(14)], [copia(7, stato="FAULTY")]):
+            with self.subTest(nostre=len(nostre)):
+                self.assertEqual(self.copia(*altre, *nostre), 1)
+                self.assertEqual((self.fatte, self.tolte), (0, []))
+        self.assertIn("cinque", self.scritto)
+
+    def test_le_copie_gia_cancellate_non_contano(self):
+        self.assertEqual(self.copia(*(copia(g, stato="TERMINATED") for g in range(1, 9))), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, []))
+
+    def test_senza_macchina_o_disco_si_ferma(self):
+        self.assertEqual(self.lancia(Finto(), "copia"), 1)
+        self.assertIn("ancora", self.scritto)
+        self.assertEqual(self.copia(compute_boot__volume__attachment_list=esito()), 1)
+        self.assertEqual(self.fatte, 0)
+
+    def test_una_data_strana_si_ferma(self):
+        strana = {**copia(7), "time-created": SEGRETO}
+        self.assertEqual(self.copia(strana), 1)
+        self.assertEqual((self.fatte, self.tolte), (0, []))
+
+
+class AvvioTest(Base):
+    def test_l_avviso_vero_passa_dalla_strada_comune(self):
+        with mock.patch.object(op.notifica_esito, "manda") as manda, redirect_stdout(io.StringIO()), \
+                mock.patch.object(op.sistema, "cartella_registri", return_value=self.cartella):
+            op.main(["--chiave-pubblica", str(self.chiave)], esegui=Finto(esito(macchina())))
+        titolo, testo = manda.call_args.args
+        self.assertEqual(titolo, "Riuscito: la macchina Oracle c'è")
+        self.assertIn("\nTu: ", testo)
+
+    def test_da_riga_di_comando_senza_attrezzo(self):
+        ambiente = {"PATH": str(self.cartella), "HOME": str(self.cartella)}
+        with mock.patch.dict("os.environ", ambiente), redirect_stdout(io.StringIO()) as uscita, \
+                mock.patch("tools.notifica_esito.manda"), mock.patch.dict(sys.modules), \
+                mock.patch.object(sys, "argv", ["oracle_posto", "copia"]), self.assertRaises(SystemExit) as fine:
+            sys.modules.pop("tools.oracle_posto")
+            runpy.run_module("tools.oracle_posto", run_name="__main__")
+        self.assertEqual(fine.exception.code, 1)
+        self.assertIn("attrezzo di Oracle", uscita.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
