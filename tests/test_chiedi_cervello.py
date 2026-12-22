@@ -270,6 +270,48 @@ class ComandoTest(ProgettoFinto):
         self.assertIn("Uso:", r.stdout)
 
 
+class SigleConLetteraTest(ProgettoFinto):
+    """Ordine G70b: una sigla con la lettera minuscola in fondo (G96b) si trova comunque scritta in tre modi."""
+
+    def setUp(self):
+        super().setUp()
+        nodi = NODI + [{"id": "ordine:G96", "stato": "fatto"}, {"id": "ordine:G96b", "stato": "da fare"}]
+        dati = dict(DATI)
+        dati["cervello/grafo.json"] = json.dumps({"versione": 1, "nodi": nodi,
+                                                  "fili": [{"da": d, "a": a, "tipo": t} for d, a, t in FILI]})
+        dati["cervello/schede/ordini/G96.md"] = "# Scheda ordine G96 madre\n"
+        dati["cervello/schede/ordini/G96b.md"] = "# Scheda ordine G96b con la lettera\n"
+        self.scrivi_ramo(dati)
+
+    def test_le_tre_scritture_trovano_l_ordine_con_la_lettera(self):
+        for scritta in ("G96b", "g96b", "G96B"):
+            with self.subTest(scritta):
+                r = self.chiedi("ordine", scritta)
+                self.assertIn("G96b con la lettera", r)
+                self.assertNotIn("Non trovo", r)
+
+    def test_la_sigla_madre_trova_la_madre(self):
+        for scritta in ("G96", "g96"):
+            with self.subTest(scritta):
+                r = self.chiedi("ordine", scritta)
+                self.assertIn("G96 madre", r)
+                self.assertNotIn("con la lettera", r)
+
+    def test_senza_tipo_la_sigla_con_lettera_e_un_ordine(self):
+        self.assertEqual(cc.indovina("G96b"), "ordine")
+        self.assertEqual(cc.indovina("g96b"), "ordine")
+
+    def test_sigla_che_non_esiste_resta_non_trovo(self):
+        self.assertIn("Non trovo l'ordine «G96C»", self.chiedi("ordine", "g96c"))
+
+    def test_sessioni_e_biglietti_con_sigle_in_maiuscolo_si_trovano_anche_in_minuscolo(self):
+        self.assertIn("Sessione L01", self.chiedi("sessione", "l01"))
+        self.assertIn("Sessione L01", self.chiedi("sessione", "L01"))
+        self.assertIn("BIGLIETTO L01", self.chiedi("consegna", "l01"))
+        self.assertIn("BIGLIETTO L01", self.chiedi("consegna", "L01"))
+        self.assertIn("Non trovo la sessione «L99»", self.chiedi("sessione", "l99"))
+
+
 class FoglioDelleRegoleTest(unittest.TestCase):
     def test_tre_righe_mandano_alla_portineria(self):
         testo = (RADICE / "CLAUDE.md").read_text(encoding="utf-8")
