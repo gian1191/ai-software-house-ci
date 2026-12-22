@@ -595,7 +595,9 @@ def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float 
                 pagina.wait_for_timeout(1500)
                 guardiano.guarda(pagina)
                 limite = orologio() + secondi
-                storia = _tocca(pagina, guardiano, indirizzo, random.Random(seme), gesti,
+                # caso con il seme, apposta: deve ridare gli stessi gesti e non protegge nessun segreto
+                caso = random.Random(seme)  # noqa: S311
+                storia = _tocca(pagina, guardiano, indirizzo, caso, gesti,
                                 lambda: orologio() >= limite)
             finally:
                 browser.close()
