@@ -103,7 +103,8 @@ def _elenco_proc(radice: Path = PROC) -> dict[int, tuple[int, str]]:
     """numero → (padre, comando e ambiente) dei processi di cui si legge l'ambiente in /proc (quelli dell'utente).
 
     Leggerli tutti richiede tempo: alla fine si leggono anche quelli nati nel frattempo, che sono pochi."""
-    processi, letti = _Elenco(), set()
+    processi = _Elenco()
+    letti: set[str] = set()
     for _ in range(LETTURE_DI_PROC):
         nati = {c.name for c in radice.iterdir() if c.name.isdigit()} - letti
         letti |= nati
