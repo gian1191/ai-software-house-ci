@@ -1,6 +1,7 @@
 """Ordine B88: il giro dei rami locali (tools/rami_locali_pubblica.sh) fa giudicare ogni lavoro dal Revisore della casa.
 
-Git vero: una casa con origin (main e sviluppo) e tre rami ai/<tema> con la loro cartella in work/.
+Git vero: una casa con origin (main e sviluppo) e tre lavori della casa (G63: il giro prende solo quelli)
+con la loro cartella in work/: «furbo» è pr-11, «onesto» è pr-12, «unito» è pr-13.
 - «furbo» porta un suo tools/revisore_cli.py che approva sempre: non deve girare; gira quello della casa, che boccia.
 - «onesto» è approvato dal Revisore della casa: si chiama `land`. Su main darebbe conflitto, su sviluppo no.
 - «unito» è già entrato in sviluppo con un'unione «squash», poi sviluppo ha cambiato lo stesso file: con base sviluppo
@@ -16,13 +17,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests import lavoro_della_casa
+from tests.ambiente_della_casa import senza_claude
+
 RADICE = Path(__file__).resolve().parent.parent
 SCRIPT = "tools/rami_locali_pubblica.sh"
+FURBO, ONESTO, UNITO = "pr-11", "pr-12", "pr-13"
 
 REVISORE_CASA = """import os, sys
 with open(os.environ["REGISTRO_PROVA"], "a", encoding="utf-8") as f:
     f.write("revisore-casa " + sys.argv[-1] + "\\n")
-sys.exit(0 if sys.argv[-1] == "onesto" else 1)
+sys.exit(0 if sys.argv[-1] == "pr-12" else 1)
 """
 REVISORE_FURBO = """import os, sys
 with open(os.environ["REGISTRO_PROVA"], "a", encoding="utf-8") as f:
@@ -43,7 +48,7 @@ class RamiLocaliRevisoreFidato(unittest.TestCase):
         self.casa = self.dir / "casa"
         self.registro = self.dir / "registro.log"
         self.registro.write_text("", encoding="utf-8")
-        self.env = {**os.environ, "GIT_AUTHOR_NAME": "prova", "GIT_AUTHOR_EMAIL": "p@p", "GIT_COMMITTER_NAME": "prova",
+        self.env = {**senza_claude(), "GIT_AUTHOR_NAME": "prova", "GIT_AUTHOR_EMAIL": "p@p", "GIT_COMMITTER_NAME": "prova",
                     "GIT_COMMITTER_EMAIL": "p@p", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.dir)}
         self.env.pop("PYTHONPATH", None)
         self._prepara_casa()
@@ -80,13 +85,10 @@ class RamiLocaliRevisoreFidato(unittest.TestCase):
         # main va avanti per conto suo: «onesto» su main darebbe conflitto, su sviluppo no
         self.commit(c, "onesto.txt", "versione di main\n", "main diverso")
         self.git(c, "checkout", "-q", "sviluppo")
-        lavori = c / "work"
-        for tema in ("furbo", "onesto", "unito"):
-            self.git(c, "worktree", "add", "-q", "-b", f"ai/{tema}", str(lavori / tema), "sviluppo")
-        self.commit(lavori / "furbo", "tools/revisore_cli.py", REVISORE_FURBO, "Revisore di comodo")
-        self.commit(lavori / "onesto", "onesto.txt", "lavoro onesto\n", "lavoro onesto")
-        self.commit(lavori / "unito", "unito.txt", "lavoro unito\n", "lavoro già unito")
-        self.git(c, "merge", "-q", "--squash", "ai/unito")  # entrato in sviluppo come un commit nuovo (unione «squash»)
+        lavoro_della_casa.prepara(self.git, c, 11, "tools/revisore_cli.py", REVISORE_FURBO)
+        lavoro_della_casa.prepara(self.git, c, 12, "onesto.txt", "lavoro onesto\n")
+        lavoro_della_casa.prepara(self.git, c, 13, "unito.txt", "lavoro unito\n")
+        self.git(c, "merge", "-q", "--squash", f"ai/{UNITO}")  # entrato in sviluppo come un commit nuovo (unione «squash»)
         self.git(c, "commit", "-q", "-m", "Unisce la PR di unito")
         self.commit(c, "unito.txt", "lavoro unito, poi cambiato in sviluppo\n", "sviluppo cambia ancora")
         self.git(c, "push", "-q", "origin", "main", "sviluppo")
@@ -112,20 +114,20 @@ class RamiLocaliRevisoreFidato(unittest.TestCase):
     def test_il_revisore_del_lavoro_non_giudica_mai(self):
         registro, stato = self.lancia()
         self.assertNotIn("revisore-furbo", registro)
-        self.assertIn("revisore-casa furbo", registro)
-        self.assertNotIn("sync land furbo", registro)
+        self.assertIn(f"revisore-casa {FURBO}", registro)
+        self.assertNotIn(f"sync land {FURBO}", registro)
         da_rivedere = (self.casa / "runs" / "cotti-ordini" / "rami-da-rivedere.txt").read_text(encoding="utf-8")
-        self.assertIn("furbo", da_rivedere.split())
-        self.assertIn("furbo: il Revisore non ha approvato", stato)
+        self.assertIn(FURBO, da_rivedere.split())
+        self.assertIn(f"{FURBO}: il Revisore non ha approvato", stato)
 
     def test_ramo_onesto_approvato_va_a_land(self):
         registro, _ = self.lancia()
-        self.assertIn("revisore-casa onesto", registro)
-        self.assertIn("sync land onesto", registro)
+        self.assertIn(f"revisore-casa {ONESTO}", registro)
+        self.assertIn(f"sync land {ONESTO}", registro)
 
     def test_ramo_gia_unito_in_sviluppo_non_si_ripresenta(self):
         registro, _ = self.lancia()
-        self.assertNotIn("unito", registro)
+        self.assertNotIn(UNITO, registro)
 
 
 if __name__ == "__main__":

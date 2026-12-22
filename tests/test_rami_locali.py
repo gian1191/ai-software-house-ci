@@ -3,8 +3,9 @@ import unittest
 from tools import rami_locali
 
 
-def ramo(tema, commit=1, modifiche=0, conflitto=False, cartella=True):
-    return {"tema": tema, "commit": commit, "modifiche": modifiche, "conflitto": conflitto, "cartella": cartella}
+def ramo(tema, commit=1, modifiche=0, conflitto=False, cartella=True, casa=True):
+    return {"tema": tema, "commit": commit, "modifiche": modifiche, "conflitto": conflitto, "cartella": cartella,
+            "casa": casa}
 
 
 class TestRamiLocali(unittest.TestCase):
@@ -22,6 +23,7 @@ class TestRamiLocali(unittest.TestCase):
             ramo("modificato", modifiche=2),
             ramo("conflitto", conflitto=True),
             ramo("senza-cartella", cartella=False),
+            ramo("di-una-sessione", casa=False),
             ramo("buono"),
         ]
         self.assertEqual(rami_locali.pubblicabili(rami), ["buono"])

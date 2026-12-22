@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pubblica in main i rami locali ai/<tema> in coda: revisione firmata + land, uno alla volta.
+# Pubblica nel ramo base i rami locali ai/<tema> della casa in coda: revisione firmata + land, uno alla volta.
+# G63: solo quelli della casa (tools/rami_locali.py, «della_casa»). I lavori delle sessioni entrano con una richiesta.
 # Stato in parole semplici: runs/cotti-ordini/rami-stato.txt. Rami messi da parte: rami-da-rivedere.txt.
 R="${CASA_RADICE:-$HOME/Ai-Software-House}"; cd "$R" || exit 1
 D=runs/cotti-ordini
@@ -8,6 +9,9 @@ RIV=$D/rami-da-rivedere.txt
 TENT=$D/rami-tentativi.txt
 PY="$R/.venv/bin/python"
 say(){ echo "$(date '+%F %T') $*" >> "$S"; }
+# G63: prima si guarda se land direbbe no a tutti, poi si chiama il Revisore: niente chiamate né avvisi a vuoto.
+if [[ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then say "ferma: lanciato da una sessione di Claude, il giro è solo della casa"; exit 0; fi
+if [[ -f runs/sonar-blocco.txt && "${SONAR_CORREZIONE:-0}" != 1 ]]; then say "ferma: Sonar è peggiorato (runs/sonar-blocco.txt), riprovo al prossimo giro"; exit 0; fi
 git fetch -q origin
 # G26: un ramo dal nome non valido (ai/--help) non va né dal Revisore né a land: si mette da parte con il motivo.
 for T in $("$PY" -m tools.rami_locali --non-validi); do
@@ -15,6 +19,8 @@ for T in $("$PY" -m tools.rami_locali --non-validi); do
   printf '# ai/%s: nome del ramo non valido\n%s\n' "$T" "$T" >> "$RIV"
   say "ai/$T: nome del ramo non valido, messo in rami-da-rivedere.txt senza chiamare il Revisore"
 done
+ALTRI="$("$PY" -m tools.rami_locali --lasciati | tr '\n' ' ')"
+[[ -z "$ALTRI" ]] || say "non sono lavori della casa, li lascio alle richieste: ${ALTRI% }"
 for T in $("$PY" -m tools.rami_locali); do
   grep -qxF -- "$T" "$RIV" 2>/dev/null && { say "$T: già in rami-da-rivedere.txt, salto"; continue; }
   pgrep -f "start_house.py" >/dev/null && { say "ferma: la casa sta lavorando, riprovo al prossimo giro"; exit 0; }

@@ -173,7 +173,7 @@ class TestInstallatori(unittest.TestCase):
 
 
 class TestRamiLocaliPubblica(unittest.TestCase):
-    def _casa(self, a, temi, *, rivedere="", tentativi="", revisore_ok=True, land_ok=True, casa_al_lavoro=False):
+    def _casa(self, a, temi, *, rivedere="", tentativi="", revisore_ok=True, land_ok=True, casa_al_lavoro=False, lasciati=""):
         radice = a.dir / "casa"
         (radice / "runs" / "cotti-ordini").mkdir(parents=True)
         (radice / ".venv" / "bin").mkdir(parents=True)
@@ -181,7 +181,7 @@ class TestRamiLocaliPubblica(unittest.TestCase):
         for t in temi:
             (radice / "work" / t).mkdir(parents=True)
         python = radice / ".venv" / "bin" / "python"
-        python.write_text(f'#!/bin/bash\ncase " $* " in *" --non-validi "*) ;; *" tools.rami_locali "*) printf "%s\\n" {" ".join(temi)};; *" tools.revisore_cli "*) exit {0 if revisore_ok else 1};; esac\n', encoding="utf-8")  # B88: il Revisore ora parte con -P; G26: i nomi non validi a parte
+        python.write_text(f'#!/bin/bash\ncase " $* " in *" --non-validi "*) ;; *" --lasciati "*) printf "%s" "{lasciati}";; *" tools.rami_locali "*) printf "%s\\n" {" ".join(temi)};; *" tools.revisore_cli "*) exit {0 if revisore_ok else 1};; esac\n', encoding="utf-8")  # B88: il Revisore ora parte con -P; G26: i nomi non validi a parte
         python.chmod(0o755)
         sync = radice / "tools" / "session_sync.sh"
         sync.write_text(f'#!/bin/bash\necho "sync $*" >> "{a.chiamate}"\n[ "$1" = land ] && exit {0 if land_ok else 1}\nexit 0\n', encoding="utf-8")
@@ -196,8 +196,28 @@ class TestRamiLocaliPubblica(unittest.TestCase):
     def _stato(self, radice):
         return (radice / "runs" / "cotti-ordini" / "rami-stato.txt").read_text(encoding="utf-8")
 
-    def _lancia(self, a, radice):
-        return a.lancia(a.copia("tools/rami_locali_pubblica.sh"), extra={"CASA_RADICE": str(radice)}, cwd=radice)
+    def _lancia(self, a, radice, **altre):
+        # G63: il giro è della casa, quindi senza i segni di Claude (la prova può girare dentro una sessione)
+        extra = {"CASA_RADICE": str(radice), "CLAUDECODE": "", "CLAUDE_CODE_ENTRYPOINT": "", "SONAR_CORREZIONE": "", **altre}
+        return a.lancia(a.copia("tools/rami_locali_pubblica.sh"), extra=extra, cwd=radice)
+
+    def test_lavori_delle_sessioni_lasciati_alle_richieste(self):
+        a = Ambiente(self)
+        radice = self._casa(a, [], lasciati="due\ntre\n")
+        self._lancia(a, radice)
+        self.assertIn("non sono lavori della casa, li lascio alle richieste: due tre\n", self._stato(radice))
+        self.assertNotIn("sync", a.registro())
+
+    def test_se_land_direbbe_no_il_giro_si_ferma_subito(self):
+        for altre, frase in (({"CLAUDECODE": "1"}, "lanciato da una sessione di Claude"), ({}, "Sonar è peggiorato")):
+            with self.subTest(frase):
+                a = Ambiente(self)
+                radice = self._casa(a, ["uno"])
+                if not altre:
+                    (radice / "runs" / "sonar-blocco.txt").write_text("prova\n", encoding="utf-8")
+                self._lancia(a, radice, **altre)
+                self.assertIn(frase, self._stato(radice))
+                self.assertNotIn("sync", a.registro())
 
     def test_pubblica_e_toglie_il_ramo(self):
         a = Ambiente(self)
