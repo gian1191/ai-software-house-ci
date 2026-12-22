@@ -55,6 +55,9 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tests/test_office_ux_nonperdita.py",
                      # G17: l'elenco scritto delle prove di regola tolte per scelta lo decide una persona.
                      "tests/prove_di_regola_tolte.txt",
+                     # G29: chi sceglie quali lavori vanno al Revisore e alla pubblicazione, e chi misura le righe nuove.
+                     "tools/rami_locali.py", "tools/rami_locali_pubblica.sh", "tools/ramo_base.py",
+                     "tools/ramo_in_main.py", "tools/unioni_automatiche.sh", "tools/sonar_copertura.py",
                      # K30: Python li carica prima del land automatico: un lavoro non deve poterli cambiare.
                      "tools/__init__.py", "tools/notifica_mac.py",
                      # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
