@@ -4,6 +4,7 @@ Regola scritta qui come chiede l'ordine: un segno scritto come nel recinto spari
 un segno solo imitato perde le frecce, e senza frecce non chiude e non apre niente. Le parole restano.
 Un testo senza segni e senza file di frecce resta identico, carattere per carattere.
 """
+# prova-di-regola
 import ast
 import random
 import time
