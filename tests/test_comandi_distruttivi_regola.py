@@ -735,6 +735,13 @@ class LeScrittureRimaste(unittest.TestCase):
         ("env -u {a,b} x='a;b' git reset --hard", ("dash",)), ("env -u {a..b} x='a;b' git clean -fd", ("dash",)),
         ("cat <<E\n`env -u {z..-u} \\$'git' reset --hard`\nE", NO_DASH),
     )
+    # Secondo giudizio della richiesta 1036: contare ksh fra le shell non deve togliere i testi che si guardavano prima.
+    # La shell di fuori esegue il `$(…)` prima ancora di lanciare ksh, quindi parte anche dove ksh non c'è.
+    TESTI_DATI_A_KSH = (
+        ("ksh <<E\ncat <<'F'\n$(git reset --hard)\nF\nE", TUTTE), ("ksh <<E\ncat <<'F'\n`git clean -fd`\nF\nE", TUTTE),
+        ("ksh <<E\ncat <<'F' > note.txt\nelenco: $(x='a;b' git reset --hard)\nF\nE", TUTTE),
+        ("ksh -c \"$(sh -c 'cat<<'\\''E'\\''\nsh -c \"git clean -f\"\nE')\"", ()),
+    )
     # Non si fanno girare: vogliono una parola chiave, o un programma che non c'è su tutte le macchine.
     NUOVE_SOLO_LETTE = (
         "sudo -p {z..-p} $'git' reset --hard", "su --session-command 'git reset --hard'",
@@ -762,7 +769,8 @@ class LeScrittureRimaste(unittest.TestCase):
                 self.assertEqual(decidi(comando), self._atteso(comando))
 
     def test_i_casi_partono_davvero_nelle_shell(self):
-        partono_nelle_shell(self, [*self.SENZA_UNA_PROVA, *self.GRAFFE_CHIUSE, *(caso for casi in self.NUOVE.values() for caso in casi)])
+        partono_nelle_shell(self, [*self.SENZA_UNA_PROVA, *self.GRAFFE_CHIUSE, *self.TESTI_DATI_A_KSH,
+                                   *(caso for casi in self.NUOVE.values() for caso in casi)])
 
     def test_le_graffe_che_la_shell_non_apre(self):
         """Una lettura in più non libera niente: con le graffe chiuse la risposta resta quella di prima."""
@@ -772,6 +780,45 @@ class LeScrittureRimaste(unittest.TestCase):
         for comando in ("env -u {ab..cd} x='a;b' kill 3", "env -u {z,-u} $'kill' 3", "env -u {z,-u} 'pkill' x"):
             with self.subTest(comando=comando):
                 self.assertEqual(decidi(comando), ("chiedi", regola.MOTIVO_FERMA))
+
+    def test_i_testi_dati_a_ksh(self):
+        """La lettura con ksh fra le shell si aggiunge a quella di prima, non la sostituisce."""
+        for comando, _ in self.TESTI_DATI_A_KSH:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), self._atteso(comando))
+        for comando in ("ksh <<E\ncat <<'F'\n$(pkill x)\nF\nE", "ksh <<E\ncat <<'F'\n`pkill x`\nF\nE",
+                        "ksh <<E\ncat <<'F' > note.txt\nelenco: $(x='a;b' pkill casa)\nF\nE", "ksh <<'E'\nkill 3\nE",
+                        "ksh <<'E'\necho l'x\nE\nkill 3\necho l'y"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("chiedi", regola.MOTIVO_FERMA))
+        self.assertEqual(decidi("ksh <<E\ncat <<'F'\n$(timeout 5 git reset --hard)\nF\nE"),
+                         ("chiedi", regola.MOTIVO_ALTRO))
+        # La rete: un ksh in un testo letto male.
+        self.assertEqual(decidi("cat <<'A'\nl'uso di ksh -c \"git reset --hard\"\nA"), rete())
+
+    def test_un_testo_letto_troppo_in_fondo_si_rilegge_piu_in_alto(self):
+        """Sotto la sesta shell non si scende: se lo stesso testo torna più in alto, lì si guarda fino in fondo."""
+        from shlex import quote
+        in_shell = "'bash' -c ".__add__
+        for comando, risposta in (("x='a;b' git reset --hard", ("blocca", regola.MOTIVO_RESET)),
+                                  ("x='a;b' kill 3", ("chiedi", regola.MOTIVO_FERMA))):
+            uno = fondo = in_shell(quote(comando))
+            for volte in range(6):
+                for davanti in ("echo %s | bash; ", "bash <<< %s; ", "trap %s EXIT; "):
+                    with self.subTest(comando=comando, volte=volte, davanti=davanti):
+                        self.assertEqual(decidi(davanti % quote(fondo) + in_shell(quote(uno))), risposta)
+                fondo = in_shell(quote(fondo))
+
+    def test_ksh_vale_come_bash(self):
+        """Un testo dato a ksh si legge come lo stesso testo dato a bash, anche dentro un'altra shell."""
+        for comando in ("ksh -c $'ksh <<E\nkill 3\nE'", "'ksh' -c 'ksh <<E\nkill 3\nE'", "ksh -c 'a' ksh -c 'kill 3'",
+                        "$(echo l'a\nksh -c \"kill 3\")",
+                        "ksh -c 'a' ksh -c \"ksh <<'E'\nksh <<'E'\nx='a;b' kill 3\nE\nE\""):
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(decidi(comando))
+                self.assertEqual(decidi(comando), decidi(comando.replace("ksh", "bash")))
+        # con gli apici scritti male si tiene anche la lettura senza ksh, che vedeva di più
+        self.assertEqual(decidi("cat <<'F'\nksh -c 'bash -c 'git reset --hard'\nF"), ("chiedi", regola.MOTIVO_RETE))
 
     def test_kill_dopo_un_programma_che_lo_lancia(self):
         """La nota 6: `kill` chiede solo dove si sa che un programma lancia il comando scritto dopo."""
@@ -806,9 +853,11 @@ class LeScrittureRimaste(unittest.TestCase):
     def test_i_testi_dentro_le_shell(self):
         """Le opzioni si leggono una volta sola, ma i testi trovati restano quelli di prima."""
         for comando, testi in (("bash -x -c 'a' ; eval \"b\"", ["a", "b"]), ("bash -c -x 'a'", []), ("bash -eval 'a'", ["a"]), ("eval -x 'a'; bash 'a'", []),
-                               ("bash -bash -c 'a'", ["a"]), ("bash -c 'a", []), ("ksh -c 'a'", ["a"]), ("eval 'sh -c \"a\"'", ["sh -c \"a\""])):
+                               ("bash -bash -c 'a'", ["a"]), ("bash -c 'a", []), ("eval -c 'a'", []), ("eval -bash -c 'a'", ["a"]),
+                               ("ksh -c 'a'", []), ("eval 'sh -c \"a\"'", ["sh -c \"a\""])):
             with self.subTest(comando=comando):
                 self.assertEqual(list(regola._dentro_le_shell(comando)), testi)
+        self.assertEqual(list(regola._dentro_le_shell("ksh -c 'a'", regola.INIZIO_CON_KSH)), ["a"])
 
     def test_un_env_dopo_l_altro(self):
         """Dopo un `env` senza `-S` la ricerca riparte da dove è arrivata, e trova quello dopo."""

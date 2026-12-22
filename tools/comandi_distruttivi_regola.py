@@ -65,7 +65,7 @@ PAROLA = re.compile(r"""(?:[^\s'"\\]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+""", re.S)
 PEZZO_DI_PAROLA = re.compile(r"""'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)""", re.S)
 PULIZIA_FORZATA = re.compile(r"-[a-zA-Z]*f")
 # `eval '…'` e `bash -x -c '…'`: la shell, le sue opzioni e il testo fra apici.
-INIZIO_SHELL = re.compile(r"\b(?:eval|bash|sh|zsh|dash|ksh)\s+")
+INIZIO_SHELL = re.compile(r"\b(?:eval|bash|sh|zsh|dash)\s+")
 OPZIONI = re.compile(r"(?:-[A-Za-z]+\s+)*")
 TESTO_FRA_APICI = re.compile(r"""(?:'([^']*)'|"((?:[^"\\]|\\.)*)")""")
 # La lettura come la shell (G49): pezzi senza segni speciali, segni di redirezione, sequenze di `$'…'`.
@@ -81,7 +81,8 @@ ESEGUE_DENTRO = ("$(", "`")
 # Le letture di G49b. Programmi che lanciano il comando scritto dopo, con le opzioni che prendono un valore.
 LONTANI = {
     "timeout": {"-s", "-k", "--signal", "--kill-after"}, "gtimeout": {"-s", "-k", "--signal", "--kill-after"},
-    "caffeinate": {"-t", "-w"}, "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n"}, "chrt": set(), "setsid": set(),
+    "caffeinate": {"-t", "-w"},  # solo-mac: ok (è solo un nome da riconoscere: qui non si lancia)
+    "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n"}, "chrt": set(), "setsid": set(),
     "arch": set(), "builtin": set(), "coproc": set(), "noglob": set(), "nocorrect": set(),
 }
 PRIMA_UN_NUMERO = {"timeout", "gtimeout", "chrt"}  # prima del comando vogliono la durata o la precedenza
@@ -94,8 +95,11 @@ FINO_ALL_ACCENTO = re.compile(r"[^`\\]*(?:\\.[^`\\]*)*", re.S)
 SCALA = re.compile(r"([A-Za-z]|-?\d+)\.\.([A-Za-z]|-?\d+)(?:\.\.-?\d+)?")
 TANTE_GRAFFE, PAROLA_LUNGA = 64, 1000  # oltre, le graffe si aprono in modo più grosso: non devono rallentare
 CONTI_E_VALORI = ("${", "((", "$[", "[", "{", "(c", "[v", "{v")  # "(c": tonda in un conto; "[v": in un ${…}
-SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|ksh|eval|source|\.)\s+(?:-\S+\s+)*<<|"
-                             r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|ksh)<<")
+SHELL_CHE_LEGGE = re.compile(r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash|eval|source|\.)\s+(?:-\S+\s+)*<<|"
+                             r"(?:^|[;&|(\s])(?:bash|sh|zsh|dash)<<")
+# Le stesse due ricerche con ksh fra le shell: si aggiungono a quelle senza, non le sostituiscono (`_letture`).
+INIZIO_CON_KSH = re.compile(INIZIO_SHELL.pattern.replace("|dash", "|dash|ksh"))
+LEGGE_CON_KSH = re.compile(SHELL_CHE_LEGGE.pattern.replace("|dash", "|dash|ksh"))
 
 
 def _parola_di_fine(riga, i):
@@ -244,7 +248,7 @@ def _riga_logica(linee, k, stima=None):
     return "".join(parti), k
 
 
-def _senza_testi_incorporati(comando):
+def _senza_testi_incorporati(comando, legge=SHELL_CHE_LEGGE):
     """Toglie i testi `<<EOF … EOF`, tranne quelli dati a una shell che li esegue.
 
     Se la riga di fine non arriva (per esempio `<<FINE` era solo scritto dentro un testo), quelle righe restano:
@@ -253,6 +257,7 @@ def _senza_testi_incorporati(comando):
     Prima di cercare i `<<` si riuniscono le righe che finiscono con la barra (fuori dagli apici singoli e dai
     commenti), come fa la shell: `<<EO\\` + a capo + `F` è `<<EOF`, e il testo comincia dopo la riga intera.
     Dentro un testo senza apici si riuniscono anche le sue righe, per trovare la riga di fine come la shell.
+    `legge` riconosce la riga di una shell che legge il testo: di solito senza ksh.
     """
     righe, fine, sospese, con_apici, pila = [], None, [], False, []
     linee, k = comando.split("\n"), 0
@@ -261,7 +266,7 @@ def _senza_testi_incorporati(comando):
             riga, k = _riga_logica(linee, k, list(pila))
             righe.append(riga)
             trovato, _ = _inizio_incorporato(riga, pila)
-            fine, con_apici = trovato if trovato and not SHELL_CHE_LEGGE.search(riga) else (None, False)
+            fine, con_apici = trovato if trovato and not legge.search(riga) else (None, False)
             continue
         inizio = k
         riga, k = (linee[k], k + 1) if con_apici else _riga_logica(linee, k)
@@ -304,35 +309,48 @@ def righe_unite(testo, apici=True):
     return "".join(fuori)
 
 
-def _dentro_le_shell(testo):
+def _dentro_le_shell(testo, inizio=INIZIO_SHELL):
     """I testi fra apici dati a `bash -c`, `sh -c` o `eval`, uno dopo l'altro.
 
     Le opzioni fra la shell e l'apice si leggono una volta sola: si riparte da dove finiscono (G49b).
     """
-    trovato = INIZIO_SHELL.search(testo)
+    trovato = inizio.search(testo)
     while trovato:
-        opzioni = OPZIONI.match(testo, trovato.end())
-        dopo, ultima = opzioni.end(), (opzioni.group().split() or [""])[-1]
-        if "c" in ultima or ultima == "-eval" or not ultima and trovato.group().startswith("eval"):
-            interno = TESTO_FRA_APICI.match(testo, dopo)
-            if interno:
-                yield _senza_apice(interno)
-                dopo = interno.end()
-        trovato = INIZIO_SHELL.search(testo, dopo)
+        dopo, legge = trovato.end(), trovato.group().startswith("eval")
+        if not legge:
+            opzioni = OPZIONI.match(testo, dopo)
+            dopo, ultima = opzioni.end(), (opzioni.group().split() or [""])[-1]
+            legge = "c" in ultima or ultima == "-eval"
+        interno = TESTO_FRA_APICI.match(testo, dopo) if legge else None
+        if interno:
+            yield _senza_apice(interno)
+            dopo = interno.end()
+        trovato = inizio.search(testo, dopo)
 
 
-def _testi(comando, profondita=0):
+def _testi(comando, profondita=0, con_ksh=False):
     """Il comando senza testi incorporati e i testi dati a `bash -c`, `sh -c` o `eval`: (testo, per_tutti).
 
     Il primo testo vale per tutti i comandi. Il secondo vale solo per git: lì un a capo resta un a capo anche
     fra apici singoli, così un apostrofo letto male (`l'ordine` in un messaggio) non nasconde le righe dopo.
     """
-    pulito = _senza_testi_incorporati(comando)
+    pulito = _senza_testi_incorporati(comando, LEGGE_CON_KSH if con_ksh else SHELL_CHE_LEGGE)
     yield righe_unite(pulito), True
     yield righe_unite(pulito, apici=False), False
     if profondita < 5:
-        for interno in _dentro_le_shell(pulito):
-            yield from _testi(interno, profondita + 1)
+        for interno in _dentro_le_shell(pulito, INIZIO_CON_KSH if con_ksh else INIZIO_SHELL):
+            yield from _testi(interno, profondita + 1, con_ksh)
+
+
+def _letture(comando):
+    """I testi di `_testi`, e se nel comando c'è ksh anche quelli letti con ksh fra le shell.
+
+    Una lettura in più si aggiunge e non sostituisce: togliere un testo dato a ksh può nascondere un `$(…)` che la
+    shell di fuori esegue. Il guardiano della cartella condivisa usa `_testi`, che resta quello di prima.
+    """
+    yield from _testi(comando)
+    if "ksh" in comando:
+        yield from _testi(comando, con_ksh=True)
 
 
 def _senza_apice(trovato):
@@ -732,7 +750,7 @@ def _apri_env(parole):
 
 
 def _dopo_i_lontani(parole):
-    """Le parole del comando lanciato da `timeout`, `caffeinate` e gli altri di `LONTANI` (G49b)."""
+    """Le parole del comando lanciato da `timeout` e gli altri di `LONTANI` (G49b)."""
     while parole and _nome(parole[0]) in LONTANI:
         lanciatore, i = _nome(parole[0]), 1
         while i < len(parole) and parole[i].startswith("-"):
@@ -847,16 +865,25 @@ def _risposta_in_mezzo(parole):
     return ("chiedi", MOTIVO_ALTRO) if posto and _risposta(parole[posto:]) else _ferma_lanciato(parole)
 
 
-def _risposte_come_la_shell(testo, visti, profondita=0):
-    """Le risposte leggendo il testo con `_Lettore`; `visti` sono i testi già letti: ognuno si guarda una volta sola."""
-    if testo in visti or profondita > 5:
-        return
-    visti.add(testo)
-    # Ogni lettura in più si aggiunge a quella semplice, non la sostituisce: così non libera niente.
+def _lettori(testo):
+    """Il testo letto da `_Lettore`, in modo semplice e poi, dove serve, seguendo i `case` e aprendo le graffe.
+
+    Ogni lettura in più si aggiunge a quella semplice, non la sostituisce: così non libera niente.
+    """
     casi = (False, True) if "case" in testo else (False,)
     graffe = (False, True) if "{" in testo and ("," in testo or ".." in testo) else (False,)
-    for segue_i_casi, apre_le_graffe in product(casi, graffe):
-        lettore = _Lettore(testo, segue_i_casi, apre_le_graffe).leggi()
+    return (_Lettore(testo, *modo).leggi() for modo in product(casi, graffe))
+
+
+def _risposte_come_la_shell(testo, visti, profondita=0):
+    """Le risposte leggendo il testo con `_Lettore`; `visti` sono i testi già letti, e a che profondità.
+
+    Un testo si rilegge solo se torna più in alto: letto in fondo, quelli che ha dentro non si guardano.
+    """
+    if profondita >= visti.get(testo, 6):
+        return
+    visti[testo] = profondita
+    for lettore in _lettori(testo):
         interni = lettore.riletti + _testi_che_arrivano(lettore)
         for parole, _ in lettore.comandi:
             for _ in range(5):
@@ -864,7 +891,7 @@ def _risposte_come_la_shell(testo, visti, profondita=0):
             vere = _senza_prefissi(parole)
             yield from filter(None, (_risposta(vere) or _risposta_in_mezzo(vere),))
             interni += _testi_da_eseguire(parole)
-        for sotto, _ in (coppia for interno in interni for coppia in _testi(interno)):
+        for sotto, _ in (coppia for interno in interni for coppia in _letture(interno)):
             yield from _risposte_come_la_shell(sotto, visti, profondita + 1)
 
 
@@ -898,14 +925,15 @@ def _rete(comando, visti, profondita=0):
                 return True
         if any(_di_git(risposta) and risposta[1] != MOTIVO_ALTRO for risposta in _risposte_come_la_shell(testo, visti)):
             return True
-        if profondita < 5 and any(_rete(interno, visti, profondita + 1) for interno in _dentro_le_shell(testo)):
+        interni = {*_dentro_le_shell(testo), *_dentro_le_shell(testo, INIZIO_CON_KSH)}
+        if profondita < 5 and any(_rete(interno, visti, profondita + 1) for interno in interni):
             return True
     return False
 
 
 def decidi(comando):
-    risposte, visti = set(), set()
-    for testo, per_tutti in _testi(comando or ""):
+    risposte, visti = set(), {}
+    for testo, per_tutti in _letture(comando or ""):
         for pezzo in SEPARATORI.split(testo):
             risposte.update(r for r in _risposte(pezzo) if per_tutti or _di_git(r))
         risposte.update(_risposte_come_la_shell(testo, visti))  # qui gli apici si leggono bene: vale anche per kill
