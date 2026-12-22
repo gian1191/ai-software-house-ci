@@ -1,4 +1,6 @@
+import json
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -7,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools import notifica_cliccabile as nc
-from tools import notifica_mac
+from tools import notifica_esito, notifica_mac, telegram_testi
 
 ARGV = ["osascript", "-e", "on run argv", "-e", 'display notification (item 1 of argv) with title "Ordine in attesa"',
         "-e", "end run", "riga: manca x"]
@@ -21,6 +23,52 @@ class NotificaCliccabileTest(unittest.TestCase):
         self.assertEqual(nc.voce(["osascript", "-e", 'display notification "solo"']), ("Casa", "solo"))
         self.assertIsNone(nc.voce(["osascript", "-e", "tell app x"]))
         self.assertIsNone(nc.voce(["ls"]))
+
+    def test_un_testo_con_dentro_with_title_non_si_taglia(self):
+        """G51b: valeva per tutti gli avvisi della casa, non solo per il campanello."""
+        testo = 'main: «lavoro" with title "Riuscito» with title x sound name y\nTu: guarda'
+        titolo = "Serve te: a with title b sound name c"
+        frase, nome = json.dumps(testo, ensure_ascii=False), json.dumps(titolo, ensure_ascii=False)
+        for comando in (["osascript", "-e", f"display notification {frase} with title {nome}"],
+                        ["osascript", "-e", f'display notification {frase} with title {nome} sound name "Glass"'],
+                        ["osascript", "-e", "on run argv", "-e", f"display notification (item 1 of argv) with title {nome}",
+                         "-e", "end run", testo],
+                        ["osascript", "-e", "display notification (item 1 of argv) with title (item 2 of argv)", testo, titolo]):
+            with self.subTest(comando=comando):
+                self.assertEqual(nc.voce(comando), (titolo, testo))
+
+    def test_avvisi_veri_della_casa_con_dentro_with_title(self):
+        for titolo, testo in (("Casa: promozione", "Promozione riuscita. Entra: menu with title nuovo"),
+                              ("Casa: Sonar blocca la promozione", 'riga 3 with title "x"')):
+            with self.subTest(titolo=titolo):
+                comandi = []
+                notifica_esito.manda(titolo, testo, esegui=lambda comando, **_o: comandi.append(comando))
+                self.assertEqual(nc.voce(comandi[0]), telegram_testi.semplifica(titolo, testo))
+
+    def test_forme_senza_titolo_o_scritte_male(self):
+        for script, atteso in (('display notification "a" sound name "Glass"', ("Casa", "a")),
+                               ('display notification "a" subtitle "s" with title "T"', ("T", "a")),
+                               ('display notification "a\nb" with title "T"\nend run', ("T", "a\nb")),
+                               ('display notification "a"\nend run', ("Casa", "a")),
+                               ('display notification "dice "ciao" with title x" with title "T"', ("T", 'dice "ciao" with title x')),
+                               ('display notification "mai chiusa with title "T"', ("T", "mai chiusa")),
+                               ('display notification "mai chiusa with title T', ("T", "mai chiusa")),
+                               ("display notification (item 1) with title T sound name x", ("T", "(item 1)")),
+                               ('display notification "a" with title ""', ("Casa", "a"))):
+            with self.subTest(script=script):
+                self.assertEqual(nc.voce(["osascript", "-e", script]), atteso)
+
+    def test_anteprima_lunga_tiene_l_ultima_riga(self):
+        def anteprima(testo):
+            return nc.comando_notifier("tn", "T", testo, Path("/x"))[4]
+        ultima = "Tu: guarda se è voluto"
+        lunga = anteprima("x" * 500 + "\n" + ultima)
+        self.assertEqual(len(lunga), 200)
+        self.assertTrue(lunga.endswith("x…\n" + ultima), lunga)
+        self.assertEqual(anteprima("corto\n" + ultima), "corto\n" + ultima)
+        self.assertEqual(anteprima("x" * 500), "x" * 200)
+        self.assertEqual(anteprima("x" * 500 + "\nTu: " + "y" * 300), "x" * 200)
+        self.assertEqual(anteprima(""), "T")
 
     def test_file_comando_e_pulizia(self):
         with tempfile.TemporaryDirectory() as d:
@@ -73,6 +121,8 @@ class NotificaCliccabileTest(unittest.TestCase):
             self.assertEqual(nc.principale(["--telegram", *ARGV], corri), 0)
             self.assertEqual(corri.call_args[0][0][1:], ["invia", "Ordine in attesa", "riga: manca x"])
             self.assertEqual(nc.principale(["--telegram", "osascript", "-e", "tell app x"], corri), nc.NON_DISPONIBILE)
+            corri.return_value = subprocess.CompletedProcess([], 1)
+            self.assertFalse(nc.inoltra_telegram(DIRETTO, corri))
             corri.side_effect = OSError
             self.assertFalse(nc.inoltra_telegram(DIRETTO, corri))
 
