@@ -15,6 +15,7 @@ import urllib.request
 from typing import Any, Callable, List, Optional
 
 from model_gateway import MODEL_CHAIN, VISION_CHAIN, call_free_model
+from tools.untrusted import RULE, wrap
 
 get_transcript: Optional[Callable[[str, list[str]], str]] = None  # type: ignore[assignment]
 try:
@@ -88,8 +89,8 @@ def _ask(messages: list, chain: List[str], **kwargs) -> Optional[str]:
 
 
 def _material(url: str, domanda: str) -> str:
-    """Testo che accompagna le immagini: domanda, titolo, descrizione, trascrizione."""
-    parts = [f"Domanda: {domanda}"]
+    """Testo che accompagna le immagini: domanda, poi titolo, descrizione e trascrizione dentro il recinto (G87b)."""
+    parts = []
     if video_info is not None:
         try:
             info = video_info(url)
@@ -101,7 +102,8 @@ def _material(url: str, domanda: str) -> str:
             parts.append(f"Trascrizione: {(get_transcript(url, []) or '')[:TRANSCRIPT_CHARS]}")
         except Exception:
             parts.append("Trascrizione: non disponibile")
-    return "\n\n".join(parts)
+    wrapped = wrap("\n\n".join(parts), "video")
+    return f"{RULE}\n\nDomanda: {domanda}\n\n{wrapped}"
 
 
 def describe_video(url: str, domanda: str) -> str:
