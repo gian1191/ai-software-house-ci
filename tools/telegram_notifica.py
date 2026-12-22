@@ -23,7 +23,6 @@ from tools import telegram_testi
 
 CHIAVI = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 FORME = (re.compile(r"\d{5,20}:[\w-]{20,100}", re.ASCII), re.compile(r"-?\d{1,20}|@\w{3,64}", re.ASCII))
-INDIRIZZO = "https://api.telegram.org/bot{}/sendMessage"
 PEZZO = 3500  # Telegram accetta 4096 caratteri a messaggio: un testo più lungo parte in più messaggi
 TEMPO = 8  # secondi per messaggio
 PARTITO, NON_PARTITO, USO = 0, 1, 2
@@ -36,9 +35,21 @@ def chiavi(ambiente: Mapping[str, str] | None = None) -> tuple[str, str] | None:
     return (token, chat) if FORME[0].fullmatch(token) and FORME[1].fullmatch(chat) else None
 
 
+class NienteRimandi(urllib.request.HTTPRedirectHandler):
+    """Se la risposta dice «vai a un altro indirizzo» non ci si va: potrebbe non essere https, e non è Telegram."""
+
+    def redirect_request(self, *_rimando):
+        return None  # così il rimando diventa un errore con il suo numero
+
+
+def apri_senza_rimandi(richiesta: urllib.request.Request, timeout: float):
+    return urllib.request.build_opener(NienteRimandi).open(richiesta, timeout=timeout)
+
+
 def _spedisci(token: str, chat: str, testo: str, apri) -> str:
     """Un messaggio solo: «» se Telegram l'ha preso, altrimenti che errore è (mai l'indirizzo, che ha dentro la chiave)."""
-    richiesta = urllib.request.Request(INDIRIZZO.format(token), method="POST", headers={"Content-Type": "application/json"},
+    richiesta = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", method="POST",
+                                       headers={"Content-Type": "application/json"},
                                        data=json.dumps({"chat_id": chat, "text": testo}).encode("utf-8"))
     try:
         with apri(richiesta, timeout=TEMPO) as risposta:
@@ -50,7 +61,7 @@ def _spedisci(token: str, chat: str, testo: str, apri) -> str:
     return "" if isinstance(esito, dict) and esito.get("ok") is True else "Telegram non ha preso il messaggio"
 
 
-def invia(titolo: str, testo: str, ambiente: Mapping[str, str] | None = None, apri=urllib.request.urlopen) -> str:
+def invia(titolo: str, testo: str, ambiente: Mapping[str, str] | None = None, apri=apri_senza_rimandi) -> str:
     """Manda l'avviso: «» se è partito tutto, altrimenti il motivo."""
     trovate = chiavi(ambiente)
     if trovate is None:

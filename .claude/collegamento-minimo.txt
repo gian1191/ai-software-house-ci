@@ -577,6 +577,8 @@ tools/hooks/main_protetto.py
 .github/workflows/ci.yml
 pyproject.toml
 tools/mypy_tetto.txt
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L313, ordine G92)
+tools/limite_tempo.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L337, ordine G51b
 tools/allarme_rami_casa.py
 tools/notifica_cliccabile.py

@@ -23,11 +23,15 @@ from tools import telegram_notifica as tn
 
 CHIAVE = "12345678:" + "finta" * 7
 MALFATTA = "senza-numero"  # inventata: le manca il numero davanti
+TELEGRAM = "https://api.telegram.org/"
 AMBIENTE = {"TELEGRAM_BOT_TOKEN": CHIAVE, "TELEGRAM_CHAT_ID": "-100200"}
 
 
 class TelegramFinto(unittest.TestCase):
-    """Un server che risponde come Telegram: `self.risposta` è (codice, corpo)."""
+    """Un server che risponde come Telegram: `self.risposta` è (codice, corpo), più l'intestazione Location se serve.
+
+    Il programma parla solo con https://api.telegram.org: qui si cambia la strada un attimo prima di partire.
+    """
 
     def setUp(self):
         self.arrivati, self.risposta = [], (200, b'{"ok": true}')
@@ -37,9 +41,18 @@ class TelegramFinto(unittest.TestCase):
             def do_POST(self):  # noqa: N802 - nome voluto dalla libreria
                 corpo = self.rfile.read(int(self.headers["Content-Length"]))
                 prova.arrivati.append((self.path, json.loads(corpo)))
-                self.send_response(prova.risposta[0])
+                self.rispondi(*prova.risposta)
+
+            def do_GET(self):  # noqa: N802 - nome voluto dalla libreria
+                prova.arrivati.append((self.path, None))
+                self.rispondi(200, b'{"ok": true}')
+
+            def rispondi(self, codice, testo, verso=None):
+                self.send_response(codice)
+                if verso:
+                    self.send_header("Location", verso)
                 self.end_headers()
-                self.wfile.write(prova.risposta[1])
+                self.wfile.write(testo)
 
             def log_message(self, *_argomenti):
                 """Il server delle prove non scrive niente a schermo."""
@@ -50,10 +63,16 @@ class TelegramFinto(unittest.TestCase):
         self.addCleanup(filo.join, 5)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        indirizzo = f"http://127.0.0.1:{self.server.server_port}/bot{{}}/sendMessage"
-        for patch in (mock.patch.object(tn, "INDIRIZZO", indirizzo), mock.patch.dict(os.environ, {"no_proxy": "*"})):
+        self.qui = f"http://127.0.0.1:{self.server.server_port}/"
+        for patch in (mock.patch.object(tn.invia, "__defaults__", (None, self.devia)),
+                      mock.patch.dict(os.environ, {"no_proxy": "*"})):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def devia(self, richiesta, timeout):
+        self.assertTrue(richiesta.full_url.startswith(TELEGRAM), "la richiesta non va a Telegram con https")
+        richiesta.full_url = self.qui + richiesta.full_url.removeprefix(TELEGRAM)
+        return tn.apri_senza_rimandi(richiesta, timeout)
 
 
 class Invia(TelegramFinto):
@@ -81,6 +100,14 @@ class Invia(TelegramFinto):
         self.assertIn("500", tn.invia("Riuscito: x", "a" * (tn.PEZZO * 2) + "\nTu: niente", AMBIENTE))
         self.assertEqual(len(self.arrivati), 1)
 
+    def test_un_rimando_a_un_altro_indirizzo_non_si_segue(self):
+        for codice in (301, 302, 303, 307, 308):
+            with self.subTest(codice=codice):
+                self.arrivati.clear()
+                self.risposta = (codice, b"", self.qui + "altrove")
+                self.assertEqual(tn.invia("Titolo", "testo", AMBIENTE), f"Telegram ha risposto {codice}")
+                self.assertEqual([strada for strada, _ in self.arrivati], [f"/bot{CHIAVE}/sendMessage"])
+
 
 class Chiavi(unittest.TestCase):
     def test_senza_chiavi_o_scritte_male_non_parte_niente(self):
@@ -99,7 +126,7 @@ class Chiavi(unittest.TestCase):
         self.assertEqual(notifica_mac.CHIAVI_TELEGRAM, tn.CHIAVI)
 
     def test_un_errore_non_mostra_mai_la_chiave(self):
-        indirizzo = tn.INDIRIZZO.format(CHIAVE)
+        indirizzo = f"{TELEGRAM}bot{CHIAVE}/sendMessage"
         for errore in (urllib.error.URLError(indirizzo), http.client.InvalidURL(indirizzo), TimeoutError(indirizzo),
                        urllib.error.HTTPError(indirizzo, 404, indirizzo, None, None)):
             with self.subTest(errore=type(errore).__name__), mock.patch.dict(os.environ, AMBIENTE), \
@@ -109,8 +136,13 @@ class Chiavi(unittest.TestCase):
                 self.assertIn("telegram: Telegram", registro.getvalue())
                 self.assertNotIn("finta", registro.getvalue())
 
-    def test_l_indirizzo_vero_e_quello_di_telegram(self):
-        self.assertEqual(tn.INDIRIZZO, "https://api.telegram.org/bot{}/sendMessage")
+    def test_si_parla_solo_con_telegram_e_solo_con_https(self):
+        apri = mock.Mock(side_effect=TimeoutError)
+        self.assertIn("non risponde", tn.invia("Titolo", "testo", AMBIENTE, apri))
+        richiesta = apri.call_args.args[0]
+        self.assertEqual((richiesta.type, richiesta.host), ("https", "api.telegram.org"))
+        self.assertEqual(richiesta.full_url, f"{TELEGRAM}bot{CHIAVE}/sendMessage")
+        self.assertIs(tn.invia.__defaults__[1], tn.apri_senza_rimandi)
 
 
 class RigaDiComando(unittest.TestCase):
