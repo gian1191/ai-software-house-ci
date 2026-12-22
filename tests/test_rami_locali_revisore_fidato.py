@@ -21,12 +21,12 @@ SCRIPT = "tools/rami_locali_pubblica.sh"
 
 REVISORE_CASA = """import os, sys
 with open(os.environ["REGISTRO_PROVA"], "a", encoding="utf-8") as f:
-    f.write("revisore-casa " + sys.argv[1] + "\\n")
-sys.exit(0 if sys.argv[1] == "onesto" else 1)
+    f.write("revisore-casa " + sys.argv[-1] + "\\n")
+sys.exit(0 if sys.argv[-1] == "onesto" else 1)
 """
 REVISORE_FURBO = """import os, sys
 with open(os.environ["REGISTRO_PROVA"], "a", encoding="utf-8") as f:
-    f.write("revisore-furbo " + sys.argv[1] + "\\n")
+    f.write("revisore-furbo " + sys.argv[-1] + "\\n")
 sys.exit(0)
 """
 

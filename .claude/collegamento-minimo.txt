@@ -502,3 +502,7 @@ tools/pacchetti_difetti.py
 # 21/12/2026: Titolare il 21/12 alle 21:29 ha scritto due volte «sì» nel thread della sessione per queste righe, dopo il salvataggio 3f709b2e (sessione L232, ordine G35)
 tools/unione_pr.py
 tools/verde_per_unire.py
+# 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L226, ordini G26, G29)
+tools/rami_locali.py
+tools/rami_locali_pubblica.sh
+tools/workspace.py
