@@ -151,6 +151,10 @@ MOTIVO_NOME_CORTO = ("Mai creare un nome corto della shell (alias, anche BASH_AL
                      "gh, o un nome corto qualsiasi insieme a un programma che rilegge un testo come comando (eval, "
                      "bash -c, source, una shell, expand_aliases): lì il nome corto vale e il guardiano non vede che "
                      "dietro c'è git o gh. Scrivi il programma per intero (git push …), senza alias.")
+# G96a: git o gh non sono la prima parola: davanti ce n'è un'altra, che potrebbe lanciarli
+NOTA_DAVANTI = (" (Il guardiano ha trovato git o gh, o una parola che può diventarlo, più avanti nel comando: quello "
+                "che c'è davanti potrebbe lanciarlo, e nel dubbio si ferma. "
+                "Se è solo un testo da stampare o da cercare, scrivilo tutto fra virgolette.)")
 
 
 def _pr_da_protetto(parole, ramo):
@@ -1964,6 +1968,8 @@ def _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs):
 
 def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
     """Giudica un pezzo del comando pulito: ritorna ("blocca", motivo) o None."""
+    if stato.get("piu_avanti") and profondita > _PROFONDITA + 1:  # G96a: `zz xargs xargs xargs …`
+        return ("blocca", MOTIVO_CHIARO)
     if _variabili_config(segmento["parole"]):
         return ("blocca", MOTIVO_TUTTI)
     parole, interni = _senza_davanti(segmento["parole"], stato)
@@ -1981,6 +1987,14 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
     riletto = _parole_lette(parole, stato, profondita)
     if riletto != "uguale":
         return riletto
+    risultato = _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs)
+    if risultato or not stato.get("piu_avanti"):
+        return risultato
+    return _giudica_piu_avanti(parole, segmento, stato, profondita, da_xargs)
+
+
+def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
+    """Giudica un comando semplice: `parole[0]` è il nome del programma. Ritorna ("blocca", motivo) o None."""
     nome, argomenti = os.path.basename(parole[0]).lower(), parole[1:]
     if _DINAMICO.search(parole[0]) and any(p.lower() in _SOTTO_PERICOLOSI for p in argomenti):
         return ("blocca", MOTIVO_CHIARO)
@@ -2006,6 +2020,190 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
     return _segmento([nome, *argomenti], stato["ramo"], stato["ramo_di"])
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# G96a: il guardiano non deve conoscere i programmi (o le parole della shell) che ne lanciano un altro. Se più avanti
+# nel comando semplice una parola è git o gh, si giudica anche il comando che comincia da lì: basta quello a fermare.
+# Un testo fra virgolette con degli spazi è una parola sola, e non è il nome di un programma: resta un testo.
+# ---------------------------------------------------------------------------------------------------------------
+_SORVEGLIATI = ("git", "gh")
+_LANCIANO = ("eval", "xargs", "find")  # con le shell, i programmi che fanno partire un altro comando
+_NON_PROGRAMMI = ("[", "[[", "{", "{}")  # segni della shell e di find: non diventano mai il nome di un programma
+_TETTO_DAVANTI = 200_000  # parole rilette in tutto il comando: oltre, nel dubbio fermo (e il giudizio resta veloce)
+# un valore di riserva scritto nel comando: `${G:-git}`, `${S-push}`
+_DI_RISERVA = re.compile(r"\$\{\w+:?[-=+]([^{}$`]*)\}")
+
+
+def _valore_scritto(parola, stato):
+    """G96a: la parola con il valore che il comando stesso scrive al posto di `$G` (`G=git`), di `$(echo git)` o di
+    `${G:-git}`; quello che non si sa leggere resta com'è."""
+    letta = _DI_RISERVA.sub(r"\1", _risolvi(parola, stato["variabili"], stato["annidati"], False))
+    # la barra davanti al dollaro la toglie la shell (`bash -c "zz \\$G …"`)
+    return (_con_le_stampe(letta, stato) or letta).replace("\\$", "$")
+
+
+def _sorvegliati_in(parola, stato):
+    """G96a: quale dei programmi sorvegliati può essere la parola (virgolette già tolte): ritorna (nomi, sicuro).
+
+    Sicuro: è scritto (`git`, `/usr/bin/gh`, `=git` di zsh), o lo dice `_valore_scritto`. Non sicuro: la parola ha un
+    pezzo che non si sa leggere e può diventare quel nome (`$G`, `$(which gh)`, `g?t`); `$D/x.py` non lo può
+    diventare."""
+    letta = _valore_scritto(parola, stato)
+    # `$'\x67it'`: tolte le virgolette restano il dollaro e la barra
+    for scritta in (letta, _ansi_c(letta.replace("$", ""))):
+        nome = re.split(r"[/=]", scritta)[-1].lower()
+        if nome in _SORVEGLIATI:
+            return (nome,), True
+    if parola in _NON_PROGRAMMI or not _DINAMICO.search(letta):
+        return (), False
+    pezzi = re.split("\0+", _PEZZO_DINAMICO.sub("\0", letta).rpartition("/")[2].lower())
+    regola = ".*".join(map(re.escape, pezzi))
+    return tuple(n for n in _SORVEGLIATI if re.fullmatch(regola, n)), False
+
+
+def _con_le_graffe(parole):
+    """G96a: le parole come le allarga la shell quando hanno graffe con la virgola: `{git,push}` sono due parole."""
+    larghe = []
+    for parola in parole:
+        alternative = _graffe(parola) if _GRAFFE.search(parola) else None
+        larghe += [p for p in reversed(alternative) if p] if alternative else [parola]
+    return larghe
+
+
+def _nomi_del_sottocomando(comando):
+    """G96a: dopo `comando[0]` (git o gh) il nome del comando: una parola, o due per le famiglie di gh. Le opzioni prima
+    si saltano, con il loro valore."""
+    con_valore, massimo = (_GH_CON_VALORE, 2) if comando[0] == "gh" else (_GIT_CON_VALORE, 1)
+    nomi, i = [], 1
+    while i < len(comando) and len(nomi) < massimo:
+        i += _opzioni_e_resto(comando[i:], con_valore)[1]
+        nomi += comando[i:i + 1]
+        i += 1
+        if nomi and not _gh_famiglia(nomi[0]):
+            break
+    return nomi
+
+
+def _da_giudicare(comando, sicuro, filtro):
+    """G96a: il comando che comincia più avanti va giudicato? Sì, se il nome del comando è scritto in chiaro. Se non lo
+    è, dopo una parola che può soltanto essere git no (`cp "$A" "$B"`); dopo git scritto sì (`git pus?`), tranne quando
+    è un file (una parola con un carattere jolly e un punto o una barra: `*.md`) o quando davanti c'è un filtro, che
+    cerca e non lancia (`grep -rn git *`)."""
+    oscuri = [n for n in _nomi_del_sottocomando(comando) if _DINAMICO.search(n)]
+    un_file = any(re.search(r"[./]", _PEZZO_DINAMICO.sub("", n)) for n in oscuri)
+    return not oscuri or (sicuro and not filtro and not un_file)
+
+
+def _shell_con_testo(parole):
+    """G96a: `parole` comincia con una shell che riceve il comando con `-c` (`bash -c 'testo'`)."""
+    return _e_shell(os.path.basename(parole[0]).lower()) and _comando_della_shell(parole[1:]) is not None
+
+
+def _lancia_un_comando(parole, legge):
+    """G96a: `parole` comincia con un programma che il guardiano sa leggere quando sta al primo posto, e che fa partire un
+    altro comando: `eval`, `xargs`, `find`, una shell con `-c` o, con `legge`, una shell che riceve i comandi dalla barra
+    `|` o da `<<<`."""
+    nome = os.path.basename(parole[0]).lower()
+    return nome in _LANCIANO or _shell_con_testo(parole) or bool(legge and _e_shell(nome))
+
+
+def _e_filtro(parole):
+    """G96a: il comando comincia con un filtro (`grep`, `cat`, …), che legge e non lancia."""
+    return os.path.basename("".join(parole[:1])).lower() in _FILTRI
+
+
+def _comandi_piu_avanti(parole, segmento, stato):
+    """G96a: i comandi che cominciano più avanti, da una parola che è, o può essere, git o gh, oppure da un programma che
+    fa partire un altro comando. Le opzioni di un git già trovato si saltano: `-C "$D"` e `-C /x/git` sono cartelle
+    (un nome da solo no: in `zz -u git -C gh pr merge 5` il programma può essere gh)."""
+    # anche `find . -exec grep -l git {} +`: si guarda il primo che lancia, così il conto resta corto
+    lanciati = next(filter(None, (_comandi_lanciati(os.path.basename(p).lower(), parole[i + 1:])
+                                  for i, p in enumerate(parole))), [])
+    filtro = any(map(_e_filtro, (parole, *lanciati)))
+    legge = segmento["da_pipe"] or segmento["ingressi"]
+    trovati, opzioni = [], 0
+    for i, parola in enumerate(parole):
+        # dopo `sh -c` c'è il suo testo, che ha già l'ingresso: `echo a | sh -c sh` non ha una shell in più
+        legge = legge and not (i and _shell_con_testo(parole[i - 1:]))
+        if i < opzioni and parola.lower() not in _SORVEGLIATI:
+            continue
+        dopo = parole[i + 1:]
+        if i and not _e_filtro(parole) and _lancia_un_comando(parole[i:], legge):
+            trovati.append([os.path.basename(parola).lower(), *dopo])
+        nomi, sicuro = _sorvegliati_in(parola, stato)
+        trovati += [[nome, *dopo] for nome in nomi if _da_giudicare([nome, *dopo], sicuro, filtro)]
+        if sicuro and nomi == ("git",):
+            opzioni = i + 1 + _opzioni_e_resto(dopo, _GIT_CON_VALORE)[1]
+    return trovati
+
+
+def _testi_di_env(parole):
+    """G96a: i testi che un `env` più avanti fa partire come comandi (`env -S 'git …'`, `--split-string=…`)."""
+    testi, env = [], False
+    for i, parola in enumerate(parole):
+        if env and parola in ("-S", "--split-string"):
+            testi += parole[i + 1:i + 2]
+        elif env and parola.startswith("--split-string="):
+            testi.append(parola.split("=", 1)[1])
+        env = env or os.path.basename(parola).lower() == "env"
+    return testi
+
+
+def _copia_dello_stato(stato):
+    """G96a: lo stato da dare a una lettura in più, che così non cambia quello vero (variabili, cartella, ramo)."""
+    return {**stato, "variabili": dict(stato["variabili"])}
+
+
+def _troppe_riletture(stato, parole):
+    """G96a: conta le parole da rileggere, in tutto il comando; vero quando sono troppe."""
+    stato["rilette"][0] += parole
+    return stato["rilette"][0] > _TETTO_DAVANTI
+
+
+def _giudica_piu_avanti(parole, segmento, stato, profondita, da_xargs):
+    """G96a: ferma il comando se, letto da un git o da un gh che sta più avanti, sarebbe fermo: qualunque cosa ci sia
+    davanti. Si legge com'è scritto, con i valori scritti nel comando (`S=push; zz $G $S …`) e con le graffe allargate.
+    Lo stesso per il testo di `env -S`, che è un comando scritto dentro una parola. Lo `stato` è una copia: una lettura
+    in più non deve cambiare il giudizio sul resto. Il conto delle parole rilette è uno solo per tutto il comando."""
+    risolte = [_valore_scritto(p, stato) for p in parole]
+    letture = dict.fromkeys(map(tuple, (parole, risolte, _con_le_graffe(parole), _con_le_graffe(risolte))))
+    for lettura in letture:
+        # ogni `find -exec`, `xargs` o `eval` rilegge tutto quello che ha dopo: si conta prima di cominciare
+        lanci = sum(p.startswith("-exec") or os.path.basename(p).lower() in _LANCIANO for p in lettura)
+        if _troppe_riletture(stato, len(lettura) * lanci):
+            return ("blocca", MOTIVO_CHIARO + NOTA_DAVANTI)
+        for comando in _comandi_piu_avanti(list(lettura), segmento, stato):
+            if _troppe_riletture(stato, len(comando)):
+                return ("blocca", MOTIVO_CHIARO + NOTA_DAVANTI)
+            risultato = _giudica_dal_nome(comando, segmento, _copia_dello_stato(stato), profondita, da_xargs)
+            if risultato:
+                return ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_DAVANTI)
+    return _primo_fermo(_testi_di_env(parole), _copia_dello_stato(stato), profondita)
+
+
+# un pezzo di testo per volta: una barra con la sua lettera, un testo fra virgolette, `${`, o un segno solo
+_PEZZO_DI_TESTO = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|\$\{|.", re.S)
+
+
+def _senza_commenti(testo, certi):
+    """G96a: il testo senza i commenti, come lo legge la shell: da un `#` a inizio parola, fuori dalle virgolette, fino
+    a fine riga. Un apostrofo in un commento (`# l'ho fatto`) inganna la lettura pulita, che prende il comando dopo
+    per un testo fra apici. Con `certi` si tolgono solo i commenti sicuri: non un `#` dentro `${…}` (`${X/ #/}`) o
+    attaccato a una parentesi (`(#i)` di zsh), dopo il quale il comando continua."""
+    tenuti, prima, graffe, i = [], " ", 0, 0
+    davanti = " \t\r\n;&|" if certi else " \t\r\n;&|()<>`"
+    while i < len(testo):
+        if testo[i] == "#" and prima in davanti and not (certi and graffe):
+            fine = testo.find("\n", i)
+            i = len(testo) if fine < 0 else fine
+            continue
+        pezzo = _PEZZO_DI_TESTO.match(testo, i).group()
+        graffe = max(0, graffe + {"${": 1, "}": -1}.get(pezzo, 0))
+        prima = pezzo if len(pezzo) == 1 else "x"
+        tenuti.append(pezzo)
+        i += len(pezzo)
+    return "".join(tenuti)
+
+
 def _decidi(comando, stato, profondita):
     """La lettura pulita (K67), anche dei comandi annidati, con lo stesso `stato` (variabili, cartella, ramo).
 
@@ -2022,12 +2220,23 @@ def _decidi(comando, stato, profondita):
 
 
 def _decidi_testo(comando, stato, profondita):
-    """Il giudizio di un testo: prima i `$(…)` dentro, poi un pezzo alla volta."""
+    """Il giudizio di un testo: com'è scritto o, nella lettura di G96a, senza i commenti."""
     if profondita > _PROFONDITA:
         return ("blocca", MOTIVO_CHIARO)
     senza_blocchi, corpi = _testi_incorporati(comando)
     stato["corpi"] = stato["corpi"] + corpi
-    testo, dentro = _annidati(senza_blocchi)
+    if stato.get("piu_avanti"):  # G96a: senza i commenti (un testo che nessuno lancia); nel dubbio in due modi
+        tutti, senza_blocchi = (_senza_commenti(senza_blocchi, certi) for certi in (False, True))
+        copia = _copia_dello_stato(stato)
+        risultato = tutti != senza_blocchi and _decidi_senza_blocchi(tutti, copia, profondita)
+        if risultato:
+            return risultato
+    return _decidi_senza_blocchi(senza_blocchi, stato, profondita)
+
+
+def _decidi_senza_blocchi(comando, stato, profondita):
+    """Il giudizio di un testo senza blocchi `<<EOF`: prima i `$(…)` dentro, poi un pezzo alla volta."""
+    testo, dentro = _annidati(comando)
     for interno in dentro:
         risultato = _decidi(interno, stato, profondita + 1)
         if risultato:
@@ -2096,7 +2305,9 @@ def decidi(comando, ramo_corrente, ramo_di=None):
     """`ramo_di(cartella)` dà il ramo di una cartella: serve per `cd x && git commit` e `git -C x`.
     G89: si giudica il comando com'è scritto e, se ha righe che continuano, anche con le righe incollate; è fermo se
     lo ferma una delle letture (tutte le regole: lettura pulita, virgolette, rete di sicurezza, testi dentro).
-    G96 punto 5.1: e, se ha `$'…'` o `$"…"`, anche con quei testi scritti come li legge la shell."""
+    G96 punto 5.1: e, se ha `$'…'` o `$"…"`, anche con quei testi scritti come li legge la shell.
+    G96a: se nessuna lettura lo ferma, si rilegge cercando git e gh anche più avanti della prima parola. Viene per
+    ultima: può solo fermare un comando che prima passava, e non cambia il motivo di quelli già fermi."""
     comando = comando or ""
     incollato = _righe_incollate(comando)
     letture = dict.fromkeys((comando, incollato, _dollaro_tradotto(comando), _dollaro_tradotto(incollato)))
@@ -2104,7 +2315,18 @@ def decidi(comando, ramo_corrente, ramo_di=None):
         risultato = _decidi_una_lettura(lettura, ramo_corrente, ramo_di)
         if risultato:
             return risultato
+    for lettura in letture:
+        risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo_corrente, ramo_di), "piu_avanti": True}, 0)
+        if risultato:
+            return risultato
     return None
+
+
+def _stato_nuovo(comando, ramo, ramo_di):
+    """Lo stato con cui comincia la lettura pulita di un comando.
+    K71: l'asterisco di un invio è libero solo nel caso stretto (una riga, nessun `#`, parola tutta fra apici)."""
+    return {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo, "ramo_di": ramo_di,
+            "dove": {"git": False, "ganci": False}, "stella_nuda": not _stella_libera(comando), "rilette": [0]}
 
 
 def _decidi_una_lettura(comando, ramo_corrente, ramo_di):
@@ -2125,10 +2347,7 @@ def _decidi_una_lettura(comando, ramo_corrente, ramo_di):
             return risultato
     if _chiede_la_chiave(comando or ""):
         return ("blocca", MOTIVO_TOKEN)
-    # K71: l'asterisco di un invio è libero solo nel caso stretto (una riga, nessun `#`, parola tutta fra apici)
-    stato = {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo_corrente, "ramo_di": ramo_di,
-             "dove": {"git": False, "ganci": False}, "stella_nuda": not libera}
-    return (_decidi(comando or "", stato, 0) or _virgolette(comando or "")
+    return (_decidi(comando or "", _stato_nuovo(comando, ramo_corrente, ramo_di), 0) or _virgolette(comando or "")
             or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
             or (None if libera else _invio_da_allargare(comando)))
 

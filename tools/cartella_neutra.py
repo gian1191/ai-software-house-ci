@@ -16,6 +16,7 @@ from pathlib import Path
 from tools import fila_appesi
 from tools.percorsi import cartella_ordini
 
+PERCORSO_GANCIO = "hooks/post-checkout"
 SEGNO = "# gancio-cartella-neutra"
 NEUTRO = "cartella-condivisa"
 # Sta tutto qui (non chiama file del progetto): deve funzionare anche dopo il checkout di un commit vecchio.
@@ -53,7 +54,7 @@ def _ramo(cwd: Path, esegui) -> str:
 
 def installa(cwd: Path, applica: bool = True, esegui=subprocess.run) -> list[str]:
     """Scrive il gancio se manca o è vecchio; un gancio scritto da altri non si tocca."""
-    percorso = _git(cwd, esegui, "rev-parse", "--git-path", "hooks/post-checkout")
+    percorso = _git(cwd, esegui, "rev-parse", "--git-path", PERCORSO_GANCIO)
     if not percorso:
         return []
     file = cwd / percorso
@@ -101,10 +102,31 @@ def _pubblicazione_in_corso(cwd: Path, esegui) -> bool:
     return True
 
 
+def _cede_il_posto(cwd: Path, esegui) -> Path | None:
+    """G95: toglie il gancio scritto da `installa` se quello salvato in git sta per arrivare; dice quale file ha tolto.
+
+    Git non passa sopra a un file non salvato nemmeno quando è uguale: senza questo passo la cartella condivisa
+    resterebbe ferma alla pubblicazione di prima. Si toglie solo un gancio identico al nostro, mai quello di altri.
+    """
+    percorso = _git(cwd, esegui, "rev-parse", "--git-path", PERCORSO_GANCIO)
+    file = cwd / percorso
+    if _git(cwd, esegui, "ls-files", "--", percorso) or not _git(cwd, esegui, "ls-tree", "origin/main", "--", percorso):
+        return None  # è già salvato in git, oppure non sta arrivando
+    if not file.is_file() or file.read_bytes() != GANCIO.encode("utf-8"):
+        return None
+    file.unlink()
+    return file
+
+
 def _sincronizza(cwd: Path, esegui):
-    # RAMO_BASE=main: con l'interruttore su sviluppo «sync-main» da solo non farebbe niente
-    return esegui(["bash", "tools/session_sync.sh", "sync-main"], cwd=cwd, capture_output=True, text=True,
-                  env={**os.environ, "RAMO_BASE": "main"}, timeout=300)
+    tolto = _cede_il_posto(cwd, esegui)
+    try:
+        # RAMO_BASE=main: con l'interruttore su sviluppo «sync-main» da solo non farebbe niente
+        return esegui(["bash", "tools/session_sync.sh", "sync-main"], cwd=cwd, capture_output=True, text=True,
+                      env={**os.environ, "RAMO_BASE": "main"}, timeout=300)
+    finally:
+        if tolto and not tolto.exists():  # l'aggiornamento non è arrivato: il gancio torna subito al suo posto
+            installa(cwd, esegui=esegui)
 
 
 def _aggiorna(cwd: Path, applica: bool, esegui, viva) -> list[str]:
