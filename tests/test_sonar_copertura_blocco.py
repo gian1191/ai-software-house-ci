@@ -220,8 +220,18 @@ class Principale(unittest.TestCase):
 
     def test_land_passa(self):
         with mock.patch.object(sc, "motivo_land", return_value=None), \
-                mock.patch.object(sc, "motivo_righe_nuove", return_value=None):
+                mock.patch.object(sc, "motivo_righe_nuove", return_value=None), \
+                mock.patch.object(sc, "come_la_pubblicazione", return_value=None):
             self.assertEqual(sc.main(["land", "origin/sviluppo"]), 0)
+
+    def test_land_prova_anche_come_la_pubblicazione(self):
+        # G25: nel land, dopo le righe nuove, la stessa prova della pubblicazione con la base del land
+        with mock.patch.object(sc, "motivo_land", return_value=None), \
+                mock.patch.object(sc, "motivo_righe_nuove", return_value=None), \
+                mock.patch.object(sc.promozione_verifica, "come_la_pubblicazione",
+                                  return_value="fallirebbe quando la casa pubblica") as prova:
+            self.assertEqual(sc.main(["land", "origin/sviluppo"]), 1)
+        prova.assert_called_once_with(Path.cwd(), main="origin/sviluppo")
 
     def test_promozione(self):
         with mock.patch.object(sc, "motivo_promozione", return_value="più bassa"), \

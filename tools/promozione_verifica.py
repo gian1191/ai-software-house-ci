@@ -2,10 +2,16 @@
 
 Si estrae l'albero da promuovere in una cartella temporanea, si controlla che il codice si legga e si lanciano le prove
 (una suite alla volta, tramite tools/load_guard). Se qualcosa fallisce la promozione non parte.
+
+G25: le sessioni fanno la stessa identica prova prima di chiedere l'unione, così una prova rossa solo nella copia
+provvisoria si vede subito e non quando la casa pubblica:
+    python -m tools.promozione_verifica prova [<albero>] [--main origin/main]
+(albero predefinito: quello del lavoro, cioè l'indice con `git write-tree`, o HEAD se l'indice non si scrive).
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -16,6 +22,7 @@ from tools import prove_senza_suite
 
 ATTESA_MASSIMA = 3600  # secondi per le prove
 SUITE_INTERA = ["-m", "unittest", "discover", "-s", "tests"]
+FALLIREBBE = "fallirebbe quando la casa pubblica"
 
 
 def _coda(testo: str, righe: int = 12) -> str:
@@ -73,3 +80,60 @@ def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.
         if prove.returncode != 0:
             return f"le prove falliscono sui file da promuovere: {_coda(prove.stdout + prove.stderr)}"
     return None
+
+
+def albero_del_lavoro(cartella: str | Path | None = None, esegui=subprocess.run) -> str | None:
+    """L'albero del lavoro: l'indice (`git write-tree`), oppure HEAD se l'indice non si scrive (conflitti)."""
+    for comando in (["git", "write-tree"], ["git", "rev-parse", "--verify", "HEAD^{tree}"]):
+        letto = esegui(comando, cwd=str(cartella) if cartella else None, capture_output=True, text=True)
+        if letto.returncode == 0 and letto.stdout.strip():
+            return letto.stdout.strip()
+    return None
+
+
+def prove_rosse(testo: str) -> list[str]:
+    """I nomi delle prove rosse nel rapporto di unittest (righe «FAIL: …» ed «ERROR: …»)."""
+    return [riga.split(": ", 1)[1].strip() for riga in testo.splitlines() if riga.startswith(("FAIL: ", "ERROR: "))]
+
+
+def come_la_pubblicazione(cartella: str | Path | None = None, albero: str | None = None, main: str = "origin/main",
+                          esegui=subprocess.run) -> str | None:
+    """None se il lavoro regge la stessa prova della pubblicazione (`verifica`, senza cambiarla); altrimenti il
+    motivo, con le prove rosse per nome e la frase «fallirebbe quando la casa pubblica»."""
+    albero = albero or albero_del_lavoro(cartella, esegui)
+    if not albero:
+        return f"non trovo i file del lavoro (né l'indice né HEAD): non posso provarlo come la pubblicazione, {FALLIREBBE}"
+    rapporti: list[str] = []
+
+    def esegui_e_tieni(cmd, *a, **k):
+        fatto = esegui(cmd, *a, **k)
+        if "tools.load_guard" in cmd:  # le prove: serve il rapporto intero, la coda del motivo può tagliare i nomi
+            rapporti.append(f"{fatto.stdout or ''}\n{fatto.stderr or ''}")
+        return fatto
+
+    motivo = verifica(albero, cartella, esegui_e_tieni, main=main)
+    if motivo is None:
+        return None
+    rosse = prove_rosse("\n".join(rapporti))
+    davanti = f"prove rosse: {', '.join(rosse)}; " if rosse else ""
+    return f"{davanti}{motivo}: {FALLIREBBE}"
+
+
+def main(argv: list[str] | None = None, esegui=subprocess.run) -> int:
+    parser = argparse.ArgumentParser(prog="python -m tools.promozione_verifica",
+                                     description="Prova il lavoro come lo prova la pubblicazione.")
+    comandi = parser.add_subparsers(dest="comando", required=True)
+    prova = comandi.add_parser("prova", help="prova l'albero in una copia nella cartella provvisoria")
+    prova.add_argument("albero", nargs="?", help="albero o commit (predefinito: quello del lavoro)")
+    prova.add_argument("--main", default="origin/main", help="da dove contare i file cambiati")
+    argomenti = parser.parse_args(argv)
+    motivo = come_la_pubblicazione(albero=argomenti.albero, main=argomenti.main, esegui=esegui)
+    if motivo:
+        print(f"PROVA COME LA PUBBLICAZIONE, ROSSA: {motivo}", flush=True)
+        return 1
+    print("Prova come la pubblicazione: verde.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
