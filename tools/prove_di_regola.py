@@ -6,6 +6,11 @@ G17: quando conosce la base (`--base`, che `session_sync.sh land` passa, oppure 
 decide anche la base: una prova marcata nella base che nel lavoro non è più marcata, o non c'è più, ferma tutto con
 «questo lavoro toglie una prova di regola: <file>». Per toglierla davvero va scritta, con il motivo, in
 tests/prove_di_regola_tolte.txt (file protetto). Senza base il comando guarda solo il lavoro, come prima.
+
+G45: con la base nota valgono solo le righe di quell'elenco già presenti nella base (approvate prima, con una
+richiesta a parte): una riga scritta dallo stesso lavoro non vale. E le prove marcate si prendono dai punti da cui
+il lavoro è partito (`git merge-base --all`: tutti gli antenati comuni), non dalla punta della base: una prova
+arrivata dopo non sembra «tolta».
 """
 from __future__ import annotations
 
@@ -52,14 +57,58 @@ def marcate_nella_base(worktree: Path, base: str, cartella: str = "tests") -> se
     return marcati
 
 
+def punti_di_partenza(worktree: Path, base: str) -> list[str] | None:
+    """G45: i salvataggi da cui il lavoro è partito (`git merge-base --all <base> HEAD`); None se non si trovano.
+    Si confronta con questi e non con la punta della base: una prova arrivata dopo nella base non è «tolta».
+    Tutti, non uno solo: con unioni incrociate gli antenati comuni sono più di uno e git ne sceglierebbe uno a caso."""
+    trovato = _git(worktree, "merge-base", "--all", base, "HEAD")
+    codici = trovato.stdout.split()
+    if trovato.returncode != 0 or not codici or any(c not in "0123456789abcdef" for c in "".join(codici)):
+        return None
+    return codici
+
+
+def marcate_alla_partenza(worktree: Path, base: str) -> set[str] | None:
+    """Le prove marcate in almeno uno dei punti di partenza (la scelta più severa); None se uno non si legge."""
+    partenze = punti_di_partenza(worktree, base)
+    if partenze is None:
+        return None
+    marcate: set[str] = set()
+    for partenza in partenze:
+        trovate = marcate_nella_base(worktree, partenza)
+        if trovate is None:
+            return None
+        marcate |= trovate
+    return marcate
+
+
 def tolte(worktree: Path, cartella: str = "tests") -> tuple[dict[str, str], set[str]]:
-    """Dall'elenco scritto: {modulo: motivo} delle prove tolte per scelta, e i moduli scritti senza motivo."""
+    """Dall'elenco scritto nel lavoro: {modulo: motivo} delle prove tolte per scelta, e i moduli scritti senza motivo."""
     file = worktree / cartella / TOLTE
+    if not file.is_file():
+        return {}, set()
+    return leggi_tolte(file.read_text(encoding="utf-8", errors="replace"))
+
+
+def tolte_nella_base(worktree: Path, base: str, cartella: str = "tests") -> tuple[dict[str, str], set[str]] | None:
+    """G45: l'elenco delle tolte come è nella base, cioè le righe già approvate; None se c'è ma non si legge."""
+    percorso = f"{cartella}/{TOLTE}"
+    elenco = _git(worktree, "ls-tree", "--name-only", base, "--", percorso)
+    if elenco.returncode != 0:
+        return None
+    if not elenco.stdout.strip():
+        return {}, set()
+    testo = _git(worktree, "show", f"{base}:{percorso}")
+    if testo.returncode != 0:
+        return None
+    return leggi_tolte(testo.stdout)
+
+
+def leggi_tolte(testo: str) -> tuple[dict[str, str], set[str]]:
+    """Il testo dell'elenco: {modulo: motivo} delle prove tolte per scelta, e i moduli scritti senza motivo."""
     con_motivo: dict[str, str] = {}
     senza_motivo: set[str] = set()
-    if not file.is_file():
-        return con_motivo, senza_motivo
-    for riga in file.read_text(encoding="utf-8", errors="replace").splitlines():
+    for riga in testo.splitlines():
         parti = riga.strip().split(maxsplit=1)
         if not parti or parti[0].startswith("#"):
             continue
@@ -97,14 +146,23 @@ def main(argv: list[str] | None = None) -> int:
     cartella = Path.cwd()
     trovati = set(moduli(cartella))
     if base:
-        nella_base = marcate_nella_base(cartella, base)
-        if nella_base is None:
+        nella_base = marcate_alla_partenza(cartella, base)
+        approvate = tolte_nella_base(cartella, base)
+        if nella_base is None or approvate is None:
             print(f"Prove di regola: non riesco a leggere le prove di regola di {base}: non vado avanti.")
             return 1
-        con_motivo, senza_motivo = tolte(cartella)
+        con_motivo, senza_motivo = approvate
+        nel_lavoro, nel_lavoro_senza_motivo = tolte(cartella)
+        scritte_dal_lavoro = set(nel_lavoro) | nel_lavoro_senza_motivo
         mancano = sorted(nella_base - trovati - con_motivo.keys())
         for modulo in mancano:
-            nota = f" (in tests/{TOLTE} manca il motivo)" if modulo in senza_motivo else ""
+            if modulo in senza_motivo:
+                nota = f" (in tests/{TOLTE} manca il motivo)"
+            elif modulo in scritte_dal_lavoro:
+                nota = (f" (la riga in tests/{TOLTE} la scrive questo stesso lavoro e non vale:"
+                        " la riga va approvata prima, con una richiesta a parte)")
+            else:
+                nota = ""
             print(f"Prove di regola: questo lavoro toglie una prova di regola: tests/{modulo}.py{nota}")
         if mancano:
             return 1
