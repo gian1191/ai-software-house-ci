@@ -27,6 +27,8 @@ ALTRI_ELENCHI = {
     ("tools/controlli_pubblici.py", frozenset({"sviluppo", "main"})),
     # i rami della promozione, che contengono tutto: non contano come lavori che si sovrappongono
     ("tools/sovrapposizioni.py", frozenset({"main", "sviluppo"})),
+    # G51: i due rami che il campanello della casa guarda, non quali rami si possono cancellare
+    ("tools/allarme_rami_casa.py", frozenset({"main", "sviluppo"})),
 }
 
 

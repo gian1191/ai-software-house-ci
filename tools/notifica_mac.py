@@ -5,6 +5,7 @@ prove `osascript` nel PATH è quello finto di tools/senza_notifiche (lo ereditan
 `manda` non usa mai il vero subprocess. Un finto `esegui` passa sempre; lo impone tests/test_regola_notifica_mac.py.
 C95: con il vero subprocess.run la notifica ha un tempo massimo (TEMPO_NOTIFICA, come Telegram): se il programma non
 torna si va avanti e lo si scrive nel registro (stderr), così chi chiama non resta fermo per minuti.
+G51: dove il programma delle notifiche del Mac non c'è (Oracle, cloud) l'avviso va lo stesso a Telegram.
 """
 from __future__ import annotations
 
@@ -75,7 +76,11 @@ def manda(comando: list[str], esegui=None, **opzioni) -> None:
     if esegui in _VERI and sotto_prova():
         return
     if esegui in _VERI:
-        _manda_cliccabile(comando, esegui, **opzioni)
+        try:
+            _manda_cliccabile(comando, esegui, **opzioni)
+        except OSError:  # niente notifiche del Mac su questo computer: l'avviso non deve perdersi per questo
+            dove = "l'avviso va solo a Telegram" if TELEGRAM.exists() else "e manca anche Telegram: avviso non mandato"
+            print(f"notifica: {Path(comando[0]).name} qui non parte, {dove}", file=sys.stderr)
         verso_telegram(comando)
     else:
         esegui(comando, **opzioni)
