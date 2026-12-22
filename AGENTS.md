@@ -1,1 +1,1 @@
-Le regole per lavorare in parallelo sono in CLAUDE.md (tools/session_sync.sh: un worktree per tema, land per pubblicare).
+Le regole per lavorare in parallelo sono in CLAUDE.md (tools/session_sync.sh: un worktree per tema; una sessione consegna con una richiesta di unione in bozza verso il ramo base, `land` è solo della casa).

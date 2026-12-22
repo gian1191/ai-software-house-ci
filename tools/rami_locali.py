@@ -1,4 +1,4 @@
-"""Rami locali ai/<tema> con lavoro pronto da pubblicare nel ramo base (sola lettura)."""
+"""Rami locali ai/<tema> della casa con lavoro pronto da pubblicare nel ramo base (sola lettura)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ def _git(cwd, *argomenti) -> tuple[int, str]:
 # G26: la stessa regola di `tema_ok` in tools/session_sync.sh. Un nome che comincia con «-» (ai/--help)
 # il Revisore lo leggerebbe come un'istruzione invece che come il nome del lavoro.
 TEMA_VALIDO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# G63: il titolo che la casa dà al suo unico salvataggio quando prepara work/pr-<N> da un suo ramo ai-house/…
+UNIONE_CASA = re.compile(r"Unione PR (\d+) \((ai-house/[\w./-]+)\)", re.ASCII)
 
 
 def tema_da_ramo(ramo: str) -> str:
@@ -41,21 +43,43 @@ def non_validi(radice) -> list[str]:
     return [ramo[3:] for ramo in _rami_ai(Path(radice)) if not tema_da_ramo(ramo)]
 
 
+def della_casa(radice, tema: str, base: str) -> bool:
+    """G63: vero solo se ai/<tema> è un lavoro preparato dalla casa; nel dubbio è falso.
+
+    Il segno non è il nome del ramo, che può scegliere chiunque: è un salvataggio solo sopra la base, «Unione PR <N>
+    (ai-house/…)» su ai/pr-<N>, che contiene esattamente quel ramo della casa preso da origin. Un titolo copiato con un
+    altro contenuto, o un salvataggio aggiunto dopo, non bastano.
+    """
+    rc, uscita = _git(radice, "log", "--format=%P%x09%T%x09%s", f"{base}..refs/heads/ai/{tema}")
+    salvataggi = uscita.splitlines()
+    if rc != 0 or len(salvataggi) != 1 or salvataggi[0].count("\t") < 2:  # meno di due: salvataggio senza titolo
+        return False
+    genitore, albero, titolo = salvataggi[0].split("\t", 2)
+    segno = UNIONE_CASA.fullmatch(titolo)
+    if not segno or tema != f"pr-{segno[1]}":
+        return False
+    rc, atteso = _git(radice, "merge-tree", "--write-tree", genitore, f"refs/remotes/origin/{segno[2]}")
+    return rc == 0 and atteso == albero
+
+
+def _pronto(r: dict) -> bool:
+    """Lavoro in più, cartella esistente, nessuna modifica non salvata, nessun conflitto."""
+    return bool(r.get("tema") and r.get("commit", 0) > 0 and r.get("cartella")
+                and not r.get("modifiche", 0) and not r.get("conflitto"))
+
+
 def pubblicabili(rami: list[dict]) -> list[str]:
-    """Temi pronti: lavoro in più, cartella esistente, nessuna modifica non salvata, nessun conflitto."""
-    return [
-        r["tema"]
-        for r in rami
-        if r.get("tema")
-        and r.get("commit", 0) > 0
-        and r.get("cartella")
-        and not r.get("modifiche", 0)
-        and not r.get("conflitto")
-    ]
+    """Temi pronti e della casa (G63): solo questi vanno al Revisore e a land."""
+    return [r["tema"] for r in rami if _pronto(r) and r.get("casa")]
+
+
+def lasciati(rami: list[dict]) -> list[str]:
+    """Temi pronti ma non della casa (G63): entrano solo con una richiesta, il giro non li tocca."""
+    return [r["tema"] for r in rami if _pronto(r) and not r.get("casa")]
 
 
 def elenco(radice) -> list[dict]:
-    """Descrive ogni ramo locale ai/<tema>: commit da pubblicare, modifiche, conflitto, cartella."""
+    """Descrive ogni ramo locale ai/<tema>: commit da pubblicare, modifiche, conflitto, cartella, se è della casa."""
     radice = Path(radice)
     base = riferimento()  # il ramo dove land pubblica oggi (origin/sviluppo), non origin/main fisso
     rami = []
@@ -74,12 +98,16 @@ def elenco(radice) -> list[dict]:
             modifiche = len(stato.splitlines())
         rc, _ = _git(radice, "merge-tree", "--write-tree", base, ramo)
         rami.append(
-            {"tema": tema, "commit": commit, "modifiche": modifiche, "conflitto": rc != 0, "cartella": lavoro.is_dir()}
+            {"tema": tema, "commit": commit, "modifiche": modifiche, "conflitto": rc != 0, "cartella": lavoro.is_dir(),
+             "casa": commit > 0 and della_casa(radice, tema, base)}
         )
     return rami
 
 
 if __name__ == "__main__":
-    scelti = non_validi(Path.cwd()) if sys.argv[1:] == ["--non-validi"] else pubblicabili(elenco(Path.cwd()))
+    if sys.argv[1:] == ["--non-validi"]:
+        scelti = non_validi(Path.cwd())
+    else:
+        scelti = (lasciati if sys.argv[1:] == ["--lasciati"] else pubblicabili)(elenco(Path.cwd()))
     for tema in scelti:
         print(tema)
