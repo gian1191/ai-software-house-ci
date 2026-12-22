@@ -344,8 +344,7 @@ def indovina(nome):
 
 
 def main(argv, cartella=RADICE):
-    args = [a for a in argv[1:] if a != "--corto"]
-    corto = len(args) != len(argv) - 1
+    args = argv[1:]
     ramo = RAMO
     if "--git" in args:
         i = args.index("--git")
@@ -354,6 +353,9 @@ def main(argv, cartella=RADICE):
     if not _RAMO_BUONO.fullmatch(ramo):
         print("Nome del ramo non valido.")
         return 2
+    parole = " ".join(args).split()  # «pr 981» fra virgolette arriva in un pezzo solo: si spezza qui (ordine G83)
+    args = [a for a in parole if a != "--corto"]
+    corto = len(args) != len(parole)
     if not args or args[0] in ("-h", "--help"):
         print(__doc__)
         return 0
