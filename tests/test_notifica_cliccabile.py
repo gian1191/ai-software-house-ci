@@ -54,6 +54,8 @@ class NotificaCliccabileTest(unittest.TestCase):
                                ('display notification "mai chiusa with title "T"', ("T", "mai chiusa")),
                                ('display notification "mai chiusa with title T', ("T", "mai chiusa")),
                                ("display notification (item 1) with title T sound name x", ("T", "(item 1)")),
+                               ("display notification 7 with title 123", ("123", "7")),  # numeri senza virgolette
+                               ('display notification \t"a" with title \t"T"', ("T", "a")),
                                ('display notification "a" with title ""', ("Casa", "a"))):
             with self.subTest(script=script):
                 self.assertEqual(nc.voce(["osascript", "-e", script]), atteso)
