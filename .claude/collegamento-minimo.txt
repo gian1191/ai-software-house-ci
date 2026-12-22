@@ -517,3 +517,5 @@ tools/pacchetti_difetti_noti.txt
 tests/test_pillow_imagemath.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L255, ordine K89)
 tools/pubblico_scanner.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L324, ordine G70b
+tools/chiedi_cervello.py

@@ -305,13 +305,22 @@ def rispondi(cervello, tipo, nome, corto=False, adesso=None):
     return testa + _risposta(cervello, dati, TIPI.get(tipo), nome.strip(), corto)
 
 
+def _sigla(nodi, prefisso, nome):
+    """La sigla com'è scritta nella mappa: prima in maiuscolo, poi senza badare a maiuscole (G96b, g96b, G96B)."""
+    s = nome.upper()
+    if f"{prefisso}{s}" in nodi:
+        return s
+    esistenti = [i[len(prefisso):] for i in nodi if i.startswith(prefisso)]
+    return next((e for e in esistenti if e.lower() == s.lower()), s)
+
+
 def _risposta(cervello, dati, tipo, nome, corto):
     nodi = dati[1]
     if tipo == "ordine":
-        s = nome.upper()
+        s = _sigla(nodi, "ordine:", nome)
         return risposta_ordine(cervello, dati, s, corto) if f"ordine:{s}" in nodi else _non_trovato("l'ordine", s, [i[7:] for i in nodi if i.startswith("ordine:")])
     if tipo == "sessione":
-        l = nome.upper()
+        l = _sigla(nodi, "sessione:", nome)
         return risposta_sessione(cervello, dati, l, corto) if f"sessione:{l}" in nodi else _non_trovato("la sessione", l, [i[9:] for i in nodi if i.startswith("sessione:")])
     if tipo == "richiesta":
         n = nome.lstrip("#")
