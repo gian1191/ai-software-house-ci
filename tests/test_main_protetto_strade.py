@@ -179,7 +179,9 @@ class TestRiparoDellaPR1015(Base):
 
     def test_b1_i_rinvii_tolti_uno_per_uno(self):
         """I risultati sono scritti a mano: ogni rinvio diventa uno spazio, anche due attaccati (`12<&2>&`)."""
-        for testo, atteso in (("12<&2>&", "  "), ("2>&1", " "), (">&2-", " "), ("&>>f", " f"), ("a1<&-", "a ")):
+        for testo, atteso in (("12<&2>&", "  "), ("2>&1", " "), (">&2-", " "), ("&>>f", " f"), ("a1<&-", "a "),
+                              (">&12<&", "  "), ("a>&1-2<&3", "a  "), ("1&>f", "1 f"), ("٣>&1", " "),
+                              ("12 >&2", "12  ")):
             with self.subTest(testo=testo):
                 self.assertEqual(mp._senza_rinvii_e(testo), atteso)
 

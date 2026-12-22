@@ -2276,14 +2276,23 @@ _FILTRI = {"grep", "egrep", "fgrep", "rg", "head", "tail", "cat", "sort", "uniq"
            "jq", "column", "nl", "fold", "rev", "diff", "cmp", "comm", "paste", "tee", "base64", "od", "hexdump",
            "md5", "md5sum", "shasum", "sha256sum"}
 # Riparo della PR 1015 (B1): un rinvio con `&` (`2>&1`, `>&2`, `<&3`, `&>f`, `&>>f`) non finisce il comando
-_RINVIO_E = re.compile(r"(?:(?<!\d)\d+)?[<>]&(?:\d+-?|-)?|&>>?")
+_RINVIO_E = re.compile(r"[<>]&(?:\d+-?|-)?|&>>?")
 
 
 def _senza_rinvii_e(testo):
     """Riparo della PR 1015 (B1): il testo senza i rinvii con `&`, che le parole leggerebbero come la fine di un
     comando (`echo … 2>&1 | bash`: a sinistra della barra resterebbe solo `1`). Nel dubbio si tolgono anche dentro
     le virgolette: si guarda di più, mai di meno."""
-    return _RINVIO_E.sub(" ", testo or "")
+    testo = testo or ""
+    pezzi, fine = [], 0
+    for trovato in _RINVIO_E.finditer(testo):
+        inizio = trovato.start()
+        if testo[inizio] != "&":  # `2>&1`: le cifre attaccate davanti fanno parte del rinvio
+            while inizio > fine and testo[inizio - 1].isdecimal():
+                inizio -= 1
+        pezzi.append(testo[fine:inizio] + " ")
+        fine = trovato.end()
+    return "".join(pezzi) + testo[fine:]
 
 
 def _lettori(parole):
