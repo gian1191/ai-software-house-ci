@@ -1,7 +1,11 @@
+import contextlib
+import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from tools import notifica_mac
+from tools import notifica_cliccabile, notifica_mac
 
 NOTIFICA = ["osascript", "-e", 'display notification "a" with title "b"']
 
@@ -57,6 +61,39 @@ class MandaGiraATelegram(unittest.TestCase):
                 mock.patch.object(notifica_mac, "verso_telegram") as verso:
             notifica_mac.manda(["true"])
         verso.assert_called_once_with(["true"])
+
+    def _senza_mac(self, telegram_c_e):
+        """Un computer senza notifiche del Mac: (programmi lanciati, registro)."""
+        lanciati, registro = [], io.StringIO()
+
+        def corri(comando, **_opzioni):
+            lanciati.append(comando)
+            if Path(comando[0]).name == "osascript":
+                raise FileNotFoundError(2, "No such file or directory", "osascript")
+
+        with tempfile.TemporaryDirectory() as cartella:
+            telegram = Path(cartella) / "telegram_notifica.py"
+            if telegram_c_e:
+                telegram.write_text("", encoding="utf-8")
+            with mock.patch.object(notifica_mac, "sotto_prova", return_value=False), \
+                    mock.patch.object(notifica_mac, "TELEGRAM", telegram), \
+                    mock.patch.object(notifica_mac, "_VERI", (corri,)), \
+                    mock.patch.object(notifica_mac.verso_telegram, "__defaults__", (corri,)), \
+                    mock.patch.object(notifica_cliccabile, "sostituisci", return_value=None), \
+                    contextlib.redirect_stderr(registro):
+                notifica_mac.manda(NOTIFICA, corri)
+        return lanciati, registro.getvalue()
+
+    def test_senza_notifiche_del_mac_arriva_lo_stesso_a_telegram(self):
+        lanciati, registro = self._senza_mac(telegram_c_e=True)
+        self.assertEqual(len(lanciati), 2)
+        self.assertEqual(lanciati[1][1:], ["invia", "b", "a"])
+        self.assertIn("osascript qui non parte, l'avviso va solo a Telegram", registro)
+
+    def test_senza_mac_e_senza_telegram_lo_dice_e_non_si_rompe(self):
+        lanciati, registro = self._senza_mac(telegram_c_e=False)
+        self.assertEqual(len(lanciati), 1)
+        self.assertIn("avviso non mandato", registro)
 
     def test_finto_esegui_non_gira_a_telegram(self):
         with mock.patch.object(notifica_mac, "verso_telegram") as verso:

@@ -512,6 +512,19 @@ tools/workspace.py
 # 21/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, ore 02:13: «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L254, ordine G45)
 tools/prove_di_regola.py
 tools/land_checks.py
+# 22/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L278, ordini G51, G52)
+tools/allarme_rami_casa.py
+tests/test_allarme_rami_casa.py
+tools/pulizia_tutta.py
+.claude/settings.json
+tools/hooks/cartella_condivisa.py
+tests/test_guardiano_rotto_ferma.py
+tests/test_hook_nel_dubbio_ferma.py
+tests/test_hook_configurazione.py
+tests/test_rete_rami_protetti.py
+# 22/12/2026: Titolare alle 11:35 ha scritto nel thread della sessione: «Deve funzionare anche in cloud»; il file protetto entra con la regola del 15/12/2026, dopo controllore e lettura del thread del file (sessione L278, ordine G51)
+tools/notifica_mac.py
+tests/test_notifica_telegram.py
 # 22/12/2026: nessun «sì» scritto per questa sessione: i file entrano in sviluppo dopo controllore e lettura del thread del file (sessione L330, ordine B76b)
 tools/pacchetti_difetti_noti.txt
 tests/test_pillow_imagemath.py
@@ -527,3 +540,7 @@ tools/comandi_distruttivi_regola.py
 tools/chiedi_cervello.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L327, ordine G96a)
 tools/hooks/main_protetto.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L280, ordine G54; sì scritto di Titolare nel thread il 22/12/2026
+tools/hooks/registro_novita.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L297, ordine G74
+scripts/import_project.sh

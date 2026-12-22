@@ -803,9 +803,13 @@ def decidi_comando(comando, cwd, radice, variabili):
 
     Ogni `cd` nel dubbio vale in tutti e due i modi: la riga si guarda una volta restando nella cartella di prima
     (tranne il caso buono, `_cd_sicuro`, quando prima di lui ci sono solo altri `cd` del caso buono) e una volta
-    seguendo ogni `cd`, e si ferma se la ferma una delle due."""
-    _carica_regola()
-    return _decidi(comando, cwd, radice, variabili, False) or _decidi(comando, cwd, radice, variabili, True)
+    seguendo ogni `cd`, e si ferma se la ferma una delle due.
+    G52: se la regola dei comandi esce da sola (`sys.exit`, anche con 0 o 1) è un errore, quindi un blocco."""
+    try:
+        _carica_regola()
+        return _decidi(comando, cwd, radice, variabili, False) or _decidi(comando, cwd, radice, variabili, True)
+    except SystemExit as uscita:
+        raise RuntimeError("la regola dei comandi è uscita da sola") from uscita
 
 
 def _decidi(comando, cwd, radice, variabili, segui_sempre):

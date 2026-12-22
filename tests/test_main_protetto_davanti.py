@@ -151,6 +151,62 @@ class TestDoveStaIlComando(Base):
         self.liberi((f"{MAI_VISTA} env -S 'git status'", f"{MAI_VISTA} env -S", f"sort -S '{INVIO}'"))
 
 
+class TestUnAltroCheLancia(Base):
+    """Giudizio della PR 1032: `xargs` come seconda parola, e i suoi parenti (`find`, una shell che legge dalla barra)."""
+
+    def test_xargs_dopo_un_altra_parola(self):
+        self.fermati([f"{prima} | {d} {x}" for d in ("noglob", "setsid", "caffeinate -i", MAI_VISTA) for prima, x in (  # solo-mac: ok
+            ("echo HEAD:main", f"xargs git {P} origin"), ("echo HEAD:main", f"xargs -n1 git {P} origin"),
+            ("echo HEAD:main", f"xargs -I% git {P} origin %"), ("echo HEAD:main", f"env A=1 xargs git {P} origin"),
+            ("echo HEAD:main", f"/usr/bin/xargs git {P} origin"), ("echo 5/merge", "xargs gh api -X PUT"),
+            ("git branch | grep x", "xargs git branch -D"), ("echo x", f"xargs {MAI_VISTA} git branch -D"),
+            ("echo pr", f"xargs -I% {MAI_VISTA} gh % merge 5"))])
+
+    def test_find_dopo_un_altra_parola(self):
+        self.fermati((f"{MAI_VISTA} find . -exec git branch -D {{}} \\;",
+                      f"{MAI_VISTA} find . -exec grep x {{}} \\; -exec bash -c '$G {P} origin main' \\;"))
+
+    def test_una_shell_che_legge_dalla_barra(self):
+        self.fermati((f"echo 'GIT {P} origin main' | {MAI_VISTA} bash", f"cat x.sh | {MAI_VISTA} bash",
+                      f"{MAI_VISTA} bash <<< 'GIT {P} origin main'"))
+
+    def test_troppi_uno_dentro_l_altro(self):
+        self.fermati((f"{MAI_VISTA} " + "xargs " * 12 + "ls",), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.liberi((f"{MAI_VISTA} xargs xargs ls",), rami=("ai/x",))
+
+    def test_i_filtri_restano_liberi(self):
+        self.liberi(("echo a | nohup sh -c sh", "ls | grep bash", "ls | sort bash", "find . -name '*.py' -exec grep -l git {} +",
+                     "nohup find . -name '*.py' -exec /usr/bin/grep -l git {} +", "docker ps | nohup xargs docker rm",
+                     f"{MAI_VISTA} /usr/bin/find . -exec wc -l git {{}} +"))
+
+    def test_un_fermo_ha_una_nota_sola(self):
+        risposta = mp.decidi(f"{MAI_VISTA} find . -exec {MAI_VISTA} git branch -D main \\;", "ai/x")
+        self.assertEqual(risposta[1].count(mp.NOTA_DAVANTI), 1)
+
+
+class TestValoriScrittiNelComando(Base):
+    """Giudizio della PR 1032: programma e sottocomando in due variabili, con i valori scritti nel comando."""
+
+    def test_programma_e_sottocomando_in_due_variabili(self):
+        self.fermati([f"G=git; S={P}; {d} {c} origin HEAD:main" for d in ("setsid", "noglob", MAI_VISTA)
+                      for c in ("$G $S", "\"$G\" \"$S\"", "${G} ${S}", "git $S", "$X $S")])
+        self.fermati((f"S=merge; {MAI_VISTA} $(which gh) pr $S 5", f"{MAI_VISTA} $(echo git) $(echo {P}) origin main"))
+
+    def test_valori_di_riserva(self):
+        self.fermati((f"setsid ${{G:-git}} ${{S:-{P}}} origin HEAD:main", f"setsid ${{G-git}} ${{S:={P}}} origin main",
+                      f"setsid ${{G-git}} ${{S-{P}}} origin main"))
+        # quello vero può essere un altro: scritto prima, o arrivato da fuori
+        self.fermati((f"S={P}; {MAI_VISTA} git ${{S:-status}} origin main", f"{MAI_VISTA} git ${{S:-status}} origin main"))
+        self.liberi(("setsid ${G:-ls} ${S:-main}", "setsid ${G:-git} status"))
+
+    def test_valori_innocui_o_sconosciuti_restano_liberi(self):
+        self.liberi(("A=x; B=y; sort \"$A\" \"$B\"", "sort \"$A\" \"$B\"", f"S={P}; sort \"$A/x.py\" $S main",
+                     f"G=git; S=status; {MAI_VISTA} $G $S"))
+
+    def test_gh_non_si_nasconde_dietro_una_cartella(self):
+        self.fermati((f"{MAI_VISTA} -u git -C gh pr merge 5",))
+
+
 class TestCommenti(Base):
     def test_un_apostrofo_in_un_commento_non_nasconde_il_comando(self):
         self.fermati((f"# l'ho\nnoglob {INVIO}\n# l'ho", f"noglob {UNISCE} # l'ho", f"ls # l'ho\nnoglob {UNISCE}",
@@ -210,8 +266,10 @@ class TestRestaLibero(Base):
 class TestTempi(Base):
     def test_troppi_nomi_fermo_in_fretta(self):
         inizio = time.perf_counter()
-        self.fermati(("echo " + "git " * 600,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.fermati(("echo " + "git " * 1000,), mp.MOTIVO_CHIARO, rami=("ai/x",))
         self.liberi(("echo " + "git " * 100, "echo " + "$X " * 300), rami=("ai/x",))
+        self.fermati(("zz " + "find -exec ls + " * 200,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.liberi(("zz " + "find -exec ls + " * 50,), rami=("ai/x",))
         self.assertLess(time.perf_counter() - inizio, 5)
 
 
