@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.test_recinto import regole_in_fila
 from tools import recinto
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
@@ -30,7 +31,7 @@ PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arri
 def _regole_di_lettura(profilo: str) -> list[tuple[str, str, str]]:
     """Le regole del profilo che toccano la lettura dei file: (allow/deny, tipo, valore), in ordine."""
     regole = []
-    for riga in profilo.splitlines():
+    for riga in regole_in_fila(profilo):  # G99b: comunque sia scritta la regola
         trovata = re.match(r"\((allow|deny) ([^()]*?)\s*(\(.*\))\)$", riga)
         if not trovata or "file-read*" not in trovata.group(2).split():
             continue
@@ -65,6 +66,12 @@ class LettoreDelProfiloTest(unittest.TestCase):
         self.assertFalse(leggibile(profilo, Path("/a/z.x")))
         self.assertFalse(leggibile(profilo, Path("/altro")))
         self.assertFalse(leggibile(profilo, Path("/ab")))
+
+    def test_una_regola_si_legge_comunque_sia_scritta(self):
+        # G99b: con due spazi o andando a capo a metà la regola vale lo stesso, per il Mac e per queste prove
+        for regola in ('(allow  file-read*  (subpath "/a"))', '(allow\n  file-read*\n  (subpath\n "/a"))'):
+            with self.subTest(regola=regola):
+                self.assertTrue(leggibile(f"(deny default)\n{regola}\n", Path("/a/z")))
 
 
 class ProfiloChiaviTest(unittest.TestCase):

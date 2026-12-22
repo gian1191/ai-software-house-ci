@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import re
 import shlex
-import subprocess
 from pathlib import Path
 
-from tools import prove_di_regola
+from tools import prove_di_regola, workspace
 
 MAX_MODULI = 60  # oltre, tanto vale la suite intera
 DISCOVER_RE = re.compile(r"^(?P<prefisso>.*?)-m\s+unittest\s+discover\b(?P<resto>.*)$")
@@ -23,8 +22,7 @@ RIFERIMENTO_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./~^@-]*$")  # sha o ramo:
 def file_cambiati(worktree: Path, da_sha: str) -> list[str]:
     if not RIFERIMENTO_RE.match(da_sha):  # consiglio Sonar S8705: valida prima di passarlo a git
         raise ValueError(f"riferimento git non valido: {da_sha!r}")
-    out = subprocess.run(["git", "diff", "--name-only", "--no-renames", da_sha, "HEAD", "--"], cwd=worktree,
-                         capture_output=True, text=True, check=False)
+    out = workspace.lancia_git(worktree, "diff", "--name-only", "--no-renames", da_sha, "HEAD", "--", text=True)
     return [r for r in out.stdout.splitlines() if r]
 
 

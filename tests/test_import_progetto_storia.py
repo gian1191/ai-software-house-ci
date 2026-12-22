@@ -4,6 +4,7 @@ quando non spinge; una chiave che sta solo sul disco non la salva mai lo script.
 Git è vero (cartelle temporanee, un remoto «bare» al posto di GitHub), gh è finto.
 """
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -15,6 +16,7 @@ from tests.test_shell_prove import Ambiente
 FRASE = "la chiave è nella storia: cambiala e ripulisci la storia"
 AVVISO = "nella storia c'è una chiave: prima di spingere a mano, cambiala e ripulisci la storia"
 OPZIONE = "--ho-cambiato-le-chiavi"
+CONSIGLIO = r"crea un ramo nuovo da qui \((git checkout -b importazione-[0-9-]+)\) e rilancia"
 FIRMA = {"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@t",
          "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
 
@@ -67,6 +69,12 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
             self.assertIn(nome, esito.stderr)
         self.assertNotIn("repo create", self.a.registro())
 
+    def parte_con_la_spinta(self, nome: str) -> None:
+        """Con l'opzione lo script non dice «resta fuori» di una chiave che sta nel ramo che parte (G74b)."""
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn(f"parte con questa spinta: {nome} (ramo main)\n", esito.stdout)
+
     def spinto(self, cartella: Path) -> bool:
         return bool(self.git("for-each-ref", cartella=cartella).strip())
 
@@ -101,6 +109,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.git("commit", "-q", "-m", "rinomino")
         self.togli("server.key")
         self.fermato(self.importa(), "server.key")
+        self.parte_con_la_spinta("server.key")
 
     def test_chiave_entrata_mentre_si_uniscono_due_rami(self):
         self.git("checkout", "-q", "-b", "altro")
@@ -111,6 +120,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.salva("unione.pem")
         self.togli("unione.pem")
         self.fermato(self.importa(), "unione.pem")
+        self.parte_con_la_spinta("unione.pem")
 
     def test_salvataggio_sostituito_sul_computer_conta_quello_vero(self):
         self.salva(".env")
@@ -128,6 +138,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         grafts.parent.mkdir(exist_ok=True)
         grafts.write_text(f"{ultimo} {primo}\n", encoding="utf-8")  # il salvataggio con .env sparisce dalla storia
         self.fermato(self.importa(), ".env")
+        self.parte_con_la_spinta(".env")
 
     def test_chiave_nel_primo_salvataggio_anche_con_showroot_spento(self):
         shutil.rmtree(self.progetto / ".git")
@@ -455,6 +466,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.assertEqual(esito.returncode, 1, esito.stdout)
         self.assertIn(f"Errore: non riesco a togliere dal salvataggio questa chiave: {nome}", esito.stderr)
         self.assertIn("Non ho salvato niente e non ho spinto niente su GitHub", esito.stderr)
+        self.assertRegex(esito.stderr, r"Il messaggio di git: \S")  # G74b: quello che dice git resta nella frase
         self.assertNotIn("non la salvo", esito.stdout)
         self.assertEqual(self.git("rev-parse", "HEAD"), prima)
         self.assertFalse(self.spinto(remoto))
@@ -484,7 +496,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
             esito = self.importa(*opzioni)
             self.assertEqual(esito.returncode, 1, esito.stdout)
             self.assertIn("non posso spingere: il progetto non è su un ramo", esito.stderr)
-            self.assertIn("Torna su un ramo (git switch <ramo>) e rilancia", esito.stderr)
+            self.assertRegex(esito.stderr, CONSIGLIO)
             self.assertNotIn("chiav", esito.stderr)
             self.assertNotIn("5/5", esito.stdout)
             self.assertFalse(self.spinto(remoto))
@@ -535,6 +547,150 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.assertEqual(esito.returncode, 0, esito.stderr)
         self.assertIn("parte con questa spinta: mia.key (ramo a1, ramo a2, ramo a3, ramo a4, ramo a5 e altri 3)\n",
                       esito.stdout)
+
+    # Ordine G74b: un consiglio che non nasconde il lavoro, la storia riletta una volta sola, le ultime prove.
+
+    def segui_il_consiglio(self, *opzioni: str) -> None:
+        """Fuori dai rami, con un file nuovo e una modifica: si fa quello che dice lo script e il lavoro resta lì."""
+        (self.progetto / "nuovo.txt").write_text("nuovo\n", encoding="utf-8")
+        (self.progetto / "file.txt").write_text("modificato\n", encoding="utf-8")
+        remoto = self.remoto()
+        esito = self.importa(*opzioni)
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertFalse(self.spinto(remoto))
+        consiglio = re.search(CONSIGLIO, esito.stderr)
+        self.assertIsNotNone(consiglio, esito.stderr)
+        self.git(*consiglio.group(1).split()[1:])
+        for nome, testo in (("nuovo.txt", "nuovo\n"), ("file.txt", "modificato\n")):
+            self.assertEqual((self.progetto / nome).read_text(encoding="utf-8"), testo)
+        esito = self.importa(*opzioni)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        ramo = consiglio.group(1).split()[-1]
+        self.assertEqual(self.git("show", f"{ramo}:nuovo.txt", cartella=remoto), "nuovo\n")
+        self.assertEqual(self.git("show", f"{ramo}:file.txt", cartella=remoto), "modificato\n")
+
+    def test_il_consiglio_non_nasconde_il_lavoro(self):
+        self.git("checkout", "-q", "--detach")
+        self.segui_il_consiglio()
+
+    def test_il_consiglio_non_nasconde_il_lavoro_con_una_chiave_nella_storia(self):
+        self.salva(".env")
+        self.togli(".env")
+        self.git("checkout", "-q", "--detach")
+        self.segui_il_consiglio(OPZIONE)
+
+    def test_il_consiglio_vale_anche_a_meta_di_un_riordino_della_storia(self):
+        self.salva("due.txt")
+        self.salva("tre.txt")
+        self.git("rebase", "-q", "-i", "HEAD~2", env={"GIT_SEQUENCE_EDITOR": "sed -i.bak -e 1s/pick/edit/"})
+        self.segui_il_consiglio()
+
+    def test_mille_etichette_con_una_chiave_restano_veloci(self):
+        self.salva(".env")
+        self.togli(".env")
+        testa = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "--stdin", input_="".join(f"create refs/tags/t{n} {testa}\n" for n in range(1000)))
+        vero = shutil.which("git")
+        self.a.finto("git", f'exec "{vero}" "$@"')  # git vero, ma ogni chiamata finisce nel registro
+        inizio = time.monotonic()
+        esito = self.importa()
+        self.assertLess(time.monotonic() - inizio, 20)
+        self.fermato(esito, "file trovato: .env (ramo main, etichetta t0, etichetta t1, etichetta t10, "
+                            "etichetta t100 e altri 996)\n")
+        chiamate = [riga for riga in self.a.registro().splitlines() if riga.startswith("git ")]
+        self.assertEqual(sum(" log " in riga for riga in chiamate), 2, "una lettura per trovarla, una per dire dove")
+        self.assertLess(len(chiamate), 40, "poche chiamate a git, non una per etichetta")
+
+    def test_dice_i_posti_giusti_con_rami_uniti_alberi_e_nomi_strani(self):
+        self.git("tag", "prima")  # qui non c'è ancora nessuna chiave
+        self.git("tag", "albero", self.albero_con("a.pem"))
+        (self.a.dir / "indice-finto").unlink()
+        self.git("tag", "albero2", self.albero_con("\nacapo.key"))
+        self.git("checkout", "-q", "-b", "uno")
+        self.salva("a.pem")
+        self.git("checkout", "-q", "-b", "due", "main")
+        self.salva("strano\nnome.key")
+        self.git("checkout", "-q", "-b", "unito", "main")
+        self.salva("altro.txt")
+        self.git("merge", "-q", "-m", "unisco", "uno", "due")
+        self.git("tag", "-a", "-m", "finale", "zfinale")
+        self.git("checkout", "-q", "main")
+        self.fermato(self.importa(),
+                     "file trovato: a.pem (ramo unito, ramo uno, etichetta albero, etichetta zfinale)\n",
+                     "file trovato: strano\nnome.key (ramo due, ramo unito, etichetta zfinale)\n",
+                     "file trovato: \nacapo.key (etichetta albero2)\n")
+
+    def test_chiave_mai_messa_da_parte_fuori_dalla_parte_scaricata_lo_dice_in_italiano(self):
+        self.salva("dentro/file.txt", "fuori/file.txt", "fuori/.gitignore")
+        (self.progetto / "fuori" / ".gitignore").write_text("!*.pem\n", encoding="utf-8")
+        self.git("commit", "-q", "-a", "-m", "riaccendo le chiavi")
+        self.git("sparse-checkout", "set", "dentro")
+        (self.progetto / "fuori").mkdir(exist_ok=True)
+        chiave = self.progetto / "fuori" / "x.pem"
+        chiave.write_text("SEGRETO=1\n", encoding="utf-8")
+        (self.progetto / "fuori" / ".gitignore").write_text("!*.pem\n", encoding="utf-8")
+        remoto = self.remoto()
+        prima = self.git("rev-parse", "HEAD")
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn("Errore: non riesco a preparare il salvataggio", esito.stderr)
+        self.assertIn("Non ho salvato niente e non ho spinto niente su GitHub", esito.stderr)
+        self.assertRegex(esito.stderr, r"Il messaggio di git: \S[^$]*fuori/x\.pem")
+        self.assertNotIn("--sparse", esito.stderr)  # git consiglierebbe di aggiungere la chiave per forza
+        self.assertNotIn("SEGRETO", esito.stdout + esito.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), prima)
+        self.assertFalse(self.spinto(remoto))
+        self.assertIn("sposta quel file fuori dalla cartella del progetto, poi rilancia", esito.stderr)
+        chiave.rename(self.a.dir / "x.pem")
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn("fuori/x.pem", self.git("ls-tree", "-r", "--name-only", "main", cartella=remoto).split("\n"))
+
+    def git_si_rifiuta_per_altro(self, messaggio: str) -> None:
+        """Git si rifiuta, ma non per la parte scaricata: spostare un file già salvato lo toglierebbe anche da GitHub."""
+        remoto = self.remoto()
+        prima = self.git("rev-parse", "HEAD")
+        esito = self.importa(OPZIONE)
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn("Errore: non riesco a preparare il salvataggio", esito.stderr)
+        self.assertIn("Non spostare e non cancellare file", esito.stderr)
+        self.assertNotIn("sposta quel file", esito.stderr)
+        self.assertRegex(esito.stderr, rf"Il messaggio di git: [^$]*{messaggio}")
+        self.assertEqual(self.git("rev-parse", "HEAD"), prima)
+        self.assertFalse(self.spinto(remoto))
+
+    def test_un_file_salvato_che_git_non_sa_leggere_non_si_fa_spostare(self):
+        # il nome contiene «sparse-checkout» apposta: conta la frase di git, non una parola nel nome del file
+        self.salva("sparse-checkout.disegno")
+        self.git("config", "filter.grandi.clean", "false")  # come git-lfs quando sul computer manca
+        self.git("config", "filter.grandi.required", "true")
+        (self.progetto / ".gitattributes").write_text("*.disegno filter=grandi\n", encoding="utf-8")
+        (self.progetto / "sparse-checkout.disegno").write_text("modificato\n", encoding="utf-8")
+        self.git_si_rifiuta_per_altro(r"sparse-checkout\.disegno")
+
+    def test_il_lucchetto_di_un_altro_git_non_fa_spostare_file(self):
+        (self.progetto / ".git" / "index.lock").write_text("", encoding="utf-8")
+        self.git_si_rifiuta_per_altro(r"index\.lock")
+
+    def test_gli_avvisi_di_git_si_vedono_come_prima(self):
+        self.git("init", "-q", "dentro")
+        self.git("commit", "-q", "--allow-empty", "-m", "vuoto", cartella=self.progetto / "dentro")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("embedded git repository: dentro", esito.stderr)
+
+    def test_senza_chiavi_nessun_consiglio(self):
+        (self.progetto / "nuovo.txt").write_text("x\n", encoding="utf-8")
+        esito = self.importa("--no-github")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn("Consiglio", esito.stdout + esito.stderr)
+
+    def test_con_cinque_posti_esatti_nessun_altri(self):
+        self.salva(".env")
+        for n in range(1, 5):
+            self.git("tag", f"v{n}")
+        self.fermato(self.importa(), "file trovato: .env (ramo main, etichetta v1, etichetta v2, etichetta v3, "
+                                     "etichetta v4)\n")
 
     def albero_con(self, nome: str) -> str:
         """Un albero (una fotografia di cartella) con dentro `nome`, senza nessun salvataggio che lo usi."""

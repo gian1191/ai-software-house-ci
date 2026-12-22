@@ -39,7 +39,7 @@ import requests
 from dotenv import dotenv_values
 
 from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, promozione_verifica, promuovi, prove_di_regola,
-                   recinto, riferimento_git, test_mirati)
+                   recinto, riferimento_git, test_mirati, workspace)
 
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
@@ -294,8 +294,8 @@ def e_misurato(percorso: str) -> bool:
 
 def righe_da_coprire(worktree: Path, base: str) -> dict[str, set[int]]:
     """Righe nuove o cambiate da `base` nei file di codice misurati."""
-    r = subprocess.run(["git", *riferimento_git.diff_testo("-U0", "--no-renames", riferimento_git.sicuro(base), "HEAD", "--", "*.py")],
-                       cwd=worktree, capture_output=True, text=True, errors="replace", check=False)
+    argomenti = riferimento_git.diff_testo("-U0", "--no-renames", riferimento_git.sicuro(base), "HEAD", "--", "*.py")
+    r = workspace.lancia_git(worktree, *argomenti, text=True, errors="replace")
     if r.returncode != 0:
         raise CoperturaNonLetta(f"git non mi dà le righe cambiate rispetto a {base}: non posso misurare la copertura")
     nuove = copertura_righe_nuove.righe_nuove(r.stdout)
@@ -399,17 +399,16 @@ def _estrai(worktree: Path, albero: str, cartella: Path) -> None:
     """Scrive i file dell'albero nella cartella con un indice provvisorio (mai quello del lavoro). Non `git archive`:
     ubbidisce a .gitattributes del lavoro (export-ignore), che così potrebbe nascondere i suoi file alla misura."""
     with tempfile.TemporaryDirectory() as appoggio:
-        ambiente = {**os.environ, "GIT_INDEX_FILE": os.path.join(appoggio, "indice")}
+        indice = {"GIT_INDEX_FILE": os.path.join(appoggio, "indice")}
         for comando in (["read-tree", albero], ["checkout-index", "-a", f"--prefix={cartella}{os.sep}"]):
-            r = subprocess.run(["git", *comando], cwd=worktree, env=ambiente, capture_output=True, text=True, check=False)
+            r = workspace.lancia_git(worktree, *comando, voci=indice, text=True)
             if r.returncode != 0:
                 raise RuntimeError(f"git {comando[0]}: {r.stderr.strip()}")
 
 
 def _mancanti(worktree: Path, albero: str, cartella: Path) -> list[str]:
     """I file dell'albero che nella copia non ci sono."""
-    r = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", albero], cwd=worktree, capture_output=True,
-                       text=True, check=False)
+    r = workspace.lancia_git(worktree, "ls-tree", "-r", "-z", "--name-only", albero, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"git ls-tree: {r.stderr.strip()}")
     return [nome for nome in r.stdout.split("\0") if nome and not (cartella / nome).is_file()]
@@ -540,7 +539,7 @@ def main(argv: list[str]) -> int:
     elif modo == "righe" and len(argv) > 1:
         motivo = motivo_diff(Path.cwd(), argv[1]) or come_la_pubblicazione(argv[1])
     elif modo == "promozione":
-        commit = subprocess.run(["git", "rev-parse", "origin/sviluppo"], capture_output=True, text=True, check=False).stdout.strip()
+        commit = workspace.lancia_git(Path.cwd(), "rev-parse", "origin/sviluppo", text=True).stdout.strip()
         motivo = motivo_promozione(commit)
     else:
         print("Uso: python -m tools.sonar_copertura land [base] | righe <base> | promozione")
