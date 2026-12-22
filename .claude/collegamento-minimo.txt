@@ -586,3 +586,5 @@ tools/oracle_posto.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L345, ordine G87b)
 tools/research.py
 youtube_tool/visual.py
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L74, ordine O10)
+tools/load_guard.py
