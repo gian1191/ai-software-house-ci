@@ -181,6 +181,145 @@ class TestSenzaFoglio(Copia):
         self.assertEqual(contenuti["img/logo.png"], IMMAGINE)
 
 
+class TestByteZeroInOgniFileDiTesto(Copia):
+    """G39: un byte zero non nasconde le righe in nessun file di testo, non solo in quelli di codice."""
+
+    NOMI = ("conf.json", "app.ts", "impostazioni.yml", ".env.esempio", "Procfile", "dati/con spazio.toml")
+    RIGA = f'API_KEY = "{CHIAVE_FINTA}"'
+
+    def assert_chiave_trovata(self, nome: str, contenuto: bytes, riga: int) -> None:
+        prima = _git(self.copia, "rev-parse", "HEAD").strip()
+        # Salvato con git «nudo»: «.env.*» è un nome protetto e il salvataggio della casa lo toglierebbe prima.
+        # E senza scriverlo sul disco: nel recinto i file «.env*» non si toccano, e lì la prova sarebbe rossa.
+        sigla = subprocess.run(["git", "-C", str(self.copia), "hash-object", "-w", "--stdin"], input=contenuto,
+                               check=True, capture_output=True).stdout.decode().strip()
+        _git(self.copia, "update-index", "--add", "--cacheinfo", f"100644,{sigla},{nome}")
+        _git(self.copia, "commit", "-q", "-m", nome)
+        self.assertIn("Binary files", _git(self.copia, "diff", prima, "HEAD"))  # premessa: git non mostra le righe
+        diff = workspace.git(self.copia, "diff", "-U0", prima, "HEAD", check=False)
+        self.assertEqual(workspace.find_secrets(diff), [{"file": nome, "line": riga, "kind": "chiave OpenAI o simile"}])
+        self.assertIn(CHIAVE_FINTA, workspace.review_diff(self.copia, prima))
+
+    def test_byte_zero_in_un_altra_riga(self):
+        for nome in self.NOMI:
+            with self.subTest(nome):
+                self.assert_chiave_trovata(nome, f"a: 1\n{self.RIGA}\nb: ".encode() + b"\x00\n", 2)
+
+    def test_byte_zero_nella_stessa_riga(self):
+        for nome in self.NOMI:
+            with self.subTest(nome):
+                self.assert_chiave_trovata(nome, b"a: \x00 " + self.RIGA.encode() + b" \x00\n", 1)
+
+    def test_byte_zero_in_mezzo_alla_chiave_e_testo_scritto_a_due_byte(self):
+        """Il carattere invisibile può stare dentro la chiave, o fra tutte le lettere (così salva Windows, UTF-16)."""
+        spezzata = self.RIGA.replace("Ab1Ab1", "Ab1\0Ab1").encode()
+        for nome, contenuto in (("conf.json", spezzata + b"\n"), ("note.txt", f"{self.RIGA}\n".encode("utf-16"))):
+            with self.subTest(nome):
+                prima = _git(self.copia, "rev-parse", "HEAD").strip()
+                self.scrivi(nome, contenuto)
+                self.assertIsNotNone(self.salva())
+                diff = workspace.git(self.copia, "diff", "-U0", prima, "HEAD", check=False)
+                self.assertEqual([(voce["file"], voce["line"]) for voce in workspace.find_secrets(diff)], [(nome, 1)])
+                self.assertTrue(workspace.find_secrets(diff, words=["api_key"])[-1]["kind"] == "parola riservata")
+
+    def test_i_file_davvero_binari_restano_binari_e_git_non_li_rilegge(self):
+        nomi = ("img/logo.png", "img/FOTO.JPG", "font/testo.woff2", "pacchi/tutto.zip", "guida.pdf", "m.pyc", "lib/x.so")
+        for nome in nomi:
+            self.scrivi(nome, IMMAGINE + CHIAVE_FINTA.encode())
+        self.assertIsNotNone(self.salva())
+        with mock.patch.object(workspace, "_righe_come_testo", wraps=workspace._righe_come_testo) as riletti:
+            diff = self.diff_dei_controlli()
+        riletti.assert_not_called()  # niente lavoro in più per le immagini
+        self.assertEqual(diff.count("Binary files "), len(nomi))
+        self.assertEqual(workspace.find_secrets(diff), [])
+        self.assertEqual(workspace.codice_nascosto(diff), [])
+
+    def test_un_nome_che_finge_un_immagine_tolta_non_inganna(self):
+        """«x.png and /dev/null» è un nome vero: nella riga «Binary files» sembra un'immagine tolta, e non lo è."""
+        nome = "x.png and /dev/null"
+        self.scrivi(nome, b"\x00\n" + self.RIGA.encode())
+        self.assertIsNotNone(self.salva())
+        self.assertEqual(len(workspace.find_secrets(self.diff_dei_controlli())), 1)
+        with self.assertRaises(WorkspaceError):
+            workspace.review_diff(self.copia, self.base)
+        (self.copia / nome).unlink()
+        self.scrivi("vera.png", IMMAGINE)
+        self.assertIsNotNone(self.salva())
+        prima = _git(self.copia, "rev-parse", "HEAD").strip()
+        (self.copia / "vera.png").unlink()
+        self.assertIsNotNone(self.salva())
+        diff = workspace.git(self.copia, "diff", prima, "HEAD", check=False)
+        self.assertIn("Binary files a/vera.png and /dev/null differ", diff)
+        self.assertEqual(workspace.find_secrets(diff), [])  # un'immagine tolta davvero non ferma il lavoro
+
+    def test_un_disegno_svg_e_testo(self):
+        self.assert_chiave_trovata("img/logo.svg", f"<svg>\x00\n<!-- {self.RIGA} -->\n</svg>\n".encode(), 2)
+
+    def test_un_file_troppo_grande_non_si_legge_ma_si_dice(self):
+        """Riempire il file non serve a nascondere la chiave: se è troppo grande per leggerlo, il controllo è rosso."""
+        with mock.patch.object(workspace, "MASSIMO_COME_TESTO", 200):
+            self.scrivi("piccolo.dat", b"\x00" + b"a" * 199)
+            self.scrivi("grande.dat", b"\x00" + b"a" * 200)
+            self.assertIsNotNone(self.salva())
+            diff = self.diff_dei_controlli()
+            self.assertEqual(workspace.codice_nascosto(diff), ["grande.dat"])
+            trovati = workspace.find_secrets(diff)
+            with self.assertRaises(WorkspaceError) as rosso:
+                workspace.review_diff(self.copia, self.base)
+        self.assertEqual([voce["file"] for voce in trovati], ["grande.dat"])
+        self.assertIn("non si possono leggere", trovati[0]["kind"])
+        self.assertIn("grande.dat", str(rosso.exception))
+
+    def test_togliere_un_file_grande_non_ferma_il_lavoro(self):
+        self.scrivi("grande.dat", b"\x00" + b"a" * 300)
+        self.assertIsNotNone(self.salva())
+        prima = _git(self.copia, "rev-parse", "HEAD").strip()
+        (self.copia / "grande.dat").unlink()
+        with mock.patch.object(workspace, "MASSIMO_COME_TESTO", 200):
+            self.assertIsNotNone(self.salva())
+            diff = workspace.git(self.copia, "diff", "-U0", prima, "HEAD", check=False)
+        self.assertEqual(workspace.find_secrets(diff), [])
+
+    def test_il_limite_di_grandezza_e_cinque_milioni_di_byte(self):
+        """Il numero vero, non uno finto messo dalla prova: a 5.000.000 si legge ancora, con un byte in più no."""
+        riga = b"a" * 99 + b"\n"
+        self.scrivi("giusto.dat", b"\x00" + riga * 49_999 + riga[1:])
+        self.scrivi("di_troppo.dat", b"\x00" + riga * 50_000)
+        self.assertEqual([(self.copia / nome).stat().st_size for nome in ("giusto.dat", "di_troppo.dat")],
+                         [5_000_000, 5_000_001])
+        self.assertIsNotNone(self.salva())
+        self.assertEqual(workspace.codice_nascosto(self.diff_dei_controlli()), ["di_troppo.dat"])
+
+    def test_un_immagine_tolta_non_copre_il_file_che_viene_dopo(self):
+        """«Questo file è stato tolto» vale per un file solo: quello dopo, con il nome furbo, si segnala lo stesso."""
+        furbo = "x.png and /dev/null"
+        self.scrivi("a.png", IMMAGINE)
+        self.assertIsNotNone(self.salva())
+        prima = _git(self.copia, "rev-parse", "HEAD").strip()
+        (self.copia / "a.png").unlink()
+        self.scrivi(furbo, b"\x00\n" + self.RIGA.encode())
+        self.assertIsNotNone(self.salva())
+        diff = _git(self.copia, "diff", prima, "HEAD")
+        self.assertLess(diff.index("Binary files a/a.png and /dev/null differ"),  # premessa: prima quella tolta
+                        diff.index(f"Binary files /dev/null and b/{furbo} differ"))
+        self.assertEqual(len(workspace.codice_nascosto(diff)), 1)
+
+    def test_nei_testi_consegnati_non_resta_nessun_byte_zero(self):
+        """Il diff annullato va nell'archivio della casa, che rifiuta il byte zero: la sessione si fermava."""
+        self.scrivi("dati.db", b"SQLite format 3\x00\x10\x00\x01\x01\x00\nutente\x00rossi\n")
+        self.scrivi("conf.json", b'{"a": "\x00uno"}\n')
+        self.assertIsNotNone(self.salva())
+        self.assertIn("\0", self.diff_dei_controlli())  # premessa: i controlli leggono il testo com'è
+        rilettura = workspace.review_diff(self.copia, self.base)
+        annullato = workspace.reset_to(self.copia, self.base)
+        for testo in (rilettura, annullato):
+            self.assertNotIn("\0", testo)
+            self.assertIn("+utenterossi", testo)  # le righe ci sono ancora tutte
+            self.assertIn('+{"a": "uno"}', testo)
+        self.assertEqual(_git(self.copia, "rev-parse", "HEAD").strip(), self.base)
+        self.assertFalse((self.copia / "dati.db").exists())
+
+
 class TestIlControlloFallisce(Copia):
     """Se le righe di un file di codice non si riescono proprio a leggere, il controllo dice «rosso», non «niente»."""
 
