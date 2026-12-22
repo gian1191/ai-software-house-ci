@@ -35,6 +35,7 @@ class ElencoTest(unittest.TestCase):
                 "cherry": (0, "+ abc\n- def\n+ 123"),
                 "status": (0, " M a.py\n?? b.py"),
                 "merge-tree": (1, ""),
+                "log": (0, "genitore\talbero\tlavoro di una sessione"),
             }
             with mock.patch.object(rami_locali, "_git", self._finto_git(risposte)), \
                     mock.patch.object(rami_locali, "contenuto_in_main", return_value=False):
@@ -43,6 +44,7 @@ class ElencoTest(unittest.TestCase):
         uno, due = rami
         self.assertEqual((uno["commit"], uno["modifiche"], uno["conflitto"], uno["cartella"]), (2, 2, True, True))
         self.assertEqual((due["modifiche"], due["cartella"]), (0, False))
+        self.assertEqual((uno["casa"], due["casa"]), (False, False))
 
     def test_commit_gia_in_main_valgono_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -58,20 +60,23 @@ class AvvioTest(unittest.TestCase):
     def test_eseguito_come_programma_stampa_i_temi_pubblicabili(self):
         vecchia = os.getcwd()
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "work" / "pronto").mkdir(parents=True)
+            (Path(tmp) / "work" / "pr-7").mkdir(parents=True)
             os.chdir(tmp)
             self.addCleanup(os.chdir, vecchia)
             with mock.patch("tools.ramo_in_main.contenuto_in_main", return_value=False), \
                     mock.patch("subprocess.run") as esegui, redirect_stdout(io.StringIO()) as uscita:
                 esegui.side_effect = [
-                    mock.Mock(returncode=0, stdout="ai/pronto\n"),
+                    mock.Mock(returncode=0, stdout="ai/pr-7\n"),
                     mock.Mock(returncode=0, stdout="+ abc\n"),
                     mock.Mock(returncode=0, stdout=""),
                     mock.Mock(returncode=0, stdout=""),
+                    # G63: il segno della casa, poi l'albero che il suo ramo darebbe
+                    mock.Mock(returncode=0, stdout="genitore\talbero\tUnione PR 7 (ai-house/x)\n"),
+                    mock.Mock(returncode=0, stdout="albero\n"),
                 ]
                 runpy.run_module("tools.rami_locali", run_name="__main__")
             os.chdir(vecchia)
-        self.assertEqual(uscita.getvalue().strip(), "pronto")
+        self.assertEqual(uscita.getvalue().strip(), "pr-7")
 
 
 if __name__ == "__main__":
