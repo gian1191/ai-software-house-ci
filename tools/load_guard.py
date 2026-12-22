@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
-from tools import limite_tempo, spazio_disco
+from tools import limite_tempo, sistema, spazio_disco
 
 # Posti per classe. "pesante" copre whisper/ffmpeg anche quando due sessioni diverse li chiedono insieme.
 LIMITS = {"ricerca": 1, "sviluppo": 2, "pesante": 1, "suite": 1}
@@ -37,6 +37,7 @@ NICE = {"ricerca": 10, "sviluppo": 5, "pesante": 15, "suite": 10}
 CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
 SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
 MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso (e un altro ogni altrettanto)
+MEMINFO = "/proc/meminfo"  # dove Linux dice quanta memoria resta
 
 
 def _dir() -> Path:
@@ -49,8 +50,20 @@ def _off() -> bool:
     return os.environ.get("LOAD_GUARD_OFF") == "1"
 
 
-def free_memory_percent() -> Optional[int]:
-    """Percentuale di memoria libera secondo macOS (la stessa di memory_pressure); None se non si legge."""
+def _memoria_libera_linux(meminfo: str) -> Optional[int]:
+    """MemAvailable su MemTotal, in percentuale intera; None se il file o una delle due righe manca."""
+    try:
+        with open(meminfo, encoding="utf-8") as f:
+            righe = dict(riga.split(":", 1) for riga in f if ":" in riga)
+        return int(righe["MemAvailable"].split()[0]) * 100 // int(righe["MemTotal"].split()[0])
+    except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError):
+        return None
+
+
+def free_memory_percent(meminfo: str = MEMINFO, piattaforma: Optional[str] = None) -> Optional[int]:
+    """Percentuale di memoria libera: su Linux da /proc/meminfo, sul Mac da sysctl (la stessa di memory_pressure); None se non si legge."""
+    if sistema.nome(piattaforma or sys.platform) == "linux":
+        return _memoria_libera_linux(meminfo)
     try:
         out = subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True, timeout=5).stdout
         return int(out.strip())

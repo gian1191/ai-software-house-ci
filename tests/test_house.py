@@ -1027,17 +1027,17 @@ class SkillsTest(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{name}.md").write_text(text)
 
-    def test_parse_and_project_wins(self):
+    def test_parse_and_house_wins(self):
         from tools import skills
         with tempfile.TemporaryDirectory() as tmp:
             house, project = Path(tmp, "house"), Path(tmp, "progetto", "skills")
             self.write(house, "a", "---\nname: a\ndescription: casa\nroles:\n  - QA\n  - Developer_Agent\n---\nregola casa")
             self.write(house, "rotta", "niente frontmatter")
             self.write(project, "a", "---\nname: a\ndescription: progetto\nroles: [QA_Agent]\n---\nregola progetto")
-            loaded = skills.load([house, project, Path(tmp, "manca")])
+            loaded = skills.load([house, project, Path(tmp, "manca")], house)
         self.assertEqual(list(loaded), ["a"])
         self.assertEqual((loaded["a"]["description"], loaded["a"]["roles"], loaded["a"]["body"]),
-                         ("progetto", ["QA_Agent"], "regola progetto"))
+                         ("casa", ["QA", "Developer_Agent"], "regola casa"))
 
     def test_security_task_reaches_developer_and_qa_not_pm(self):
         from tools import skills

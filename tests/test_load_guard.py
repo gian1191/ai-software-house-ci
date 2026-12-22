@@ -176,5 +176,54 @@ class AvvisoDellaCodaTest(unittest.TestCase):
         self.assertEqual(occupato.read_text(), "sono un file")
 
 
+class MemoriaLiberaTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.meminfo = Path(tmp.name) / "meminfo"
+
+    def leggi(self, testo):
+        self.meminfo.write_text(testo, encoding="utf-8")
+        return load_guard.free_memory_percent(str(self.meminfo), "linux")
+
+    def motivo(self):
+        """busy_reason come su Linux, con il file finto e senza carico né disco pieno."""
+        vera = load_guard.free_memory_percent
+        with mock.patch.object(load_guard.os, "getloadavg", return_value=(0.0, 0.0, 0.0)), \
+                mock.patch.object(load_guard, "free_memory_percent", lambda: vera(str(self.meminfo), "linux")), \
+                mock.patch.object(load_guard, "disco_pieno", return_value=None), \
+                mock.patch.dict(os.environ, {"LOAD_GUARD_MIN_FREE": "", "LOAD_GUARD_MAX_LOAD": ""}):
+            return load_guard.busy_reason()
+
+    def test_linux_legge_la_memoria_disponibile(self):
+        self.assertEqual(self.leggi("MemTotal:    1000 kB\nMemFree:  10 kB\nMemAvailable: 250 kB\n"), 25)
+
+    def test_linux_file_mancante_non_parla_di_memoria(self):
+        self.assertIsNone(load_guard.free_memory_percent(str(self.meminfo), "linux"))
+        self.assertIsNone(self.motivo())
+
+    def test_linux_file_senza_le_righe_giuste(self):
+        for testo in ("MemTotal: 1000 kB\n", "MemAvailable: 250 kB\n",
+                      "MemTotal: 0 kB\nMemAvailable: 0 kB\n", "MemTotal:\nMemAvailable: x kB\n"):
+            with self.subTest(testo=testo):
+                self.assertIsNone(self.leggi(testo))
+                self.assertIsNone(self.motivo())
+
+    def test_linux_memoria_quasi_piena(self):
+        self.meminfo.write_text("MemTotal: 1000 kB\nMemAvailable: 50 kB\n", encoding="utf-8")
+        self.assertIn("poca memoria libera", self.motivo())
+
+    def test_mac_chiede_ancora_a_sysctl(self):
+        risposta = mock.Mock(stdout="42\n")
+        with mock.patch.object(load_guard.subprocess, "run", return_value=risposta) as run:
+            self.assertEqual(load_guard.free_memory_percent(str(self.meminfo), "darwin"), 42)
+        self.assertEqual(run.call_args.args[0], ["sysctl", "-n", "kern.memorystatus_level"])
+
+    def test_senza_indicazioni_usa_il_computer_su_cui_gira(self):
+        self.meminfo.write_text("MemTotal: 1000 kB\nMemAvailable: 250 kB\n", encoding="utf-8")
+        with mock.patch.object(load_guard.sys, "platform", "linux"):
+            self.assertEqual(load_guard.free_memory_percent(str(self.meminfo)), 25)
+
+
 if __name__ == "__main__":
     unittest.main()
