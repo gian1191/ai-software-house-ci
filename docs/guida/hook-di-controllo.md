@@ -2,6 +2,8 @@
 
 La casa ha alcuni «guardiani» che fermano le azioni rischiose prima che partano.
 
+I guardiani che proteggono hanno un orologio: se dopo 8 secondi non hanno ancora deciso, fermano il comando e lo dicono con una frase chiara. Di solito rispondono in meno di un decimo di secondo. Se succede, accorcia il comando o spezzalo in due.
+
 - **Verde pubblico**: non si apre una PR se nel testo non c'è la riga «Verde pubblico: True». Il verde vero si legge sulla copia pubblica del repo, non sulla CI privata.
 - **Rete del Mac**: da una macchina nel cloud non si usano git e gh. Si passa dalla sessione sul Mac.
 - **Pubblicazione (land)**: non si pubblica su sviluppo senza una prova mirata e senza il verde pubblico per lo stesso identico commit.

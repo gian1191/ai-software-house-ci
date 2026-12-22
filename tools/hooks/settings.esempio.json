@@ -42,7 +42,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/cartella_condivisa.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/cartella_condivisa.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -58,7 +60,9 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/dati_privati.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/dati_privati.py",
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
@@ -80,11 +84,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/main_protetto.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/main_protetto.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/cartella_condivisa.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/cartella_condivisa.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -104,7 +112,9 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/revisione_land.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/revisione_land.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -124,11 +134,15 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/comandi_distruttivi_hook.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/comandi_distruttivi_hook.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/sonar_falsi_positivi.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/sonar_falsi_positivi.py",
+            "timeout": 20,
+            "onFailure": "block"
           },
           {
             "type": "command",
@@ -144,7 +158,9 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/land_verde_pubblico.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/land_verde_pubblico.py",
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
@@ -153,7 +169,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/revisione_protetta.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/revisione_protetta.py",
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
