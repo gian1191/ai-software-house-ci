@@ -521,5 +521,7 @@ tools/pubblico_scanner.py
 tools/rami_locali.py
 tools/rami_locali_pubblica.sh
 AGENTS.md
+# 22/12/2026: nessun «sì» scritto per questa sessione: il file entra in sviluppo dopo controllore e lettura del thread del file (sessione L276, ordine G49)
+tools/comandi_distruttivi_regola.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L324, ordine G70b
 tools/chiedi_cervello.py
