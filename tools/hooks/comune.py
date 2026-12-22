@@ -6,8 +6,17 @@ Ogni hook ha una funzione `da_evento(evento)` che ritorna None (via libera) oppu
 import json
 import os
 import re
+import select
+import signal
 import subprocess
 import sys
+import time
+from contextlib import suppress
+
+# G52c: quanto può pensarci un guardiano che protegge. Per Claude Code un guardiano scaduto è un «sì», quindi il
+# «no» lo dice lui, prima. È scritto qui e basta: nessuna variabile, file o evento lo cambia. Il tempo massimo in
+# .claude/settings.json deve restare più lungo (tests/test_guardiano_fuori_tempo.py).
+SECONDI = 8
 
 
 def rispondi(evento, risultato):
@@ -62,27 +71,100 @@ def git(cwd, *argomenti, timeout=10):
 NEL_DUBBIO = ("passa", "blocca")
 
 
+def _nome():
+    return os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0] or "senza nome"
+
+
 def fermo(tipo_errore):
     """La frase di un guardiano che protegge e non è riuscito a controllare: nome e tipo d'errore, mai l'evento."""
-    nome = os.path.splitext(os.path.basename(sys.argv[0] if sys.argv else ""))[0] or "senza nome"
-    return (f"Il guardiano {nome} non è riuscito a controllare ({tipo_errore}): per sicurezza fermo. "
+    return (f"Il guardiano {_nome()} non è riuscito a controllare ({tipo_errore}): per sicurezza fermo. "
             "Riprova, e se continua dillo a Titolare.")
+
+
+def fuori_tempo():
+    """La frase di un guardiano che protegge e non ha finito in tempo."""
+    return (f"Il guardiano {_nome()} non ha finito in {SECONDI} secondi: per sicurezza fermo. Il comando o il testo è "
+            "troppo lungo da giudicare: accorcialo o spezzalo in pezzi più piccoli. Se è già corto riprova, e se "
+            "continua dillo a Titolare.")
+
+
+def _giudizio(da_evento):
+    """(codice_uscita, testo_stdout, testo_stderr) per l'evento che arriva da stdin."""
+    evento = json.load(sys.stdin)
+    if not isinstance(evento, dict):
+        raise ValueError
+    return rispondi(evento.get("hook_event_name"), da_evento(evento))
+
+
+def _giudica_nel_tubo(da_evento, scrittura):
+    """Il processo che giudica: scrive la risposta nel tubo e si spegne, qualunque cosa succeda.
+
+    La sveglia qui serve solo se chi aspetta è stato ucciso: senza, un conto infinito girerebbe da solo per sempre.
+    Con il gesto di partenza (SIG_DFL) è il sistema a spegnere il processo, anche in mezzo a un conto senza pause.
+    """
+    risposta = [2, "", fermo("SystemExit")]  # vale se il guardiano esce da solo: chi non risponde non dice «sì»
+    try:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGALRM])
+        signal.setitimer(signal.ITIMER_REAL, SECONDI + 1)
+        risposta = _giudizio(da_evento)
+    except Exception as errore:
+        risposta = [2, "", fermo(type(errore).__name__)]
+    finally:
+        with suppress(Exception), os.fdopen(scrittura, "wb") as tubo:
+            tubo.write(json.dumps(risposta).encode("ascii"))
+        os._exit(0)
+
+
+def _leggi(lettura):
+    """Quello che arriva dal tubo fino alla fine, oppure None se passano SECONDI."""
+    scadenza = time.monotonic() + SECONDI
+    pezzi = []
+    while select.select([lettura], [], [], max(0, scadenza - time.monotonic()))[0]:
+        pezzo = os.read(lettura, 65536)
+        if not pezzo:
+            return b"".join(pezzi)
+        pezzi.append(pezzo)
+    return None
+
+
+def _entro_il_tempo(da_evento):
+    """Come `_giudizio`, ma giudica un processo figlio e qui si guarda l'orologio.
+
+    Un orologio nello stesso processo non basta: mentre Python è dentro un conto senza pause (un'espressione
+    regolare lentissima, per esempio) non esegue nient'altro. Da un altro processo invece si può sempre fermare.
+    """
+    lettura, scrittura = os.pipe()
+    figlio = os.fork()
+    if figlio == 0:
+        os.close(lettura)
+        _giudica_nel_tubo(da_evento, scrittura)
+    os.close(scrittura)
+    try:
+        risposta = _leggi(lettura)
+    finally:
+        os.close(lettura)
+        with suppress(OSError):  # se l'ha già raccolto il sistema non c'è più niente da fermare
+            os.kill(figlio, signal.SIGKILL)
+            os.waitpid(figlio, 0)
+    if risposta is None:
+        return 2, "", fuori_tempo()
+    if not risposta:
+        raise ChildProcessError  # il figlio è caduto senza rispondere
+    return json.loads(risposta)
 
 
 def esegui(da_evento, nel_dubbio="passa"):
     """Legge l'evento da stdin, chiama `da_evento` e risponde.
 
     Se qualcosa si rompe: con `nel_dubbio="passa"` via libera (i guardiani che danno solo consigli); con
-    `"blocca"` uscita 2 e la frase di `fermo` (i guardiani che proteggono). Un evento che il guardiano lascia
-    passare senza errori passa in tutti e due i casi.
+    `"blocca"` uscita 2 e la frase di `fermo` (i guardiani che proteggono), e uscita 2 anche se il guardiano non
+    finisce in SECONDI (G52c). Un evento che il guardiano lascia passare senza errori passa in tutti e due i casi.
     """
     if nel_dubbio not in NEL_DUBBIO:
         raise ValueError(f"nel_dubbio deve essere uno di {NEL_DUBBIO}")
     try:
-        evento = json.load(sys.stdin)
-        if not isinstance(evento, dict):
-            raise ValueError
-        codice, out, err = rispondi(evento.get("hook_event_name"), da_evento(evento))
+        codice, out, err = (_entro_il_tempo if nel_dubbio == "blocca" else _giudizio)(da_evento)
     except Exception as errore:
         if nel_dubbio == "blocca":
             print(fermo(type(errore).__name__), file=sys.stderr)

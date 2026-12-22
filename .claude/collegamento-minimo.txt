@@ -546,3 +546,8 @@ tools/hooks/registro_novita.py
 scripts/import_project.sh
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L305, ordine G83
 tools/chiedi_cervello.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L339, ordine G52c
+.claude/settings.json
+tools/hooks/comune.py
+tools/hooks/settings.esempio.json
+tools/guardiani_elenco.py
