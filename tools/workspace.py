@@ -80,7 +80,7 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
     recinto revisioni_web ricrea_cartella_lavoro riferimento_git riscrittura_sicura risposta_file_intero
     safe_shell scarico_pacchetti sistema sonar_dopo_land sonar_duplicazione sonar_gate_condizioni sonar_main
     sonar_segnalazioni sovrascrivibile
-    spazio_disco stima_coda telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
+    spazio_disco stima_coda telegram_notifica telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
     verde_pubblico_prova
 """.split())
 # Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
