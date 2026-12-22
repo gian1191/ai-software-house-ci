@@ -10,6 +10,7 @@ sono quelle del giudizio del controllore della PR 1007 (punti 6, 7 e la riga M32
 guardiano: niente si lancia.
 """
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -165,6 +166,22 @@ class TestRiparoDellaPR1015(Base):
                       f'echo "{TESTO}" &>/dev/stdout | bash', f'echo "{TESTO}" 2>&1 | sh',
                       f'echo "{TESTO}" &>> /dev/stdout | bash', f'echo "{TESTO}" 0<&- | bash'),
                      mp.MOTIVO_RILETTO_STRADA)
+
+    def test_b1_una_lunga_fila_di_cifre_si_guarda_in_fretta(self):
+        """Avviso S8786 di Sonar sulla PR 1015: su 40.000 cifre di fila la ricerca dei rinvii impiegava secondi, ora
+        millesimi. Si misura solo quella ricerca: il giudizio intero ne fa anche altre, con i loro tempi."""
+        comando = f'echo {"1" * 40_000} | bash'
+        inizio = time.perf_counter()
+        ripulito = mp._senza_rinvii_e(comando)
+        durata = time.perf_counter() - inizio
+        self.assertEqual(ripulito, comando)
+        self.assertLess(durata, 0.5)
+
+    def test_b1_i_rinvii_tolti_uno_per_uno(self):
+        """I risultati sono scritti a mano: ogni rinvio diventa uno spazio, anche due attaccati (`12<&2>&`)."""
+        for testo, atteso in (("12<&2>&", "  "), ("2>&1", " "), (">&2-", " "), ("&>>f", " f"), ("a1<&-", "a ")):
+            with self.subTest(testo=testo):
+                self.assertEqual(mp._senza_rinvii_e(testo), atteso)
 
     def test_b2_shell_lanciata_da_un_altro_programma_con_un_opzione(self):
         self.fermati((f'echo "{TESTO}" | nohup -- bash', f'echo "{TESTO}" | env -i sh', f'echo "{TESTO}" | env -- bash',

@@ -2276,7 +2276,7 @@ _FILTRI = {"grep", "egrep", "fgrep", "rg", "head", "tail", "cat", "sort", "uniq"
            "jq", "column", "nl", "fold", "rev", "diff", "cmp", "comm", "paste", "tee", "base64", "od", "hexdump",
            "md5", "md5sum", "shasum", "sha256sum"}
 # Riparo della PR 1015 (B1): un rinvio con `&` (`2>&1`, `>&2`, `<&3`, `&>f`, `&>>f`) non finisce il comando
-_RINVIO_E = re.compile(r"\d*[<>]&(?:\d+-?|-)?|&>>?")
+_RINVIO_E = re.compile(r"(?:(?<!\d)\d+)?[<>]&(?:\d+-?|-)?|&>>?")
 
 
 def _senza_rinvii_e(testo):
