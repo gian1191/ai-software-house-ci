@@ -20,7 +20,7 @@ class RamiTest(unittest.TestCase):
     def test_memoria_libera_illeggibile(self):
         finto = subprocess.CompletedProcess([], 0, stdout="non un numero", stderr="")
         with mock.patch.object(load_guard.subprocess, "run", return_value=finto):
-            self.assertIsNone(load_guard.free_memory_percent())
+            self.assertIsNone(load_guard.free_memory_percent(piattaforma="darwin"))
 
     def test_attesa_con_priorita_abbassata(self):
         with mock.patch.object(load_guard, "_try_take", return_value=object()), \
