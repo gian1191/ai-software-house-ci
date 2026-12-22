@@ -97,7 +97,9 @@ class TestPunto51IlNomeScrittoComeLoLeggeLaShell(Base):
     def test_senza_il_rimedio_sono_libere(self):
         # la prova è rossa togliendo il rimedio: senza la traduzione il nome di gh non si riconosce
         casi = scritture_speciali()
-        with mock.patch.object(mp, "_dollaro_tradotto", lambda testo: testo):
+        # (G96a: la lettura che cerca il nome più avanti ferma da sola una parola col dollaro: qui si spegne anche lei)
+        with (mock.patch.object(mp, "_dollaro_tradotto", lambda testo: testo),
+              mock.patch.object(mp, "_giudica_piu_avanti", lambda *_: None)):
             liberi = [c for c, rami in casi if mp.decidi(c, rami[0]) is None]
         self.assertIn("$'gh' pr merge 5", liberi)
         self.assertIn("/opt/homebrew/bin/$'gh' repo delete o/r --yes", liberi)
