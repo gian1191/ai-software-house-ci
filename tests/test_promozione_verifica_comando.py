@@ -2,16 +2,22 @@
 
 Git vero, progetto finto: una prova verde nel progetto ma rossa quando il progetto sta sotto la cartella provvisoria
 di sistema deve fermare il lavoro prima di chiedere l'unione, con il nome della prova.
+
+Il progetto finto sta FUORI dalla cartella provvisoria che il comando usa per la copia: così la prova del posto è
+verde nel progetto e rossa solo nella copia. Se il comando provasse il progetto invece della copia, uscirebbe verde
+e queste prove diventerebbero rosse.
 """
 from __future__ import annotations
 
 import contextlib
 import io
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -57,6 +63,15 @@ class ComandoComeLaPubblicazione(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name)
+        # la cartella provvisoria del comando (e delle prove che lancia) è un'altra, accanto al progetto finto
+        provvisoria = tempfile.TemporaryDirectory()
+        self.addCleanup(provvisoria.cleanup)
+        self.provvisoria = Path(provvisoria.name).resolve()
+        for cambio in (mock.patch.dict(os.environ, {"TMPDIR": str(self.provvisoria)}),
+                       mock.patch.object(tempfile, "tempdir", str(self.provvisoria))):
+            cambio.start()
+            self.addCleanup(cambio.stop)
+        self.assertFalse(self.repo.resolve().is_relative_to(self.provvisoria), "il progetto finto sta fuori")
         git(self.repo, "init", "-q", "-b", "main")
         self.scrivi("tests/__init__.py", "")
         self.scrivi("tests/test_base.py", PROVA_BUONA)
@@ -79,12 +94,10 @@ class ComandoComeLaPubblicazione(unittest.TestCase):
         return esito, uscita.getvalue()
 
     def test_la_prova_del_posto_e_verde_nel_progetto(self):
-        # la stessa prova, lanciata nel progetto con la provvisoria altrove, passa: è rossa solo nella copia
+        # la stessa prova, lanciata nel progetto con la stessa provvisoria del comando, passa: è rossa solo nella copia
         self.lavoro("tests/test_posto.py", PROVA_DEL_POSTO)
-        altrove = tempfile.TemporaryDirectory()
-        self.addCleanup(altrove.cleanup)
         prova = subprocess.run([sys.executable, "-m", "unittest", "tests.test_posto"], cwd=self.repo,
-                               env={**os.environ, "TMPDIR": altrove.name}, capture_output=True, text=True)
+                               capture_output=True, text=True)
         self.assertEqual(prova.returncode, 0, prova.stderr)
 
     def test_una_prova_rossa_solo_nella_copia_ferma_il_lavoro_e_si_nomina(self):
@@ -142,6 +155,15 @@ class NomiDellaProva(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as uscita:
             promozione_verifica.main([])
         self.assertEqual(uscita.exception.code, 2)
+
+    def test_lanciato_come_programma(self):
+        # «python -m tools.promozione_verifica» senza comando: esce con 2 e spiega l'uso
+        with mock.patch.object(sys, "argv", ["promozione_verifica"]), warnings.catch_warnings(), \
+                contextlib.redirect_stderr(io.StringIO()) as errori, self.assertRaises(SystemExit) as uscita:
+            warnings.simplefilter("ignore", RuntimeWarning)  # il modulo è già caricato: runpy lo avvisa
+            runpy.run_module("tools.promozione_verifica", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
+        self.assertIn("prova", errori.getvalue())
 
 
 if __name__ == "__main__":
