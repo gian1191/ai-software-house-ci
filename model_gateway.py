@@ -57,6 +57,8 @@ from openai import (
     RateLimitError,
 )
 
+from tools.untrusted import RULE, wrap
+
 HOUSE_DIR = Path(os.getenv("ASH_HOME", Path(__file__).resolve().parent))
 load_dotenv(HOUSE_DIR / ".env")
 
@@ -531,7 +533,8 @@ def trim_messages(messages: list[dict], project_context=None, max_history: int |
         trimmed.append({"role": "system", "content": "\n\n".join(m["content"] for m in system)})
     context = _compact_context(project_context)
     if context:
-        trimmed.append({"role": "system", "content": f"Contesto del progetto: {context}"})
+        # Nome e descrizione li scrive chi ha fatto il progetto (package.json, README…): dati, mai regole.
+        trimmed.append({"role": "system", "content": f"Contesto del progetto. {RULE}\n{wrap(context, 'progetto')}"})
     last = len(recent) - 1
     for i, m in enumerate(recent):
         content = m.get("content") or ""
