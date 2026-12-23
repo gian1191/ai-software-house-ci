@@ -369,7 +369,7 @@ class Veloce(Base):
         for nome, comando in lunghi.items():
             with self.subTest(caso=nome):
                 inizio = time.perf_counter()
-                mp._LettoreDiBlocchi(comando).leggi().senza_blocchi(True)
+                mp._LettoreDiBlocchi(comando).leggi().senza_blocchi()
                 self.assertLess(time.perf_counter() - inizio, 2)
                 mp.decidi(comando, "ai/x")
                 self.assertLess(time.perf_counter() - inizio, 10)
