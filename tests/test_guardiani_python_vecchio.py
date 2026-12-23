@@ -30,7 +30,6 @@ PATH_CORTO = "/usr/bin:/bin:/usr/local/bin"
 # Guardiani che caricano a mano un file il cui percorso è calcolato, e quale file caricano.
 CARICATI_A_MANO = {
     "tools/hooks/copertura_totale.py": {"tools/ambiente_pulito.py"},
-    "tools/hooks/performance.py": {"tools/load_guard.py"},
 }
 
 CARICATORI = {"import_module": 0, "__import__": 0, "spec_from_file_location": 1}

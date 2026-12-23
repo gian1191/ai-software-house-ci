@@ -1,3 +1,4 @@
+import contextlib
 import os
 import subprocess
 import sys
@@ -41,6 +42,53 @@ def _senza_dubbi():
     return mock.patch.object(limite_tempo, "_orfani_nuovi", return_value=[])
 
 
+@contextlib.contextmanager
+def _conta_solo_i_gruppi(gruppi: set[int]):
+    """Fra gli orfani nuovi contano solo quelli dei gruppi indicati, accesi dalla prova.
+
+    Sul Mac nascono di continuo altri programmi senza padre (per esempio quelli che accende Chrome). Sono un dubbio
+    giusto, ma qui non c'entrano. Chi non ha un gruppo nell'elenco si conta lo stesso."""
+    leggi, orfani, ultimo = limite_tempo._processi, limite_tempo._orfani_nuovi, {}
+
+    def processi():
+        elenco = leggi()
+        ultimo["gruppi"] = elenco.gruppi
+        return elenco
+
+    def dei_gruppi(prima):
+        return [n for n in orfani(prima) if ultimo["gruppi"].get(n) in {None, *gruppi}]
+
+    with mock.patch.object(limite_tempo, "_processi", side_effect=processi), \
+            mock.patch.object(limite_tempo, "_orfani_nuovi", side_effect=dei_gruppi):
+        yield
+
+
+def _aspetta_che_nasca(file_pid: str) -> int:
+    """Il numero che il pezzo da guardare scrive quando è partito; 0 se dopo 30 secondi non l'ha ancora scritto."""
+    for _ in range(300):
+        if os.path.exists(file_pid) and (numero := Path(file_pid).read_text()):
+            return int(numero)
+        time.sleep(0.1)
+    return 0
+
+
+@contextlib.contextmanager
+def _conta_solo_il_lavoro(file_pid: str | None = None):
+    """Contano solo i pezzi del lavoro: il suo gruppo e quello del figlio che scrive il suo numero in `file_pid`.
+
+    Il tempo del lavoro parte quando quel figlio è nato: se il computer è carico ci mette di più."""
+    gruppi, aspetta = set(), limite_tempo._aspetta
+
+    def segna(p, secondi, noti):
+        gruppi.add(p.pid)
+        if file_pid:
+            gruppi.add(_aspetta_che_nasca(file_pid))
+        return aspetta(p, secondi, noti)
+
+    with mock.patch.object(limite_tempo, "_aspetta", side_effect=segna), _conta_solo_i_gruppi(gruppi):
+        yield
+
+
 class LimiteTempoTest(unittest.TestCase):
     def test_finisce_subito(self):
         self.assertEqual(limite_tempo.esegui_con_limite([sys.executable, "-c", "pass"], 20), 0)
@@ -50,7 +98,8 @@ class LimiteTempoTest(unittest.TestCase):
 
     def test_scaduto(self):
         inizio = time.time()
-        codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
+        with _conta_solo_il_lavoro():
+            codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
         self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
         self.assertLess(time.time() - inizio, 15)
 
@@ -63,7 +112,8 @@ class LimiteTempoTest(unittest.TestCase):
                 f"open({file_pid!r},'w').write(str(f.pid));"
                 "f.wait()"
             )
-            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", codice_figlio], 2)
+            with _conta_solo_il_lavoro(file_pid):
+                codice = limite_tempo.esegui_con_limite([sys.executable, "-c", codice_figlio], 2)
             self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
             with open(file_pid, encoding="utf-8") as f:
                 pid = int(f.read())
@@ -99,7 +149,8 @@ class FiglioStaccatoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cartella:
             file_pid = os.path.join(cartella, "pid")
             inizio = time.time()
-            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            with _conta_solo_il_lavoro(file_pid):
+                codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
             pid = _leggi_numero(file_pid)
             vivo = _esiste(pid)
             if vivo:  # non lasciarlo acceso nemmeno se la prova è rossa
@@ -113,7 +164,8 @@ class FiglioStaccatoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as cartella, \
                 mock.patch.object(limite_tempo, "_discendenti", side_effect=OSError("niente elenco")):
             file_pid = os.path.join(cartella, "pid")
-            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            with _conta_solo_il_lavoro(file_pid):
+                codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
             pid = _leggi_numero(file_pid)
             vivo = _esiste(pid)
             if vivo:
@@ -866,17 +918,20 @@ CODICE_DI_ALTRI = (
     "    time.sleep(30)\n"
     "os._exit(0)\n"
 )
-# Un programma di altri che accende di continuo orfani che durano 5 centesimi di secondo.
+# Un programma di altri che accende di continuo orfani che durano 5 centesimi di secondo. Scrive «pronto» quando ha
+# acceso il primo, e va avanti finché c'è chi l'ha lanciato: un tempo fisso non basta se il computer è carico.
 CODICE_BREVI_DI_ALTRI = (
     "import os,time\n"
-    "fine = time.time() + 20\n"
-    "while time.time() < fine:\n"
+    "padre, pronto = os.getppid(), False\n"
+    "while os.getppid() == padre:\n"
     "    figlio = os.fork()\n"
     "    if figlio == 0:\n"
     "        if os.fork() == 0:\n"
     "            time.sleep(0.05)\n"
     "        os._exit(0)\n"
     "    os.waitpid(figlio, 0)\n"
+    "    if not pronto:\n"
+    "        print('pronto', flush=True); pronto = True\n"
     "    time.sleep(0.05)\n"
 )
 # Il modo classico di mettersi da parte: sessione nuova, poi un altro figlio, e il capo della sessione muore. Il
@@ -903,9 +958,10 @@ SENZA_PRIMO_FILO = (
 
 
 # Un pezzo staccato che si riaccende di continuo: ogni volta accende una copia di sé, con un numero nuovo, e finisce.
+# Smette quando la prova scrive «.basta»; il minuto serve solo a non lasciarlo acceso se la prova si rompe.
 STAFFETTA = (
     "import os,sys,time\n"
-    "fine = time.time() + 12\n"
+    "fine = time.time() + 60\n"
     "while time.time() < fine and not os.path.exists(sys.argv[1] + '.basta'):\n"
     "    if os.fork(): os._exit(0)\n"
     "    time.sleep(0.02)\n"
@@ -916,10 +972,17 @@ STAFFETTA = (
 
 class LavoroVeroTest(unittest.TestCase):
     def _scade(self, cartella, comando):
-        with mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 100), mock.patch("sys.stderr") as errore:
+        file_pid, aspetta = os.path.join(cartella, "pid"), limite_tempo._aspetta
+
+        def aspetta_il_pezzo(p, secondi, noti):
+            _aspetta_che_nasca(file_pid)
+            return aspetta(p, secondi, noti)
+
+        with mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 100), mock.patch("sys.stderr") as errore, \
+                mock.patch.object(limite_tempo, "_aspetta", side_effect=aspetta_il_pezzo):
             codice = limite_tempo.esegui_con_limite(comando, 2)
         scritto = "".join(c.args[0] for c in errore.write.call_args_list)
-        pid = _leggi_numero(os.path.join(cartella, "pid"))
+        pid = _leggi_numero(file_pid)
         return codice, pid, _spegni(pid), scritto
 
     def test_programma_di_altri_nato_durante_il_lavoro_non_e_un_dubbio(self):
@@ -927,7 +990,8 @@ class LavoroVeroTest(unittest.TestCase):
             altro = [sys.executable, "-c", CODICE_DI_ALTRI, os.path.join(cartella, "pid")]
             avvio = threading.Timer(0.5, subprocess.run, [altro])
             avvio.start()
-            codice, pid, vivo, scritto = self._scade(cartella, ["sleep", "30"])
+            with _conta_solo_i_gruppi({os.getpgid(0)}):  # quello della prova, dove sta anche il programma di altri
+                codice, pid, vivo, scritto = self._scade(cartella, ["sleep", "30"])
             avvio.join()
         self.assertTrue(vivo, "il programma di altri doveva essere acceso: la prova non guarda niente")
         self.assertNotIn(str(pid), scritto)
@@ -946,9 +1010,12 @@ class LavoroVeroTest(unittest.TestCase):
             self.test_programmi_di_altri_che_nascono_e_finiscono_di_continuo_non_sono_un_dubbio()
 
     def test_programmi_di_altri_che_nascono_e_finiscono_di_continuo_non_sono_un_dubbio(self):
-        with subprocess.Popen([sys.executable, "-c", CODICE_BREVI_DI_ALTRI], start_new_session=True) as altri:
+        with subprocess.Popen([sys.executable, "-c", CODICE_BREVI_DI_ALTRI], start_new_session=True,
+                              stdout=subprocess.PIPE, text=True) as altri:
             try:
-                with mock.patch("sys.stderr") as errore:
+                # Deve essere già partito davvero: sul Mac Python si rilancia da solo appena acceso e cambia testo.
+                self.assertEqual(altri.stdout.readline(), "pronto\n")
+                with mock.patch("sys.stderr") as errore, _conta_solo_i_gruppi({altri.pid}):
                     codici = [limite_tempo.esegui_con_limite(["sleep", "30"], 1) for _ in range(2)]
                 self.assertIsNone(altri.poll(), "i programmi di altri dovevano essere accesi")
             finally:
@@ -1034,12 +1101,15 @@ class LavoroVeroTest(unittest.TestCase):
 
 class NomeTest(unittest.TestCase):
     def test_nome_di_un_processo_vero_senza_argomenti(self):
-        with subprocess.Popen(["sleep", "30"]) as p:
+        with subprocess.Popen(["cat", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
             try:
+                p.stdin.write(b"x\n")
+                p.stdin.flush()
+                self.assertEqual(p.stdout.readline(), b"x\n")  # risponde: il programma nuovo è partito davvero
                 scritto = limite_tempo._nomi({p.pid: limite_tempo._nome(p.pid)})
             finally:
                 p.kill()
-        self.assertEqual(scritto, f"{p.pid} ({p.pid} = sleep)")
+        self.assertEqual(scritto, f"{p.pid} ({p.pid} = cat)")
 
     def test_nome_che_non_si_lascia_leggere(self):
         with tempfile.TemporaryDirectory() as radice, mock.patch.object(limite_tempo, "PROC", Path(radice)):
@@ -1054,6 +1124,131 @@ class NomeTest(unittest.TestCase):
             self.assertEqual(limite_tempo._nome(5), "un nome[31m")
             run.side_effect = subprocess.CalledProcessError(1, "ps")
             self.assertEqual(limite_tempo._nome(5), "nome sconosciuto")
+
+
+# G92c: Linux taglia i nomi a 15 byte, e il taglio può cadere in mezzo a una lettera accentata.
+NOME_TAGLIATO = "un programma pò".encode()[:15]
+# Un programma di altri con quel nome: scrive «pronto» quando l'ha preso e resta acceso finché c'è chi l'ha lanciato.
+CODICE_NOME_TAGLIATO = (
+    "import os,sys,time\n"
+    "padre = os.getppid()\n"
+    "open('/proc/self/comm','wb').write(bytes.fromhex(sys.argv[1]))\n"
+    "print('pronto', flush=True)\n"
+    "while os.getppid() == padre:\n"
+    "    time.sleep(0.05)\n"
+)
+# Come CODICE_STACCATO, ma il pezzo che si stacca prende quel nome prima di scrivere il suo numero.
+CODICE_STACCATO_NOME_TAGLIATO = CODICE_STACCATO.replace(
+    "    os.setsid()\n", "    os.setsid()\n    open('/proc/self/comm','wb').write(bytes.fromhex(sys.argv[2]))\n")
+
+
+class NomeTagliatoTest(unittest.TestCase):
+    """Un nome che non si legge per intero non ferma il limite di tempo, di chiunque sia quel programma."""
+
+    def _scade(self, processi, appena_parte=lambda: None):
+        """Lancia un comando che supera il tempo; dice codice, avviso e se il comando è rimasto acceso."""
+        lanciati, aspetta = [], limite_tempo._aspetta
+
+        def segna(p, secondi, noti):
+            lanciati.append(p)
+            appena_parte()
+            return aspetta(p, secondi, noti)
+
+        try:
+            with mock.patch.object(limite_tempo, "_processi", side_effect=processi), \
+                    mock.patch.object(limite_tempo, "_aspetta", side_effect=segna), \
+                    mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 0.1), mock.patch("sys.stderr") as errore:
+                codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
+            acceso = lanciati[0].poll() is None
+        finally:
+            for p in lanciati:  # non lasciarlo acceso nemmeno se la prova è rossa
+                p.kill()
+                p.wait()
+        return codice, "".join(c.args[0] for c in errore.write.call_args_list), acceso
+
+    def _con_un_nome_tagliato(self, prima_di_partire: bool):
+        with tempfile.TemporaryDirectory() as radice:
+            def nasce():
+                cartella = _finto_processo(radice, 30, "", ambiente=b"A=1\0")
+                (cartella / "stat").write_bytes(b"30 (" + NOME_TAGLIATO + b") S 77 9 5")
+
+            if prima_di_partire:
+                nasce()
+            esito = self._scade(lambda: limite_tempo._elenco_proc(Path(radice)),
+                                (lambda: None) if prima_di_partire else nasce)
+            self.assertEqual(limite_tempo._elenco_proc(Path(radice)), {30: (77, "x  A=1 ")})
+        self.assertEqual(esito, (limite_tempo.CODICE_SCADUTO, "Fermato dopo 1 secondi: tempo massimo superato\n", False))
+
+    def test_il_nome_e_tagliato_davvero_a_meta_di_una_lettera(self):
+        with self.assertRaises(UnicodeDecodeError):
+            NOME_TAGLIATO.decode()
+
+    def test_nome_tagliato_durante_il_lavoro(self):
+        self._con_un_nome_tagliato(prima_di_partire=False)
+
+    def test_nome_tagliato_prima_di_partire(self):
+        self._con_un_nome_tagliato(prima_di_partire=True)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux taglia i nomi dei programmi così")
+    def test_linux_programma_vero_di_altri_acceso_prima_di_partire(self):
+        with subprocess.Popen([sys.executable, "-c", CODICE_NOME_TAGLIATO, NOME_TAGLIATO.hex()],
+                              start_new_session=True, stdout=subprocess.PIPE, text=True) as altro:
+            try:
+                self.assertEqual(altro.stdout.readline(), "pronto\n")
+                self.assertEqual(Path(f"/proc/{altro.pid}/comm").read_bytes(), NOME_TAGLIATO + b"\n")
+                self.assertIn(altro.pid, limite_tempo._processi())
+                with mock.patch("sys.stderr"), _conta_solo_il_lavoro():
+                    codice = limite_tempo.esegui_con_limite(["sleep", "30"], 1)
+                self.assertIsNone(altro.poll(), "il programma di altri non andava fermato")
+            finally:
+                altro.kill()
+        self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux taglia i nomi dei programmi così")
+    def test_linux_pezzo_vero_del_lavoro_viene_fermato(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            file_pid = os.path.join(cartella, "pid")
+            comando = [sys.executable, "-c", CODICE_STACCATO_NOME_TAGLIATO, file_pid, NOME_TAGLIATO.hex()]
+            try:
+                with mock.patch.object(limite_tempo, "INTERVALLO_ELENCO", 0.1), mock.patch("sys.stderr"), \
+                        _conta_solo_il_lavoro(file_pid):
+                    codice = limite_tempo.esegui_con_limite(comando, 1)
+            finally:
+                vivo = _spegni(_leggi_numero(file_pid))
+        self.assertFalse(vivo, "il pezzo con il nome tagliato è ancora acceso")
+        self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
+
+    def test_elenco_ps_con_un_testo_che_non_si_legge_per_intero(self):
+        riga = b"10 1 10 " + NOME_TAGLIATO + b" A=1\n11 10 10 sleep 30\n"
+        vero = subprocess.run
+
+        def finto_ps(argv, **opzioni):
+            return vero([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({riga!r})"], **opzioni)
+
+        with mock.patch.object(limite_tempo.subprocess, "run", side_effect=finto_ps):
+            processi = limite_tempo._elenco_ps()
+        self.assertEqual(processi, {10: (1, "un programma p\ufffd A=1"), 11: (10, "sleep 30")})
+
+    def test_servizio_con_un_nome_che_non_si_legge_per_intero(self):
+        with tempfile.TemporaryDirectory() as radice, mock.patch.object(limite_tempo, "PROC", Path(radice)):
+            (Path(radice) / "5").mkdir()
+            (Path(radice) / "5" / "cgroup").write_bytes(b"1:x:/" + NOME_TAGLIATO + b"\n0::/system.slice/a.service\n")
+            self.assertEqual(limite_tempo._servizio(5), "/system.slice/a.service")
+
+    def test_se_l_elenco_si_rompe_per_un_motivo_mai_visto_il_comando_si_ferma_lo_stesso(self):
+        for errore in (ValueError("numero strano"), RuntimeError("mai visto")):
+            with self.subTest(errore=errore):
+                codice, scritto, acceso = self._scade(errore)
+                self.assertFalse(acceso)
+                self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+                self.assertIn(f"non riesco a controllare se resta acceso un processo: {errore}", scritto)
+
+    def test_se_l_elenco_si_rompe_a_lavoro_finito_resta_il_codice_del_comando_e_si_dice(self):
+        with mock.patch.object(limite_tempo, "_rimasti", side_effect=RuntimeError("mai visto")), \
+                mock.patch("sys.stderr") as errore:
+            self.assertEqual(limite_tempo._finito(3, 5, "s", {}), 3)
+        scritto = "".join(c.args[0] for c in errore.write.call_args_list)
+        self.assertIn("Non riesco a cercare i pezzi staccati rimasti accesi: mai visto", scritto)
 
 
 class SpentoTest(unittest.TestCase):
