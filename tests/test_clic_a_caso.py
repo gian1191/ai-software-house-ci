@@ -55,6 +55,9 @@ class Finto:
     def route(self, _schema, gestore):
         self.gestore = gestore
 
+    def add_init_script(self, script):
+        self.avvio = script
+
     def route_web_socket(self, _schema, gestore):
         gestore(types.SimpleNamespace(close=lambda: None))
 
@@ -70,7 +73,9 @@ class Finto:
     def evaluate(self, script, _arg=None):
         if script == rc.ELENCO_SCRIPT:
             return self.controlli
-        return self.guasti.pop(0) if self.guasti else []
+        if script == rc.GUASTI_SCRIPT:
+            return self.guasti.pop(0) if self.guasti else []
+        return None
 
     def locator(self, _selettore):
         return self
@@ -281,6 +286,65 @@ class ToccaDiPiu(unittest.TestCase):
         self.assertIn(rc.NASCOSTA, ancora["errori"][0])
 
 
+class OrologioEAttese(unittest.TestCase):
+    """L'orologio della pagina va avanti solo fra un gesto e l'altro, e prima si aspettano le risposte."""
+
+    def pagina(self, fili=(), rotta=False):
+        stati, fatti = iter(fili), []
+
+        def evaluate(script, valore=None):
+            if rotta:
+                raise RuntimeError("la pagina sta cambiando")
+            fatti.append((script, valore))
+            return next(stati, None) if script == rc.FILI_SCRIPT else None
+        return types.SimpleNamespace(evaluate=evaluate, wait_for_timeout=lambda _ms: None), fatti
+
+    def guardati(self, fatti):
+        return sum(script == rc.FILI_SCRIPT for script, _ in fatti)
+
+    def test_ogni_gesto_fa_passare_lo_stesso_tempo(self):
+        pagina, fatti = self.pagina()
+        rc._Guardiano("http://127.0.0.1:1/").calma(pagina)
+        self.assertIn(rc.PASSO_OROLOGIO, [valore for _, valore in fatti])
+        self.assertEqual(self.guardati(fatti), 2)  # senza risposte attese basta uno sguardo prima e uno dopo
+
+    def test_il_filo_si_aspetta_finche_non_tace(self):
+        # aperto e muto, poi due notizie, poi niente di nuovo
+        pagina, fatti = self.pagina([(1, 1, 0), (1, 0, 1), (1, 0, 2)] + [(1, 0, 2)] * 20)
+        guardiano = rc._Guardiano("http://127.0.0.1:1/")
+        guardiano._rete_ferma(pagina)
+        self.assertEqual((self.guardati(fatti), guardiano.fili), (7, (1, 2)))
+        guardiano._rete_ferma(pagina)  # niente di nuovo dall'ultima volta: un solo sguardo
+        self.assertEqual(self.guardati(fatti), 8)
+
+    def test_si_aspetta_la_risposta_ma_non_il_filo_sempre_aperto(self):
+        pagina, fatti = self.pagina()
+        guardiano = rc._Guardiano("http://127.0.0.1:1/")
+        guardiano.partita(types.SimpleNamespace(resource_type="eventsource"))
+        self.assertEqual(guardiano.in_volo, set())
+        lenta = mock.Mock(resource_type="fetch")
+        guardiano.partita(lenta)
+        pagina.wait_for_timeout = lambda _ms: self.guardati(fatti) == 3 and guardiano.in_volo.discard(lenta)
+        guardiano._rete_ferma(pagina)
+        self.assertEqual(self.guardati(fatti), 4)
+
+    def test_una_risposta_che_non_arriva_mai_non_ferma_il_robot(self):
+        pagina, fatti = self.pagina()
+        guardiano = rc._Guardiano("http://127.0.0.1:1/")
+        guardiano.in_volo.add("mai")
+        guardiano._rete_ferma(pagina)
+        self.assertEqual((self.guardati(fatti), guardiano.in_volo), (rc.GIRI_DI_ATTESA, set()))
+
+    def test_pagina_che_non_risponde_un_momento_non_e_un_guasto(self):
+        pagina, _ = self.pagina(rotta=True)
+        rc._Guardiano("http://127.0.0.1:1/").calma(pagina)
+
+    def test_nella_casa_finta_il_filo_non_aspetta_cinque_secondi(self):
+        with mock.patch.object(rc.time, "sleep") as dorme:
+            self.assertEqual(rc._niente_di_nuovo(0, timeout=5.0), [])
+        dorme.assert_called_once_with(0.05)
+
+
 class ServerDellaPagina(unittest.TestCase):
     def setUp(self):
         cartella = tempfile.TemporaryDirectory()
@@ -425,6 +489,43 @@ class ConBrowserVero(unittest.TestCase):
             server.server_close()
         self.assertEqual(Esterno.colpi, [])
         self.assertGreater(esito["richieste_fermate"], 0)
+
+    def storia(self, indirizzo, lento, **k):
+        """I gesti di un giro, con il computer rallentato `lento` volte."""
+        collega = rc._Guardiano.collega
+
+        def piano(guardiano, contesto, pagina):
+            collega(guardiano, contesto, pagina)
+            contesto.new_cdp_session(pagina).send("Emulation.setCPUThrottlingRate", {"rate": lento})
+        with mock.patch.object(rc._Guardiano, "collega", piano):
+            esito = rc.clic_a_caso(indirizzo, **k)
+        self.assertTrue(esito["ok"], esito["errori"])
+        return esito["storia"]
+
+    def test_pulsanti_che_cambiano_con_l_orologio_stessa_storia(self):
+        # ogni 0,3 secondi compare un pulsante e ne sparisce un altro: senza fermare l'orologio la storia cambia
+        cambia = ('<script>let n=0;setInterval(()=>{n++;const v=document.getElementById("via");'
+                  'v.hidden=!v.hidden;v.textContent="Gira "+n%7},300);'
+                  'setTimeout(function ancora(){const t=document.getElementById("tardi");'
+                  't.hidden=!t.hidden;setTimeout(ancora,700)},700)</script>')
+        with tempfile.TemporaryDirectory() as d:
+            pagina = Path(d) / "index.html"
+            pagina.write_text(PULSANTE.format(azione="this.blur()") +
+                              '<button id="via">Via</button><button id="tardi" hidden>Tardi</button>' + cambia,
+                              encoding="utf-8")
+            for seme in (1, 2, 3):
+                veloce = self.storia(pagina.as_uri(), 1, seme=seme, gesti=25)
+                self.assertEqual(veloce, self.storia(pagina.as_uri(), 1, seme=seme, gesti=25), seme)
+                self.assertEqual(veloce, self.storia(pagina.as_uri(), 6, seme=seme, gesti=25), seme)
+
+    def test_ufficio_stesso_seme_stessa_storia_anche_lento(self):
+        for seme in (1, 2):  # con 2 «Rilanciata ✓» cambiava a seconda della velocità
+            storie = []
+            for lento in (1, 1, 6):
+                with rc.ufficio_finto() as indirizzo:
+                    storie.append(self.storia(indirizzo, lento, seme=seme, gesti=24, altre=("/git",)))
+            self.assertEqual(storie[0], storie[1], seme)
+            self.assertEqual(storie[0], storie[2], seme)
 
     def test_computer_lento_stessa_storia(self):
         # ogni tocco risponde dopo quasi un secondo, come su un Mac carico: il gesto è fatto, non «non riuscito»
