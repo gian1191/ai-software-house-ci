@@ -2895,9 +2895,8 @@ _TETTO_VALORI = 64  # valori possibili di una variabile: oltre, nel dubbio fermo
 _TETTO_MONDI = 256  # modi di combinare i valori in un comando semplice: oltre, nel dubbio fermo
 _GIRI_DEI_VALORI = 4  # un valore può scriverne un altro (`eval "$C"`): giri per trovarli tutti, oltre fermo
 _IGNOTO = None  # la variabile riceve un valore che non si legge (`read G`, `G[1]=x`, `G=(…)`): resta `$G`
-_SCRIVE_UN_ELENCO = re.compile(r"(?<!\w)(\w+)\+?=\(")
 _DI_UN_ELENCO = re.compile(r"(\w+)\[[^]]*\]\+?=.*", re.S)
-_AGGIUNTA = re.compile(r"(\w+)\+=(.*)", re.S)
+_AGGIUNTA = re.compile(r"(?<=\w)\+=")
 _CON_RISERVA = re.compile(r"\$\{(\w+):?=([^{}]*)\}")
 _DICHIARANO = {"export", "local", "declare", "typeset", "readonly", "integer", "{"}  # dopo c'è `nome=valore`
 _NOMINA = re.compile(r"git|hook|config|(?<![a-z])gh(?![a-z])|(?<!\w)(?:g|gi)$|^(?:it|t|h)(?!\w)")
@@ -2935,11 +2934,11 @@ def _valori_della_parola(parola, assegna):
     `G[1]=x`, `${G:=x}`. Nel dubbio anche quando è un argomento (`repeat 1 G=x`); ma senza `assegna` si tiene solo un
     valore semplice: gli altri sono il testo di un messaggio (`echo "n=$n, …"`) o di un altro comando (`trap 'n=1; …'`)."""
     yield from _CON_RISERVA.findall(parola)
-    elenco, aggiunta = _DI_UN_ELENCO.fullmatch(parola), _AGGIUNTA.fullmatch(parola)
+    elenco, (aggiunto, segno, coda) = _DI_UN_ELENCO.fullmatch(parola), parola.partition("+=")
     if elenco:
         yield elenco.group(1), _IGNOTO
-    elif aggiunta:
-        yield aggiunta.group(1), f"${{{aggiunta.group(1)}}}{aggiunta.group(2)}"
+    elif segno and re.fullmatch(r"\w+", aggiunto):
+        yield aggiunto, f"${{{aggiunto}}}{coda}"
     elif _ASSEGNA.match(parola):
         nome, valore = parola.split("=", 1)
         if assegna or (_VALORE_SEMPLICE.fullmatch(valore) and nome not in _nomi_in(valore)):
@@ -2982,10 +2981,16 @@ def _nomi_riempiti(parole, i):
     return []
 
 
+def _elenchi_scritti(testo):
+    """G80c: i nomi scritti come elenco: `G=(…)`, `G+=(…)`."""
+    nomi = [re.split(r"\W", prima.removesuffix("+"))[-1] for prima in testo.split("=(")[:-1]]
+    return [nome for nome in nomi if nome]
+
+
 def _ricorda_i_valori(testo, segmenti, stato):
     """G80c: segna ogni valore che il testo scrive in una variabile, in qualunque posto del comando stia. `scritti` è uno
     solo per tutte le copie dello stato."""
-    trovati = [(nome, _IGNOTO) for nome in _SCRIVE_UN_ELENCO.findall(testo)]
+    trovati = [(nome, _IGNOTO) for nome in _elenchi_scritti(testo)]
     for segmento in segmenti:
         trovati += _valori_del_comando(segmento["parole"], stato.get("solo_parole"))
     _segna(trovati, stato)
@@ -3068,7 +3073,7 @@ def _giudica_con_ogni_valore(segmento, stato, profondita):
     """G80c: giudica un comando semplice una volta per ogni valore delle sue variabili e per ogni posto (ramo e cartella)
     in cui un `cd "$D"` di prima può aver portato."""
     # `G+=x` è una scrittura, non il nome di un programma
-    segmento = {**segmento, "parole": [_AGGIUNTA.sub(r"\1=\2", parola) for parola in segmento["parole"]]}
+    segmento = {**segmento, "parole": [_AGGIUNTA.sub("=", parola, count=1) for parola in segmento["parole"]]}
     dopo, parole = [], 3 * len(segmento["parole"]) + 3  # ogni giro costa come tre riletture di `_giudica_piu_avanti`
     for ramo, dove in stato["posti"]:
         for variabili in _mondi(segmento, stato):
@@ -3089,11 +3094,11 @@ def _con_i_valori_al_loro_posto(segmento, variabili, stato):
     (`xargs $G …`). Segna anche i valori scritti così: `export $X` con X='G=git', `printf -v $N git`."""
     risolte = [_risolvi(parola, variabili, stato["annidati"]) for parola in segmento["parole"]]
     if risolte == segmento["parole"]:
-        return (segmento,)
+        return [segmento]
     spezzate = [p for parola, risolta in zip(segmento["parole"], risolte)
                 for p in ([parola] if _ASSEGNA.match(parola) else risolta.split())]
     _segna(_valori_del_comando(spezzate, True), stato)
-    return segmento, {**segmento, "parole": risolte}
+    return [segmento, {**segmento, "parole": risolte}]
 
 
 def _decidi_con_ogni_valore(lettura, ramo, ramo_di):

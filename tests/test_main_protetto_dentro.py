@@ -5,12 +5,12 @@ senza apici. Qui si prova che il guardiano li giudica come comandi, che trova la
 un apostrofo in un commento non gli fa perdere il filo. Si chiede solo il giudizio: niente si lancia.
 """
 import sys
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
 from test_main_protetto_blocchi import INVIO, VIETATI, Base, mp  # noqa: E402
 
 INNOCUI = ("date", "date +%H:%M", "git rev-parse --short HEAD", "git log --oneline -3 origin/main", "gh pr view 5")
@@ -290,10 +290,11 @@ class CosaLeggeDavveroLaShell(Base):
         self.assertTrue(any("\ngit status" in lettura for lettura in letture), letture)
 
     def test_tante_barre_non_fanno_perdere_tempo(self):
-        for testo in ("echo `" + "\\\\" * 20000 + "\\$(date)`", "cat <<E\n" + "`echo \\$(date) <<A`\n" * 400 + "E"):
-            inizio = time.monotonic()
-            mp.decidi(testo, "ai/x")
-            self.assertLess(time.monotonic() - inizio, 8)
+        for quanti, testo in ((20000, lambda n: "echo `" + "\\\\" * n + "\\$(date)`"),
+                              (400, lambda n: "cat <<E\n" + "`echo \\$(date) <<A`\n" * n + "E")):
+            with self.subTest(quanti=quanti):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (quanti // 10, quanti),
+                                   mp._blocchi_della_shell.cache_clear)
 
 
 class QuantoSiLegge(Base):
@@ -319,16 +320,15 @@ class QuantoSiLegge(Base):
         self.liberi((f"cat <<EOF\n{'una riga di testo\n' * 5000}$(date)\nEOF", f"cat <<EOF\n$(date){' ${X}' * mp._LUNGHEZZA}\nEOF"))
 
     def test_tempi(self):
-        casi = {"testi uno dentro l'altro": self.uno_dentro_l_altro(25, "date"),
-                "tanti pezzi": "cat <<EOF\n" + "$(date)\n" * 3000 + "EOF",
-                "tanti pezzi aperti": "cat <<EOF\n" + "$(" * 3000 + "\nEOF",
-                "parentesi fra apici": "echo $(echo ')')\n" * 1000,
-                "parentesi fra apici, aperte": "echo $(echo ')' " * 1000}
-        for nome, testo in casi.items():
+        casi = {"testi uno dentro l'altro": (100, lambda n: self.uno_dentro_l_altro(n, "date")),
+                "tanti pezzi": (3000, lambda n: "cat <<EOF\n" + "$(date)\n" * n + "EOF"),
+                "tanti pezzi aperti": (3000, lambda n: "cat <<EOF\n" + "$(" * n + "\nEOF"),
+                "parentesi fra apici": (1000, lambda n: "echo $(echo ')')\n" * n),
+                "parentesi fra apici, aperte": (1000, lambda n: "echo $(echo ')' " * n)}
+        for nome, (quanti, testo) in casi.items():
             with self.subTest(caso=nome):
-                inizio = time.perf_counter()
-                mp.decidi(testo, "ai/x")
-                self.assertLess(time.perf_counter() - inizio, 8)
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (quanti // 4, quanti),
+                                   mp._blocchi_della_shell.cache_clear)
 
 
 class FineDelComandoDentro(Base):
