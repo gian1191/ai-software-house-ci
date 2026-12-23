@@ -47,3 +47,7 @@ Non lancia il giro delle prove: quello parte dal Mac con `python -m tools.contro
 ## Se `sviluppo` è già rosso
 
 Entra solo il lavoro che lo rimette verde. Il comando lo riconosce da solo: guarda il giro fatto sul lavoro **già unito** a `sviluppo`. Se quel giro è verde, vuol dire che con quel lavoro `sviluppo` torna verde.
+
+## Aggiornamento del 23/12: verde prima di chiedere di entrare
+- Il controllo di qualità Sonar si guarda già prima che un lavoro entri. Esempio: un problema nuovo lo ferma (1000).
+- La casa prova il lavoro anche come lo proverà quando pubblica. Esempio: una prova che fallirebbe solo lì si vede prima (1016).
