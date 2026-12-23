@@ -29,7 +29,7 @@ class RamiTest(unittest.TestCase):
         self.dir = Path(self.tmp.name)
 
     def test_skills_con_spazio_gia_finito(self):
-        testo = skills.render([{"name": "a", "body": "x" * 50}, {"name": "b", "body": "y"}], max_chars=10)
+        testo = skills.render([{"name": "a", "body": "x" * 50, "casa": True}, {"name": "b", "body": "y", "casa": True}], max_chars=10)
         self.assertTrue(testo.startswith("Skill da seguire:"))
 
     def test_grep_senza_argomenti(self):

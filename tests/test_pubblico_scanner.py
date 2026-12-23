@@ -207,6 +207,95 @@ class TestoTest(unittest.TestCase):
                     trovati = scansiona({"n.md": f"uno\n{forma}\n".encode()})
                     self.assertEqual([(t[0], t[2], t[3]) for t in trovati], [("parola-vietata", 2, rete)])
 
+    def test_lo_stesso_segno_vale_tolto_e_spazio_nella_parola_fissa(self):
+        """K89c: un segno spezza la parola fissa e uno uguale la stacca da quella vicina."""
+        rete = "tail" + "0a1b2c"
+        for codice in (0x200B, 0xAD, 0xFE0F, 0xE0100, 0x3164, 0x0D, 0x00, 0x20DD, 0x2800, 0x2065):
+            segno = chr(codice)
+            spezzata = rete[:6] + segno + rete[6:]
+            for forma in (f"{spezzata}{segno}ciao", f"ciao{segno}{spezzata}",
+                          f"ciao{segno}{segno.join(rete)}{segno}ciao"):
+                with self.subTest(forma=ascii(forma)):
+                    trovati = scansiona({"n.md": f"uno\n{forma}\n".encode()})
+                    self.assertEqual([(t[0], t[2], t[3]) for t in trovati], [("parola-vietata", 2, rete)])
+        accentata = f"ciao\0{rete[:6]}\u200b{rete[6:]}\u0300ciao"  # la stacca un accento, che la seconda lettura toglie
+        self.assertEqual(categorie(scansiona({"n.md": accentata.encode()})), ["parola-vietata"])
+        for attaccata in (f"{rete[:6]}\u200b{rete[6:]}3", f"ciao{rete[:6]}\u200b{rete[6:]}"):  # nessun segno la stacca
+            self.assertEqual(scansiona({"n.md": attaccata.encode()}), [], ascii(attaccata))
+
+    def test_ogni_parola_fissa_spezzata_in_ogni_punto(self):
+        """K89c: la regola che tollera i segni si ricava da PAROLE: qui si vede che nessun pezzo resta indietro."""
+        parole = ["Gian" + "luca", "private" + "relay", "Desktop/" + "Progetti", "tail" + "0a1b2c",
+                  ".".join(("192", "168", "1", "77"))]
+        for parola in parole:
+            with self.subTest(parola=parola):
+                testo = "uno\nciao\u200b" + "\u200b\0".join(parola) + "\u200bciao\n"
+                casi = list(scanner.casi_nel_testo(testo, "n.md", {}))
+                self.assertIn(("parola-vietata", 4, parola), casi)
+                self.assertEqual({c for c, _, _ in casi}, {"parola-vietata"})
+
+    def test_indirizzo_di_casa_seguito_da_un_segno_e_da_altre_cifre(self):
+        """K89c: si segnala anche il numero che finisce al segno: se quello lungo è fra gli ammessi, il file si ferma."""
+        def casa(numero):
+            return ".".join(("192", "168", "1", numero))
+
+        def spezzato(numero, segno="\u200b"):
+            return casa(numero).replace(".", f".{segno}", 1)
+
+        casi = {f"{spezzato('7')}\0003": ("7", "73"), f"{spezzato('7', chr(0))}\0003": ("7", "73"),
+                f"{spezzato('7')}\u200b7\0008": ("7", "77", "778"),
+                f"{spezzato('7')}\U000e01007\0008": ("7", "77", "778"),  # un selettore spezza, non separa
+                f"{spezzato('7')}\0{spezzato('8')}": ("7", "7192", "8")}
+        for forma, numeri in casi.items():
+            with self.subTest(forma=ascii(forma)):
+                trovati = scansiona({"n.md": f"uno\n{forma}\n".encode()})
+                self.assertEqual(sorted((t[0], t[2], t[3]) for t in trovati),
+                                 [("parola-vietata", 2, casa(n)) for n in numeri])
+                lungo = scanner.impronta("parola-vietata", "n.md", casa(max(numeri, key=len)))
+                rimasti = scansiona({"n.md": f"uno\n{forma}\n".encode()}, ammessi=[lungo])
+                self.assertIn(casa("7"), [t[3] for t in rimasti])
+
+    def test_selettore_di_forma_in_mezzo_e_segno_di_controllo_dopo(self):
+        """K89c: i selettori da U+E0100 a U+E01EF spezzano la parola, e non per questo la nascondono."""
+        rete = "tail" + "0a1b2c"
+        for codice in (0xE0100, 0xE01EF):
+            for dopo in ("\0", "\r", "\x0c"):
+                with self.subTest(codice=hex(codice), dopo=ascii(dopo)):
+                    testo = f"uno\n{rete[:6]}{chr(codice)}{rete[6:]}{dopo}ciao\n"
+                    trovati = scansiona({"n.md": testo.encode()})
+                    self.assertEqual([(t[0], t[2], t[3]) for t in trovati], [("parola-vietata", 2, rete)])
+
+    def test_due_segni_nella_stessa_parola_privata(self):
+        """K89c: un segno dentro una parola e uno al posto dello spazio, uguali o di tipo diverso."""
+        segni = [chr(c) for c in (0x3164, 0x00, 0x0C, 0x20DD, 0x2800, 0x200B, 0xAD, 0xFE0F)]
+        for dentro in segni:
+            for fra in segni:
+                for forma in (f"bor{dentro}go{fra}fint\u00e8llo", f"borgo{fra}fin{dentro}tello",
+                              f"b{dentro}{fra}orgo{fra}{dentro} {fra}finte{dentro}\u0300llo"):
+                    with self.subTest(forma=ascii(forma)):
+                        trovati = scansiona({"n.md": f"uno\nqui {forma}\n".encode()}, personali=PRIVATE)
+                        self.assertEqual([(t[0], t[2]) for t in trovati], [("dato-tuo", 2)])
+        tre = {"Li M\u00f2 (T.)": "dato-tuo"}  # segni in fila, spazi e segni insieme, punti
+        for forma in ("l\0\0i\0\0mo (t.)", "li mo\u200b(\u200bt.)", "li\0 mo\0(t.)"):
+            with self.subTest(forma=ascii(forma)):
+                self.assertEqual(categorie(scansiona({"n.md": forma.encode()}, personali=tre)), ["dato-tuo"])
+        self.assertEqual(scansiona({"n.md": b"li\0mo (to) (t.)\n"}, personali=tre), [])
+        divise = "bor\0go e fin\0tello; bor\0gofintello; bor\0go\u3164x\u3164fintello\n"
+        self.assertEqual(scansiona({"n.md": divise.encode()}, personali=PRIVATE), [])
+
+    def test_parola_di_tre_lettere_e_accento_staccato_da_un_segno(self):
+        """K89c: per le parole corte l'accento conta, ma un segno in mezzo può valere uno spazio."""
+        senza, con = {"Aba": "dato-tuo"}, {"A B\u00e0": "dato-tuo"}
+        for forma in ("ab\u3164a\0\u0300", "ab\0a\0\u0300", "ab\u200ba\u200b\u0300"):
+            with self.subTest(forma=ascii(forma)):
+                self.assertEqual(categorie(scansiona({"n.md": forma.encode()}, personali=senza)), ["dato-tuo"])
+        for forma in ("a\0ba\0\u0300", "a\u200bb\u200b\u00e0"):
+            with self.subTest(forma=ascii(forma)):
+                self.assertEqual(categorie(scansiona({"n.md": forma.encode()}, personali=con)), ["dato-tuo"])
+        for forma, elenco in (("ab\0a\u0300", senza), ("a\0b\0a", con), ("a\0b\u200ba e b\u00e0", con)):
+            with self.subTest(innocua=ascii(forma)):  # l'accento è attaccato alla lettera, oppure manca
+                self.assertEqual(scansiona({"n.md": forma.encode()}, personali=elenco), [])
+
     def test_parola_privata_di_piu_parole_con_qualunque_spazio_in_mezzo(self):
         """K89b: vale qualunque fila di spazi, tab e a capo; la riga segnalata è quella dove la parola comincia."""
         spazi = {"a capo": "\n", "a capo di Windows": "\r\n", "a capo e rientro": "\n    ", "due spazi": "  ",
