@@ -118,11 +118,12 @@ class TestComandiVietatiSuDueRighe(Base):
 
     def test_senza_il_rimedio_molte_passano(self):
         # rossa togliendo il rimedio: senza le righe incollate, le forme della nota tornano libere
-        with mock.patch.object(mp, "_righe_incollate", lambda comando: comando):
+        spente = {"_righe_incollate": lambda comando: comando, "_righe_da_incollare": lambda comando: []}
+        with mock.patch.multiple(mp, **spente):
             liberi = [f for f in tutte_le_forme("ai/x") if mp.decidi(f, "ai/x") is None]
         self.assertGreaterEqual(len(liberi), len(tutte_le_forme("ai/x")) // 2, liberi)
         b = "\\\n"
-        with mock.patch.object(mp, "_righe_incollate", lambda comando: comando):
+        with mock.patch.multiple(mp, **spente):
             for forma in (f"git {b}{P} origin HEAD:main", f"gi{b}t {P} origin HEAD:main",
                           f"git pu{b}sh origin HEAD:main", f"git {P} origin HEAD:ma{b}in"):
                 self.assertIsNone(mp.decidi(forma, "ai/x"), forma)
