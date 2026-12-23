@@ -6,6 +6,8 @@ che si riesce a dedurre dalla cartella: nome, descrizione, repository e branch g
 test, lint e typecheck, chiave Sonar. Quello che non si deduce resta vuoto (null), così il ciclo
 lo salta invece di usare i valori dell'esempio, che sono di Pianificatore.
 
+La casa ricorda l'impronta dei fogli creati da lei o approvati da Titolare (orchestrator.py --approva).
+
 Solo libreria standard: lo usa anche scripts/import_project.sh, senza la .venv.
 
 Uso:
@@ -15,6 +17,7 @@ Uso:
 import argparse
 import configparser
 import copy
+import hashlib
 import json
 import os
 import re
@@ -29,6 +32,7 @@ from pathlib import Path
 HOUSE_DIR = Path(__file__).resolve().parent.parent
 EXAMPLE = HOUSE_DIR / "house-config.example.json"
 CONFIG_NAME = "house-config.json"
+APPROVATI = Path("runs", "fogli-approvati.json")  # nella casa: cartella del progetto → impronta del foglio approvato
 sys.path.append(str(HOUSE_DIR / "tools" / "hooks"))
 import copertura_notte  # noqa: E402
 import copertura_nuovi  # noqa: E402  (la regola dei progetti nuovi)
@@ -247,6 +251,24 @@ def infer_config(project: Path, repo: str | None = None) -> dict:
     return config
 
 
+def fogli_approvati(casa: Path) -> dict:
+    return _read_json(casa / APPROVATI)
+
+
+def impronta(contenuto: bytes) -> str:
+    return hashlib.sha256(contenuto).hexdigest()
+
+
+def segna_approvato(project: Path, contenuto: bytes, casa: Path) -> None:
+    """La casa ricorda questo foglio: lo ha scritto lei o Titolare ha detto sì. Se il foglio cambia non vale più."""
+    ricordo = casa / APPROVATI
+    ricordo.parent.mkdir(parents=True, exist_ok=True)
+    provvisorio = ricordo.with_name(f"{ricordo.name}.{os.getpid()}")
+    voci = {**fogli_approvati(casa), str(project.resolve()): impronta(contenuto)}
+    provvisorio.write_text(json.dumps(voci, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(provvisorio, ricordo)
+
+
 def ensure_config(project: Path, repo: str | None = None, force: bool = False) -> dict | None:
     """Scrive <progetto>/house-config.json se manca; restituisce la configurazione scritta, o None."""
     path = project / CONFIG_NAME
@@ -256,7 +278,9 @@ def ensure_config(project: Path, repo: str | None = None, force: bool = False) -
     if copertura_nuovi.e_nuovo(project):  # progetto senza codice: nasce con la copertura al 100%
         copertura_nuovi.applica(project, config)
         copertura_notte.registra(project)
-    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    contenuto = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode()
+    path.write_bytes(contenuto)
+    segna_approvato(project, contenuto, HOUSE_DIR)
     return config
 
 
@@ -288,7 +312,8 @@ def main():
         sys.exit(f"Errore: '{project}' non è una cartella.")
     config = ensure_config(project, args.github_repo, args.force)
     if config is None:
-        print(f"{CONFIG_NAME} esiste già: lo lascio com'è (non cambia le regole degli aiutanti)")
+        print(f"{CONFIG_NAME} esiste già: lo lascio com'è (non cambia le regole degli aiutanti). "
+              "Se chiede cose delicate, al primo lavoro la casa ti dice quali e come dire di sì")
     else:
         print(f"Creato {project / CONFIG_NAME}\n{summary(config)}")
 

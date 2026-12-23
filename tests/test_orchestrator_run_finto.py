@@ -83,6 +83,13 @@ class RunTest(unittest.TestCase):
         guard.release.assert_called_once()
         p["visual_office"].end_session.assert_called_once()
 
+    def test_l_ufficio_dice_che_cosa_non_si_e_seguito_nel_foglio(self):
+        for avviso, quante in (("vale la casa", 1), (None, 0)):
+            with self.subTest(avviso=avviso):
+                _, _, p, _ = self.corri(AppFinta(), cfg={**config(), "avviso_foglio": avviso})
+                detti = p["visual_office"].emit.call_args_list
+                self.assertEqual(detti.count(mock.call("Orchestratore", "say", f"🔒 {avviso}")), quante)
+
     def test_non_approvata_e_ferma_per_famiglia(self):
         finale = {"approved": False, "cycle": 5, "famiglie_errori": ["x"]}
         with mock.patch.object(orch.errori_famiglie, "da_fermare", return_value=True), \

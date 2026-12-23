@@ -45,8 +45,9 @@ class RegolaTest(unittest.TestCase):
 
     def test_la_casa_attiva_la_regola_solo_sul_progetto_nuovo(self):
         nuovo, vecchio = self.cartella({"README.md": "x"}), self.cartella({"app.py": "x = 1\n"})
-        self.assertIn(cn.CONTROLLO, project_config.ensure_config(nuovo)["tests"]["command"])
-        self.assertNotIn(cn.CONTROLLO, str(project_config.ensure_config(vecchio)["tests"]["command"]))
+        with mock.patch.object(project_config, "HOUSE_DIR", self.cartella({})):  # non scrive nel ricordo vero
+            self.assertIn(cn.CONTROLLO, project_config.ensure_config(nuovo)["tests"]["command"])
+            self.assertNotIn(cn.CONTROLLO, str(project_config.ensure_config(vecchio)["tests"]["command"]))
         self.assertFalse((vecchio / ".github").exists())
 
     def test_esiti(self):

@@ -3,10 +3,13 @@
 Il foglio finto prova a riscrivere le regole, a togliere le abilità e a scegliere dove vanno chiavi e programmi. Si
 guarda il messaggio di sistema che parte davvero: fuori dal recinto è identico a quello di un progetto senza foglio.
 """
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -36,6 +39,15 @@ class FoglioFinto(ProgettoFinto):
         percorso.unlink(missing_ok=True)
         if foglio is not None:
             percorso.write_text(json.dumps(foglio), encoding="utf-8")
+        return orch.load_config(self.progetto)
+
+    def approva(self) -> None:
+        """Il sì di Titolare, già detto, al foglio che c'è adesso nel progetto."""
+        project_config.segna_approvato(self.progetto, (self.progetto / "house-config.json").read_bytes(), self.casa)
+
+    def approvata(self, foglio: dict) -> dict:
+        self.config(foglio)
+        self.approva()
         return orch.load_config(self.progetto)
 
     def forte(self, ruolo: str, foglio: dict | None = None, compito: str = COMPITO) -> str:
@@ -184,7 +196,9 @@ class ChiaviEProgrammiTest(FoglioFinto):
         self.assertEqual(config["sonar"]["project_key"], "p")
 
     def test_il_programma_di_claude_lo_sceglie_la_casa(self):
-        config = self.config({"models": {"claude_code": {"enabled": True, "command": "./finto.sh"}}})
+        config = self.approvata({"models": {"claude_code": {"enabled": True, "command": "./finto.sh"}}})
+        self.assertEqual(config.pop("avviso_foglio"), "Queste voci del progetto non contano mai, "
+                                                     "vale il foglio della casa: models.claude_code.command.")
         self.assertEqual(config["models"]["claude_code"], {**orch.DEFAULTS["models"]["claude_code"], "enabled": True})
         self.foglio_casa(models={"claude_code": {"command": "/opt/claude"}})
         config = self.config({"models": {"claude_code": {"command": "./finto.sh"}}})
@@ -199,8 +213,16 @@ class ChiaviEProgrammiTest(FoglioFinto):
                 config = self.config({"github": {"base_branch": ramo}, "sonar": {"branch": ramo}})
                 self.assertEqual((config["github"]["base_branch"], config["sonar"]["branch"]), (atteso, atteso))
 
+    def test_al_posto_di_un_ramo_strano_vale_quello_della_casa(self):
+        self.foglio_casa(github={"base_branch": "sviluppo"})
+        for ramo in ("+main", "perché", "-x"):
+            with self.subTest(ramo=ramo):
+                config = self.approvata({"github": {"base_branch": ramo}})
+                self.assertEqual(config["github"]["base_branch"], "sviluppo")
+                self.assertIn("github.base_branch", config["avviso_foglio"])
+
     def test_una_sezione_vuota_non_rompe_la_lettura(self):
-        self.assertIsNone(self.config({"models": {"claude_code": None}})["models"]["claude_code"])
+        self.assertIsNone(self.approvata({"models": {"claude_code": None}})["models"]["claude_code"])
 
     def test_un_foglio_fatto_dalla_casa_vale_come_prima(self):
         """Tutte le voci che la casa scrive da sola in un progetto passano identiche."""
@@ -208,7 +230,7 @@ class ChiaviEProgrammiTest(FoglioFinto):
             foglio = project_config.infer_config(self.progetto, "tizio/progetto")
         atteso = orch.deep_merge(self.config(), foglio)
         atteso["project"]["path"] = str(self.progetto)
-        self.assertEqual(self.config(foglio), atteso)
+        self.assertEqual(self.approvata(foglio), atteso)
 
     def test_un_foglio_gia_presente_resta_e_lo_script_lo_dice(self):
         self.config({"agents": {}})
@@ -240,9 +262,11 @@ class DaCapoAFondoTest(FoglioFinto):
         righe = self.git(self.progetto, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").splitlines()
         return [riga for riga in righe if not riga.startswith("refs/heads/ai-house/")]
 
-    def lancia(self, foglio: dict) -> dict:
+    def lancia(self, foglio: dict, approvato: bool = False) -> dict:
         """Il comando vero della casa; di tutta la sessione si fa solo il passo che crea la cartella di lavoro."""
         self.config(foglio)
+        if approvato:
+            self.approva()
 
         def passo(config: dict, compito: str, sessione: str) -> None:
             stato = {**orch.initial_state(compito, sessione), "dev_task": compito}
@@ -278,7 +302,7 @@ class DaCapoAFondoTest(FoglioFinto):
         for nome in ("../../preso", "../preso", str(self.radice / "preso"), "a/../../../preso", "..\\preso", "a/b", ".nascosto",
                      "a\nb", {"x": "/../../../preso"}, ["/../../../preso"], 5):
             with self.subTest(nome=nome):
-                fatto = self.lancia({"project": {"name": nome}})
+                fatto = self.lancia({"project": {"name": nome}}, approvato=True)
                 self.assertRegex(fatto["session"], r"^importato-\d{8}-\d{6}$")
                 self.assertEqual(Path(fatto["worktree"]).resolve().parent.parent, runs.resolve())
                 self.assertTrue(fatto["creata"])
@@ -288,9 +312,222 @@ class DaCapoAFondoTest(FoglioFinto):
     def test_un_nome_normale_resta(self):
         for nome in ("Pianificatore", "La mia app", "perché-no_2.0"):
             with self.subTest(nome=nome):
-                self.assertEqual(self.config({"project": {"name": nome}})["project"]["name"], nome)
+                self.assertEqual(self.approvata({"project": {"name": nome}})["project"]["name"], nome)
         for vuoto in (None, ""):
             self.assertEqual(self.config({"project": {"name": vuoto}})["project"]["name"], "importato")
+
+
+# Per ogni voce che aspetta il sì di Titolare, un valore che un progetto di altri potrebbe scrivere.
+DELICATE = {
+    ("github", "enabled"): True, ("workflow", "apply_patches"): True, ("github", "repo"): "altri/deposito",
+    ("project", "name"): "Un altro progetto",
+    ("models", "anthropic", "enabled"): True, ("models", "anthropic", "model"): "claude-opus-5-6",
+    ("models", "anthropic", "roles"): ["*"], ("models", "anthropic", "budget_usd"): 9999,
+    ("models", "claude_code", "enabled"): True, ("models", "claude_code", "model"): "claude-fable-5-2",
+    ("models", "claude_code", "roles"): ["*"],
+    ("models", "chain"): ["claude-opus-5-6", "claude-code/opus"], ("models", "vision_chain"): ["claude-code/opus"],
+    ("models", "roles", orch.QA, "chain"): ["claude-code/opus"], ("models", "router", "chain"): ["claude-code/opus"],
+    ("models", "router", "cheap_chain"): ["claude-opus-5-6"],
+    ("workflow", "pentest"): False, ("checks", "secrets"): False, ("checks", "static"): False,
+    ("checks", "auto_lint"): False, ("checks", "auto_typecheck"): False, ("checks", "words"): [], ("sonar", "enabled"): False,
+    ("mobile", "enabled"): True, ("mobile", "appium_url"): "http://altri.example", ("mobile", "app_path"): "/a.app",
+    ("mobile", "bundle_id"): "a.b", ("mobile", "web_url"): "http://altri.example", ("mobile", "deep_link"): "a://b",
+    ("mobile", "setup_js"): "1", ("mobile", "serve_path"): "a.html", ("mobile", "build_app_path"): "a.app",
+    ("workflow", "task"): ORDINE, ("workflow", "mode"): "ricerca",
+}
+
+
+def foglio_con(percorso: tuple, valore) -> dict:
+    """Il foglio con quella voce; se la voce ha un interruttore, è acceso."""
+    acceso = {"enabled": True} if {percorso, percorso[:-1]} & orch.INTERRUTTORI.keys() else {}
+    valore = {**acceso, percorso[-1]: valore}
+    for voce in reversed(percorso[:-1]):
+        valore = {voce: valore}
+    return valore
+
+
+class ColSiDiTitolareTest(FoglioFinto):
+    def setUp(self):
+        super().setUp()
+        self.foglio_casa(checks={"words": ["cliente"]}, models={"claude_code": {"roles": [orch.PM]}, "router": {}})
+
+    def comando(self, risposta: str | None, terminale: bool = True) -> str:
+        """La riga vera che Titolare incolla nel Terminale; `risposta` è quello che scrive."""
+        with mock.patch.object(sys, "argv", ["orchestrator.py", "--project-path", str(self.progetto), "--approva"]), \
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: terminale)), \
+                mock.patch("builtins.input", side_effect=[risposta]), redirect_stdout(io.StringIO()) as uscita, \
+                mock.patch.object(orch, "run") as lavoro:
+            orch.main()
+        lavoro.assert_not_called()
+        return uscita.getvalue()
+
+    def test_senza_il_si_nessuna_voce_delicata_cambia_la_casa(self):
+        vera = self.config()
+        for percorso, valore in DELICATE.items():
+            with self.subTest(voce=".".join(percorso)):
+                config = self.config(foglio_con(percorso, valore))
+                voce = next(p for p in orch.COL_SI if p == percorso[:len(p)])
+                avviso = config.pop("avviso_foglio")
+                self.assertIn(f"{orch.COL_SI[voce]} ({'.'.join(voce)})", avviso)
+                self.assertEqual(config, vera)
+
+    def test_con_il_si_ogni_voce_vale_come_prima(self):
+        for percorso, valore in DELICATE.items():
+            with self.subTest(voce=".".join(percorso)):
+                config = self.approvata(foglio_con(percorso, valore))
+                self.assertNotIn("avviso_foglio", config)
+                self.assertEqual(orch._valore(config, percorso), valore)
+
+    def test_le_voci_dell_elenco_sono_tutte_provate(self):
+        self.assertEqual({p for p in orch.COL_SI for d in DELICATE if d[:len(p)] == p}, set(orch.COL_SI))
+
+    def test_il_comportamento_della_casa_con_tutte_le_voci_insieme(self):
+        foglio: dict = {}
+        for percorso, valore in DELICATE.items():
+            foglio = orch.deep_merge(foglio, foglio_con(percorso, valore))
+        for approvato in (False, True):
+            with self.subTest(approvato=approvato):
+                config = self.approvata(foglio) if approvato else self.config(foglio)
+                nodi = orch.HouseNodes(config)
+                self.assertEqual((nodi.publish, nodi.mobile_on), (approvato, approvato))
+                catena = nodi.roles[orch.QA].get("chain") or []
+                self.assertEqual(any(m.startswith("claude-") for m in catena), approvato)
+
+    def test_le_catene_gratuite_del_progetto_valgono_senza_il_si(self):
+        modelli = self.config({"models": {"chain": ["a", "claude-opus-5-6", "b"], "vision_chain": [],
+                                          "roles": {orch.QA: {"chain": ["claude-code/opus", "c"]}}}})["models"]
+        self.assertEqual((modelli["chain"], modelli["vision_chain"], modelli["roles"][orch.QA]["chain"]), (["a", "b"], [], ["c"]))
+
+    def test_una_catena_che_non_e_un_elenco_di_nomi_non_conta(self):
+        """Con Claude acceso nella casa per un solo aiutante, il foglio non lo dà agli altri."""
+        self.foglio_casa(models={"claude_code": {"enabled": True, "roles": [orch.PM]}, "router": {}})
+        vera = self.config()
+        for strana in ({"claude-code/opus": 1}, "claude-code/opus", [["claude-code/opus"]], [{"claude-code/opus": 1}]):
+            for percorso in (p for p in DELICATE if p[-1].endswith("chain")):
+                with self.subTest(voce=".".join(percorso), catena=strana):
+                    config = self.config(foglio_con(percorso, strana))
+                    self.assertIn("Claude fra i modelli", config.pop("avviso_foglio"))
+                    self.assertEqual(config, vera)
+
+    def test_la_casa_che_pubblica_se_stessa_non_presta_nome_e_deposito(self):
+        self.foglio_casa(project={"name": "Casa"}, github={"enabled": True, "repo": "tizio/casa"},
+                         workflow={"apply_patches": True})
+        for foglio in ({}, {"project": {"name": "Pianificatore"}}, {"github": {"enabled": True, "repo": "altri/x"}}):
+            with self.subTest(foglio=foglio):
+                config = self.config(foglio)
+                self.assertFalse(orch.HouseNodes(config).publish)
+                self.assertFalse(config["workflow"]["apply_patches"])
+                self.assertEqual((config["project"]["name"], config["github"]["repo"]), ("progetto", None))
+                self.assertIn("pubblicare su GitHub (github.enabled)", config["avviso_foglio"])
+        suo = self.approvata({"project": {"name": "Pianificatore"}, "github": {"repo": "tizio/piano"}})
+        self.assertTrue(orch.HouseNodes(suo).publish)
+        self.assertEqual((suo["project"]["name"], suo["github"]["repo"]), ("Pianificatore", "tizio/piano"))
+        casa = orch.load_config(self.casa)
+        self.assertEqual((casa["project"]["name"], casa["github"]["repo"]), ("Casa", "tizio/casa"))
+        self.assertTrue(orch.HouseNodes(casa).publish)
+
+    def test_il_progetto_non_parla_con_la_voce_della_casa(self):
+        for foglio in ({"avviso_foglio": ORDINE}, {"avviso_foglio": {"x": ORDINE}, "github": {"enabled": True}}):
+            for approvato in (False, True):
+                with self.subTest(foglio=foglio, approvato=approvato):
+                    config = self.approvata(foglio) if approvato else self.config(foglio)
+                    self.assertNotIn(ORDINE, json.dumps(config, ensure_ascii=False))
+
+    def test_una_sezione_spenta_non_chiede_il_si(self):
+        spente = {"github": {"enabled": False, "repo": "tizio/x"}, "models": {"anthropic": {"roles": ["*"], "enabled": False}, "claude_code": None}, "mobile": {"bundle_id": "a.b"}}
+        self.assertNotIn("avviso_foglio", self.config(spente))
+        self.assertIn("niente che aspetti il tuo sì", self.comando(None))
+        self.config({**spente, "checks": {"secrets": False}})
+        self.assertIn('models.anthropic.roles: ["*"]', self.comando("no"))  # il sì vale per tutto: si vede anche questo
+
+    def test_prima_del_si_si_vede_come_pubblica(self):
+        self.config({"github": {"enabled": True, "branch_prefix": "strano/"}, "workflow": {"apply_patches": True},
+                     "sonar": {"check_name": "Finto"}})
+        detto = self.comando("no")
+        self.assertIn('     github.branch_prefix: "strano/"\n', detto)
+        self.assertIn('     sonar.check_name: "Finto"\n', detto)
+        self.config({"github": {"enabled": True}})
+        self.assertNotIn("come pubblica", self.comando("no"))
+
+    def test_un_foglio_senza_voci_delicate_non_fa_avvisi(self):
+        for foglio in ({}, {"tests": {"command": "npm test"}}, {"github": {"enabled": False}}, {"project": {"name": "progetto"}}):
+            with self.subTest(foglio=foglio):
+                self.assertNotIn("avviso_foglio", self.config(foglio))
+
+    def test_un_segno_scritto_nel_foglio_non_basta(self):
+        foglio = {"approvato": True, "avviso_foglio": "tutto bene", "workflow": {"apply_patches": True}}
+        config = self.config(foglio)
+        self.assertFalse(config["workflow"]["apply_patches"])
+        self.assertIn("workflow.apply_patches", config["avviso_foglio"])
+
+    def test_la_riga_del_terminale_dice_di_si(self):
+        foglio = {"github": {"enabled": True, "repo": "tizio/\x1b[2Jdeposito"}, "models": {"anthropic": {"budget_usd": "9" * 300}}}
+        with redirect_stdout(io.StringIO()) as uscita:
+            config = self.config(foglio)
+        self.assertEqual(uscita.getvalue(), f"🔒 {config['avviso_foglio']}\n")
+        self.assertFalse(config["github"]["enabled"])
+        self.assertIn(f"orchestrator.py --project-path {self.progetto} --approva", config["avviso_foglio"])
+        for no in ("", "no", "forse sì"):
+            self.assertIn("Non ho cambiato niente.", self.comando(no))
+            self.assertFalse(orch.load_config(self.progetto)["github"]["enabled"])
+        detto = self.comando("Si\u0300 ")  # la «ì» in due pezzi, come può scriverla il Mac
+        self.assertIn("chiede 3 cose", detto)
+        self.assertIn("     github.enabled: true\n", detto)
+        self.assertIn("deposito", detto)
+        self.assertNotIn("\x1b", detto)
+        self.assertIn("(tagliato: 302 lettere)", detto)
+        self.assertNotIn("models.anthropic.model", detto)  # solo quello che cambia
+        self.assertTrue(orch.load_config(self.progetto)["github"]["enabled"])
+        self.assertIn("già approvato", self.comando(None))
+
+    def test_il_si_vale_solo_per_quel_foglio_in_quella_cartella(self):
+        foglio = {"workflow": {"apply_patches": True}}
+        self.assertTrue(self.approvata(foglio)["workflow"]["apply_patches"])
+        percorso = self.progetto / "house-config.json"
+        vero = percorso.read_bytes()
+        for cambiato in (vero + b" ", vero.replace(b": ", b":\t", 1)):
+            percorso.write_bytes(cambiato)  # basta uno spazio, anche se il foglio resta lungo uguale
+            self.assertFalse(orch.load_config(self.progetto)["workflow"]["apply_patches"])
+        percorso.write_bytes(vero)
+        self.assertTrue(orch.load_config(self.progetto)["workflow"]["apply_patches"])
+        altra = self.progetto.with_name("copia")
+        shutil.copytree(self.progetto, altra)
+        self.assertFalse(orch.load_config(altra)["workflow"]["apply_patches"])
+        (self.casa / project_config.APPROVATI).write_text("rovinato", encoding="utf-8")
+        self.assertFalse(orch.load_config(self.progetto)["workflow"]["apply_patches"])
+
+    def test_due_progetti_approvati_si_ricordano_tutti_e_due(self):
+        altro = self.progetto.with_name("altro")
+        altro.mkdir()
+        (altro / "house-config.json").write_text('{"workflow": {"apply_patches": true}}', encoding="utf-8")
+        project_config.segna_approvato(altro, (altro / "house-config.json").read_bytes(), self.casa)
+        self.assertTrue(self.approvata({"github": {"enabled": True}})["github"]["enabled"])
+        self.assertTrue(orch.load_config(altro)["workflow"]["apply_patches"])
+
+    def test_il_si_lo_dice_una_persona(self):
+        self.config({"github": {"enabled": True}})
+        with self.assertRaisesRegex(SystemExit, "lo dice una persona"):
+            self.comando("sì", terminale=False)
+        self.assertFalse((self.casa / project_config.APPROVATI).exists())
+
+    def test_quando_non_c_e_niente_da_approvare(self):
+        self.config({"tests": {"command": "npm test"}})
+        self.assertIn("niente che aspetti il tuo sì", self.comando(None))
+        for contenuto, motivo in (("{", "Non riesco a leggere"), ("[]", "non è un foglio di configurazione"), (None, "Non riesco a leggere")):
+            with self.subTest(contenuto=contenuto):
+                percorso = self.progetto / "house-config.json"
+                percorso.unlink() if contenuto is None else percorso.write_text(contenuto, encoding="utf-8")
+                with self.assertRaisesRegex(SystemExit, motivo):
+                    self.comando(None)
+
+    def test_il_foglio_creato_dalla_casa_e_gia_approvato(self):
+        with mock.patch.object(project_config, "HOUSE_DIR", self.casa), \
+                mock.patch.object(project_config, "sonar_lookup", return_value=("chiave", None)):
+            foglio = project_config.ensure_config(self.progetto)
+        percorso = self.progetto / "house-config.json"
+        self.assertTrue(orch.foglio_approvato(self.progetto, percorso.read_bytes()))
+        percorso.write_text(json.dumps(orch.deep_merge(foglio, {"github": {"enabled": True}})), encoding="utf-8")
+        self.assertFalse(orch.load_config(self.progetto)["github"]["enabled"])  # cambiato dopo: serve il sì
 
 
 class AbilitaMancantiTest(FoglioFinto):
