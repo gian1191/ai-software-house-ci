@@ -1,10 +1,9 @@
 """Ordine G51b: il programma del progetto che manda gli avvisi su Telegram dove non c'è il Mac.
 
-Il «Telegram» delle prove è un piccolo server su questo computer: nessun messaggio vero parte mai da qui.
+Il «Telegram» delle prove è finto e sta dentro la prova: nessun messaggio vero parte mai da qui.
 """
 import contextlib
 import http.client
-import http.server
 import io
 import json
 import os
@@ -12,13 +11,12 @@ import runpy
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from tools import allarme_rami_casa, fila_non_partiti, notifica_esito, notifica_mac
+from tools import allarme_rami_casa, fila_non_partiti, notifica_cliccabile, notifica_esito, notifica_mac
 from tools import telegram_notifica as tn
 
 CHIAVE = "12345678:" + "finta" * 7
@@ -27,58 +25,51 @@ TELEGRAM = "https://api.telegram.org/"
 AMBIENTE = {"TELEGRAM_BOT_TOKEN": CHIAVE, "TELEGRAM_CHAT_ID": "-100200"}
 
 
-class TelegramFinto(unittest.TestCase):
-    """Un server che risponde come Telegram: `self.risposta` è (codice, corpo), più l'intestazione Location se serve.
+class FiloFinto:
+    """Il filo verso un sito, senza rete: tiene quello che il programma scrive e gli fa leggere la risposta finta."""
 
-    Il programma parla solo con https://api.telegram.org: qui si cambia la strada un attimo prima di partire.
+    def __init__(self, prova, inizio):
+        self.prova, self.inizio, self.scritto = prova, inizio, b""
+
+    def sendall(self, dati):
+        self.scritto += dati
+
+    def makefile(self, *_modo):
+        testa, _, corpo = self.scritto.partition(b"\r\n\r\n")
+        self.prova.arrivati.append((self.inizio + testa.split(b" ")[1].decode(), json.loads(corpo or b"null")))
+        codice, testo, *verso = self.prova.risposta
+        rimando = f"Location: {verso[0]}\r\n" if verso else ""
+        return io.BytesIO(f"HTTP/1.1 {codice} x\r\n{rimando}Content-Length: {len(testo)}\r\n\r\n".encode() + testo)
+
+    def close(self):
+        """Non c'è niente da chiudere."""
+
+
+class TelegramFinto(unittest.TestCase):
+    """Un Telegram finto: `self.risposta` è (codice, corpo), più l'indirizzo del rimando se serve.
+
+    Niente rete, nemmeno su questo computer: il recinto del Mac la chiude tutta. Si cambia solo il filo: l'indirizzo, la
+    richiesta e la lettura della risposta sono quelli veri. `self.arrivati` tiene (indirizzo intero, messaggio).
     """
 
     def setUp(self):
         self.arrivati, self.risposta = [], (200, b'{"ok": true}')
         prova = self
+        for tipo, inizio in ((http.client.HTTPSConnection, "https://"), (http.client.HTTPConnection, "http://")):
+            def collega(filo, inizio=inizio):
+                filo.sock = FiloFinto(prova, inizio + filo.host)
+            self.cambia(mock.patch.object(tipo, "connect", collega))
+        self.cambia(mock.patch.dict(os.environ, {"no_proxy": "*"}))
 
-        class Risponde(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):  # noqa: N802 - nome voluto dalla libreria
-                corpo = self.rfile.read(int(self.headers["Content-Length"]))
-                prova.arrivati.append((self.path, json.loads(corpo)))
-                self.rispondi(*prova.risposta)
-
-            def do_GET(self):  # noqa: N802 - nome voluto dalla libreria
-                prova.arrivati.append((self.path, None))
-                self.rispondi(200, b'{"ok": true}')
-
-            def rispondi(self, codice, testo, verso=None):
-                self.send_response(codice)
-                if verso:
-                    self.send_header("Location", verso)
-                self.end_headers()
-                self.wfile.write(testo)
-
-            def log_message(self, *_argomenti):
-                """Il server delle prove non scrive niente a schermo."""
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Risponde)
-        filo = threading.Thread(target=self.server.serve_forever, daemon=True)
-        filo.start()
-        self.addCleanup(filo.join, 5)
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.qui = f"http://127.0.0.1:{self.server.server_port}/"
-        for patch in (mock.patch.object(tn.invia, "__defaults__", (None, self.devia)),
-                      mock.patch.dict(os.environ, {"no_proxy": "*"})):
-            patch.start()
-            self.addCleanup(patch.stop)
-
-    def devia(self, richiesta, timeout):
-        self.assertTrue(richiesta.full_url.startswith(TELEGRAM), "la richiesta non va a Telegram con https")
-        richiesta.full_url = self.qui + richiesta.full_url.removeprefix(TELEGRAM)
-        return tn.apri_senza_rimandi(richiesta, timeout)
+    def cambia(self, patch):
+        patch.start()
+        self.addCleanup(patch.stop)
 
 
 class Invia(TelegramFinto):
     def test_arriva_intero_e_nel_formato_semplice(self):
         self.assertEqual(tn.invia("Serve te: scrittura diretta su main", "riga\nTu: guarda se è voluto", AMBIENTE), "")
-        self.assertEqual(self.arrivati, [(f"/bot{CHIAVE}/sendMessage", {
+        self.assertEqual(self.arrivati, [(f"{TELEGRAM}bot{CHIAVE}/sendMessage", {
             "chat_id": "-100200", "text": "🙋 Serve te: scrittura diretta su main\nriga\nTu: guarda se è voluto"})])
 
     def test_un_testo_lungo_parte_in_piu_messaggi_senza_perdere_niente(self):
@@ -104,9 +95,9 @@ class Invia(TelegramFinto):
         for codice in (301, 302, 303, 307, 308):
             with self.subTest(codice=codice):
                 self.arrivati.clear()
-                self.risposta = (codice, b"", self.qui + "altrove")
+                self.risposta = (codice, b"", "http://altrove.example/")
                 self.assertEqual(tn.invia("Titolo", "testo", AMBIENTE), f"Telegram ha risposto {codice}")
-                self.assertEqual([strada for strada, _ in self.arrivati], [f"/bot{CHIAVE}/sendMessage"])
+                self.assertEqual([dove for dove, _ in self.arrivati], [f"{TELEGRAM}bot{CHIAVE}/sendMessage"])
 
 
 class Chiavi(unittest.TestCase):
@@ -140,7 +131,7 @@ class Chiavi(unittest.TestCase):
         apri = mock.Mock(side_effect=TimeoutError)
         self.assertIn("non risponde", tn.invia("Titolo", "testo", AMBIENTE, apri))
         richiesta = apri.call_args.args[0]
-        self.assertEqual((richiesta.type, richiesta.host), ("https", "api.telegram.org"))
+        self.assertEqual((richiesta.get_method(), richiesta.type, richiesta.host), ("POST", "https", "api.telegram.org"))
         self.assertEqual(richiesta.full_url, f"{TELEGRAM}bot{CHIAVE}/sendMessage")
         self.assertIs(tn.invia.__defaults__[1], tn.apri_senza_rimandi)
 
@@ -189,6 +180,7 @@ class SenzaMac(TelegramFinto):
                 mock.patch.object(notifica_mac, "_VERI", (self.corri,)), \
                 mock.patch.object(notifica_mac.verso_telegram, "__defaults__", (self.corri,)), \
                 mock.patch("shutil.which", return_value=None), \
+                mock.patch.object(notifica_cliccabile, "PERCORSI_FISSI", ()), \
                 contextlib.redirect_stderr(io.StringIO()) as registro:
             for nome in tn.CHIAVI:
                 if nome not in ambiente:
@@ -203,6 +195,20 @@ class SenzaMac(TelegramFinto):
         self.assertIs(risposta, True)
         self.assertIn("l'avviso va solo a Telegram", registro)
         self.assertEqual(self.arrivati[0][1]["text"], "🙋 " + "\n".join(self.AVVISO))
+
+    def test_sul_mac_vero_la_prova_non_usa_il_suo_programma_delle_notifiche(self):
+        """Sul Mac terminal-notifier si trova anche fuori dal PATH: la prova lo prendeva per buono e main restava fermo."""
+        with tempfile.TemporaryDirectory() as mac:
+            programma, notifiche = Path(mac) / "terminal-notifier", Path(mac) / "notifiche"
+            programma.touch(mode=0o755)
+            with mock.patch.object(notifica_cliccabile, "PERCORSI_FISSI", (str(programma),)), \
+                    mock.patch.object(notifica_cliccabile, "CARTELLA", notifiche), \
+                    mock.patch("shutil.which", return_value=None):  # sul Mac può essere anche nel PATH
+                self.assertEqual(notifica_cliccabile.sostituisci(["osascript", "-e", 'display notification "a"'])[0], str(programma))
+                notifiche.rename(Path(mac) / "prima")
+                self.assertIs(self.manda(self.campanello, AMBIENTE)[0], True)
+            self.assertFalse(notifiche.exists(), "la prova ha scritto fra le notifiche vere")
+        self.assertEqual(len(self.arrivati), 1)
 
     def test_senza_telegram_la_risposta_e_no_e_il_registro_lo_dice(self):
         risposta, registro = self.manda(self.campanello, {})
