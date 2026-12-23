@@ -47,10 +47,11 @@ def decidi(comando, messaggi, file_cambiati, problemi_consolidato):
             + " (esenzioni: `senza-prova: <motivo>`, `test-prove-tolte: <motivo>` nel messaggio del commit)")
 
 
-def da_evento(evento):
+def _controlla(evento):
+    """(risposta, frase sul controllo caduto o testo vuoto)."""
     comando = comune.campo(evento, "command")
     if not COMANDO.search(comando):
-        return None
+        return None, ""
     cwd = evento.get("cwd") or "."
     base = comune.riferimento()
     messaggi = comune.git(cwd, "log", "--format=%B%x00", f"{base}..HEAD").split("\x00")
@@ -58,12 +59,28 @@ def da_evento(evento):
     file_cambiati = set()
     for argomenti in (("diff", "--name-only", "--cached"), ("diff", "--name-only"), ("diff", "--name-only", f"{base}...HEAD")):
         file_cambiati.update(comune.git(cwd, *argomenti).splitlines())
+    guasto = ""
     try:
         consolidato = non_rompere.problemi(base, __import__("pathlib").Path(cwd))
-    except Exception:
-        consolidato = []
-    return decidi(comando, messaggi, sorted(file_cambiati), consolidato)
+    except Exception as errore:
+        consolidato, guasto = [], f"non riesco a fare il controllo «non rompere» ({type(errore).__name__})"
+    return decidi(comando, messaggi, sorted(file_cambiati), consolidato), guasto
+
+
+def da_evento(evento):
+    """La risposta dei controlli che si sono potuti fare."""
+    return _controlla(evento)[0]
+
+
+def risposta(evento):
+    """Come `da_evento`, ma dice anche se un controllo è caduto: «non ho potuto guardare» non è «nessun problema»."""
+    esito, guasto = _controlla(evento)
+    if not guasto:
+        return esito
+    if esito is None:  # si passa, ma dicendolo
+        return ("avvisa", f"Rete anti-regressione: {guasto}. Il comando parte lo stesso: dillo a Titolare.")
+    return (esito[0], f"{esito[1]}. Inoltre {guasto}")
 
 
 if __name__ == "__main__":
-    comune.esegui(da_evento)
+    comune.esegui(risposta)

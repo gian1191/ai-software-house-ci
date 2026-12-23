@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,6 +40,8 @@ CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
 SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
 MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso (e un altro ogni altrettanto)
 MEMINFO = "/proc/meminfo"  # dove Linux dice quanta memoria resta
+ARGOMENTO = r"^[\w ./:=@,+%-]{1,4000}$"  # l'unico tipo di argomento che la coda accetta
+DISCO_PIENO = "poco spazio su disco"  # inizio del motivo quando il guaio è il disco: aspettare non serve
 
 
 def _dir() -> Path:
@@ -94,8 +98,20 @@ def disco_pieno() -> Optional[str]:
     except OSError:
         return None
     if spazio_disco.livello_spazio(libero, totale) == "critico":
-        return f"poco spazio su disco ({libero:.1f} GB liberi)"
+        return f"{DISCO_PIENO} ({libero:.1f} GB liberi)"
     return None
+
+
+def coda_accetta(parole: list[str]) -> bool:
+    """Vero se la coda non rifiuta nessun argomento di `parole`."""
+    return all(re.match(ARGOMENTO, parola) for parola in parole[1:])
+
+
+def prefisso_coda(kind: str, radice: str) -> str:
+    """Quello che si scrive davanti a un comando per metterlo in coda, da qualunque cartella.
+
+    Comincia con `env` perché funzioni anche dopo `nice`, `nohup` e simili."""
+    return f"env PYTHONPATH={shlex.quote(radice)} python3 -m tools.load_guard run {kind} -- "
 
 
 def lower_priority(kind: str) -> None:
@@ -232,10 +248,9 @@ def main(argv: list[str]) -> int:
             return 2
         with slot(kind, say=lambda t: print(t, flush=True), label=" ".join(cmd)[:60], lower=False):
             # Il figlio non rifà la coda: il suo posto lo tengo io (altrimenti una suite che lancia run_tests si bloccherebbe).
-            import re
             command = [str(shutil.which(cmd[0]))]
             for arg in cmd[1:]:
-                if not re.match(r"^[\w ./:=@,+%-]{1,4000}$", arg):
+                if not re.match(ARGOMENTO, arg):
                     print("Uso: load_guard run <tipo> -- <comando>: argomento non valido", flush=True)
                     return 2
                 command.append(arg)

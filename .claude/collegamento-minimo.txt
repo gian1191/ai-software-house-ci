@@ -624,6 +624,8 @@ docs/architettura/08-elenco-moduli.md
 docs/guida/02-come-si-usa.md
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L355, ordine O16)
 tools/render_check.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L384, ordine O16b)
+tools/render_check.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L343, ordine G39b)
 tools/workspace.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L376, ordine G39c)
@@ -657,3 +659,12 @@ tools/oracle_posto.py
 tests/test_oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L325, ordine G96c)
 tools/hooks/main_protetto.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L386, ordine S19b)
+tools/hooks/performance.py
+tools/load_guard.py
+tools/hooks/rete_regressioni.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L272, ordine K97)
+tools/recinto.py
+tools/hooks/revisione_protetta.py
+tools/hooks/settings.esempio.json
+.claude/settings.json
