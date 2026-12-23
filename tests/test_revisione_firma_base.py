@@ -18,7 +18,7 @@ class TestRevisioneFirmaBase(unittest.TestCase):
     def test_legge_chiave_file_assente_ritorna_none_e_non_crea(self):
         """leggi_chiave() senza file ritorna None e non crea il file."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            key_path = Path(tmpdir) / "test.key"
+            key_path = Path(tmpdir) / "chiave-finta"
             with patch.dict(os.environ, {"REVISORE_CHIAVE": str(key_path)}, clear=True):
                 risultato = leggi_chiave(crea=False)
                 self.assertIsNone(risultato)
@@ -27,7 +27,7 @@ class TestRevisioneFirmaBase(unittest.TestCase):
     def test_legge_chiave_crea_true_genera_32_byte_permessi_600_e_ritorna_stessi_byte(self):
         """leggi_chiave(crea=True) crea file 32 byte con permessi 0o600; seconda chiamata identica."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            key_path = Path(tmpdir) / "test.key"
+            key_path = Path(tmpdir) / "chiave-finta"
             with patch.dict(os.environ, {"REVISORE_CHIAVE": str(key_path)}, clear=True):
                 # Prima chiamata: crea la chiave
                 chiave1 = leggi_chiave(crea=True)

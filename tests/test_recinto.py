@@ -1837,6 +1837,7 @@ class ElencoDeiProgrammiTest(unittest.TestCase):
             self.assertEqual(recinto._cartelle_di_lavoro([1], proc=Path("/non-esiste")), {1: Path("/x")})
         lsof.assert_called_once_with([1])
 
+    @serve_fuori_dal_recinto("ps")
     def test_lsof_vero_trova_la_cartella_di_un_programma(self):
         if not Path("/usr/sbin/lsof").exists() and shutil.which("lsof") is None:
             self.skipTest("lsof non installato")

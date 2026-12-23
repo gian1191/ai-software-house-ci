@@ -137,6 +137,14 @@ class UnPocoPerVolta(Base):
         self.assertIn("giro di oggi finito, 3 fogli in 6 minuti, 0 caduti", self.passo()[0])
         self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"])
 
+    def test_se_l_ultimo_foglio_sparisce_il_giro_e_finito_lo_stesso(self):
+        self.orologio.passo = sentinella.SECONDI_PER_GIRO - 1
+        self.passo()
+        (self.copia / "tests" / "test_c.py").unlink()
+        self.assertEqual(self.passo(), [])
+        self.assertTrue(self.stato()["finito"])
+        self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py"])
+
     def test_col_posto_occupato_o_il_computer_carico_non_aspetta(self):
         with load_guard.slot("suite", lower=False):
             self.assertEqual(self.passo(), [])

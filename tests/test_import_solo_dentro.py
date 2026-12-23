@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tests import nel_recinto
 from tests.test_import_progetto_storia import FIRMA
 from tests.test_shell_prove import RADICE, Ambiente
 from tools import project_config as pc
@@ -48,7 +49,7 @@ class Cartelle(unittest.TestCase):
         return cartella
 
     def git(self, *args: str, cartella: Path | None = None) -> str:
-        env = {**os.environ, "HOME": str(self.dir), **FIRMA}
+        env = {**os.environ, "HOME": str(self.dir), "GIT_CEILING_DIRECTORIES": str(self.dir), **FIRMA}
         return subprocess.run(["git", "-c", "protocol.file.allow=always", *args], cwd=cartella or self.progetto,
                               env=env, capture_output=True, text=True, check=True).stdout
 
@@ -333,10 +334,12 @@ cd "{altrove}" && git init -q -b main . && git config user.name prova && git con
                 self.assertEqual(self.git("log", "--format=%s", cartella=altrove).strip(), "DALLA-PROVA")
 
     def chiave_gia_preparata(self) -> None:
+        nel_recinto.salta_con_una_chiave(".env")
         (self.progetto / ".env").write_text("CHIAVE=1\n", encoding="utf-8")
         self.git("add", ".env")
 
     def chiave_riaccesa_da_una_sottocartella(self) -> None:
+        nel_recinto.salta_con_una_chiave(".env")
         (self.progetto / "sotto").mkdir()
         (self.progetto / "sotto" / ".gitignore").write_text("!.env\n", encoding="utf-8")
         (self.progetto / "sotto" / ".env").write_text("CHIAVE=1\n", encoding="utf-8")

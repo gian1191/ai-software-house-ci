@@ -18,6 +18,10 @@ test_b (tests.test_uno.A.test_b)
 Spiega cosa fa. ... skipped 'serve fuori dal recinto: ps'
 test_c (tests.test_due.B.test_c) ... skipped 'serve fuori dal recinto: server'
 test_d (tests.test_due.B.test_d) ... skipped 'solo sul Mac'
+test_e (tests.test_due.B.test_e)
+Una prova a casi: uno si salta. ... 
+  test_e (tests.test_due.B.test_e) (caso='chiave (finta)')
+Una prova a casi: uno si salta. ... skipped 'serve fuori dal recinto: chiavi'
 
 ======================================================================
 ERROR: test_a (tests.test_uno.A.test_a)
@@ -40,11 +44,16 @@ class Leggere(unittest.TestCase):
     def test_fogli_primo_errore_e_prove_saltate(self):
         self.assertEqual(misura_rotta.fogli_caduti(USCITA), ["tests/test_tre.py", "tests/test_uno.py"])
         self.assertEqual(misura_rotta.primo_errore(USCITA), "PermissionError: [Errno 1] Operation not permitted: '/bin/ps'")
-        self.assertEqual(misura_rotta.prove_saltate(USCITA), {"tests.test_uno": ["A.test_b"], "tests.test_due": ["B.test_c"]})
+        self.assertEqual(misura_rotta.prove_saltate(USCITA), {"tests.test_uno": ["A.test_b"], "tests.test_due": ["B.test_c", "B.test_e"]})
 
     def test_un_foglio_che_non_si_apre_conta_come_caduto(self):
         riga = "ERROR: tests.test_rotto (unittest.loader._FailedTest.tests.test_rotto)"
         self.assertEqual(misura_rotta.fogli_caduti(riga), ["tests/test_rotto.py"])
+
+    def test_un_errore_scritto_da_una_prova_verde_non_conta(self):
+        finto = "Traceback (most recent call last):\nOSError: errore per finta\n"
+        self.assertEqual(misura_rotta.primo_errore(finto + USCITA), misura_rotta.primo_errore(USCITA))
+        self.assertEqual(misura_rotta.primo_errore(finto), "OSError: errore per finta")
 
     def test_senza_errore_di_python_vale_l_ultima_riga(self):
         self.assertEqual(misura_rotta.primo_errore("uno\n  due \n\n"), "due")
@@ -71,6 +80,17 @@ class Avviso(unittest.TestCase):
         self.assertFalse(self.avvisa(["tests/test_c.py"], "OSError: /case/y/due 13"))  # cambiano solo numeri e percorsi
         self.assertTrue(self.avvisa(["tests/test_c.py"], "ValueError: altro"))
         self.assertEqual(len(self.partiti), 2)
+
+    def test_quello_che_cambia_a_ogni_giro_non_fa_una_causa_nuova(self):
+        for prima, dopo in (("OSError: manca 'tmpab_cdefg'", "OSError: manca 'tmpzz_xyqkw'"),
+                            ("ValueError: commit abcdefa", "ValueError: commit fedcbaf"),
+                            ("KeyError: {'uno', 'due'}", "KeyError: {'due', 'uno'}"),
+                            ("OSError: recinto-a1b2", "OSError: recinto-zz9k"),
+                            ("AssertionError: 'xkqz' != 'w'", "AssertionError: 'plmt' != 'w'")):
+            with self.subTest(prima=prima):
+                self.assertEqual(misura_rotta.causa(["a"], prima), misura_rotta.causa(["a"], dopo))
+        self.assertNotEqual(misura_rotta.causa([], "ImportError: No module named 'ruff'"),
+                            misura_rotta.causa([], "ImportError: No module named 'coverage'"))
 
     def test_due_confronti_falliti_in_fogli_diversi_sono_due_cause(self):
         self.assertTrue(self.avvisa(["tests/test_a.py"], "AssertionError: False is not true"))

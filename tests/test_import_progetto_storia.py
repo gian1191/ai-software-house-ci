@@ -12,6 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tests import nel_recinto
 from tests.test_shell_prove import Ambiente
 
 FRASE = "la chiave è nella storia: cambiala e ripulisci la storia"
@@ -37,6 +38,8 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.salva("file.txt")
 
     def git(self, *args, cartella: Path | None = None, input_: str | None = None, env: dict | None = None) -> str:
+        if args[0] == "add":
+            nel_recinto.salta_con_una_chiave(*args)
         tutto = {**os.environ, "HOME": str(self.a.home), **FIRMA, **(env or {})}
         return subprocess.run(["git", *args], cwd=cartella or self.progetto, env=tutto, input=input_,
                               capture_output=True, text=True, check=True).stdout
@@ -61,6 +64,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         return cartella
 
     def importa(self, *opzioni: str) -> subprocess.CompletedProcess:
+        nel_recinto.salta_con_una_chiave(*(file.name for file in self.progetto.rglob("*")))
         return self.a.lancia(self.script, *opzioni, str(self.progetto), extra=FIRMA)
 
     def fermato(self, esito: subprocess.CompletedProcess, *nomi: str) -> None:
@@ -244,6 +248,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
                      "file trovato: doppio.key (ramo copia, ramo main)")
 
     def test_chiave_nella_stash_dice_dove(self):
+        nel_recinto.salta_con_una_chiave("nascosto.pem")
         (self.progetto / "nascosto.pem").write_text("x\n", encoding="utf-8")
         self.git("stash", "push", "-q", "-u")
         self.fermato(self.importa(), "nascosto.pem (riferimento refs/stash)")

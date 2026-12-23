@@ -565,6 +565,7 @@ class GitVero(unittest.TestCase):
         tolte = {k for k in os.environ if k.startswith("GIT_") or k == "XDG_CONFIG_HOME"}
         self.env = {**{k: v for k, v in os.environ.items() if k not in tolte}, "HOME": str(self.casa),
                     "XDG_CONFIG_HOME": str(self.casa / ".config"), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env.setdefault("SHELL", "/bin/sh")  # nel recinto manca, e una delle forme la usa
 
     def archivio(self, nome):
         (self.casa / ".gitconfig").unlink(missing_ok=True)

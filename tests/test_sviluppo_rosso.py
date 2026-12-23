@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from tests import nel_recinto
 from tools import controlli_pubblici, sviluppo_rosso as s, untrusted
 
 ROSSO = {"databaseId": 5, "headSha": "abcdef1234" + "0" * 30, "status": "completed", "conclusion": "failure"}
@@ -50,6 +51,10 @@ class SviluppoRossoTest(unittest.TestCase):
         self.fila = self.cartella / "fila.txt"
         self.fila.write_text("altro.txt\n", encoding="utf-8")
         (self.radice / ".env").write_text('SONAR_TOKEN="x"\n', encoding="utf-8")
+        if "chiavi" in nel_recinto.VIETATE:  # nel recinto il foglio .env non si legge: la chiave finta arriva dall'ambiente
+            token = mock.patch.dict("os.environ", {"SONAR_TOKEN": "x"})
+            token.start()
+            self.addCleanup(token.stop)
 
     def test_rosso_va_in_testa_una_volta_sola(self):
         self.assertEqual(len(s.passo(self.radice, finto([ROSSO]), sonar)), 1)
@@ -176,6 +181,13 @@ class SviluppoRossoTest(unittest.TestCase):
             self.assertEqual(s.leggi_token(self.radice), "")
         self.fila.unlink()
         self.assertEqual(s.passo(self.radice, finto([ROSSO]), sonar), [])
+
+    def test_il_token_dal_foglio_env(self):
+        # Il foglio finto è in memoria: così la prova gira anche nel recinto, dove un .env non si legge.
+        with mock.patch.dict("os.environ", {"SONAR_TOKEN": ""}):
+            for testo, atteso in (('ALTRO=1\nSONAR_TOKEN="x"\n', "x"), ("ALTRO=1\n", "")):
+                with self.subTest(testo=testo), mock.patch.object(Path, "read_text", return_value=testo):
+                    self.assertEqual(s.leggi_token(self.radice), atteso)
 
     def test_sonar_muto(self):
         def guasto(richiesta, timeout):

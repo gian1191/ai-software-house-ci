@@ -85,7 +85,7 @@ class RevisioneLandComeProcesso(unittest.TestCase):
                         os.path.join(self.cartella, "work", "tema-prova")], check=True)
         self.commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True,
                                      check=True).stdout.strip()
-        self.chiave_file = os.path.join(self.cartella, "revisore.key")
+        self.chiave_file = os.path.join(self.cartella, "chiave-finta")
         Path(self.chiave_file).write_bytes(b"k" * 32)
         self.evento = {"hook_event_name": "PreToolUse", "session_id": "prova", "cwd": self.cartella,
                        "tool_name": "Bash", "tool_input": {"command": "tools/session_sync.sh land tema-prova"}}

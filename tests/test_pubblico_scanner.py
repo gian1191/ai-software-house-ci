@@ -20,6 +20,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import NOME_DA_CHIAVE, VIETATE, serve_fuori_dal_recinto
 from tools import pubblico_scanner as scanner
 
 CHIAVE = "gh" + "p_" + "A" * 36
@@ -34,12 +35,14 @@ def scansiona(file: dict[str, bytes], ammessi=(), personali=None):
 
     Il disco del Mac rifiuta nei nomi i posti che Unicode tiene riservati. Il portiere giudica il nome che riceve,
     non quello sul disco: se il disco rifiuta il nome, il contenuto va in un file dal nome neutro e il nome vero si
-    dichiara soltanto.
+    dichiara soltanto. Lo stesso nel recinto per i nomi da chiave (`.env`), che lì non si leggono.
     """
     with tempfile.TemporaryDirectory() as d:
         coppie = []
         for numero, (nome, dati) in enumerate(file.items()):
             intero = Path(d) / nome
+            if "chiavi" in VIETATE and NOME_DA_CHIAVE.search(nome):
+                intero = Path(d) / f"nome-neutro-{numero}"
             try:
                 intero.parent.mkdir(parents=True, exist_ok=True)
                 intero.write_bytes(dati)
@@ -474,6 +477,7 @@ class FotoTest(unittest.TestCase):
 
 
 class ValoriDelMacTest(unittest.TestCase):
+    @serve_fuori_dal_recinto("chiavi")
     def test_valori_sensibili_dei_file_env(self):
         with tempfile.TemporaryDirectory() as d:
             privato, casa = Path(d) / "p", Path(d) / "casa"
@@ -498,6 +502,27 @@ class ValoriDelMacTest(unittest.TestCase):
                 valori = scanner.valori_del_mac(str(privato))
         self.assertEqual(valori, {"valore-lungo-1": "valore-del-env", "valore-lungo-3": "valore-del-env",
                                   "computer-di-prova": "dato-del-mac"})
+
+    def test_quali_righe_di_un_foglio_env_sono_valori_sensibili(self):
+        """La stessa lettura con fogli solo in memoria: così gira anche nel recinto, dove un .env non si apre."""
+        fogli = {".env": "export API_TOKEN" + "='valore-lungo-1'\nNOME=valore-lungo-2\nHOST=http://localhost:8000\n"
+                         "PASS=corto\nAPI_KEY" + "=http://localhost:8000\nriga strana\n",
+                 ".env.locale": "SECRET_KEY=valore-lungo-3\n"}
+        aperti = []
+
+        def apri(percorso, **_opzioni):
+            aperti.append(os.path.basename(percorso))
+            return io.StringIO(fogli[aperti[-1]])
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HOME": d}), \
+                mock.patch.object(scanner.os, "listdir", return_value=[*fogli, ".env.example", "altro.txt"]), \
+                mock.patch.object(scanner.subprocess, "run", side_effect=[OSError(), mock.Mock(stdout="computer-finto\n"),
+                                                                          mock.Mock(stdout="corto\n")]), \
+                mock.patch("builtins.open", apri):
+            valori = scanner.valori_del_mac(d)
+        self.assertEqual(aperti, [".env", ".env.locale"])
+        self.assertEqual(valori, {"valore-lungo-1": "valore-del-env", "valore-lungo-3": "valore-del-env",
+                                  "computer-finto": "dato-del-mac"})
 
     def test_cartelle_che_mancano(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HOME": d}), \

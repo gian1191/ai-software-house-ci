@@ -27,6 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 from tools import revisione_firma, revisione_land_firmata  # noqa: E402
 from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
+from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 
 CHIAVE = b"k" * 32
 FALSA = b"f" * 32  # una chiave portata da fuori, non quella della casa
@@ -53,6 +54,7 @@ def git(cwd, *args) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
 
 
+@serve_fuori_dal_recinto("chiavi")
 class LandConRevisione(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="b32-"))
@@ -354,7 +356,7 @@ class VerificaDaRigaDiComando(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="b32-cli-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.chiave = self.tmp / "k.key"
+        self.chiave = self.tmp / "chiave-finta"
         self.chiave.write_bytes(CHIAVE)
         git(self.tmp, "init", "-q", "-b", "main")
         git(self.tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")

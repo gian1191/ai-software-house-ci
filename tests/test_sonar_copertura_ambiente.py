@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests import nel_recinto
 from tools import ambiente_pulito, recinto
 from tools import sonar_copertura as sc
 
@@ -71,10 +72,7 @@ class SoloIlTokenDiSonar(unittest.TestCase):
             os.environ.pop(nome, None)
 
     def foglio_leggibile(self):
-        try:
-            (self.cartella / ".env").read_text(encoding="utf-8")
-        except PermissionError:  # dentro il recinto i fogli .env non si leggono, nemmeno quelli finti: va bene così
-            self.skipTest("qui (nel recinto) i fogli .env non si leggono")
+        nel_recinto.salta_con_una_chiave(".env")  # dentro il recinto non si legge, nemmeno finto: va bene così
 
     def test_le_altre_chiavi_non_entrano_nell_ambiente(self):
         self.foglio_leggibile()

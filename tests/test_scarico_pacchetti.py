@@ -134,7 +134,7 @@ class FoglioLettoUnaVoltaTest(Base):
     def setUp(self):
         super().setUp()
         self.scrivi("requirements.txt", "six==1.16.0\n")
-        self.segreto = self.tmp / "casa" / ".env"
+        self.segreto = self.tmp / "casa" / "chiavi.env.txt"
         self.segreto.write_text("ghpSEGRETOFINTO987\n")
 
     def test_il_foglio_cambiato_durante_lo_scarico_non_conta(self):

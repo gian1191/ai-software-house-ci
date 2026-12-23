@@ -87,6 +87,9 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
     righe = []
     inizio = orologio()
     da_fare = [f"tests/{f.name}" for f in sorted((copia / "tests").glob("test_*.py")) if f"tests/{f.name}" not in dati["fatti"]]
+    if not da_fare:  # l'ultimo foglio che mancava non c'è più: il giro è finito lo stesso
+        dati["finito"] = True
+        _scrivi(cwd / "runs" / STATO, dati)
     for foglio in da_fare:
         partenza = orologio()
         if partenza - inizio >= SECONDI_PER_GIRO:

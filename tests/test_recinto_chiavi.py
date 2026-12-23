@@ -317,6 +317,7 @@ class ChiaviConIlRecintoVeroTest(unittest.TestCase):
 class LeStradeSonoVereTest(unittest.TestCase):
     """K97: senza recinto le stesse strade aprono una chiave finta. Se no la prova qui sopra non direbbe niente."""
 
+    @serve_fuori_dal_recinto("chiavi")
     def test_fuori_dal_recinto_ogni_strada_apre_una_chiave_finta(self):
         with tempfile.TemporaryDirectory() as tmp:
             chiave = Path(tmp).resolve() / ".config" / "ai-house" / "revisore.key"

@@ -20,9 +20,11 @@ REGISTRO = "avvisi-misura.json"  # in runs/ della casa: le cause già dette, con
 DILLO = "dillo a Claude nella chat del progetto, così la ripara"
 MASSIMO = 200
 _CADUTA = re.compile(r"^(?:FAIL|ERROR): .*?\btests\.(\w+)")
-_SALTATA = re.compile(r"\(tests\.(\w+)\.([\w.]+)\)(?:\n[^\n]*)? \.\.\. skipped ['\"]" + re.escape(SERVE_FUORI))
+_SALTATA = re.compile(r"\(tests\.(\w+)\.([\w.]+)\)(?: \([^\n]*\))?(?:\n[^\n]*)? \.\.\. skipped ['\"]" + re.escape(SERVE_FUORI))
 _ERRORE = re.compile(r"[A-Za-z_][\w.]*(?:: .*)?")
-_CAMBIA_OGNI_VOLTA = re.compile(r"(?:/[^\s/'\"]+){2,}|0x[0-9a-f]+|\d+")
+# Percorsi, insiemi (Python li scrive ogni volta in un altro ordine), nomi provvisori, numeri e sigle dei salvataggi.
+_CAMBIA_OGNI_VOLTA = re.compile(r"\{[^{}]*\}|(?:/[^\s/'\"]+){2,}|\btmp\w+|\b[a-z_]*\d\w*|\b[0-9a-f]{7,}\b", re.IGNORECASE)
+_RESOCONTO = re.compile(r"^(?:FAIL|ERROR): ", re.MULTILINE)
 
 
 def fogli_caduti(uscita: str) -> list[str]:
@@ -32,8 +34,12 @@ def fogli_caduti(uscita: str) -> list[str]:
 
 
 def primo_errore(uscita: str) -> str:
-    """La prima riga dell'errore («PermissionError: …»); senza un errore di Python, l'ultima riga scritta."""
+    """La prima riga dell'errore («PermissionError: …»); senza un errore di Python, l'ultima riga scritta.
+
+    Si guarda dal resoconto in poi: prima, una prova verde può scrivere un errore per finta."""
     dentro = False
+    resoconto = _RESOCONTO.search(uscita)
+    uscita = uscita[resoconto.start():] if resoconto else uscita
     for riga in uscita.splitlines():
         if riga.startswith("Traceback (most recent call last)"):
             dentro = True
@@ -58,11 +64,13 @@ def messaggio(fogli: list[str], errore: str) -> str:
 
 
 def causa(fogli: list[str], errore: str) -> str:
-    """Cosa fa dire «è sempre la stessa»: l'errore senza numeri e percorsi, che cambiano a ogni giro.
+    """Cosa fa dire «è sempre la stessa»: l'errore senza quello che cambia a ogni giro (numeri, percorsi, sigle).
 
-    Un confronto fallito (AssertionError) si somiglia in prove che non c'entrano fra loro: lì conta anche il foglio."""
-    fisso = _CAMBIA_OGNI_VOLTA.sub("…", errore)
-    return f"{fogli[0]} {fisso}" if fogli and errore.startswith("AssertionError") else fisso
+    Un confronto fallito (AssertionError) scrive i due valori, che possono cambiare sempre, e si somiglia in prove che
+    non c'entrano fra loro: lì conta solo il foglio."""
+    if fogli and errore.startswith("AssertionError"):
+        return f"{fogli[0]} AssertionError"
+    return _CAMBIA_OGNI_VOLTA.sub("…", errore)
 
 
 def _casa() -> Path:

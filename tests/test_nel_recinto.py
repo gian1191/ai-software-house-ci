@@ -1,5 +1,7 @@
 """S22: i sostituti per le prove già chiuse nel recinto (tests/nel_recinto.py): il segno, il `ps` finto, la rete di tubi."""
+import contextlib
 import errno
+import os
 import socket
 import subprocess
 import tempfile
@@ -42,6 +44,20 @@ class Riconoscere(unittest.TestCase):
         presa.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 0))
 
 
+    def test_i_file_delle_chiavi_si_provano_uno_per_uno(self):
+        self.assertEqual(nel_recinto._vietata(nel_recinto._chiavi), "chiavi" in nel_recinto.VIETATE)
+        letti = []
+
+        def leggi(percorso, **_opzioni):
+            letti.append(percorso.name)
+            if percorso.suffix == ".key":
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with mock.patch.object(Path, "read_text", leggi):
+            self.assertTrue(nel_recinto._vietata(nel_recinto._chiavi))
+        self.assertEqual(letti, [".env", "finta.key"])
+
+
 class Segno(unittest.TestCase):
     def esito(self, cosa, vietate):
         class Prova(unittest.TestCase):
@@ -57,6 +73,13 @@ class Segno(unittest.TestCase):
         self.assertEqual(self.esito("ps", {"ps"}).skipped[0][1], "serve fuori dal recinto: ps")
         self.assertEqual(self.esito("ps", {"server"}).skipped, [])
         self.assertEqual(self.esito("ps", frozenset()).testsRun, 1)
+
+    def test_il_segno_deciso_mentre_gira_guarda_i_nomi(self):
+        for nome in (".env", "sotto/.env", ".env.locale", "conf/prod.env", "a.PEM", "x/viva.key", "firma.p12"):
+            with self.subTest(nome=nome), self.assertRaisesRegex(unittest.SkipTest, "^serve fuori dal recinto: chiavi$"):
+                nel_recinto.salta_con_una_chiave("file.txt", nome, vietate={"chiavi"})
+        nel_recinto.salta_con_una_chiave("file.txt", "prova.env.txt", "chiave-finta", "id_rsa", vietate={"chiavi"})
+        nel_recinto.salta_con_una_chiave(".env", vietate={"ps"})
 
     def test_una_cosa_sconosciuta_si_vede_subito(self):
         with self.assertRaisesRegex(ValueError, "cosa sconosciuta: psx"):
@@ -80,6 +103,22 @@ class Prepara(unittest.TestCase):
             ramo = subprocess.run(["git", "-C", provvisoria, "rev-parse", "--show-toplevel"], capture_output=True,
                                   text=True, check=False)
             self.assertNotEqual(ramo.returncode, 0)
+
+    def test_git_non_sale_dalla_copia_misurata_alla_casa(self):
+        # La casa qui è un progetto che git non riesce a leggere, come nel recinto vero.
+        with tempfile.TemporaryDirectory() as casa:
+            (Path(casa) / ".git").write_text("non si legge\n", encoding="utf-8")
+            copia, ambiente = Path(casa) / "copia", {"PATH": os.environ["PATH"], "TMPDIR": casa}
+            copia.mkdir()
+
+            def impronta():
+                return subprocess.run(["git", "hash-object", "--stdin"], input=b"x", cwd=copia, env=ambiente,
+                                      capture_output=True, check=False).returncode
+
+            self.assertEqual(impronta(), 128)
+            with contextlib.chdir(copia):
+                nel_recinto.prepara({"chiavi"}, ambiente)
+            self.assertEqual(impronta(), 0)
 
 
 class _Eco(BaseHTTPRequestHandler):

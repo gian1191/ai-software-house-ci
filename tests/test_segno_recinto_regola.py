@@ -3,7 +3,7 @@
 La misura delle righe nuove gira nel recinto: una prova che lì cade la ferma tutta. Con il segno la prova si salta lì, la
 misura lo dice, e fuori gira come sempre. Qui si guardano i fogli di tests/ senza lanciarli, e si trovano i modi certi di
 cadere: accendere un altro recinto, leggere i programmi accesi veri, usare una presa di rete che il sostituto non sa
-fare. Quello che si vede solo lanciando lo trova ogni giorno tools/sentinella_recinto.py.
+fare, leggere un file con un nome da chiave (`.env`, `.key`…). Quello che si vede solo lanciando lo trova ogni giorno tools/sentinella_recinto.py.
 """
 # prova-di-regola
 import ast
@@ -21,6 +21,7 @@ LEGGE_I_PROGRAMMI = {"limite_tempo._processi", "limite_tempo._elenco_ps", "recin
                      "visual_office.process_alive"}
 RECINTO_VERO = ("PROGRAMMA_MAC", "sandbox" + "-exec")
 RETE_SENZA_SOSTITUTO = {"socket.create_server", "socket.socketpair", "asyncio.start_server"}
+LEGGE_UN_FILE = {"read_text", "read_bytes", "stat"}
 
 
 def _segni(nodo) -> set[str]:
@@ -47,6 +48,13 @@ def _lancia_ps(chiamata: ast.Call) -> bool:
         and primo.elts[0].value in ("ps", "/bin/ps")
 
 
+def _legge_una_chiave(funzione: ast.expr) -> bool:
+    """`(cartella / ".env").read_text`: nel recinto un file con un nome da chiave non si legge, nemmeno se è finto."""
+    return isinstance(funzione, ast.Attribute) and funzione.attr in LEGGE_UN_FILE and any(
+        isinstance(pezzo, ast.Constant) and isinstance(pezzo.value, str) and nel_recinto.NOME_DA_CHIAVE.search(pezzo.value)
+        for pezzo in ast.walk(funzione.value))
+
+
 def _cosa_vuole(prova) -> set[str]:
     """Le cose vietate nel recinto che la prova usa per davvero: chi le sostituisce (mock) o passa un `esegui` o un `elenca` finto no."""
     testo = ast.unparse(prova)
@@ -60,6 +68,8 @@ def _cosa_vuole(prova) -> set[str]:
             vuole.add("ps")
         if nome in RETE_SENZA_SOSTITUTO:
             vuole.add("server")
+        if _legge_una_chiave(nodo.func) and "salta_con_una_chiave" not in testo:
+            vuole.add("chiavi")
     return vuole
 
 
@@ -102,12 +112,16 @@ class SegnoDelRecinto(unittest.TestCase):
     def test_i_modi_di_cadere_uno_per_uno(self):
         classe = "class T(unittest.TestCase):\n    {}def test_a(self):\n        {}\n"
         for corpo, cosa in (("subprocess.run(['ps', '-ax'])", "ps"), ("limite_tempo._processi()", "ps"),
-                            ("recinto._processi()", "ps"), ("socket.create_server(('127.0.0.1', 0))", "server")):
+                            ("recinto._processi()", "ps"), ("socket.create_server(('127.0.0.1', 0))", "server"),
+                            ("(self.dir / 'conf' / '.env').read_text()", "chiavi"),
+                            ("Path(d, 'x.key').read_bytes()", "chiavi")):
             with self.subTest(corpo=corpo):
                 self.assertEqual(self.trovate_in(classe.format("", corpo)), [f"test_x.py: T.test_a ({cosa})"])
                 self.assertEqual(self.trovate_in(classe.format(f"@{SEGNO}('{cosa}')\n    ", corpo)), [])
         for innocuo in ("recinto._processi(esegui=finto)", "recinto.spegni_rimasti([], set(), 0, elenca=finto)",
-                        "subprocess.run(['git', 'ps'])", "subprocess.run(comando)",
+                        "subprocess.run(['git', 'ps'])", "(self.dir / '.env').write_text('')",
+                        "(self.dir / 'prova.env.txt').read_text()",
+                        "salta_con_una_chiave('.env'); (self.dir / '.env').read_text()", "subprocess.run(comando)",
                         "with mock.patch.object(limite_tempo, '_elenco_ps'): limite_tempo._processi()"):
             with self.subTest(innocuo=innocuo):
                 self.assertEqual(self.trovate_in(classe.format("", innocuo)), [])

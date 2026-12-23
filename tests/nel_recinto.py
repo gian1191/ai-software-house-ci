@@ -1,13 +1,16 @@
 """Come girano le prove quando sono già chiuse nel recinto (ordine S22).
 
-Il recinto vieta alcune cose che certe prove usano: guardare i programmi accesi (`ps`), aprire un piccolo server,
-accendere un altro recinto. Fuori dal recinto qui non cambia niente. Dentro, e solo per quello che è vietato davvero:
+Il recinto vieta alcune cose che certe prove usano: guardare i programmi accesi (`ps`, `lsof`), aprire un piccolo
+server, accendere un altro recinto, leggere un file con un nome da chiave. Fuori dal recinto qui non cambia niente.
+Dentro, e solo per quello che è vietato davvero:
 
 - `prepara()` (la chiama tests/__init__.py) mette due sostituti: un `ps` finto che non vede nessun programma (messo
   davanti nel PATH, come l'osascript finto di tools/senza_notifiche) e una rete finta fatta di tubi, che resta in
   questo programma. Il server, chi lo chiama e il tempo massimo restano quelli veri.
 - `serve_fuori_dal_recinto(cosa)` è il segno per le prove che vogliono proprio la cosa vera: dentro si saltano, con il
   motivo scritto; fuori girano come sempre. La misura delle righe nuove legge quel motivo e dice «non pesate qui».
+- `salta_con_una_chiave(nomi)` è lo stesso segno, deciso mentre la prova gira: vale solo se uno di quei file ha un nome da
+  chiave (`.env`, `.key`…), che nel recinto non si legge nemmeno se è finto. Se il nome non conta, meglio cambiarlo.
 
 Il recinto non dice «sei qui»: si riconosce dalla provvisoria e dalla casa finta che dà a ogni comando.
 """
@@ -22,6 +25,7 @@ import re
 import select
 import socket
 import subprocess
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -29,6 +33,7 @@ from pathlib import Path
 SERVE_FUORI = "serve fuori dal recinto"  # la stessa frase di tools/sonar_copertura.py, che la cerca nei salti
 PROVVISORIA = re.compile(r"/.*/runs/\.provvisorie/recinto-[^/]+")
 PS_FINTO = Path(__file__).resolve().parent / "senza_ps"
+NOME_DA_CHIAVE = re.compile(r"(?:^|/)\.env(?:\.[^/]*)?$|\.(?:env|pem|key|p12)$", re.IGNORECASE)
 _socket_vero = socket.socket
 
 
@@ -59,9 +64,16 @@ def _cartella() -> None:
     raise PermissionError(errno.EPERM, "la provvisoria del recinto sta sempre in runs/ della casa")
 
 
+def _chiavi() -> None:
+    with tempfile.TemporaryDirectory() as cartella:
+        for nome in (".env", "finta.key"):
+            (Path(cartella) / nome).write_text("finta\n", encoding="utf-8")
+            (Path(cartella) / nome).read_text(encoding="utf-8")
+
+
 # Le cose che possono mancare, con la prova che lo scopre: i programmi accesi, un server, un recinto dentro il recinto,
-# una cartella che non stia in runs/ (alcune regole della casa lì non valgono).
-COSE = {"ps": _ps, "server": _server, "recinto": _recinto, "cartella": _cartella}
+# una cartella che non stia in runs/ (alcune regole della casa lì non valgono), i file con un nome da chiave.
+COSE = {"ps": _ps, "server": _server, "recinto": _recinto, "cartella": _cartella, "chiavi": _chiavi}
 
 
 def _vietata(prova) -> bool:
@@ -81,6 +93,12 @@ def serve_fuori_dal_recinto(cosa: str, vietate=None):
     if cosa not in COSE:
         raise ValueError(f"cosa sconosciuta: {cosa} (si può scrivere: {', '.join(COSE)})")
     return unittest.skipIf(cosa in (VIETATE if vietate is None else vietate), f"{SERVE_FUORI}: {cosa}")
+
+
+def salta_con_una_chiave(*nomi: str, vietate=None) -> None:
+    """Il segno deciso mentre la prova gira: la salta se uno di questi file nel recinto non si può leggere."""
+    if "chiavi" in (VIETATE if vietate is None else vietate) and any(NOME_DA_CHIAVE.search(nome) for nome in nomi):
+        raise unittest.SkipTest(f"{SERVE_FUORI}: chiavi")
 
 
 class _Lettura(io.RawIOBase):
@@ -235,6 +253,8 @@ def prepara(vietate=None, ambiente=None) -> None:
         import ssl  # noqa: F401 - prima della presa finta: per sé tiene quella vera
         setattr(socket, "socket", PresaFinta)  # noqa: B010 - si cambia apposta una classe di Python
     if vietate:
-        # La provvisoria del recinto sta dentro la casa, che è un progetto git. Le prove che fanno una cartella «fuori
-        # da ogni progetto» non devono trovare la casa: git risale fino a questo foglio, non lo capisce e si ferma.
+        # La provvisoria e la copia misurata stanno dentro la casa, che è un progetto git e nel recinto non si legge
+        # tutto. Le prove «fuori da ogni progetto» non devono trovarla: git non sale più su di queste due cartelle.
+        # Per le prove che lanciano git senza queste variabili c'è il foglio: git arriva lì, non lo capisce e si ferma.
+        ambiente["GIT_CEILING_DIRECTORIES"] = os.pathsep.join([ambiente["TMPDIR"], str(Path.cwd().parent)])
         (Path(ambiente["TMPDIR"]) / ".git").write_text("fuori da ogni progetto\n", encoding="utf-8")
