@@ -134,6 +134,53 @@ class TestIlValoreDentroUnaSostituzione(Base):
         self.liberi(("A='git status'; echo $($A)", "A='ls -l'; x=$($A); echo \"$x\"", "D=docs; n=$(ls $D | wc -l); echo $n"))
 
 
+class TestIlValoreSpezzatoDallaShell(Base):
+    """Giudizio del 23/12: senza virgolette un a capo dentro il valore è uno spazio, e gli altri segni sono lettere."""
+    A_CAPO = (f"git {P}\norigin HEAD:main", f"git\n{P} origin HEAD:main", "gh pr\nmerge 5", "gh\n\npr\tmerge \n5",
+              "git branch\n-D main", f"\ngit -c x=; {P} origin main", f"git -c x=a&b {P} origin main",
+              f"git -c x=(a) {P} origin main", f"git -c x=1|2 {P} origin main", f"git -c ;; {P} origin main")
+
+    def test_dentro_una_sostituzione(self):
+        self.fermati(f"C='{c}'; {uso}" for c in self.A_CAPO for uso in (
+            "echo $($C)", "echo `$C`", "x=$($C)", "cat <($C)", 'echo "$($C)"', "cat <<E\n$($C)\nE"))
+
+    def test_con_un_valore_cambiato_a_meta(self):
+        self.fermati(f"C='{c}'; {scrive}; $C" for c in self.A_CAPO
+                     for scrive in ("(C=ls)", "false && C=ls", "C=ls true", "f() { local C=ls; }; f"))
+
+    def test_con_un_valore_solo(self):
+        self.fermati(f"C='{c}'; {uso}" for c in self.A_CAPO for uso in (
+            "$C", "setsid $C", "env $C", "D=$C; $D", 'D="$C"; $D', "echo $C | sh", "eval $C", "bash <<< $C"))
+        self.fermati((f"C=\"$(printf 'git {P}\norigin main')\"; $C", f"setsid $(printf 'git\n{P} origin main')",
+                      "git branch $(echo -D main)", "C=$(echo '-D main'); nohup git branch $C",
+                      f"# l'amico\nC='git {P}\norigin main'; $C # l'altro", f"C='{P}\norigin main'; setsid git $C",
+                      # dopo un'altra variabile usata come comando si continua a guardare
+                      f"A='ls a'; $A; C='git {P}\norigin main'; $C"))
+
+    def test_quando_il_nome_arriva_intero_a_un_altra_shell(self):
+        self.fermati(f"export C='{c}'; {uso}" for c in self.A_CAPO for uso in (
+            "eval '$C'", "sh -c '$C'", 'bash -c "\\$C"', "sh -c 'echo $($C)'", "bash <<< '$C'", "bash <<'E'\n$C\nE",
+            "echo '$C' | sh"))
+        self.fermati((f"export C=$(printf 'git {P}\norigin main'); sh -c '$C'",))
+
+    def test_una_cartella(self):
+        for uso in ("$C", "(C=ls); $C"):
+            self.fermati((f"C='cd\n/m'; {uso}; git commit -m a",), ramo_di=lambda c: "main" if c == "/m" else "ai/x")
+
+    def test_fra_virgolette_resta_un_testo(self):
+        nota = f"Per: x\n\nMai git {P} diretto.\nIl ramo e main; uso\n"
+        self.liberi((f'M="{nota}"; git commit -m "$M"', f'M="{nota}"; gh pr create --base sviluppo --body "$M"',
+                     f'M="git {P}\norigin main"; echo "$M"', f'C="cd x\ngit {P} -u origin ai/x\necho main"; eval "$C"'),
+                    rami=("ai/x",))
+        self.liberi(("F='a.py\nb.py'; git add $F; git status", "F='a\nb'; for f in $F; do echo $f; done",
+                     "T='git -C \"$X\" status'; eval \"$T\"", "d=\"$1\"\necho \"cerco (d=$d, r=$r)\"",
+                     "T='a\nb'; bash -c 'echo \"$T\"; git status'", "awk '{print $1}' a; F='a;b'; git log $F",
+                     "p=\"$p;$f\"; for d in $p $L; do echo $d; done; git status"))
+
+    def test_un_valore_lunghissimo(self):
+        self.fermati((f"C='git {'a ' * 15000}'; setsid $C",))
+
+
 class TestCartelleEFile(Base):
     RAMI = {"/m": "main", "/x": "ai/x"}
 

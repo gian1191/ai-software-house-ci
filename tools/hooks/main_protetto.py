@@ -2375,15 +2375,24 @@ def _esegui_testo(testo, stato, profondita):
     """Un testo che una shell esegue come comando (`sh -c`, `eval`, la barra `|`, `bash <(…)`): al posto delle
     variabili scritte nel comando e di `$(…)` si mette il loro valore, poi si giudica con le stesse regole. Dentro,
     un comando che è una variabile che non si conosce si ferma: può essere qualunque cosa."""
+    scritto = _da_distendere(testo, stato)
     testo = _con_le_stampe(_risolvi(testo, stato["variabili"], stato["annidati"], False), stato)
     if testo is None:
         return ("blocca", MOTIVO_CHIARO)
     prima, stato["eseguito"] = stato.get("eseguito", False), True
     parole, stato["solo_parole"] = stato.get("solo_parole", False), False
+    copia = _copia_dello_stato(stato)
     try:
-        return _decidi(testo, stato, profondita + 1)
+        return _decidi(testo, stato, profondita + 1) or (_decidi(scritto, copia, profondita + 1) if scritto else None)
     finally:
         stato["eseguito"], stato["solo_parole"] = prima, parole
+
+
+def _da_distendere(testo, stato):
+    """G80c: il testo con le sue variabili ancora al loro posto (`eval '$C'`), se una arriva senza virgolette: messo nel
+    testo, il suo valore diventerebbe un altro comando (vedi `_parole_distese`). Altrimenti None."""
+    nude = stato.get("fra_apici", set()) | stato.get("nude", set())
+    return _con_le_stampe(testo, stato) if nude & _nomi_in(testo) else None
 
 
 def _parole_lette(parole, stato, profondita):
@@ -2411,6 +2420,37 @@ def _parole_lette(parole, stato, profondita):
         return _decidi(spezzate, stato, profondita + 1) or _decidi(intere, stato, profondita + 1)
     finally:
         stato["solo_parole"] = prima
+
+
+def _parole_distese(parole, stato):
+    """G80c: le parole come le riceve il programma quando la variabile, o il `$(…)`, è senza virgolette (`nude`): dentro il
+    valore un a capo è uno spazio, e un punto e virgola, un cancelletto o un apice sono lettere come le altre. None se così
+    non cambia niente, o se il testo è già fatto con i valori: la shell non li rilegge."""
+    if "nude" not in stato or stato.get("solo_parole"):
+        return None
+    distese, spezza = [], False
+    for parola in parole:
+        valore = _risolvi(parola, stato["variabili"], stato["annidati"])
+        if not stato["nude"] & _nomi_in(parola):
+            distese.append(valore)
+            continue
+        valore = _con_le_stampe(valore, stato) or valore
+        spezza = spezza or _DA_SPEZZARE.search(valore) is not None
+        # `;;` da solo: una parola qualunque
+        distese += ["x" if all(c in _PUNTEGGIATURA for c in pezzo) else pezzo for pezzo in valore.split()]
+    return " ".join(map(shlex.quote, distese)) if spezza else None
+
+
+def _con_i_valori_distesi(testo, copia, stato, profondita):
+    """G80c: giudica in più il comando con le `_parole_distese`, su una copia dello stato di prima. Un `cd` fatto così porta
+    in un posto possibile in più."""
+    if testo is None:
+        return None
+    copia["solo_parole"] = True
+    risultato = _decidi(testo, copia, profondita + 1)
+    if "posti" in stato:
+        stato["posti"] = stato["posti"] + [posto for posto in copia["posti"] if posto not in stato["posti"]]
+    return risultato
 
 
 def _codice_vietato(argomenti, testi):
@@ -2618,9 +2658,26 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
         risultato = risultato or (("blocca", motivo) if motivo else None)
     if risultato or not parole:
         return risultato
-    riletto = _parole_lette(parole, stato, profondita)
-    if riletto != "uguale":
-        return riletto
+    distese, copia = _parole_distese(parole, stato), _copia_dello_stato(stato)
+    risultato = _parole_lette(parole, stato, profondita)
+    if risultato == "uguale":
+        risultato = _giudica_le_parole(parole, segmento, stato, profondita, da_xargs)
+    else:
+        risultato = risultato or _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs)
+    return risultato or _con_i_valori_distesi(distese, copia, stato, profondita)
+
+
+def _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs):
+    """G80c: `eval '$C'`: fra apici il nome della variabile arriva intero al programma, che lo legge da sé. Il comando si
+    giudica anche così, su una copia dello stato."""
+    if not stato.get("fra_apici", set()) & set(stato["variabili"]) & _nomi_in(" ".join(parole[1:])):
+        return None
+    scritte = [parola.replace("\\$", "$") for parola in parole]  # `bash -c "\$C"`
+    return _giudica_le_parole(scritte, segmento, _copia_dello_stato(stato), profondita, da_xargs)
+
+
+def _giudica_le_parole(parole, segmento, stato, profondita, da_xargs):
+    """Giudica un comando semplice dalla prima parola e, nella lettura di G96a, anche più avanti."""
     risultato = _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs)
     if risultato or not stato.get("piu_avanti"):
         return risultato
@@ -2848,6 +2905,12 @@ _VALORE_SEMPLICE = re.compile(r"[\w./${}-]*")
 _LEGGONO_VARIABILI = {"read", "mapfile", "readarray", "getopts"}
 
 
+_FRA_VIRGOLETTE = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+_DOPO_LA_BARRA = re.compile(r"\\\$\{?(\w+)")  # `"\$C"`
+_DA_SPEZZARE = re.compile(r"[\s;&|<>()#'\"\\]")
+_SEGNI_NEL_VALORE = re.compile(r"[;&|<>()#'\"\\]")
+
+
 class _TroppiValori(Exception):
     """G80c: una variabile, o un comando, ha troppi valori possibili per provarli tutti."""
 
@@ -3036,7 +3099,8 @@ def _con_i_valori_al_loro_posto(segmento, variabili, stato):
 def _decidi_con_ogni_valore(lettura, ramo, ramo_di):
     """G80c: legge il comando una volta per trovare i valori scritti, poi lo rilegge con tutti. Se rileggendo se ne trovano
     altri (un testo che scrive una variabile, eseguito solo con un certo valore), si ricomincia con anche quelli."""
-    comune = {"piu_avanti": True, "annidati": [], "numeri": {}, "scritti": {}, "fuori": set()}
+    comune = {"piu_avanti": True, "annidati": [], "numeri": {}, "scritti": {}, "fuori": set(),
+              "nude": set(), "fra_apici": set()}
     risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo, ramo_di), **comune}, 0)
     if risultato or not comune["scritti"]:
         return risultato
@@ -3158,6 +3222,17 @@ def _senza_conto(interno, stato):
     return " ".join(f"$({pezzo})" for pezzo in _annidati(interno, _chiusura_della_shell)[1])
 
 
+def _ricorda_le_virgolette(testo, stato):
+    """G80c: segna le variabili scritte senza virgolette (`nude`) e quelle il cui nome arriva intero al programma
+    (`fra_apici`). Un testo rifatto con i valori (`solo_parole`) ha virgolette messe dal guardiano: non conta."""
+    if "nude" not in stato or stato.get("solo_parole"):
+        return
+    pezzi = _FRA_VIRGOLETTE.findall(testo)
+    stato["nude"] = stato["nude"] | _nomi_in(_FRA_VIRGOLETTE.sub(" ", testo))
+    stato["fra_apici"] = stato["fra_apici"].union(
+        _DOPO_LA_BARRA.findall(testo), *(_nomi_in(pezzo) for pezzo in pezzi if pezzo[0] == "'"))
+
+
 def _decidi_annidati(testo, dentro, stato, profondita):
     """Il giudizio di un testo già diviso nei comandi che ha dentro (`dentro`) e in quello che resta fuori."""
     for interno in dentro:
@@ -3173,6 +3248,7 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         if _PAROLE_PERICOLOSE.search(pulito):
             return ("blocca", MOTIVO_CHIARO)
         segmenti = _segmenti(_fino_all_apice_aperto(testo))  # G80a: le righe prima di quell'apice la shell le lancia
+    _ricorda_le_virgolette(testo, stato)
     if "scritti" in stato:
         _ricorda_i_valori(testo, segmenti, stato)
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo

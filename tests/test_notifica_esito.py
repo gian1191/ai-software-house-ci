@@ -18,7 +18,11 @@ class NotificaEsitoTest(unittest.TestCase):
                          ("Riuscito: promozione", "promosso in main: abc12345\\nTu: niente"))
 
     def test_un_errore_non_blocca(self):
-        notifica_esito.manda("t", "x", mock.Mock(side_effect=OSError))
+        self.assertIs(notifica_esito.manda("t", "x", mock.Mock(side_effect=OSError)), False)
+
+    def test_dice_se_l_avviso_e_partito(self):
+        self.assertIs(notifica_esito.manda("t", "x", mock.Mock(return_value=None)), True)
+        self.assertIs(notifica_esito.manda("t", "x"), False)  # dentro le prove non parte nulla, e lo dice
 
     def test_dentro_le_prove_non_parte_nulla(self):
         with mock.patch.object(notifica_mac, "sotto_prova", return_value=True), \
