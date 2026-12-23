@@ -1,6 +1,6 @@
 # Novità: la casa può leggere prove e Sonar dal repository copia pubblico
 
-I minuti gratuiti dei controlli sul repository privato sono finiti. C'è un interruttore, spento di suo. Da acceso, prima di chiudere un lavoro e prima di unirlo in `sviluppo` la casa manda il codice (ripulito dai dati personali e ricontrollato) al repository copia pubblico e aspetta che lì prove e Sonar siano verdi. Se sono rossi non unisce; se non si riesce a leggerli aspetta o si ferma.
+I minuti gratuiti dei controlli sul repository privato sono finiti. C'è un interruttore, spento di suo. Da acceso, prima di chiudere un lavoro e prima di unirlo in `sviluppo` la casa manda il codice (ripulito dai dati personali e ricontrollato) al repository copia pubblico e aspetta che lì prove e Sonar siano verdi. Se sono rossi non unisce. È rosso anche un lavoro che cambia il codice senza aggiornare le due guide: la frase dice quale manca. Se non si riesce a leggerli aspetta o si ferma.
 
 Per accenderlo: scrivere `1` in `runs/controlli-pubblici.txt`. Per spegnerlo: scrivere `0`.
 

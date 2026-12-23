@@ -4,6 +4,7 @@ Spento di default: si accende scrivendo 1 in runs/controlli-pubblici.txt (o CONT
 repo della casa. Ogni ramo ai-house/<nome> ha il suo ramo casa/<nome> e la sua PR nella copia; ogni ramo ai/<nome>
 di una sessione di Claude ha casa/claude-<nome>. «verde» vuol dire CI verde e
 Quality Gate di Sonar OK proprio su quel commit, senza problemi nuovi su Sonar (K15: anche uno solo fa rosso).
+S24: se il lavoro cambia il codice senza aggiornare le due guide è rosso subito, senza aspettare le prove.
 Non scrive niente su GitHub privato: qualunque dubbio ferma.
 
 Uso (dallo script allinea-pr.sh della casa):
@@ -26,7 +27,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
+from tools import doc_obbligatoria, promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -246,17 +247,27 @@ def oggetto_di(testa: str, base: str = "", esegui=subprocess.run) -> str:
         return ""
 
 
-def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo: str = "") -> Esito:
-    """Un controllo solo, senza aspettare: manda l'albero (se è nuovo) e legge CI e Sonar della copia."""
+def guide_mancanti(ramo: str, base: str, esegui=subprocess.run) -> list[str]:
+    """S24: le guide che `ramo` (già scaricato da `albero`) non aggiorna pur cambiando il codice. Si guardano tutti i file
+    del progetto privato: nella copia le pagine tecniche non arrivano. Se git non risponde solleva RuntimeError."""
+    testa = _PROVATI.get(ramo) or f"origin/{ramo}"
+    uscita = _git(["diff", "--name-only", "--no-renames", "-z", f"origin/{base}...{testa}"], esegui)
+    return doc_obbligatoria.guide_mancanti(nome for nome in uscita.split("\0") if nome)
+
+
+def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo: str = "", guide: str = "") -> Esito:
+    """Un controllo solo, senza aspettare: manda l'albero (se è nuovo) e legge CI e Sonar della copia.
+
+    `guide` è il segno delle guide mancanti (doc_obbligatoria.SEGNI), solo per i lavori: fa parte di ciò che si manda."""
     if not copia.ALBERO.fullmatch(un_albero) or not RAMO_COPIA.fullmatch(ramo):
         return Esito(FERMO, "albero o ramo da copiare non valido")
     if not copia.SCRIPT.is_file():
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
-        extra = ["--titolo", titolo] if titolo else []
-        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *extra]
+        scelte = [parola for nome, valore in (("--titolo", titolo), ("--guide", guide)) if valore for parola in (nome, valore)]
+        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *scelte]
         if esegui is subprocess.run:  # il vero invio passa dal blocco «un solo push per ramo»; le prove con un finto no
-            r = push_unico.proteggi(esegui, comando, un_albero, ramo)
+            r = push_unico.proteggi(esegui, comando, f"{un_albero} {guide}".strip(), ramo)
         else:
             r = esegui(comando, capture_output=True, text=True, timeout=copia.TEMPO_SCRIPT, check=False)
     except (OSError, subprocess.SubprocessError) as errore:
@@ -284,10 +295,11 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo
 
 
 def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla=esame,
-            dormi=time.sleep, orologio=time.monotonic, titolo: str = "") -> Esito:
+            dormi=time.sleep, orologio=time.monotonic, titolo: str = "", guide: str = "") -> Esito:
     fine = orologio() + attesa
+    scelte = {nome: valore for nome, valore in (("titolo", titolo), ("guide", guide)) if valore}
     while True:
-        esito = controlla(un_albero, ramo, titolo=titolo) if titolo else controlla(un_albero, ramo)
+        esito = controlla(un_albero, ramo, **scelte)
         if esito.stato != ATTESA or orologio() >= fine:
             return esito
         print(f"controlli sulla copia pubblica in corso: {esito.motivo}", file=sys.stderr, flush=True)
@@ -295,10 +307,16 @@ def aspetta(un_albero: str, ramo: str, attesa: float = SECONDI_ATTESA, controlla
 
 
 def per_ramo(ramo: str, base: str, attesa: float = SECONDI_ATTESA) -> Esito:
-    """Esito per un ramo della casa (o di una sessione di Claude) unito sulla sua base."""
+    """Esito per un ramo della casa (o di una sessione di Claude) unito sulla sua base.
+
+    Se mancano le guide (S24) il lavoro si manda lo stesso, così il rosso si vede anche sulla copia, ma non si aspetta:
+    la risposta è già rossa."""
     try:
-        return aspetta(albero(base, ramo), ramo_copia(ramo), attesa,
-                       titolo=titoli_pubblici.per_lavoro(oggetto_di(ramo, base)))
+        un_albero = albero(base, ramo)
+        mancanti = guide_mancanti(ramo, base)
+        esito = aspetta(un_albero, ramo_copia(ramo), 0 if mancanti else attesa,
+                        titolo=titoli_pubblici.per_lavoro(oggetto_di(ramo, base)), guide=doc_obbligatoria.segno(mancanti))
+        return Esito(ROSSO, doc_obbligatoria.frase(mancanti), esito.pr) if mancanti else esito
     except ConflittoUnione as errore:
         return Esito(CONFLITTO, f"Il ramo è in conflitto con {base}: {errore}.")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as errore:

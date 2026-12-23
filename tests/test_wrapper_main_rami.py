@@ -103,7 +103,8 @@ class SyncSkill(unittest.TestCase):
 
 class DocGiro(unittest.TestCase):
     def test_git_in_errore_e_main(self):
-        with mock.patch.object(doc_giro_settimanale.subprocess, "run", side_effect=OSError):
+        with mock.patch.object(doc_giro_settimanale, "riferimento", return_value="HEAD"), \
+                mock.patch.object(doc_giro_settimanale.subprocess, "run", side_effect=OSError):
             self.assertEqual(doc_giro_settimanale.commit_senza_documenti(Path(".")), [])
         with stampa() as out, mock.patch.object(doc_giro_settimanale, "giro", return_value=["a"] * 5):
             self.assertEqual(doc_giro_settimanale.main([]), 0)

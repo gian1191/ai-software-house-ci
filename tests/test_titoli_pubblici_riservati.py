@@ -69,14 +69,15 @@ class DalTitoloPrivatoAllaCopia(unittest.TestCase):
 
     def test_per_ramo_manda_alla_copia_solo_il_titolo_generico(self):
         visti = []
-        vecchi = cp.albero, cp.oggetto_di, cp.aspetta
+        vecchi = cp.albero, cp.oggetto_di, cp.aspetta, cp.guide_mancanti
         cp.albero = lambda base, ramo=None: "a" * 40
         cp.oggetto_di = lambda ramo, base="": "Per (riservato): chiudere la cartella .git nascosta"
-        cp.aspetta = lambda un_albero, ramo, attesa, titolo="": visti.append(titolo) or cp.Esito(cp.VERDE, "ok")
+        cp.guide_mancanti = lambda *_: []
+        cp.aspetta = lambda un_albero, ramo, attesa, titolo="", guide="": visti.append(titolo) or cp.Esito(cp.VERDE, "ok")
         try:
             self.assertEqual(cp.per_ramo("ai/x", "sviluppo").stato, cp.VERDE)
         finally:
-            cp.albero, cp.oggetto_di, cp.aspetta = vecchi
+            cp.albero, cp.oggetto_di, cp.aspetta, cp.guide_mancanti = vecchi
         self.assertEqual(visti, [GENERICO])
 
 

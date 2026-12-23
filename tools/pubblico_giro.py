@@ -1,12 +1,15 @@
 """Il portiere della copia pubblica: copia origin/main del repo privato nel repo copia, dopo anonimizzazione e controllo.
 
 Prima stava fuori dal progetto (~/.house-notify/pubblico-giro/giro.py); ordine K74 dell'8/12/2026.
-Uso: python -m tools.pubblico_giro [--prova | --candidata <albero> [--ramo casa/<nome>] [--titolo <frase>]].
+Uso: python -m tools.pubblico_giro [--prova | --candidata <albero> [--ramo casa/<nome>] [--titolo <frase>]
+[--guide <segno>]].
 Gli elenchi privati (privati.txt, parole-private.txt, ammessi.txt) e i file di stato restano fuori, nella cartella
 PUBBLICO_GIRO_CARTELLA (predefinita: ~/.house-notify/pubblico-giro, la stessa di prima). Con --prova non crea commit e non invia nulla.
 Con --candidata <albero> manda l'albero da promuovere sul ramo sviluppo della copia (PR verso main) e dice
 com'è la sua CI. Uscite: 0 verde, 1 rosso o errore, 2 bloccato dallo scanner, 3 in corso.
 Con --ramo casa/<nome> l'albero va su un ramo suo con una PR sua (un lavoro della casa): stampa anche «pr: N».
+Con --guide (S24) il commit di quel lavoro dice, nell'ultima riga, quali guide mancano: lo legge il passo «Le due
+guide» dei controlli della copia, che da lì non potrebbe saperlo (tools/doc_obbligatoria.py).
 Senza parole-private.txt (almeno due parole) si ferma prima di tutto: niente copia, niente invio, uscita 1.
 Non cambia la visibilità di nessun repo, non forza mai un push, non stampa token.
 Il blocco è uno solo (.blocco). C95: chi lo trova preso riceve «un altro giro è già in corso»; la promozione
@@ -32,7 +35,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from tools import notifica_mac, ramo_cervello, sistema
+from tools import doc_obbligatoria, notifica_mac, ramo_cervello, sistema
 from tools import pubblico_scanner as scanner
 
 CASA = os.environ.get("PUBBLICO_GIRO_CARTELLA") or str(Path.home() / ".house-notify" / "pubblico-giro")
@@ -422,7 +425,22 @@ def titolo_sicuro(frase, predefinito):
     return riga
 
 
-def candidata(rev, ramo="sviluppo", titolo=""):
+def _segno_guide(guide):
+    """S24: l'ultima riga del commit di un lavoro; niente per la promozione."""
+    return [] if guide is None else ["-m", doc_obbligatoria.SEGNO + guide]
+
+
+def _gia_inviato(copia, commit, albero, guide):
+    """Vero se l'ultimo commit del ramo porta già questi file e, per un lavoro, lo stesso segno delle guide.
+
+    Le pagine tecniche non viaggiano: se cambiano solo loro i file sono gli stessi ma il segno no, e serve un giro nuovo."""
+    inviato, _, messaggio = esegui(["git", "log", "-1", "--format=%T%n%B", commit], cwd=copia).partition("\n")
+    return inviato == albero and (guide is None or doc_obbligatoria.leggi_segno(messaggio) == guide)
+
+
+def candidata(rev, ramo="sviluppo", titolo="", guide=None):
+    if guide not in (None, *doc_obbligatoria.SEGNI):
+        return rispondi(1, "il segno delle guide non è valido")
     if not re.fullmatch(r"[0-9a-f]{40,64}", rev):
         return rispondi(1, "albero non valido")
     if not RAMO.fullmatch(ramo):
@@ -462,14 +480,16 @@ def candidata(rev, ramo="sviluppo", titolo=""):
         nuovo = esegui(["git", "write-tree"], cwd=copia)
         ha_main = bool(rami) and subprocess.run(["git", "merge-base", "--is-ancestor", principale, rami],
                                                 cwd=copia, check=False).returncode == 0
-        if ha_main and esegui(["git", "rev-parse", f"{rami}^{{tree}}"], cwd=copia) == nuovo:
+        # S24: le pagine tecniche non viaggiano. Se cambiano solo loro l'albero è lo stesso, ma il segno no: serve un giro nuovo
+        if ha_main and _gia_inviato(copia, rami, nuovo, guide):
             commit = rami  # già inviato: si legge solo l'esito
         else:
             genitori = (["-p", rami] if rami else []) + ([] if ha_main else ["-p", principale])
             env = dict(os.environ, GIT_AUTHOR_NAME=NOME, GIT_AUTHOR_EMAIL=EMAIL,
                        GIT_COMMITTER_NAME=NOME, GIT_COMMITTER_EMAIL=EMAIL)
             commit = esegui(["git", "-c", "commit.gpgsign=false", "commit-tree", nuovo, *genitori,
-                             "-m", titolo_sicuro(titolo, f"Promozione in main (automatica) {rev[:8]}")], cwd=copia, env=env)
+                             "-m", titolo_sicuro(titolo, f"Promozione in main (automatica) {rev[:8]}"),
+                             *_segno_guide(guide)], cwd=copia, env=env)
             esegui(["git", "push", "--quiet", "origin", f"{commit}:refs/heads/{ramo}"], cwd=copia)
     elenco = ["gh", "pr", "list", "-R", REPO, "--head", ramo, "--base", "main", "--state", "open", "--json", "number"]
     aperte = json.loads(esegui(elenco) or "[]")
@@ -536,7 +556,7 @@ def main(argv=None):
             togli_attesa()
         registro("preso", chi)
         try:
-            codice = giro() if scelta is None else candidata(scelta, ramo, titolo)
+            codice = giro() if scelta is None else candidata(scelta, ramo, titolo, dopo(argv, "--guide"))
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as errore:
             stato([f"ERRORE: {errore}", riprovo(errore)])
             print(f"giro non riuscito (dettaglio tecnico): {errore}".replace("\n", " "))

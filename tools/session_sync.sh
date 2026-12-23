@@ -24,7 +24,7 @@
 # B32: prima del rebase land chiede da sé la revisione firmata di work/<tema> (interruttore runs/revisione-land.txt).
 # K95: sempre con la chiave della casa (REVISORE_CHIAVE di chi lancia non conta), e di nuovo subito prima del push.
 # G58: la chiave si cerca nella cartella di casa dell'utente vero, detta dal sistema: la HOME di chi lancia non conta.
-# Variabili: DOC_OBBLIGATORIA=avviso (documenti solo avviso). SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
+# Variabili: SKIP_TESTS=1, SKIP_CHECKS=1 e i comandi REGOLE_CMD, DOC_CMD,
 # CHECK_CMD, TEST_CMD valgono SOLO con runs/cotti-ordini/EMERGENZA.txt di meno di 1 ora (e lo dicono a voce alta):
 # senza quel foglio vengono ignorati e girano i controlli veri.
 set -euo pipefail
@@ -315,7 +315,7 @@ case "$cmd" in
       fi
       base_ora="$(git -C "$wt" rev-parse origin/$BASE)"
       echo "Documentazione obbligatoria e numeri dei documenti ..."
-      (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata (DOC_OBBLIGATORIA=avviso solo per un periodo di prova): non pubblico"
+      (cd "$wt" && eval "$DOC_CMD") || die "la documentazione non è aggiornata: non pubblico"
       if [[ "$salta" == 0 && -f "$IMPORT/tools/prove_di_regola.py" ]]; then
         echo "Prove di regola ..."
         (cd "$wt" && eval "$REGOLE_CMD") || die "prove di regola fallite: non pubblico"
