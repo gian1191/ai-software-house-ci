@@ -59,7 +59,8 @@ COPIE_BUONE = 2  # sotto queste non si scende mai
 SETTIMANA = timedelta(days=6, hours=12)  # mezza giornata di margine: chi la lancia non è puntuale al secondo
 REGISTRO, TURNO = "oracle-posto.log", "oracle-posto.turno"
 CHIAVE_PUBBLICA = Path.home() / ".ssh" / "id_ed25519.pub"
-RIGA_ORARIO = ('30 12 * * * cd "$HOME/Ai-Software-House" && PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:'
+RIGA_ORARIO = ('30 12 * * * cd "$HOME/Ai-Software-House" && PATH="$HOME/bin:$HOME/.local/bin:'
+               '/opt/homebrew/bin:'  # solo-mac: ok (una cartella in più dove cercare «oci»: su Linux non c'è e si salta)
                '/usr/local/bin:$PATH" .venv/bin/python -m tools.oracle_posto copia')
 GUIDA_ORARIO = f"""La copia di scorta a orario (la accende solo Titolare, insieme al trasloco su Oracle):
 1. sul computer che la deve lanciare, uno solo, scrivi nel Terminale: crontab -e

@@ -335,6 +335,17 @@ class ConBrowserVero(unittest.TestCase):
         self.assertEqual(Esterno.colpi, [])
         self.assertGreater(esito["richieste_fermate"], 0)
 
+    def test_computer_lento_stessa_storia(self):
+        # ogni tocco risponde dopo quasi un secondo, come su un Mac carico: il gesto è fatto, non «non riuscito»
+        lenta = ("this.blur()", "<script>addEventListener('pointerdown',()=>{const f=performance.now()+900;"
+                                "while(performance.now()<f){}},true)</script>")
+        with tempfile.TemporaryDirectory() as d:
+            pagina = Path(d) / "index.html"
+            pagina.write_text(PULSANTE.format(azione=lenta[0]) + lenta[1], encoding="utf-8")
+            esito = rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=8)
+        self.assertEqual([g for g in esito["storia"] if "non riuscito" in g], [])
+        self.assertEqual(len(esito["storia"]), 8)
+
     def test_niente_scappa_alla_chiusura_della_pagina(self):
         # un messaggio mandato mentre la pagina si ricarica salta i controlli sulle richieste
         Esterno.colpi = []
