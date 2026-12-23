@@ -32,6 +32,16 @@ case "$PROJECT" in
   "$HOUSE"|"$HOUSE"/*) echo "Errore: il progetto non può essere la Ai-Software-House stessa." >&2; exit 1 ;;
 esac
 
+# Il progetto può averlo scritto un altro: se un file che stiamo per scrivere è un collegamento (una «freccia»), la
+# scrittura finirebbe in un altro posto del computer. Si guarda prima di toccare qualsiasi cosa.
+PY="$HOUSE/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+if [[ -L "$PROJECT/.gitignore" ]]; then
+  echo "Errore: nel progetto c'è una cosa che non mi torna: '.gitignore'. Può farmi scrivere in un altro posto del computer, e io scrivo solo dentro la cartella del progetto." >&2
+  echo "Mi fermo senza scrivere niente. Se il progetto è tuo, metti lì un file normale e rilancia." >&2
+  exit 1
+fi
+"$PY" "$HOUSE/tools/project_config.py" --controlla "$PROJECT" >/dev/null || exit 1
+
 command -v git >/dev/null || { echo "Errore: git non trovato." >&2; exit 1; }
 if [[ $NO_GITHUB -eq 0 ]]; then
   command -v gh >/dev/null || { echo "Errore: gh (GitHub CLI) non trovato." >&2; exit 1; }
@@ -49,12 +59,24 @@ tar -czf "$BACKUP" \
 cd "$PROJECT"
 
 # 2. Git
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-toplevel)" == "$PROJECT" ]]; then
+if git --git-dir="$PROJECT/.git" rev-parse --git-dir >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-toplevel)" == "$PROJECT" ]]; then
   echo "2/5 Il progetto è già un repository git: salto git init"
 else
   echo "2/5 git init"
   git init -q -b main
 fi
+# Una regola sola per tutto quello che viene dopo: git deve usare il deposito in «.git», già controllato, e questa cartella.
+# Se «.git» è rovinato («git init» non lo aggiusta) git ne userebbe un altro, trovato in cima al progetto o più in alto.
+SUO="$(git --git-dir="$PROJECT/.git" rev-parse --absolute-git-dir || true)"
+USATO="$(git rev-parse --absolute-git-dir || true)"
+CIMA="$(git rev-parse --show-toplevel || true)"
+if [[ -z "$SUO" || -z "$CIMA" || ! "$USATO" -ef "$SUO" || ! "$CIMA" -ef "$PROJECT" ]]; then
+  echo "Errore: git non usa la cartella '.git' di questo progetto, o lavora su un'altra cartella. Non ho salvato niente." >&2
+  echo "Di solito '.git' è rovinata: rimettila a posto o toglila (dentro c'è la storia dei salvataggi), poi rilancia." >&2
+  exit 1
+fi
+# Da qui in poi git non cerca più: se «.git» si rovina a metà strada si ferma, invece di usarne un altro.
+export GIT_DIR="$SUO" GIT_WORK_TREE="$PROJECT"
 # Più avanti serve «worktree list -z», che git conosce dalla versione 2.36 (2022): uno più vecchio risponde con
 # l'errore d'uso (129). Meglio saperlo adesso, prima di toccare i file del progetto e di salvare.
 vecchio=0
@@ -78,7 +100,6 @@ done
 
 # 3. house-config.json dall'esempio, con nome, repo, branch e comandi dedotti dal progetto
 #    (un file già presente non si tocca)
-PY="$HOUSE/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
 REPO_ARGS=()
 if [[ $NO_GITHUB -eq 0 ]] && ! git remote get-url origin >/dev/null 2>&1; then
   OWNER="$(gh api user -q .login 2>/dev/null || true)"

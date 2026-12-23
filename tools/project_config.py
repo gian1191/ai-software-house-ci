@@ -12,6 +12,7 @@ Solo libreria standard: lo usa anche scripts/import_project.sh, senza la .venv.
 
 Uso:
     python3 tools/project_config.py <percorso-progetto> [--github-repo owner/nome] [--force]
+    python3 tools/project_config.py <percorso-progetto> --controlla   # non scrive: guarda solo se ci si può scrivere
 """
 
 import argparse
@@ -27,6 +28,7 @@ import sys
 import tomllib
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 HOUSE_DIR = Path(__file__).resolve().parent.parent
@@ -37,6 +39,12 @@ sys.path.append(str(HOUSE_DIR / "tools" / "hooks"))
 import copertura_notte  # noqa: E402
 import copertura_nuovi  # noqa: E402  (la regola dei progetti nuovi)
 DEV_BRANCHES = ("sviluppo", "develop", "development", "dev")  # base delle PR, se esistono su origin
+# Le voci della configurazione di un deposito che possono far scrivere git in un altro posto (G74e).
+VOCI_DA_GUARDARE = (r"^(extensions\.|includeif\.|init\.templatedir$|fsmonitor\.socketdir$|gc\.repackfilterto$|lfs\.storage$"
+                    r"|http\.(.*\.)?savecookies$)")
+ESTENSIONI_BUONE = {f"extensions.{nome}" for nome in (
+    "noop", "noop-v1", "partialclone", "preciousobjects", "worktreeconfig", "objectformat", "compatobjectformat",
+    "relativeworktrees", "refstorage\nfiles", "refstorage\nreftable")}
 GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 
@@ -269,9 +277,124 @@ def segna_approvato(project: Path, contenuto: bytes, casa: Path) -> None:
     os.replace(provvisorio, ricordo)
 
 
+def _percorso_in(file: Path, base: Path, segno: str = "") -> Path | None:
+    """Il percorso scritto in un foglietto di git, letto come lo legge git: byte per byte, fino al primo zero."""
+    try:
+        testo = os.fsdecode(file.read_bytes()).removeprefix(segno).rstrip("\r\n").split("\0")[0]
+    except OSError:
+        return None
+    return (base / testo).resolve() if testo else None
+
+
+def _stesso_posto(uno: Path | None, altro: Path) -> bool:
+    return uno is not None and uno.exists() and uno.samefile(altro)
+
+
+def _config(file: Path, *domanda: str) -> str:
+    """Una domanda a un foglio di configurazione di git, fatta da fuori: un deposito rovinato non cambia la risposta."""
+    return _git(Path(file.anchor), "config", "-f", str(file), *domanda)
+
+
+def _riconosce(deposito: Path, project: Path) -> bool:
+    """Un deposito fuori dal progetto è davvero il suo (worktree o sottomodulo) solo se è lui a indicare il progetto."""
+    if _stesso_posto(_percorso_in(deposito / "gitdir", deposito), project / ".git"):
+        return True
+    scritte = (_config(deposito / nome, "core.worktree") for nome in ("config", "config.worktree"))
+    return any(_stesso_posto(deposito / cartella, project) for cartella in scritte if cartella)
+
+
+def _collegamento_buono(percorso: Path, arrivo: Path, project: Path, deposito: Path, comune: Path) -> bool:
+    """Passano solo due collegamenti: HEAD verso un ramo, e in «hooks» quelli verso un file di questo progetto.
+
+    Tutti gli altri no, nemmeno dentro «.git»: git, scrivendo in un file, ne cambierebbe un altro già controllato."""
+    if percorso in (deposito / "HEAD", comune / "HEAD"):
+        return arrivo.is_relative_to(comune / "refs" / "heads")
+    dentro = arrivo.is_relative_to(project) or (comune.name == ".git" and arrivo.is_relative_to(comune.parent))
+    return percorso.parent == comune / "hooks" and dentro and not arrivo.is_dir()
+
+
+def _collegamenti(radice: Path, chiuse: list[OSError]) -> Iterator[Path]:
+    """Tutti i collegamenti sotto questa cartella; in `chiuse` le cartelle che non si lasciano leggere."""
+    for cartella, sotto, file in os.walk(radice, onerror=chiuse.append):
+        yield from (percorso for nome in sotto + file if (percorso := Path(cartella, nome)).is_symlink())
+
+
+def _collegamento_fuori(project: Path, deposito: Path, comune: Path) -> str | None:
+    """Il primo collegamento che esce dalle cartelle dei dati di git, o la prima cartella che non si lascia leggere."""
+    chiuse: list[OSError] = []
+    for percorso in (p for radice in {deposito, comune} for p in _collegamenti(radice, chiuse)):
+        if not _collegamento_buono(percorso, percorso.resolve(), project, deposito, comune):
+            return os.path.relpath(percorso, project)
+    illeggibili = [str(e.filename) for e in chiuse if not isinstance(e, (FileNotFoundError, NotADirectoryError))]
+    return os.path.relpath(illeggibili[0], project) if illeggibili else None
+
+
+def _voce_fuori(file: Path) -> bool:
+    """La configurazione del deposito fa tenere a git dei dati in un altro posto, o forse sì e non lo sappiamo dire.
+
+    Le «extensions» cambiano dove stanno i dati: passano solo quelle conosciute, le nuove di domani no."""
+    voci = _config(file, "--includes", "-z", "--get-regexp", VOCI_DA_GUARDARE)
+    return any(voce not in ESTENSIONI_BUONE and voce.partition("\n")[0] not in ESTENSIONI_BUONE
+               for voce in voci.split("\0") if voce)
+
+
+def _deposito(cartella: Path, project: Path) -> Path | None:
+    """Dove git tiene i dati di questa cartella: il suo «.git», o il posto che «.git» indica e che indica lei.
+
+    None: il «.git» porta da un'altra parte. Se in una sottocartella indica un posto che non c'è, git non ci scrive."""
+    segno = cartella / ".git"
+    if segno.is_symlink():
+        return None
+    indicato = _percorso_in(segno, cartella, "gitdir: ") if segno.is_file() else None
+    if indicato is None or (cartella != project and not indicato.exists()):
+        return segno
+    return indicato if _riconosce(indicato, cartella) else None
+
+
+def _deposito_fuori(cartella: Path, project: Path) -> str | None:
+    """Come git_fuori, per il solo «.git» di questa cartella del progetto."""
+    deposito = _deposito(cartella, project)
+    if deposito is None:
+        return os.path.relpath(cartella / ".git", project)
+    comune = _percorso_in(deposito / "commondir", deposito) or deposito
+    # I dati in comune con un altro deposito ce li ha solo una worktree: tutti e due dentro il progetto o tutti e due fuori.
+    worktree = (deposito != cartella / ".git" and deposito.parent == comune / "worktrees"
+                and deposito.is_relative_to(project) == comune.is_relative_to(project))
+    segno = deposito / "commondir"  # un file con due nomi cambia quando git scrive nell'altro
+    if os.path.lexists(segno) and not (worktree and segno.lstat().st_nlink == 1):
+        return os.path.relpath(segno, project)
+    for file in (comune / "config", deposito / "config", deposito / "config.worktree"):
+        if _voce_fuori(file):
+            return os.path.relpath(file, project)
+    return _collegamento_fuori(project, deposito, comune)
+
+
+def git_fuori(project: Path) -> str | None:
+    """Il nome della cosa, in un «.git», che manderebbe le scritture di git in un posto che non è di questo progetto.
+
+    Si guardano anche i depositi nelle sottocartelle: git, salvando il progetto, aggiorna anche il loro indice."""
+    project = project.resolve()
+    for cartella, sotto, _ in os.walk(project):
+        sotto[:] = [nome for nome in sotto if nome != ".git"]
+        if nome := _deposito_fuori(Path(cartella), project):
+            return nome
+    return None
+
+
+def controlla(project: Path) -> None:
+    """Prima di importare: si ferma se una delle scritture dell'importazione uscirebbe dal progetto (ordine G74e)."""
+    nome = CONFIG_NAME if (project / CONFIG_NAME).is_symlink() else git_fuori(project)
+    if not nome and copertura_nuovi.e_nuovo(project):
+        nome = copertura_nuovi.copia_fuori(project)
+    if nome:
+        copertura_nuovi.ferma(nome)
+
+
 def ensure_config(project: Path, repo: str | None = None, force: bool = False) -> dict | None:
     """Scrive <progetto>/house-config.json se manca; restituisce la configurazione scritta, o None."""
     path = project / CONFIG_NAME
+    if path.is_symlink():  # anche verso un file che non esiste: scrivendo nascerebbe là
+        copertura_nuovi.ferma(CONFIG_NAME)
     if path.exists() and not force:
         return None
     config = infer_config(project, repo)
@@ -305,11 +428,15 @@ def main():
     parser.add_argument("project_path", type=Path)
     parser.add_argument("--github-repo", help="owner/nome, se origin non esiste ancora")
     parser.add_argument("--force", action="store_true", help="Sovrascrive un house-config.json esistente")
+    parser.add_argument("--controlla", action="store_true", help="Non scrive: dice solo se una scrittura uscirebbe")
     args = parser.parse_args()
     _load_env(HOUSE_DIR / ".env")
     project = args.project_path.expanduser().resolve()
     if not project.is_dir():
         sys.exit(f"Errore: '{project}' non è una cartella.")
+    if args.controlla:
+        controlla(project)
+        return
     config = ensure_config(project, args.github_repo, args.force)
     if config is None:
         print(f"{CONFIG_NAME} esiste già: lo lascio com'è (non cambia le regole degli aiutanti). "
