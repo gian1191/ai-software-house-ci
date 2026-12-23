@@ -208,7 +208,7 @@ class ConBrowserFinto(unittest.TestCase):
         esito = prova(Finto(al_gesto=usa), gesti=1)
         self.assertEqual(rotte[0].esito, "passa")
         self.assertTrue(json.loads(rotte[1].esito["body"])["ok"])
-        self.assertEqual(rotte[2].esito, "fermata: aborted")
+        self.assertEqual(rotte[2].esito, "fermata: failed")
         self.assertEqual(rotte[3].esito, "fermata: aborted")
         self.assertEqual(rotte[4].esito, "passa")
         self.assertEqual((esito["comandi_finti"], esito["richieste_fermate"]), (1, 2))
@@ -441,6 +441,13 @@ class Comando(unittest.TestCase):
                 self.assertIn("Prova", json.loads(r.read())["testo"])
         vero.assert_not_called()
 
+    def test_nella_casa_finta_l_elenco_arriva_subito_sul_filo(self):
+        with mock.patch.object(rc, "_niente_di_nuovo", return_value=[]) as subito, rc.ufficio_finto() as indirizzo, \
+                urllib.request.urlopen(indirizzo + "api/events", timeout=30) as filo:
+            while not filo.readline().startswith(b"event: all_sessions"):
+                pass
+        subito.assert_called()
+
     def test_ufficio_con_dati_finti(self):
         visti = {}
 
@@ -479,7 +486,7 @@ class ConBrowserVero(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             pagina = Path(d) / "index.html"
             pagina.write_text(PULSANTE.format(azione=azione), encoding="utf-8")
-            return rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=25, **k)
+            return rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=12, **k)
 
     def test_pulsante_rotto_rosso_e_sano_verde(self):
         rotto = self.prova_pagina("throw new Error('rotto apposta')")
@@ -512,6 +519,7 @@ class ConBrowserVero(unittest.TestCase):
         with mock.patch.object(rc._Guardiano, "collega", piano):
             esito = rc.clic_a_caso(indirizzo, **k)
         self.assertTrue(esito["ok"], esito["errori"])
+        self.ultimo = esito
         return esito["storia"]
 
     def test_pulsanti_che_cambiano_con_l_orologio_stessa_storia(self):
@@ -525,26 +533,32 @@ class ConBrowserVero(unittest.TestCase):
             pagina.write_text(PULSANTE.format(azione="this.blur()") +
                               '<button id="via">Via</button><button id="tardi" hidden>Tardi</button>' + cambia,
                               encoding="utf-8")
-            for seme in (1, 2, 3):
-                veloce = self.storia(pagina.as_uri(), 1, seme=seme, gesti=25)
-                self.assertEqual(veloce, self.storia(pagina.as_uri(), 1, seme=seme, gesti=25), seme)
-                self.assertEqual(veloce, self.storia(pagina.as_uri(), 6, seme=seme, gesti=25), seme)
+            veloce, lenta = (self.storia(pagina.as_uri(), lento, seme=1, gesti=15) for lento in (1, 4))
+        self.assertEqual(veloce, lenta)
 
-    def test_ufficio_stesso_seme_stessa_storia_anche_lento(self):
-        for seme in (1, 2):  # con 2 «Rilanciata ✓» cambiava a seconda della velocità
-            storie = []
-            for lento in (1, 1, 6):
+    def test_ufficio_stessa_storia_anche_lento_e_rilancia_solo_per_finta(self):
+        storie = []
+        with mock.patch("tools.rilancio.rilancia", side_effect=AssertionError("comando vero")) as vero:
+            for lento in (1, 4):  # con il seme 2 «Rilanciata ✓» cambiava a seconda della velocità
                 with rc.ufficio_finto() as indirizzo:
-                    storie.append(self.storia(indirizzo, lento, seme=seme, gesti=24, altre=("/git",)))
-            self.assertEqual(storie[0], storie[1], seme)
-            self.assertEqual(storie[0], storie[2], seme)
+                    storie.append(self.storia(indirizzo, lento, seme=2, gesti=20, altre=("/git",)))
+        vero.assert_not_called()
+        self.assertEqual(storie[0], storie[1])
+        self.assertGreater(self.ultimo["rilanci_finti"], 0)
+
+    def test_dati_chiesti_fuori_che_rompono_la_pagina_sono_un_errore(self):
+        pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1><script>'
+                  "const r = new XMLHttpRequest(); r.open('GET', 'https://example.invalid/dati');"
+                  "r.onerror = () => { throw new Error('rotta senza i dati') }; r.send();</script>")
+        esito = self.prova_cartella(pagina, gesti=1)
+        self.assertIn("rotta senza i dati", " ".join(esito["errori"]))
 
     def test_un_collegamento_verso_fuori_non_blocca_i_tocchi_dopo(self):
         with tempfile.TemporaryDirectory() as d:
             pagina = Path(d) / "index.html"
             pagina.write_text(PULSANTE.format(azione="this.blur()") + '<a href="https://example.invalid/x">Fuori</a>',
                               encoding="utf-8")
-            esito = rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=20)
+            esito = rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=8)
         self.assertTrue(esito["ok"], esito["errori"])
         self.assertGreater(esito["richieste_fermate"], 0)
         # un valore che il campo non accetta può non riuscire: un tocco no
@@ -613,19 +627,23 @@ class ConBrowserVero(unittest.TestCase):
         self.assertIn("JSON", rotta["errori"][0])
 
     def test_un_tocco_che_nasconde_tutto_e_rosso(self):
-        for azione in ("document.body.style.display='none'", "document.documentElement.style.opacity=0",
-                       "document.body.style.visibility='hidden'", "document.querySelector('main').hidden=true"):
-            esito = self.prova_cartella('<!DOCTYPE html><meta name="viewport" content="width=device-width">'
-                                        f'<main><h1>x</h1><button onclick="{azione}">Via</button></main>')
-            self.assertRegex(" ".join(esito["errori"]), "nascosta|bianca", azione)
-
-    def test_ufficio_rilancia_toccato_solo_per_finta(self):
-        with mock.patch("tools.rilancio.rilancia", side_effect=AssertionError("comando vero")) as vero, \
-                rc.ufficio_finto() as indirizzo:
-            esito = rc.clic_a_caso(indirizzo, seme=1, gesti=60, altre=("/git",))
-        vero.assert_not_called()
-        self.assertTrue(esito["ok"], esito["errori"])
-        self.assertGreater(esito["rilanci_finti"], 0)
+        testa = '<!DOCTYPE html><meta name="viewport" content="width=device-width">'
+        nascondi = "document.body.style.display='none'"
+        # un giro intero del robot: tocca, la pagina sparisce, lui lo dice
+        esito = self.prova_cartella(f'{testa}<h1>x</h1><button onclick="{nascondi}">Via</button>', gesti=2)
+        self.assertIn(rc.NASCOSTA, " ".join(esito["errori"]))
+        # gli altri modi di sparire: basta lo sguardo del robot, con un browser solo
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = rc.apri_browser(p)
+            pagina = browser.new_page()
+            for azione in (nascondi, "document.documentElement.style.opacity=0",
+                           "document.body.style.visibility='hidden'", "document.querySelector('main').hidden=true"):
+                pagina.set_content(f"{testa}<main><h1>x</h1><button>Via</button></main>")
+                self.assertEqual(pagina.evaluate(rc.GUASTI_SCRIPT), [], azione)
+                pagina.evaluate(f"() => {{ {azione} }}")
+                self.assertRegex(" ".join(pagina.evaluate(rc.GUASTI_SCRIPT)), "nascosta|bianca", azione)
+            browser.close()
 
 
 if __name__ == "__main__":

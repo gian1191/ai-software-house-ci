@@ -10,7 +10,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -23,13 +25,18 @@ import comune  # noqa: E402
 GUARDIANI_CHE_PROTEGGONO = ("revisione_land.py", "main_protetto.py", "revisione_protetta.py",
                             "comandi_distruttivi_hook.py", "cartella_condivisa.py")
 
+# Con un altro filo acceso (le prove lanciate tutte insieme) Python 3.12+ avvisa che `os.fork` è rischioso: non è il
+# guardiano che scrive. Si spegne solo quell'avviso: qualunque altra lettera su stderr resta e fa rossa la prova.
+AVVISO_FORK = r".*multi-threaded, use of fork\(\)"
+
 
 def esegui(da_evento, testo, **opzioni):
     """(uscita, stdout, stderr) di `comune.esegui` con `testo` come evento."""
     out, err = io.StringIO(), io.StringIO()
     with mock.patch.object(sys, "stdin", io.StringIO(testo)), mock.patch.object(sys, "stdout", out), \
             mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "argv", ["tools/hooks/finto.py"]):
-        with self_raises_exit() as uscita:
+        with warnings.catch_warnings(), self_raises_exit() as uscita:
+            warnings.filterwarnings("ignore", message=AVVISO_FORK, category=DeprecationWarning)
             comune.esegui(da_evento, **opzioni)
     return uscita.code, out.getvalue(), err.getvalue()
 
@@ -87,6 +94,16 @@ class NelDubbio(unittest.TestCase):
     def test_risposta_normale_non_cambia(self):
         self.assertEqual(esegui(lambda e: ("blocca", "no"), EVENTO_BASH, nel_dubbio="blocca"), (2, "", "no\n"))
         self.assertEqual(esegui(lambda e: None, EVENTO_BASH, nel_dubbio="blocca"), (0, "", ""))
+
+    def test_l_avviso_di_python_sul_fork_non_conta(self):
+        basta = threading.Event()
+        filo = threading.Thread(target=basta.wait)
+        filo.start()
+        self.addCleanup(filo.join)
+        self.addCleanup(basta.set)
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")  # acceso come quando gira sotto unittest, con qualunque lanciatore
+            self.assertEqual(esegui(lambda e: None, EVENTO_BASH, nel_dubbio="blocca"), (0, "", ""))
 
     def test_valore_sconosciuto_rifiutato(self):
         with self.assertRaises(ValueError):

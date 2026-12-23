@@ -609,7 +609,8 @@ class _Guardiano:
             self.fermate += 1
             # «aborted»: un cambio di pagina verso fuori si annulla e si resta dove si era. Con la risposta vuota (204)
             # Playwright 1.64 aspettava per sempre quel cambio di pagina, e ogni tocco dopo finiva il suo tempo
-            return rotta.abort("aborted")
+            # Per i dati chiesti dalla pagina resta «failed»: con «aborted» il suo «onerror» non partirebbe
+            return rotta.abort("aborted" if richiesta.is_navigation_request() else "failed")
         if richiesta.method not in ("GET", "HEAD"):
             self.finte += 1  # rilanci, pubblicazioni, «Ferma tutto»: mai al programma vero
             self.rilanci += urllib.parse.urlsplit(richiesta.url).path == "/api/rilancia"
@@ -690,14 +691,13 @@ def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, g
         except Exception:  # noqa: BLE001 - coperto, sparito o non scrivibile: non è un guasto della pagina
             nome += " (non riuscito)"
         storia.append(nome)
-        pagina.wait_for_timeout(70)
-        guardiano.calma(pagina)
+        guardiano.calma(pagina)  # comincia con una piccola attesa vera
         guardiano.guarda(pagina)
 
 
 def _apri(pagina, guardiano: _Guardiano, indirizzo: str) -> None:
     pagina.goto(indirizzo, wait_until="load")
-    pagina.wait_for_timeout(1000)
+    pagina.wait_for_timeout(500)
     guardiano.calma(pagina, 1500)
     guardiano.guarda(pagina)
 
