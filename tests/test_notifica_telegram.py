@@ -1,5 +1,6 @@
 import contextlib
 import io
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,10 +50,17 @@ class VersoTelegram(unittest.TestCase):
             notifica_mac.verso_telegram(NOTIFICA, esegui)
         self.assertEqual(esegui.call_args.args[0][1:], ["invia", "b", "a"])
 
+    def test_dice_se_e_partita(self):
+        for esito, atteso in ((0, True), (1, False)):
+            with self.subTest(esito=esito), mock.patch.object(notifica_mac, "sotto_prova", return_value=False), \
+                    mock.patch.object(notifica_mac.TELEGRAM.__class__, "exists", return_value=True):
+                finto = mock.Mock(return_value=subprocess.CompletedProcess([], esito))
+                self.assertIs(notifica_mac.verso_telegram(NOTIFICA, finto), atteso)
+
     def test_errore_dello_script_non_arriva_a_chi_chiama(self):
         with mock.patch.object(notifica_mac, "sotto_prova", return_value=False), \
                 mock.patch.object(notifica_mac.TELEGRAM.__class__, "exists", return_value=True):
-            notifica_mac.verso_telegram(NOTIFICA, mock.Mock(side_effect=OSError))
+            self.assertIs(notifica_mac.verso_telegram(NOTIFICA, mock.Mock(side_effect=OSError)), False)
 
 
 class MandaGiraATelegram(unittest.TestCase):
@@ -94,6 +102,32 @@ class MandaGiraATelegram(unittest.TestCase):
         lanciati, registro = self._senza_mac(telegram_c_e=False)
         self.assertEqual(len(lanciati), 1)
         self.assertIn("avviso non mandato", registro)
+
+    def _manda(self, mac, telegram):
+        """(risposta di manda, registro) quando la notifica del Mac finisce con `mac` e Telegram risponde `telegram`."""
+        corri = mock.Mock(return_value=subprocess.CompletedProcess([], mac)) if isinstance(mac, int) else mock.Mock(side_effect=mac)
+        with mock.patch.object(notifica_mac, "sotto_prova", return_value=False), \
+                mock.patch.object(notifica_mac, "_VERI", (corri,)), \
+                mock.patch.object(notifica_mac, "verso_telegram", return_value=telegram), \
+                mock.patch.object(notifica_cliccabile, "sostituisci", return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()) as registro:
+            return notifica_mac.manda(NOTIFICA, corri), registro.getvalue()
+
+    def test_la_risposta_e_vera_se_almeno_una_strada_funziona(self):
+        scaduto = subprocess.TimeoutExpired(["osascript"], 10)
+        for mac, telegram, risposta, frase in (
+                (0, True, True, ""), (0, None, True, ""), (0, False, True, "arrivata sul Mac, ma Telegram non l'ha presa"),
+                (1, True, True, "l'avviso va solo a Telegram"), (1, None, False, "avviso non mandato"),
+                (OSError, False, False, "Telegram non l'ha preso: avviso non mandato"), (scaduto, None, False, "avviso non mandato")):
+            with self.subTest(mac=mac, telegram=telegram):
+                esito, registro = self._manda(mac, telegram)
+                self.assertIs(esito, risposta)
+                self.assertEqual(registro, "") if not frase else self.assertIn(frase, registro)
+
+    def test_dentro_le_prove_e_con_un_finto_la_risposta_e_quella_vera(self):
+        self.assertIs(notifica_mac.manda(NOTIFICA), False)
+        self.assertIs(notifica_mac.manda(NOTIFICA, mock.Mock(return_value=None)), True)
+        self.assertIs(notifica_mac.manda(NOTIFICA, mock.Mock(return_value=subprocess.CompletedProcess([], 1))), False)
 
     def test_finto_esegui_non_gira_a_telegram(self):
         with mock.patch.object(notifica_mac, "verso_telegram") as verso:

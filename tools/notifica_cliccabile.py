@@ -29,6 +29,8 @@ _TITOLO_PREDEFINITO = "Casa"
 _NOTIFICA = "display " "notification "  # spezzata: la regola dei mittenti cerca la frase intera
 _PREFISSO_TITOLO = "with title "
 _MAX_ANTEPRIMA = 200
+_ULTIMA_RIGA = "Tu:"  # l'ultima riga di un avviso già semplice: cosa deve fare Titolare
+_LETTORE = json.JSONDecoder(strict=False)  # legge una frase tra virgolette e dice dove finisce (a capo compresi)
 # I lavori programmati partono con un PATH corto: qui Homebrew mette terminal-notifier (su Linux non esistono)
 PERCORSI_FISSI = ("/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier")
 
@@ -60,6 +62,40 @@ def _valore(testo: str, argomenti: list[str]) -> str:
     return letto if isinstance(letto, str) else testo
 
 
+def _pezzo(testo: str, argomenti: list[str]) -> tuple[str, str] | None:
+    """(valore, quello che resta) di una frase tra virgolette o di `(item N of argv)`; None se non si capisce dove finisce.
+
+    La frase finisce alla SUA virgoletta: così un avviso può contenere «with title» senza essere tagliato lì."""
+    testo = testo.lstrip(" ")
+    if testo.startswith("(item "):
+        numero, chiusa, resto = testo.partition(" of argv)")
+        return (_valore(numero + chiusa, argomenti), resto) if chiusa else None
+    if not testo.startswith('"'):
+        return None
+    try:
+        letto, fine = _LETTORE.raw_decode(testo)
+    except ValueError:
+        return None
+    return letto, testo[fine:]
+
+
+def _titolo_e_testo(dopo: str, argomenti: list[str]) -> tuple[str, str]:
+    """(titolo, testo) di quello che segue il comando di notifica; il titolo è vuoto se non c'è."""
+    letto = _pezzo(dopo, argomenti)
+    resto = letto[1].split("\n", 1)[0].strip(" ") if letto else ""
+    if letto and (not resto or resto.startswith((_PREFISSO_TITOLO, "sound name ", "subtitle "))):
+        prima, trovato, titolo = resto.partition(_PREFISSO_TITOLO)
+        testo = letto[0]
+    else:  # frase scritta senza virgolette, o con virgolette rotte dentro: il titolo è l'ultimo
+        prima, trovato, titolo = dopo.rpartition(" " + _PREFISSO_TITOLO)
+        testo = _valore(prima if trovato else dopo.split("\n", 1)[0], argomenti)
+    if not trovato:
+        return "", testo
+    if capito := _pezzo(titolo, argomenti):
+        return capito[0], testo
+    return _valore(titolo.split("\n", 1)[0].partition(" sound name ")[0], argomenti), testo  # il suono non è titolo
+
+
 def voce(comando: list[str]) -> tuple[str, str] | None:
     """(titolo, testo) di un comando osascript di notifica, in tutte le forme usate dalla casa; altrimenti None."""
     if not comando or Path(comando[0]).name != "osascript":
@@ -68,13 +104,7 @@ def voce(comando: list[str]) -> tuple[str, str] | None:
     inizio = script.find(_NOTIFICA)
     if inizio < 0:
         return None
-    dopo = script[inizio + len(_NOTIFICA):]
-    testo, trovato, titolo = dopo.partition(" " + _PREFISSO_TITOLO)
-    if not trovato:
-        testo, titolo = dopo.split("\n", 1)[0], ""
-    titolo = titolo.split("\n", 1)[0].partition(" sound name ")[0]  # il suono non fa parte del titolo
-    testo = _valore(testo, argomenti)
-    titolo = _valore(titolo, argomenti) if titolo else _TITOLO_PREDEFINITO
+    titolo, testo = _titolo_e_testo(script[inizio + len(_NOTIFICA):], argomenti)
     return (titolo or _TITOLO_PREDEFINITO), testo
 
 
@@ -109,10 +139,21 @@ def scrivi(titolo: str, testo: str, cartella: Path | None = None, adesso: dateti
     return file
 
 
+def _anteprima(testo: str) -> str:
+    """I primi caratteri del testo; se è lungo resta comunque l'ultima riga «Tu: …», che dice cosa fare."""
+    if len(testo) <= _MAX_ANTEPRIMA:
+        return testo
+    ultima = testo.rstrip().rpartition("\n")[2]
+    spazio = _MAX_ANTEPRIMA - len(ultima) - 2
+    if not ultima.startswith(_ULTIMA_RIGA) or spazio < _MAX_ANTEPRIMA // 4:
+        return testo[:_MAX_ANTEPRIMA]
+    return f"{testo[:spazio].rstrip()}…\n{ultima}"
+
+
 def comando_notifier(notifier: str, titolo: str, testo: str, file: Path) -> list[str]:
     """Comando terminal-notifier: anteprima corta, clic = apre il file in Visual Studio Code."""
     apri = f'open -a "{EDITOR}" {shlex.quote(str(file))}'
-    return [notifier, "-title", titolo, "-message", testo[:_MAX_ANTEPRIMA] or titolo, "-execute", apri]
+    return [notifier, "-title", titolo, "-message", _anteprima(testo) or titolo, "-execute", apri]
 
 
 def _nei_posti_fissi(percorsi: tuple[str, ...]) -> str | None:
@@ -136,16 +177,22 @@ def sostituisci(comando: list[str], cartella: Path | None = None, adesso: dateti
 TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"
 
 
+def riuscito(esito) -> bool:
+    """Vero se un programma lanciato è finito bene (o è partito e non lo si aspetta): solo un numero diverso da 0 è un no."""
+    codice = getattr(esito, "returncode", 0)
+    return not (isinstance(codice, int) and codice != 0)
+
+
 def inoltra_telegram(comando: list[str], esegui=subprocess.run) -> bool:
-    """Gira la notifica allo script Telegram (che filtra e fa i riepiloghi), in ogni forma di osascript."""
+    """Gira la notifica allo script Telegram (che filtra e fa i riepiloghi), in ogni forma di osascript.
+    Vero solo se lo script dice che è andata bene."""
     dati = voce(comando)
     if not dati or not TELEGRAM.exists():
         return False
     try:
-        esegui([str(TELEGRAM), "invia", dati[0], dati[1][:3500]], check=False, timeout=10, capture_output=True)
+        return riuscito(esegui([str(TELEGRAM), "invia", dati[0], dati[1][:3500]], check=False, timeout=10, capture_output=True))
     except (OSError, subprocess.SubprocessError):
         return False
-    return True
 
 
 def principale(argomenti: list[str], esegui=subprocess.run) -> int:
