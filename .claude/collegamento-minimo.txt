@@ -610,6 +610,14 @@ orchestrator.py
 README.md
 docs/architettura/02-agenti-e-modelli.md
 docs/guida/02-come-si-usa.md
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L375, ordine G87a)
+orchestrator.py
+tools/project_config.py
+README.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/06-configurazione-e-verifiche.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/02-come-si-usa.md
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L355, ordine O16)
 tools/render_check.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L343, ordine G39b)

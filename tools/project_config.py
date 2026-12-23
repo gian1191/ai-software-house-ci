@@ -288,7 +288,7 @@ def main():
         sys.exit(f"Errore: '{project}' non è una cartella.")
     config = ensure_config(project, args.github_repo, args.force)
     if config is None:
-        print(f"{CONFIG_NAME} esiste già: lo lascio com'è")
+        print(f"{CONFIG_NAME} esiste già: lo lascio com'è (non cambia le regole degli aiutanti)")
     else:
         print(f"Creato {project / CONFIG_NAME}\n{summary(config)}")
 
