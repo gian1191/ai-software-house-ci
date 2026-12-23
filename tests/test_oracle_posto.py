@@ -122,6 +122,8 @@ class Base(unittest.TestCase):
         self.chiave.write_text(f"ssh-ed25519 {SEGRETO}\n", encoding="utf-8")
         self.pause = []
         self.avvisi = []
+        self.adesso = ADESSO
+        self.avviso_parte = None  # quello che risponde l'avviso: False vuol dire «non è partito»
 
     def lancia(self, finto, *argomenti, dormi=None):
         uscita = io.StringIO()
@@ -130,7 +132,7 @@ class Base(unittest.TestCase):
         with redirect_stdout(uscita), redirect_stderr(uscita), \
                 mock.patch.object(op.sistema, "cartella_registri", return_value=self.cartella):
             codice = op.main(list(argomenti), esegui=finto, dormi=dormi or self.pause.append,
-                             avvisa=lambda *a: self.avvisi.append(a), adesso=lambda: ADESSO)
+                             avvisa=lambda *a: self.avvisi.append(a) or self.avviso_parte, adesso=lambda: self.adesso)
         registro = self.cartella / op.REGISTRO
         self.scritto = uscita.getvalue() + (registro.read_text(encoding="utf-8") if registro.exists() else "")
         # In ogni prova: niente chiavi e niente codici del conto, né a video, né nel registro, né nell'avviso.
@@ -330,6 +332,14 @@ class ChiediTest(Base):
         self.assertEqual(self.lancia(finto), 0)
         self.assertEqual(finto.quante("instance launch"), [])
         self.assertEqual(len(self.avvisi), 1)
+
+    def test_le_sottocartelle_si_rileggono_prima_di_ogni_richiesta(self):
+        # La sottocartella con la macchina compare mentre si aspetta.
+        finto = Finto(rifiuto(*ESAURITI), iam_compartment_list=[esito(), sottocartelle("ACTIVE")],
+                      compute_instance_list={SOTTO: esito([macchina(nome="altra")])})
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+        self.assertIn("si pagherebbe", self.scritto)
 
     def test_ricontrolla_prima_di_ogni_richiesta(self):
         elenchi = [esito(), esito([macchina()])]
@@ -608,6 +618,93 @@ class CopiaTest(Base):
         strana = {**copia(7), "time-created": SEGRETO}
         self.assertEqual(self.copia(strana), 1)
         self.assertEqual((self.fatte, self.tolte), (0, []))
+
+
+    def test_i_dischi_delle_sottocartelle_contano_anche_per_la_copia(self):
+        cambi = {"iam_compartment_list": sottocartelle("ACTIVE"),
+                 "bv_boot__volume_list": {CONTO: dischi(50)}, "bv_volume_list": {SOTTO: dischi(151)}}
+        self.assertEqual(self.copia(**cambi), 1)
+        self.assertEqual(self.fatte, 0)
+        self.assertIn("201 GB", self.avvisi[0][1])
+
+    def test_una_copia_che_sta_nascendo_vale_per_la_settimana(self):
+        for stato in ("CREATING", "REQUEST_RECEIVED"):
+            with self.subTest(stato=stato):
+                self.assertEqual(self.copia(copia(1, stato=stato), copia(10)), 0)
+                self.assertEqual(self.fatte, 0)
+
+    def test_dice_quante_copie_buone_restano(self):
+        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28, 35))), 0)
+        self.assertIn("buone rimaste: 4)", self.scritto)
+
+    def test_con_la_copia_della_settimana_i_dischi_non_si_controllano(self):
+        self.assertEqual(self.copia(copia(3), bv_volume_list=dischi(201)), 0)
+        self.assertEqual((self.fatte, self.avvisi), (0, []))
+
+
+class CopiaVecchiaTest(Base):
+    """O12d: se le copie non riescono da più di due settimane, Titolare lo viene a sapere."""
+
+    copia = CopiaTest.copia
+
+    def giorno(self, quanti, *copie):
+        """Un lancio «quanti» giorni dopo ADESSO; le copie restano quelle di prima."""
+        self.avvisi.clear()
+        self.adesso = ADESSO + timedelta(days=quanti)
+        self.assertEqual(self.copia(*copie), 0)
+        return [testo for _titolo, testo in self.avvisi]
+
+    def test_una_buona_di_quindici_giorni_avvisa_e_la_copia_si_fa_lo_stesso(self):
+        (testo,) = self.giorno(0, copia(15))
+        self.assertIn("La copia di scorta non riesce da 15 giorni", testo)
+        self.assertIn("\nTu: ", testo)
+        self.assertTrue(self.avvisi[0][0].startswith("Serve te"))
+        self.assertEqual(self.fatte, 1)
+        self.assertIn("la copia di scorta non riesce da 15 giorni", self.scritto)
+
+    def test_fino_a_quattordici_giorni_non_avvisa(self):
+        for giorni in (7, 13, 14):
+            with self.subTest(giorni=giorni):
+                self.assertEqual(self.giorno(0, copia(giorni)), [])
+
+    def test_conta_la_buona_piu_nuova_non_le_rotte_ne_quelle_che_nascono(self):
+        for stato in ("FAULTY", "CREATING", "REQUEST_RECEIVED"):
+            with self.subTest(stato=stato):
+                (self.cartella / op.RICORDO).unlink(missing_ok=True)
+                (testo,) = self.giorno(0, copia(30), copia(20), copia(1, stato=stato))
+                self.assertIn("da 20 giorni", testo)
+
+    def test_al_massimo_un_avviso_ogni_sette_giorni(self):
+        sul_conto = (copia(15), copia(1, stato="FAULTY"))
+        avvisati = [giorno for giorno in range(16) if self.giorno(giorno, *sul_conto)]
+        self.assertEqual(avvisati, [0, 7, 14])
+
+    def test_un_avviso_non_partito_si_riprova_il_giorno_dopo(self):
+        self.avviso_parte = False
+        self.assertEqual(len(self.giorno(0, copia(15))), 1)
+        self.avviso_parte = True
+        self.assertEqual(len(self.giorno(1, copia(15))), 1)
+        self.assertEqual(self.giorno(2, copia(15)), [])
+
+    def test_senza_nessuna_buona_conta_dal_primo_giorno_che_lo_vede(self):
+        rotta = copia(0, stato="FAULTY")
+        self.assertEqual(self.giorno(0), [])
+        self.assertEqual(self.giorno(14, rotta), [])
+        (testo,) = self.giorno(15, rotta)
+        self.assertIn("da 15 giorni", testo)
+        # Arriva una buona: si ricomincia a contare da capo.
+        self.assertEqual(self.giorno(22, copia(-21)), [])
+        self.assertEqual(self.giorno(30, rotta), [])
+        self.assertEqual(len(self.giorno(46, rotta)), 1)
+
+    def test_un_ricordo_rovinato_o_nel_futuro_non_zittisce(self):
+        domani = (ADESSO + timedelta(days=400)).date().isoformat()
+        for scritto in ("{rotto", "[]", '{"ultimo_avviso": 3, "senza_buone_da": "ieri"}',
+                        json.dumps({"ultimo_avviso": domani})):
+            with self.subTest(scritto=scritto):
+                (self.cartella / op.RICORDO).write_text(scritto, encoding="utf-8")
+                self.assertEqual(len(self.giorno(0, copia(15))), 1)
+                self.assertEqual(self.giorno(0, copia(15)), [])
 
 
 class AvvioTest(Base):
