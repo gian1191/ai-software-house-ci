@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import revisione_firma
+from tools import recinto, revisione_firma
 from tools.revisore_revisiona import revisiona
 
 
@@ -73,6 +73,21 @@ class TestRevisiona(unittest.TestCase):
     def _mock_raccogli_fail(self, radice: str, tema: str, richiesta: str, cartella_lavoro: str | None) -> str:
         """Mock raccogli che restituisce controlli NON superati."""
         return "Controlli NON superati: ci sono errori"
+
+    def test_k97_firma_ancora_con_la_chiave_della_casa(self):
+        """La chiave sta al suo posto nella cartella personale (finta): chiusa per il recinto, non per il Revisore."""
+        with tempfile.TemporaryDirectory() as utente:
+            chiave = Path(utente) / ".config" / "ai-house" / "revisore.key"
+            chiave.parent.mkdir(parents=True)
+            chiave.write_bytes(b"k" * 32)
+            with mock.patch.dict(os.environ, {"HOME": utente}):
+                os.environ.pop("REVISORE_CHIAVE", None)
+                self.assertTrue(any(posto in chiave.resolve().parents for posto in recinto.fogli_con_chiavi(Path(utente))))
+                approvato, _ = revisiona(self.radice, "prova", "richiesta", chiama=self._mock_chiama_approva,
+                                         raccogli=self._mock_raccogli_ok)
+        self.assertTrue(approvato)
+        dati = json.loads((Path(self.radice) / "runs/revisioni/prova.json").read_text(encoding="utf-8"))
+        self.assertEqual(revisione_firma.verifica(self.radice, "prova", dati["commit"], dati["impronta"], b"k" * 32), (True, ""))
 
     def test_approva_con_issues_vuoto(self):
         """Claude approva con issues vuoto -> (True, ...), file esiste, verifica ok."""

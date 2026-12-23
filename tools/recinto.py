@@ -550,8 +550,14 @@ def _case_utente() -> list[Path]:
 
 
 def fogli_con_chiavi(*case: Path) -> list[Path]:
-    """I posti con le chiavi nelle cartelle personali date: l'elenco unico, per ogni recinto (Mac e Linux, O05)."""
-    return [c / nome for c in case for nome in (*CARTELLE_CHIAVI, *ALTRE_CHIAVI)]
+    """I posti con le chiavi nelle cartelle personali date: l'elenco unico, per ogni recinto (Mac e Linux, O05).
+
+    K97: se uno è un collegamento c'è anche il posto vero, che è quello che il recinto confronta (non se porta a
+    /dev/null, come fa chi spegne un foglio: quello serve a tutti). In `.config` sta la
+    chiave del Revisore (`.config/ai-house`): non la legge nessun comando nel recinto, comunque sia scritto."""
+    posti = [c / nome for c in case for nome in (*CARTELLE_CHIAVI, *ALTRE_CHIAVI)]
+    veri = [v for v in map(_vero, posti) if v.is_dir() or v.is_file() or not v.exists()]
+    return list(dict.fromkeys([*posti, *veri]))
 
 
 def _sopra(*percorsi: Path) -> list[Path]:

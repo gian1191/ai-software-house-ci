@@ -28,6 +28,7 @@ TAGLI = ";&|()<>\n"
 SEPARATORI = {";", "&", "&&", "|", "||", "|&", "(", ")", ";;", "\n"}
 GREP = {"grep", "egrep", "fgrep", "rg"}
 GREP_ESPRESSIONE = {"-e", "--regexp"}
+ESPRESSIONE_ATTACCATA = re.compile(r"-[A-Za-z]*e.|--reg[exp]*=")  # K97: `-e.`, `--regexp=.` (anche accorciato)
 GREP_CON_VALORE = {"-A", "-B", "-C", "-m", "--max-count", "--context", "--after-context", "--before-context",
                    "-f", "--file"}  # il valore resta: -f legge un file
 GIT_CON_MESSAGGIO = {"commit", "tag", "notes", "merge"}
@@ -142,6 +143,7 @@ def _dopo_grep(parole, i, resto):
     con_espressione = False
     while i < len(parole) and parole[i] not in SEPARATORI:
         parola = parole[i]
+        con_espressione |= bool(ESPRESSIONE_ATTACCATA.match(parola))
         if parola in GREP_ESPRESSIONE and i + 1 < len(parole) and _testo_togliibile(parole[i + 1]):
             con_espressione, i = True, i + 2
         elif parola in GREP_CON_VALORE:
@@ -178,6 +180,48 @@ def _dopo_messaggio(parole, i, resto):
             resto.append(parola)
             i += 1
     return i
+
+
+# K97: gli strumenti Grep e Glob. Grep legge i file, anche quelli nascosti sotto la cartella da cui parte: non parte né
+# dentro la cartella della chiave né da una che la contiene. Glob dà solo i nomi: si ferma quando cerca lì dentro.
+CASA_DELLA_CHIAVE = "~/.config/ai-house"
+SPAZI = " \t\n\v\f\r\x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr, range(0x2000, 0x200b)))
+MOTIVO_RICERCA = ("Questa ricerca passa dalla cartella della chiave del Revisore, che non si legge. "
+                  "Cerca in una cartella più piccola, per esempio quella del progetto. "
+                  "Cercare la parola 'revisore.key' nel codice si può.")
+
+
+def _stesso_posto(uno, altro):
+    """La stessa cartella, anche con un altro nome: sul disco del Mac maiuscole e minuscole sono uguali."""
+    try:
+        return os.path.samefile(uno, altro)
+    except OSError:
+        return False  # una delle due non c'è
+
+
+def _dentro(cartella, sopra):
+    """Vero se `cartella` è `sopra` o ci sta dentro."""
+    while not _stesso_posto(cartella, sopra):
+        cartella, prima = os.path.dirname(cartella), cartella
+        if cartella == prima:
+            return False
+    return True
+
+
+def _ricerca_vietata(strumento, dati, cartella):
+    """Il blocco per una ricerca che arriva alla chiave, oppure None. Il testo cercato da Grep è solo testo."""
+    percorso, filtro = (dati.get(nome) or "" for nome in ("path", "glob" if strumento == "Grep" else "pattern"))
+    if not isinstance(percorso, str) or not isinstance(filtro, str):
+        raise TypeError("la ricerca non è un testo")  # nel dubbio il guardiano ferma
+    percorso, filtro = percorso.strip(SPAZI), filtro.strip(SPAZI)  # lo strumento li toglie prima di aprire
+    partenza = os.path.join(cartella, os.path.expanduser(percorso))
+    if strumento == "Glob":  # il modello può portare altrove: conta la parte prima del primo jolly
+        partenza = os.path.join(partenza, os.path.expanduser(re.split(r"[*?\[{]", filtro)[0]))
+    partenza, chiave = os.path.realpath(partenza), os.path.realpath(os.path.expanduser(CASA_DELLA_CHIAVE))
+    if (any(p in testo.casefold() for p in SEGRETI for testo in (percorso, filtro)) or _dentro(partenza, chiave)
+            or (strumento == "Grep" and _dentro(chiave, partenza))):
+        return ("blocca", MOTIVO_RICERCA)
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -375,6 +419,8 @@ def da_evento(evento):
     tool_input = evento.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = {}
+    if strumento in ("Grep", "Glob"):
+        return _ricerca_vietata(strumento, tool_input, evento.get("cwd") or "")
     percorso = tool_input.get("file_path")
     if percorso is None:
         percorso = tool_input.get("notebook_path")
