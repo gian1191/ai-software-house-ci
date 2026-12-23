@@ -1814,6 +1814,23 @@ RIGA_TROPPO_LUNGA = (f"riga con più di {MASSIMO_RIGA} caratteri: non si può co
                      "Va divisa in righe più corte, o il file va tolto dal lavoro")
 
 
+def _chiavi_vere(riga: str, forma: re.Pattern[str]) -> Iterator[tuple[int, int]]:
+    """Dove comincia e dove finisce ogni chiave vera di questa forma nella riga: tutte, non solo la prima (G39c).
+
+    Un valore finto da esempio si salta, ma si guarda anche quello che gli sta dentro o attaccato
+    (per esempio un commento in fondo alla riga)."""
+    da = 0
+    while trovato := forma.search(riga, da):
+        gruppo = trovato.lastindex or 0
+        inizio, fine = trovato.span(gruppo)
+        finti = list(PLACEHOLDER_RE.finditer(riga, inizio, fine))
+        if not finti:
+            yield inizio, fine
+            da = fine
+        else:  # senza gruppo si riparte dopo l'ultimo pezzo finto: prima ogni risultato lo avrebbe ancora dentro
+            da = inizio if gruppo else finti[-1].end()
+
+
 def _tipo_segreto(riga: str) -> str | None:
     """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano).
 
@@ -1823,8 +1840,7 @@ def _tipo_segreto(riga: str) -> str | None:
     if len(riga) > MASSIMO_RIGA:
         return RIGA_TROPPO_LUNGA
     for kind, pattern in SECRET_PATTERNS:
-        match = pattern.search(riga)
-        if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
+        if next(_chiavi_vere(riga, pattern), None):
             return kind
     return None
 
@@ -1839,17 +1855,19 @@ def find_secrets_testo(testo: str, nome: str = "registro") -> list[dict]:
 
 def copri_segreti(testo: str) -> str:
     """B96: il testo con ogni chiave coperta: restano i primi 4 caratteri e «…». Il resto non cambia."""
-    def copri(match: re.Match) -> str:
-        gruppo = match.lastindex or 0
-        segreto = match.group(gruppo)
-        if PLACEHOLDER_RE.search(segreto):
-            return match.group(0)
-        inizio, fine = match.start(gruppo) - match.start(), match.end(gruppo) - match.start()
-        return match.group(0)[:inizio] + segreto[:4] + "…" + match.group(0)[fine:]
     righe = (testo or "").split("\n")
     for _, pattern in SECRET_PATTERNS:
-        righe = [pattern.sub(copri, riga) for riga in righe]
+        righe = [_copri_riga(riga, pattern) for riga in righe]
     return "\n".join(righe)
+
+
+def _copri_riga(riga: str, forma: re.Pattern[str]) -> str:
+    """La riga con ogni chiave vera di questa forma coperta."""
+    pezzi, arrivato = [], 0
+    for inizio, fine in _chiavi_vere(riga, forma):
+        pezzi += [riga[arrivato:inizio], riga[inizio:fine][:4], "…"]
+        arrivato = fine
+    return "".join(pezzi) + riga[arrivato:]
 
 
 def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
