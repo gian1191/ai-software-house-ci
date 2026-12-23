@@ -418,7 +418,7 @@ OPZIONI = {
                    " draft fill web prerelease latest verify-tag generate-notes squash merge rebase delete-branch auto admin"),
 }
 APRE_L_EDITOR = re.compile(r"--edit(?:or)?|-[a-df-zA-Z]*e[a-zA-Z]*")
-SI_ALLARGA = re.compile(r"^\"?[$`]|[*?\[{]")  # la shell può metterci al posto altre parole, anche un'opzione
+SI_ALLARGA = re.compile(r"(?:^\"?[$`])|[*?\[{]")  # la shell può metterci al posto altre parole, anche un'opzione
 
 
 class _Lettura:
@@ -505,7 +505,8 @@ ATOMO = re.compile(r"\\\n|(?P<codice>\\(?:x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[
 # `~+` e `~-` sono la cartella di adesso e quella di prima; `${X:-$(…)}` ha la graffa che si chiude più avanti
 ALTRI_ATOMI = {"codice": [UNO], "uno": [UNO], "nega": [STELLA], "ignoto": [TUTTO], "qui": PUNTO, "aperta": [("=", "{"), TUTTO]}
 VALORE = re.compile(r"[\"']?([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(.*)", re.S)
-NOME_NUDO = re.compile(r"(?<![\w${!#])(?!(?:(?<=\bfor )|(?<=\bselect ))\w+\s+in\b)[A-Za-z_]\w*(?!\w|\+?=)")
+NOME = re.compile(r"\b[A-Za-z_]\w*")
+PRIMA_DEL_CICLO = re.compile(r"\b(?:for|select) \Z")
 # con queste opzioni un `*` prende anche i nomi che cominciano con un punto
 ANCHE_NASCOSTI = re.compile(r"(?i:\bsetopt\b|\bshopt\b|globdots|GLOBIGNORE|\b(?:set|zsh) +[-+]\w*4)|"
                             r"(?<=[^\s$])\([\w.,^]{0,9}D[\w.,^]{0,9}\)")
@@ -542,7 +543,7 @@ class _Contesto:
 
     def __init__(self, cartella, comando=""):
         self.basi, self.valori, self.passi = [_normale(_atomi_fissi(cartella))], {}, PASSI
-        self.nude = set(NOME_NUDO.findall(comando))
+        self.nude = set(_nomi_nudi(comando))
         self.nascosti = bool(ANCHE_NASCOSTI.search(re.sub(r"[\"'\\_]", "", comando)))
 
     def paga(self, quanti):
@@ -1004,17 +1005,35 @@ class _Ricompone:
         return nome in CERCA_DA_SOLO and _tocca(PUNTO, self.contesto) == CARTELLA
 
 
+def _nomi_nudi(comando):
+    """I nomi scritti senza `$` davanti e senza `=` dopo; quello di `for x in …` non conta."""
+    nomi = list(NOME.finditer(comando))
+    for nome, dopo in zip(nomi, [*nomi[1:], None]):
+        da, a = nome.span()
+        if comando[max(da - 1, 0):da] in ("$", "{", "!", "#") or comando.startswith(("=", "+="), a):
+            continue
+        prima_di_in = dopo is not None and dopo.group() == "in" and comando[a:dopo.start()].isspace()
+        if not (prima_di_in and PRIMA_DEL_CICLO.search(comando[max(da - 8, 0):da])):
+            yield nome.group()
+
+
 def _testi_incollati(comando):
     """Dove cominciano e finiscono i testi di `<<EOF … EOF`. Se la riga di fine manca non è un testo."""
     righe, da, testi = {}, 0, []
     for riga in comando.split("\n"):
         righe.setdefault(riga.strip(), []).append(da)
         da += len(riga) + 1
-    for apre in re.finditer(r"<<-?[ \t]*[\"'\\]?(\w+)[^\n]*\n", comando):
+    inizio = 0  # la riga dopo l'ultimo `<<EOF` letto: di ogni riga conta solo il primo
+    for apre in re.finditer(r"<<-?[ \t]*[\"'\\]?(\w+)", comando):
+        if apre.start() < inizio:
+            continue
+        inizio = comando.find("\n", apre.end()) + 1
+        if not inizio:
+            break
         fini = righe.get(apre[1], [])
-        numero = bisect.bisect_left(fini, apre.end())
+        numero = bisect.bisect_left(fini, inizio)
         if numero < len(fini) and not (testi and apre.start() < testi[-1][1]):
-            testi.append((apre.end(), fini[numero]))
+            testi.append((inizio, fini[numero]))
     return testi
 
 

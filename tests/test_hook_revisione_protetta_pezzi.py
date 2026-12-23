@@ -737,14 +737,46 @@ set -euo pipefail; for f in ~/*/x; do echo $f; done""".split("\n")
     def test_un_testo_ripetuto_non_costa_il_quadrato(self):
         """Lo stesso lavoro in dieci pezzi o tutto insieme: sano = 1 volta, il tetto è largo."""
 
-        def tempo(volte, quante):
+        def tempo(testo, volte, quante):
             inizio = time.process_time()
             for _ in range(volte):
-                guardiano.decidi("Bash", "", "ls runs/*\n" * quante)
+                lavoro(testo * quante)
             return time.process_time() - inizio
 
-        pezzi, intero = (min(tempo(*giro) for _ in range(3)) for giro in ((10, 1000), (1, 10_000)))
-        self.assertLess(intero, pezzi * 5)
+        def decide(testo):
+            guardiano.decidi("Bash", "", testo)
+
+        for lavoro, testo, quante in (
+            (decide, "ls runs/*\n", 1000),
+            (guardiano._testi_incollati, "<<a", 10_000),
+            (lambda testo: list(guardiano._nomi_nudi(testo)), "for a \t", 10_000),
+        ):
+            with self.subTest(testo=testo):
+                pezzi, intero = (min(tempo(testo, *giro) for _ in range(3)) for giro in ((10, quante), (1, 10 * quante)))
+                self.assertLess(intero, pezzi * 5)
+
+    def test_i_nomi_nudi_e_i_testi_incollati(self):
+        for comando, attesi in (
+            ("for a in b", ["for", "in", "b"]),
+            ("for a\n in b; select c in d", ["for", "in", "b", "select", "in", "d"]),
+            ("xfor a in b", ["xfor", "a", "in", "b"]),
+            ("for a inn", ["for", "a", "inn"]),
+            ("for a; in", ["for", "a", "in"]),
+            ("for a=in b", ["for", "in", "b"]),
+            ("$a ${b} !c #d e= f+=1 9g h", ["h"]),
+        ):
+            with self.subTest(comando=comando):
+                self.assertEqual(list(guardiano._nomi_nudi(comando)), attesi)
+        for comando, attesi in (
+            ("cat <<A <<B\nx\nA\nls", [(12, 14)]),
+            ("cat <<A\nx", []),
+            ("cat <<A", []),
+            ("A\ncat <<A", []),
+            ("cat <<A <<B\nx\nB", []),
+            ("cat <<A\n<<B\nA\ncat <<-'B'\ny\nB", [(8, 12), (25, 27)]),
+        ):
+            with self.subTest(comando=comando):
+                self.assertEqual(guardiano._testi_incollati(comando), attesi)
 
     def test_i_percorsi_di_read_e_write(self):
         blocco = ("blocca", guardiano.MOTIVO)
