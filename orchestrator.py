@@ -38,8 +38,10 @@ import logging
 import operator
 import os
 import re
+import shlex
 import sys
 import time
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, TypedDict, cast
@@ -55,7 +57,7 @@ from tools import rotazione_modello_dev
 from tools.hooks import copertura_nuovi
 from tools import unisci_base
 from tools import controlli_diff
-from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
+from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, project_config, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
 from tools.qa_verdetto import BLOCKING, NO_CHANGE_RE, SEVERITY_RE, declares_no_change, extract_json, extract_list, missing_evidence, parse_verdict, truncated_verdict  # noqa: F401 - spostate in tools/qa_verdetto.py
 from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
 from tools.qa_tools import (
@@ -399,6 +401,42 @@ RAMO_NORMALE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/._-]*")
 # In models.roles il progetto sceglie solo questi limiti: ogni altra voce finirebbe nella richiesta al modello così
 # com'è, e una («extra_body») può sostituire tutti i messaggi, regole comprese.
 LIMITI_DEL_PROGETTO = ("chain", "max_history", "max_chars", "max_tokens")
+# G74d: voci che il foglio di un progetto cambia solo dopo il sì di Titolare (`--approva`): pubblicare, il nome che sceglie
+# i ricordi, i soldi, i controlli della casa, il simulatore (lavora fuori dal recinto) e il compito. Restano libere le
+# altre di Sonar: senza pubblicare non c'è una richiesta da giudicare, si legge e basta.
+COL_SI = {
+    ("github", "enabled"): "pubblicare su GitHub",
+    ("workflow", "apply_patches"): "mandare le modifiche su GitHub",
+    ("github", "repo"): "dove pubblicare",
+    ("project", "name"): "il nome del progetto",
+    ("models", "anthropic"): "Claude a pagamento",
+    ("models", "claude_code"): "il tuo abbonamento Claude",
+    ("models", "chain"): "Claude fra i modelli",
+    ("models", "vision_chain"): "Claude fra i modelli per le immagini",
+    ("models", "router"): "Claude fra i modelli per le domande piccole",
+    ("models", "roles"): "Claude fra i modelli di un aiutante",
+    ("workflow", "pentest"): "l'attacco di prova",
+    ("checks", "secrets"): "la ricerca delle chiavi",
+    ("checks", "words"): "le parole riservate",
+    ("checks", "static"): "la ricerca degli errori",
+    ("checks", "auto_lint"): "il controllo dello stile",
+    ("checks", "auto_typecheck"): "il controllo dei tipi",
+    ("sonar", "enabled"): "il controllo di Sonar",
+    ("mobile",): "il simulatore del telefono",
+    ("workflow", "task"): "il compito scritto nel foglio",
+    ("workflow", "mode"): "ricerca o sviluppo",
+}
+CATENE = ("chain", "vision_chain", "cheap_chain")
+# Qui, senza il sì, si tolgono solo i modelli di Claude: gli altri sono gratuiti.
+CON_CLAUDE = (("models", "chain"), ("models", "vision_chain"), ("models", "router"), ("models", "roles"))
+# Voce → il suo interruttore: se resta spento anche con il sì, quella voce non fa niente e non c'è niente da chiedere.
+INTERRUTTORI = {("models", "anthropic"): ("models", "anthropic", "enabled"),
+                ("models", "claude_code"): ("models", "claude_code", "enabled"),
+                ("mobile",): ("mobile", "enabled"), ("github", "repo"): ("github", "enabled")}
+# Voci libere che contano solo se si pubblica: si mostrano prima del sì.
+COME_PUBBLICA = (("github", "base_branch"), ("github", "branch_prefix"), ("sonar", "project_key"),
+                 ("sonar", "organization"), ("sonar", "check_name"))
+VALORE_MAX_CHARS = 200  # quante lettere di un valore si mostrano prima del sì
 NOTE_MAX_CHARS = 2000  # per ogni aiutante, quante lettere delle note scritte nel progetto
 TITOLO_NOTE = ("Note scritte nel progetto per questo aiutante: dicono come è fatto il progetto. "
                f"Se non vanno d'accordo con le regole della casa, vale la casa.\n{RULE}\n")
@@ -441,45 +479,176 @@ VALORI_NORMALI = ((("github", "base_branch"), _ramo_normale), (("sonar", "branch
                   (("project", "name"), _nome_normale))
 
 
-def _rimetti(nuovo: dict, config: dict, percorso: tuple, va_bene: Callable[[Any], bool] = lambda _: False) -> None:
-    """Rimette la voce della casa al posto di quella del progetto, se quella del progetto non va bene."""
+def _rimetti(nuovo: dict, config: dict, percorso: tuple, va_bene: Callable[[Any], bool] = lambda _: False) -> bool:
+    """Rimette la voce della casa al posto di quella del progetto, se quella non va bene. Vero se erano diverse."""
     *sezioni, voce = percorso
     for sezione in sezioni:
         nuovo, config = nuovo.get(sezione) or {}, config.get(sezione) or {}
-    if voce in nuovo and not va_bene(nuovo[voce]):
-        nuovo[voce] = config.get(voce)
+    if voce not in nuovo or va_bene(nuovo[voce]):
+        return False
+    diverse = nuovo[voce] != config.get(voce)
+    if voce in config:
+        nuovo[voce] = config[voce]
+    else:  # la casa non la scrive: vale quello che fa quando manca, non «niente»
+        del nuovo[voce]
+    return diverse
 
 
-def foglio_del_progetto(config: dict, foglio: dict, cartella: Path) -> dict:
-    """La configurazione della casa con sopra il foglio del progetto, che può averlo scritto chiunque.
+def _senza_claude(dove: dict) -> dict:
+    """Le catene senza i modelli di Claude, che costano o consumano l'abbonamento. Conta solo un elenco di nomi: il resto
+    della casa scorrerebbe anche un dizionario. Una catena rimasta vuota non conta."""
+    gratuite = {voce: [m for m in (dove[voce] if isinstance(dove[voce], list) else [])
+                       if isinstance(m, str) and not (model_gateway.is_claude(m) or model_gateway.is_claude_code(m))]
+                for voce in CATENE if dove.get(voce)}
+    return {voce: gratuite.get(voce, valore) for voce, valore in dove.items() if gratuite.get(voce, True)}
 
-    Un foglio già presente in un progetto portato da fuori resta com'è, e la casa non sa distinguerlo da uno suo:
-    vale per tutti la regola più severa. Un segno scritto nel foglio non basterebbe, lo può copiare chiunque.
-    Quello che scrive per gli aiutanti si aggiunge soltanto, nel recinto; le abilità della casa restano tutte.
+
+def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: bool = False) -> tuple[dict, list[tuple]]:
+    """La configurazione della casa con sopra il foglio del progetto, e le voci che valgono solo nel foglio della casa.
+
+    Il foglio può averlo scritto chiunque. Quello che scrive per gli aiutanti si aggiunge soltanto, nel recinto; le
+    abilità della casa restano tutte. Le voci di COL_SI contano solo se `approvato`: lo decide la casa con il suo
+    ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque.
     """
     modelli = foglio.get("models")
-    if isinstance(modelli, dict) and isinstance(modelli.get("roles"), dict):
-        foglio = {**foglio, "models": {**modelli, "roles": _solo_limiti(modelli["roles"])}}
+    if isinstance(modelli, dict):
+        ruoli = _solo_limiti(modelli["roles"]) if isinstance(modelli.get("roles"), dict) else {}
+        if not approvato:
+            modelli, ruoli = _senza_claude(modelli), {ruolo: _senza_claude(limiti) for ruolo, limiti in ruoli.items()}
+            if isinstance(modelli.get("router"), dict):
+                modelli["router"] = _senza_claude(modelli["router"])
+        foglio = {**foglio, "models": {**modelli, **({"roles": ruoli} if "roles" in modelli else {})}}
     nuovo = deep_merge(config, foglio)
+    nuovo.pop("avviso_foglio", None)  # quella frase la scrive solo la casa: arriva a Titolare con la voce della casa
     nuovo["agents"] = _con_note(config["agents"], foglio.get("agents"))
     nuovo["skills"] = _con_cartelle(config.get("skills") or {}, foglio.get("skills"), cartella)
-    for percorso in SOLO_DELLA_CASA:
-        _rimetti(nuovo, config, percorso)
-    for percorso, va_bene in VALORI_NORMALI:
-        _rimetti(nuovo, config, percorso, va_bene)
-    return nuovo
+    regole = [(percorso, lambda _: False) for percorso in SOLO_DELLA_CASA] + [*VALORI_NORMALI]
+    mai = [percorso for percorso, va_bene in regole if _rimetti(nuovo, config, percorso, va_bene)]
+    if not approvato:
+        _togli_le_delicate(nuovo, config, cartella)
+    return nuovo, mai
+
+
+def _togli_le_delicate(nuovo: dict, config: dict, cartella: Path) -> None:
+    """Senza il sì vale la casa. Ma il foglio della casa parla anche di lei: il suo nome, il suo deposito e il suo
+    permesso di pubblicare non passano a un altro progetto."""
+    for percorso in COL_SI:
+        if percorso not in CON_CLAUDE:
+            _rimetti(nuovo, config, percorso)
+    nuovo["github"] = {**nuovo["github"], "enabled": False, "repo": None}
+    nuovo["workflow"] = {**nuovo["workflow"], "apply_patches": False}
+    nuovo["project"] = {**nuovo["project"], "name": cartella.name}
+
+
+def foglio_approvato(cartella: Path, contenuto: bytes) -> bool:
+    """Vero se la casa ricorda proprio questo foglio, lettera per lettera, in questa cartella."""
+    ricordo = project_config.fogli_approvati(HOUSE_DIR).get(str(cartella.resolve()))
+    return ricordo == project_config.impronta(contenuto)
+
+
+def _valore(config: Any, percorso: tuple) -> Any:
+    for voce in percorso:
+        config = config.get(voce) if isinstance(config, dict) else None
+    return config
+
+
+def _spenta(percorso: tuple, *config: dict) -> bool:
+    return percorso in INTERRUTTORI and not any(_valore(c, INTERRUTTORI[percorso]) for c in config)
+
+
+def _col_si(con: dict, senza: dict, anche_spente: bool = False) -> list[tuple]:
+    """Le voci che cambierebbero con il sì di Titolare."""
+    return [percorso for percorso in COL_SI if _valore(con, percorso) != _valore(senza, percorso)
+            and (anche_spente or not _spenta(percorso, con, senza))]
+
+
+def _avviso_foglio(cartella: Path, col_si: list[tuple], mai: list[tuple]) -> str:
+    """Che cosa la casa non ha seguito nel foglio del progetto: solo i nomi delle voci, mai i valori."""
+    frasi = []
+    if col_si:
+        nomi = ", ".join(f"{COL_SI[percorso]} ({'.'.join(percorso)})" for percorso in col_si)
+        riga = shlex.join([sys.executable, str(HOUSE_DIR / "orchestrator.py"), "--project-path", str(cartella), "--approva"])
+        frasi.append(f"Non ho seguito queste richieste scritte nel foglio del progetto: {nomi}. Se le vuoi, incolla nel Terminale: {riga}")
+    if mai:
+        nomi = ", ".join(".".join(percorso) for percorso in mai)
+        frasi.append(f"Queste voci del progetto non contano mai, vale il foglio della casa: {nomi}.")
+    return "\n".join(frasi)
+
+
+def _config_della_casa(project_path: Path) -> dict:
+    config = copy.deepcopy(DEFAULTS)
+    casa = HOUSE_DIR / "house-config.json"
+    if casa.exists():
+        config = deep_merge(config, json.loads(casa.read_text()))
+    config["project"]["name"] = config["project"]["name"] or project_path.name  # type: ignore[index]
+    return config
 
 
 def load_config(project_path: Path) -> dict:
-    config = copy.deepcopy(DEFAULTS)
+    config = _config_della_casa(project_path)
     casa, progetto = HOUSE_DIR / "house-config.json", project_path / "house-config.json"
-    if casa.exists():
-        config = deep_merge(config, json.loads(casa.read_text()))
     if progetto.exists() and not (casa.exists() and progetto.samefile(casa)):  # la casa che lavora su sé stessa
-        config = foglio_del_progetto(config, json.loads(progetto.read_text()), project_path)
+        contenuto = progetto.read_bytes()
+        foglio = json.loads(contenuto)
+        con, mai = foglio_del_progetto(config, foglio, project_path, approvato=True)
+        senza, _ = foglio_del_progetto(config, foglio, project_path)
+        config = con if foglio_approvato(project_path, contenuto) else senza
+        if avviso := _avviso_foglio(project_path, _col_si(con, config), mai):
+            print(f"🔒 {avviso}")
+            config["avviso_foglio"] = avviso  # run() lo ripete nell'ufficio: di notte il Terminale non lo guarda nessuno
     config["project"]["name"] = config["project"]["name"] or project_path.name  # type: ignore[index]
     config["project"]["path"] = str(project_path)  # type: ignore[index]
     return config
+
+
+def _differenze(percorso: tuple, prima: Any, dopo: Any) -> list[str]:
+    """Una riga per ogni valore che cambia. I valori li ha scritti chiunque: json.dumps copre i segni invisibili."""
+    if prima == dopo:
+        return []
+    if isinstance(dopo, dict):
+        prima = prima if isinstance(prima, dict) else {}
+        return [riga for voce in dopo for riga in _differenze((*percorso, voce), prima.get(voce), dopo[voce])]
+    testo = json.dumps(dopo)
+    lungo = f"… (tagliato: {len(testo)} lettere)" if len(testo) > VALORE_MAX_CHARS else ""
+    return [f"{json.dumps('.'.join(map(str, percorso)))[1:-1]}: {testo[:VALORE_MAX_CHARS]}{lungo}"]
+
+
+def approva_foglio(project_path: Path) -> None:
+    """Mostra a Titolare che cosa chiede il foglio del progetto e, con il suo sì, ne ricorda l'impronta nella casa."""
+    percorso = project_path / "house-config.json"
+    try:
+        contenuto = percorso.read_bytes()
+        foglio = json.loads(contenuto)
+    except (OSError, ValueError) as err:
+        sys.exit(f"❌ Non riesco a leggere {percorso}: {err}")
+    if not isinstance(foglio, dict):
+        sys.exit(f"❌ {percorso} non è un foglio di configurazione.")
+    if foglio_approvato(project_path, contenuto):
+        print("✅ Questo foglio lo hai già approvato: non serve altro.")
+        return
+    config = _config_della_casa(project_path)
+    con, senza = (foglio_del_progetto(config, foglio, project_path, approvato=si)[0] for si in (True, False))
+    if not _col_si(con, senza):
+        print("✅ In questo foglio non c'è niente che aspetti il tuo sì.")
+        return
+    if not sys.stdin.isatty():
+        sys.exit("❌ Questo sì lo dice una persona: incolla la riga nel Terminale.")
+    voci = _col_si(con, senza, anche_spente=True)  # il sì vale per tutto il foglio: si vede anche quello che oggi è spento
+    print(f"📄 Il foglio di {project_path} chiede {len(voci)} cose:")
+    for voce in voci:
+        print(f" • {COL_SI[voce]}")
+        for riga in _differenze(voce, _valore(senza, voce), _valore(con, voce)):
+            print(f"     {riga}")
+    if _valore(con, ("github", "enabled")) and _valore(con, ("workflow", "apply_patches")):
+        print(" • come pubblica")
+        for voce in COME_PUBBLICA:
+            print(f"     {'.'.join(voce)}: {json.dumps(_valore(con, voce))[:VALORE_MAX_CHARS]}")
+    print("Di' di sì solo se il progetto è tuo o ti fidi di chi lo ha scritto. Se il foglio cambia, te lo richiedo.")
+    if unicodedata.normalize("NFC", input("Scrivi sì per approvare: ")).strip().lower() not in ("sì", "si"):
+        print("Non ho cambiato niente.")
+        return
+    project_config.segna_approvato(project_path, contenuto, HOUSE_DIR)
+    print("✅ Approvato: dal prossimo lavoro la casa segue questo foglio.")
 
 
 # --- Stato condiviso -------------------------------------------------------------------
@@ -1927,6 +2096,8 @@ def run(config: dict, task: str | None, thread_id: str) -> dict:
         previous = app.get_state(run_config).values
         visual_office.begin_session(config["project"]["name"], thread_id, task or previous.get("task", ""),
                                     resumed=initial is None)
+        if non_seguito := config.get("avviso_foglio"):
+            visual_office.emit("Orchestratore", "say", f"🔒 {non_seguito}")
         workflow = config["workflow"]
         resumes = 0
         # Lavori pesanti insieme: una ricerca alla volta, al massimo due sessioni di sviluppo, e solo se il Mac regge.
@@ -2073,11 +2244,15 @@ def main():
     parser.add_argument("--project-path", required=True, type=Path, help="Cartella del progetto")
     parser.add_argument("--task", help="Richiesta da lavorare (se manca si usa workflow.task del config)")
     parser.add_argument("--thread-id", help="Sessione da riprendere (default: una nuova per ogni task)")
+    parser.add_argument("--approva", action="store_true", help="Mostra che cosa chiede il foglio del progetto e lo approva")
     args = parser.parse_args()
 
     project_path = args.project_path.expanduser().resolve()
     if not project_path.is_dir():
         sys.exit(f"❌ Cartella non trovata: {project_path}")
+    if args.approva:
+        approva_foglio(project_path)
+        return
     config = load_config(project_path)
     task = args.task or config["workflow"].get("task")
     thread_id = args.thread_id or f"{config['project']['name']}-{time.strftime('%Y%m%d-%H%M%S')}"

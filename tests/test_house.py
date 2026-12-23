@@ -1261,8 +1261,9 @@ class ProjectConfigTest(unittest.TestCase):
     def test_ensure_config_writes_once_and_load_config_reads_it(self):
         (self.project / "package.json").write_text('{"scripts": {"test": "jest"}}')
         (self.project / "app.js").write_text("")  # progetto che ha già codice: la regola dei nuovi non lo tocca
-        self.assertIsNotNone(project_config.ensure_config(self.project))
-        self.assertIsNone(project_config.ensure_config(self.project))  # un file esistente non si tocca
+        with mock.patch.object(project_config, "HOUSE_DIR", self.project / "casa"):  # non scrive nel ricordo vero
+            self.assertIsNotNone(project_config.ensure_config(self.project))
+            self.assertIsNone(project_config.ensure_config(self.project))  # un file esistente non si tocca
         config = orch.load_config(self.project)
         self.assertEqual(config["tests"]["command"], "npm test")
         self.assertEqual(config["checks"]["timeout"], 300)  # il resto dai DEFAULTS
