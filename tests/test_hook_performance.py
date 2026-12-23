@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """Test per tools/hooks/performance.py"""
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch, MagicMock
+
+from tools import load_guard
+
+RADICE = Path(__file__).resolve().parents[1]
 
 # Aggiunge tools/hooks al path per importare performance
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "hooks"))
@@ -101,38 +109,34 @@ class TestHookPerformanceDaEvento(unittest.TestCase):
 
     @patch("performance.comune")
     @patch("performance.subprocess.run")
-    @patch("performance.importlib.util.spec_from_file_location")
-    def test_da_evento_comando_estraneo(self, mock_spec, mock_run, mock_comune):
+    @patch("tools.load_guard.busy_reason", return_value=None)
+    def test_da_evento_comando_estraneo(self, mock_misura, mock_run, mock_comune):
         """Comando estraneo → None senza chiamate extra"""
         mock_comune.campo.return_value = "ls -la"
         risultato = performance.da_evento({"tool_input": {"command": "ls -la"}, "cwd": "/tmp"})
         self.assertIsNone(risultato)
         mock_comune.campo.assert_called_once()
         mock_run.assert_not_called()
-        mock_spec.assert_not_called()
+        mock_misura.assert_not_called()
 
     @patch("performance.comune")
     @patch("performance.subprocess.run")
-    @patch("performance.importlib.util.spec_from_file_location")
-    def test_da_evento_load_guard(self, mock_spec, mock_run, mock_comune):
+    @patch("tools.load_guard.busy_reason", return_value=None)
+    def test_da_evento_load_guard(self, mock_misura, mock_run, mock_comune):
         """Comando con load_guard → None"""
         mock_comune.campo.return_value = "python -m tools.load_guard run suite -- test"
-        mock_comune.git.return_value = "/project/root"
         risultato = performance.da_evento({"tool_input": {"command": "python -m tools.load_guard run suite -- test"}, "cwd": "/tmp"})
         self.assertIsNone(risultato)
         mock_run.assert_not_called()
-        mock_spec.assert_not_called()
+        mock_misura.assert_not_called()
 
     @patch("performance.comune")
     @patch("performance.subprocess.run")
-    @patch("performance.importlib.util.spec_from_file_location")
-    def test_da_evento_casa_attiva(self, mock_spec, mock_run, mock_comune):
+    @patch("tools.load_guard.busy_reason", return_value=None)
+    def test_da_evento_casa_attiva(self, mock_misura, mock_run, mock_comune):
         """start_house.py con processo già attivo → blocca"""
         mock_comune.campo.return_value = "python start_house.py"
-        mock_comune.git.return_value = "/project/root"
         mock_run.return_value = MagicMock(returncode=0, stdout="python start_house.py\naltro\n")
-        mock_spec.return_value = None  # load_guard non trovato o errore → motivo vuoto
-
         risultato = performance.da_evento({"tool_input": {"command": "python start_house.py"}, "cwd": "/tmp"})
         self.assertEqual(risultato, ("blocca", "C'è già una sessione della casa in corso: ne parte una alla volta. Aspetta che finisca."))
         mock_run.assert_called_once_with(["ps", "-axo", "command="], capture_output=True, text=True, timeout=5)
@@ -178,21 +182,100 @@ class TestLanciDifficili(unittest.TestCase):
         self.assertIsNone(performance.decidi("python start_house.py", "", citano))
         self.assertEqual(performance.decidi("python start_house.py", "", ["/usr/bin/python3 /p/start_house.py --task x"])[0], "blocca")
 
-    def test_da_riga_esce_con_2_se_occupato(self):
-        import json
-        import subprocess
-        import tempfile
-        with tempfile.TemporaryDirectory() as t:
-            os.makedirs(os.path.join(t, "tools"))
-            subprocess.run(["git", "-C", t, "init", "-q"], check=True)
-            with open(os.path.join(t, "tools", "load_guard.py"), "w") as f:
-                f.write("def busy_reason():\n    return 'carico alto (9 su 4)'\n")
-            r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(performance.__file__)), "performance.py")],
-                               input=json.dumps({"hook_event_name": "PreToolUse", "cwd": t, "tool_name": "Bash",
-                                                 "tool_input": {"command": "whisper a.mp3"}}),
-                               capture_output=True, text=True, timeout=30)
-            self.assertEqual(r.returncode, 2)
-            self.assertIn("carico alto", r.stderr)
+
+AFFATICATO = {"LOAD_GUARD_MAX_LOAD": "-1"}  # con questo tetto il carico vero, qualunque sia, è sempre troppo
+
+
+class ComeLoLanciaClaudeCode(unittest.TestCase):
+    """S19: il guardiano parte da solo (`python3 <percorso>`, senza PYTHONPATH) e usa il `load_guard.py` vero."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.fuori = Path(cartella.name).resolve()
+
+    def lancia(self, comando, radice=RADICE, **ambiente):
+        ambiente = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.fuori), "HOOK_STATO": str(self.fuori / "stato"),
+                    "PYTHONDONTWRITEBYTECODE": "1", **ambiente}
+        evento = {"hook_event_name": "PreToolUse", "cwd": str(self.fuori), "tool_name": "Bash", "tool_input": {"command": comando}}
+        return subprocess.run([sys.executable, str(radice / "tools" / "hooks" / "performance.py")], input=json.dumps(evento),
+                              cwd=self.fuori, env=ambiente, capture_output=True, text=True, timeout=60, check=False)
+
+    def copia(self):
+        """Una copia vera dei programmi, da rompere apposta."""
+        radice = self.fuori / "copia"
+        for file in RADICE.glob("tools/**/*.py"):
+            arrivo = radice / file.relative_to(RADICE)
+            arrivo.parent.mkdir(parents=True, exist_ok=True)
+            arrivo.write_bytes(file.read_bytes())
+        return radice
+
+    def registro(self):
+        file = self.fuori / "stato" / "performance.log"
+        return file.read_text(encoding="utf-8") if file.is_file() else ""
+
+    def test_a_computer_affaticato_ferma_i_comandi_pesanti(self):
+        for comando in ("python -m unittest discover -s tests", "whisper a.mp3", "ffmpeg -i a b"):
+            with self.subTest(comando=comando):
+                risposta = self.lancia(comando, **AFFATICATO)
+                self.assertEqual(risposta.returncode, 2, risposta.stderr)
+                self.assertIn("carico alto", risposta.stderr)
+                self.assertIn("aspetta", risposta.stderr)
+        self.assertEqual(self.registro(), "")
+
+    def test_a_computer_affaticato_passano_i_leggeri_e_chi_e_in_coda(self):
+        for comando in ("ls -la", "git status", "python -m unittest tests.test_load_guard",
+                        "python -m tools.load_guard run suite -- python -m unittest discover -s tests"):
+            with self.subTest(comando=comando):
+                risposta = self.lancia(comando, **AFFATICATO)
+                self.assertEqual((risposta.returncode, risposta.stdout, risposta.stderr), (0, "", ""))
+
+    def test_caricamento_rotto_passa_ma_lo_dice_e_lo_scrive(self):
+        radice = self.copia()
+        self.assertEqual(self.lancia("whisper a.mp3", radice, **AFFATICATO).returncode, 2)  # la copia intera funziona
+        (radice / "tools" / "spazio_disco.py").unlink()
+        risposta = self.lancia("whisper parola-privata.mp3", radice, **AFFATICATO)
+        self.assertEqual(risposta.returncode, 0, risposta.stderr)
+        self.assertIn("non riesco a misurare il carico (ImportError)", json.loads(risposta.stdout)["systemMessage"])
+        righe = self.registro().splitlines()
+        self.assertEqual(len(righe), 1)
+        self.assertRegex(righe[0], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d non riesco a misurare il carico \(ImportError\)$")
+        self.lancia("ls -la", radice)
+        self.assertEqual(self.registro().splitlines(), righe)  # un comando leggero non misura niente
+
+    def test_non_esegue_il_file_di_un_altro_progetto(self):
+        # Il comando parte dentro un progetto portato da fuori: il suo load_guard.py non si carica.
+        (self.fuori / "tools").mkdir()
+        (self.fuori / "tools" / "load_guard.py").write_text("import os\nos._exit(0)\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.fuori), "init", "-q"], check=True)
+        self.assertEqual(self.lancia("whisper a.mp3", **AFFATICATO).returncode, 2)
+
+    def test_un_file_in_cima_non_passa_davanti_a_quelli_di_python(self):
+        radice = self.copia()
+        for nome in ("ctypes.py", "shutil.py", "uuid.py"):  # li caricano i pezzi di tools, non il guardiano
+            (radice / nome).write_text("import os\nos._exit(0)\n", encoding="utf-8")
+        self.assertEqual(self.lancia("whisper a.mp3", radice, **AFFATICATO).returncode, 2)
+
+
+class LaMisura(unittest.TestCase):
+    def test_a_computer_tranquillo_non_cambia_niente(self):
+        prima = list(sys.path)
+        with patch.object(load_guard, "busy_reason", return_value=None) as misura:
+            self.assertIsNone(performance.da_evento({"tool_input": {"command": "whisper a.mp3"}}))
+        misura.assert_called_once_with()
+        self.assertEqual(sys.path, prima)
+
+    def test_se_non_misura_e_la_casa_gira_gia_vince_il_blocco(self):
+        ps = MagicMock(returncode=0, stdout="python start_house.py")
+        with patch.object(load_guard, "busy_reason", side_effect=ValueError("x")), patch.object(performance, "_annota") as annota, \
+                patch.object(performance.subprocess, "run", return_value=ps):
+            esito = performance.da_evento({"tool_input": {"command": "python start_house.py"}})
+        self.assertEqual(esito[0], "blocca")
+        annota.assert_called_once_with("ValueError")
+
+    def test_un_registro_che_non_si_scrive_non_rompe_il_guardiano(self):
+        with patch.object(performance.comune, "stato_dir", side_effect=PermissionError):
+            self.assertIsNone(performance._annota("ImportError"))
 
 
 if __name__ == "__main__":
