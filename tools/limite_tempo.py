@@ -59,11 +59,12 @@ os._exit(0)
 
 class _Elenco(dict):
     """numero → (padre, comando e ambiente). In `gruppi` c'è il gruppo di ogni processo, letto nello stesso momento:
-    così si sa di chi è un programma anche se finisce subito dopo."""
+    così si sa di chi è un programma anche se finisce subito dopo. In `nascite`, solo su Linux, quando è nato."""
 
     def __init__(self) -> None:
         super().__init__()
         self.gruppi: dict[int, int] = {}
+        self.nascite: dict[int, str] = {}
 
 
 def _elenco_ps() -> dict[int, tuple[int, str]]:
@@ -85,22 +86,62 @@ def _elenco_ps() -> dict[int, tuple[int, str]]:
 
 
 def _leggi_proc(cartella: Path) -> tuple[int, int, str] | None:
-    """(padre, gruppo, comando e ambiente) di un processo in /proc; None se è finito o non si lascia leggere."""
+    """(padre, gruppo, comando e ambiente) di un processo in /proc; None se è finito o è di un altro utente."""
     try:
         stato = (cartella / "stat").read_text()
-        comando = (cartella / "cmdline").read_bytes()
-        ambiente = (cartella / "environ").read_bytes()
-    except OSError:  # finito nel frattempo, o di un altro utente
+    except OSError:  # finito nel frattempo
         return None
     campi = stato.rsplit(")", 1)[-1].split()
     if len(campi) < 3 or not campi[1].isdigit() or not campi[2].isdigit() or _spento(campi):
         return None
-    testo = (comando + b"\0" + ambiente).decode("utf-8", "replace").replace("\0", " ")
-    return int(campi[1]), int(campi[2]), testo
+    testo = _testo_proc(cartella, primo_filo_finito=campi[0] == "Z")
+    return None if testo is None else (int(campi[1]), int(campi[2]), testo)
+
+
+def _testo_proc(cartella: Path, primo_filo_finito: bool) -> str | None:
+    """Comando e ambiente di un processo in /proc; None se è finito o è di un altro utente.
+
+    - Se è finito solo il primo filo, il sistema non dice più niente di lui: si legge da un altro filo.
+    - Se il processo è dell'utente ma il sistema vieta di leggerlo, il testo è vuoto: resta nell'elenco e può essere
+      un dubbio, ma non si riconosce e quindi non si ferma (vedi `_stesso`)."""
+    fili = [cartella]
+    if primo_filo_finito:
+        try:
+            fili = [filo for filo in (cartella / "task").iterdir() if filo.name != cartella.name]
+        except OSError:  # finito nel frattempo
+            return None
+    for filo in fili:
+        try:
+            ambiente = (filo / "environ").read_bytes()  # per primo: se è vietato si sa subito
+            comando = (filo / "cmdline").read_bytes()
+        except PermissionError:
+            return "" if _dell_utente(cartella) else None
+        except OSError:  # finito nel frattempo: forse ce n'è un altro
+            continue
+        return (comando + b"\0" + ambiente).decode("utf-8", "replace").replace("\0", " ")
+    return None
+
+
+def _dell_utente(cartella: Path) -> bool:
+    """Vero se il processo in /proc è di chi lancia questo programma (il primo numero della riga «Uid:»)."""
+    try:
+        righe = (cartella / "status").read_text(errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(riga.split()[:2] == ["Uid:", str(os.getuid())] for riga in righe)
+
+
+def _nascita(cartella: Path) -> str:
+    """Quando è nato un processo in /proc (22° campo di stat), vuoto se non si sa. Non cambia se cambia programma."""
+    try:
+        stato = (cartella / "stat").read_text(errors="replace")
+    except OSError:
+        return ""
+    return "".join(stato.rsplit(")", 1)[-1].split()[19:20])
 
 
 def _elenco_proc(radice: Path = PROC) -> dict[int, tuple[int, str]]:
-    """numero → (padre, comando e ambiente) dei processi di cui si legge l'ambiente in /proc (quelli dell'utente).
+    """numero → (padre, comando e ambiente) dei processi dell'utente in /proc.
 
     Leggerli tutti richiede tempo: alla fine si leggono anche quelli nati nel frattempo, che sono pochi."""
     processi = _Elenco()
@@ -113,6 +154,7 @@ def _elenco_proc(radice: Path = PROC) -> dict[int, tuple[int, str]]:
             if letto:
                 padre, processi.gruppi[int(nome)], testo = letto
                 processi[int(nome)] = (padre, testo)
+                processi.nascite[int(nome)] = _nascita(radice / nome)
     return processi
 
 
@@ -196,7 +238,7 @@ def _aggiungi_discendenti(radice: int, processi: dict[int, tuple[int, str]], not
     radici = [radice] + [n for n, testo in noti.items() if n in processi and _stesso(processi[n][1], testo)]
     for numero in radici:
         for figlio, testo in _discendenti(numero, processi).items():
-            if figlio in processi:
+            if figlio in processi and (testo or figlio not in noti):  # vuoto: adesso è vietato leggerlo
                 noti[figlio] = testo
 
 
@@ -265,21 +307,33 @@ def _orfani_nuovi(prima: dict[int, tuple[int, str]] | None) -> list[int]:
         raise OSError("manca l'elenco dei processi preso prima di lanciare il comando")
     io = os.getpid()
     adesso = _processi()
-    if not adesso.keys() - prima.keys() - {io}:
+    if not _nati_dopo(prima, adesso) - {io}:
         return []
     inizio = time.monotonic()
     raccoglitore = _raccoglitore()
     if time.monotonic() - inizio > ELENCO_VECCHIO:  # chi è nell'elenco va guardato subito, prima che finisca
         adesso = _processi()
-    nuovi = {n: padre for n, (padre, _) in adesso.items() if n not in prima and n != io}
+    nuovi = {n: adesso[n][0] for n in _nati_dopo(prima, adesso) if n != io}
     adottivi = {1, raccoglitore} | _antenati(io, adesso)
     di_prima, gruppi = _gruppi_di_prima(prima, adesso), getattr(adesso, "gruppi", {})
     return sorted(n for n, padre in nuovi.items() if padre in adottivi and gruppi.get(n) not in di_prima)
 
 
+def _nati_dopo(prima: dict[int, tuple[int, str]], adesso: dict[int, tuple[int, str]]) -> set[int]:
+    """Chi non c'era prima: ha un numero nuovo, oppure ha preso il numero di un processo di prima ormai finito.
+
+    Il secondo caso si riconosce da quando è nato, e solo su Linux. Limite sul Mac: lì i numeri vanno in fila fino a
+    99.999, quindi un numero può tornare solo se durante il lavoro si accendono circa centomila programmi."""
+    vecchie, nuove = getattr(prima, "nascite", {}), getattr(adesso, "nascite", {})
+    return {n for n in adesso
+            if n not in prima or (vecchie.get(n) and nuove.get(n) and vecchie[n] != nuove[n])}
+
+
 def _ancora_accesi(prima: dict[int, tuple[int, str]], adesso: dict[int, tuple[int, str]]) -> list[int]:
-    """I processi accesi già prima del comando che ci sono ancora: stesso numero e stesso testo."""
-    return [n for n, (_, testo) in prima.items() if n in adesso and _stesso(adesso[n][1], testo)]
+    """I processi accesi già prima del comando che ci sono ancora: stesso numero, stessa nascita e stesso testo."""
+    nati_dopo = _nati_dopo(prima, adesso)
+    return [n for n, (_, testo) in prima.items()
+            if n in adesso and n not in nati_dopo and _stesso(adesso[n][1], testo)]
 
 
 def _gruppi_di_prima(prima: dict[int, tuple[int, str]], adesso: dict[int, tuple[int, str]]) -> set[int]:
@@ -394,14 +448,17 @@ def _scegli(candidati: list[int], prima: dict[int, tuple[int, str]],
             di_altri: set[int]) -> tuple[dict[int, str], dict[int, str]]:
     """Fra i candidati, quelli che restano un dubbio e quelli finiti prima di sapere di chi erano, con il nome.
 
-    Un candidato si scarta, e il suo numero va in `di_altri`, solo se c'è la prova che non è rimasto dal comando.
-    Le prove sono tre:
+    Un candidato si scarta solo se c'è la prova che non è rimasto dal comando. Le prove sono quattro, in quest'ordine.
+    La prima si guarda in `_orfani_nuovi`, che quei programmi non li mette nemmeno fra i candidati; le altre tre si
+    guardano qui, e il numero va in `di_altri`:
+    - sta nel gruppo di un processo di prima (`_gruppi_di_prima`);
     - l'ha acceso il gestore dei servizi del sistema (con il limite scritto in `_acceso_dal_sistema`);
     - sta in una sessione con dentro un processo di prima. Il comando parte in una sessione nuova e da lì si può
       solo aprirne un'altra ancora più nuova, mai entrare in quella di altri;
     - non è stato adottato: il padre non è chi raccoglie gli orfani, quindi l'ha acceso lui (per esempio la casa
       che intanto lancia altro).
-    Le prime due si chiedono subito, prima di ogni altra cosa: valgono anche se poi il programma finisce."""
+    Il gruppo si legge insieme all'elenco; gestore e sessione si chiedono subito, prima di ogni altra cosa. Così
+    queste tre valgono anche se poi il programma finisce."""
     sessioni = _guarda_subito(candidati, di_altri)
     nomi = {numero: _nome(numero) for numero in sessioni}
     adesso, adottivi = _processi(), {1, _raccoglitore()}

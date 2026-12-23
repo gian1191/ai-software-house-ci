@@ -133,6 +133,50 @@ class RegistroTest(unittest.TestCase):
         self.assertEqual(copri_segreti(testo), testo)
 
 
+def coppie():
+    """(nome della forma, riga con il valore finto, riga con la chiave, la chiave, che cosa divide le due)."""
+    for nome, riga, chiave in FORME:
+        if chiave:  # la chiave privata non ha un valore: non può essere finta
+            senza_virgolette = nome in ("riga .env senza virgolette", "export senza virgolette")
+            yield nome, riga.replace(chiave, chiave[:-7] + "EXAMPLE"), riga, chiave, " # " if senza_virgolette else " ; "
+
+
+class TuttaLaRigaTest(unittest.TestCase):
+    """G39c: sulla riga si guardano tutti i valori, non solo il primo."""
+
+    def test_un_valore_finto_non_copre_una_chiave(self):
+        for nome, finta, vera, _, fra in coppie():
+            for riga in (finta + fra + vera, vera + fra + finta, finta + fra + finta + fra + vera):
+                with self.subTest(forma=nome, riga=riga):
+                    self.assertEqual([t["kind"] for t in find_secrets(diff_di([riga]))], [TIPI[nome]])
+                    self.assertEqual([t["kind"] for t in find_secrets_testo(riga)], [TIPI[nome]])
+
+    def test_solo_valori_finti_non_segnalati(self):
+        for nome, finta, _, _, fra in coppie():
+            for riga in (finta, finta + fra + finta):
+                with self.subTest(forma=nome, riga=riga):
+                    self.assertEqual(find_secrets(diff_di([riga])), [])
+                    self.assertEqual(copri_segreti(riga), riga)
+
+    def test_si_copre_ogni_chiave_e_solo_quella(self):
+        for nome, finta, vera, chiave, fra in coppie():
+            coperta = vera.replace(chiave, chiave[:4] + "…")
+            for riga, attesa in ((finta + fra + vera, finta + fra + coperta), (vera + fra + finta, coperta + fra + finta),
+                                 (vera + fra + vera, coperta + fra + coperta)):
+                with self.subTest(forma=nome, riga=riga):
+                    self.assertEqual(copri_segreti(riga), attesa)
+
+    def test_una_chiave_dentro_un_valore_finto(self):
+        riga = "UN_TOKEN=your-value-1/ALTRO_TOKEN=" + FINTA
+        self.assertEqual([t["kind"] for t in find_secrets_testo(riga)], [TIPI["export senza virgolette"]])
+        self.assertEqual(copri_segreti(riga), "UN_TOKEN=your-value-1/ALTRO_TOKEN=FINT…")
+
+    def test_una_chiave_attaccata_a_un_valore_finto(self):
+        finta, vera = "sk" + "-your-key-xxxx-example-", "sk" + "-" + FINTA
+        self.assertEqual([t["kind"] for t in find_secrets_testo(finta + vera)], [TIPI["chiave OpenAI"]])
+        self.assertEqual(copri_segreti(finta + vera), finta + "sk-F…")
+
+
 class GitignoreTest(unittest.TestCase):
     def test_file_con_chiavi_ignorati(self):
         # Un deposito git nuovo con il solo .gitignore del progetto: le regole di chi sta intorno non contano.
