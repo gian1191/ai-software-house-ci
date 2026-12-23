@@ -85,7 +85,23 @@ if [[ $NO_GITHUB -eq 0 ]] && ! git remote get-url origin >/dev/null 2>&1; then
   if [[ -n "$OWNER" ]]; then REPO_ARGS=(--github-repo "$OWNER/$REPO_NAME"); fi
 fi
 echo "3/5 house-config.json"
-"$PY" "$HOUSE/tools/project_config.py" "$PROJECT" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} | sed 's/^/   /'
+# Fuori dai rami il ramo base del foglio resterebbe vuoto, e un foglio già presente non si tocca. Con GitHub lo script
+# più avanti si ferma e consiglia un ramo: il foglio nasce al lancio dopo, con il ramo giusto.
+if [[ $NO_GITHUB -eq 0 ]] && ! git symbolic-ref -q HEAD >/dev/null; then
+  echo "   lo preparo quando il progetto è su un ramo"
+else
+  "$PY" "$HOUSE/tools/project_config.py" "$PROJECT" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} | sed 's/^/   /'
+fi
+
+# Su un GitHub nuovo parte solo il ramo di lavoro: se quello principale resta sul computer, alla fine lo si dice.
+RAMO_SOLO="" PRINCIPALE=""
+if [[ $NO_GITHUB -eq 0 ]] && ! git remote get-url origin >/dev/null 2>&1; then
+  lavoro="$(git symbolic-ref -q --short HEAD || true)"
+  for ramo in main master; do
+    if [[ -z "$PRINCIPALE" ]] && git show-ref --verify -q "refs/heads/$ramo"; then PRINCIPALE="$ramo"; fi
+  done
+  if [[ -n "$PRINCIPALE" && -n "$lavoro" && "$lavoro" != main && "$lavoro" != master ]]; then RAMO_SOLO="$lavoro"; fi
+fi
 
 # Se .env o file di database erano già tracciati, li togliamo dall'indice (restano sul disco)
 for pat in '.env' '.env.*' '*.sqlite' '*.sqlite3' '*.db'; do
@@ -120,7 +136,7 @@ leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (no
   exec 3<&-
 }
 ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-trap 'rm -f "$ELENCO" "$ELENCO.tipi"' EXIT  # gli elenchi spariscono alla fine, anche se lo script si ferma a metà
+trap 'rm -f "$ELENCO" "$ELENCO.tipi" "$ELENCO.indice" "$ELENCO.salta"' EXIT  # gli elenchi spariscono alla fine, anche se lo script si ferma a metà
 
 # 4. Commit
 echo "4/5 Commit"
@@ -165,6 +181,32 @@ else
       -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo noreply@localhost)}" \
       commit -q -m "Import in Ai-Software-House"
 fi
+
+# Quello che c'era da salvare è entrato? «git add -A» salta in silenzio le modifiche ai file già salvati che stanno
+# nella parte del progetto non scaricata (sparse-checkout, skip-worktree). Si guarda su una copia dell'indice.
+cerca_fuori() {  # mette in FUORI i nomi di quei file
+  local riga file
+  git ls-files -z -t > "$ELENCO" || return 1
+  : > "$ELENCO.salta"
+  exec 3< "$ELENCO"
+  while IFS= read -r -d '' riga <&3; do
+    file="${riga#S }"
+    if [[ "$riga" == "S "* && ( -e "$file" || -L "$file" ) ]]; then printf '%s\0' "$file" >> "$ELENCO.salta"; fi
+  done
+  exec 3<&-
+  [[ -s "$ELENCO.salta" || "$(git config --bool core.sparseCheckout)" == true ]] || return 0
+  cp -p "$(git rev-parse --git-path index)" "$ELENCO.indice" || return 1  # -p: la stessa data, o git si fida troppo
+  GIT_INDEX_FILE="$ELENCO.indice" git update-index -z --no-skip-worktree --stdin < "$ELENCO.salta" || return 1
+  GIT_INDEX_FILE="$ELENCO.indice" git update-index -q --refresh >/dev/null 2>&1 || true  # dice 1 se trova modifiche
+  GIT_INDEX_FILE="$ELENCO.indice" git -c sparse.expectFilesOutsideOfPatterns=true \
+    diff-files -z --name-only --ignore-submodules=dirty > "$ELENCO" || return 1
+  exec 3< "$ELENCO"
+  while IFS= read -r -d '' file <&3; do FUORI+=("$file"); done
+  exec 3<&-
+  return 0
+}
+FUORI=() CONTROLLATO=1
+cerca_fuori || CONTROLLATO=0
 
 # Chiavi nei salvataggi: toglierle adesso non basta, una spinta porta su GitHub anche quelli vecchi.
 # Si guarda tutta la storia vera (anche altri rami, etichette, unioni e cambi di nome), anche con --no-github:
@@ -333,6 +375,7 @@ fi
 if [[ $NO_GITHUB -eq 1 ]]; then
   echo "5/5 --no-github: salto la creazione del repository"
 elif git remote get-url origin >/dev/null 2>&1; then
+  RAMO_SOLO=""
   echo "5/5 Esiste già il remote origin ($(git remote get-url origin)): faccio solo push"
   git push -u origin HEAD
 else
@@ -341,4 +384,36 @@ else
 fi
 
 echo
-echo "Fatto. Backup: $BACKUP"
+# «Fatto» da solo vuol dire che è arrivato tutto. Negli altri casi si dice che cosa è rimasto fuori e cosa fare.
+FUORI_DAI_RAMI=0
+if [[ $NO_GITHUB -eq 1 && "$ATTUALE" == "$(luogo HEAD)" ]]; then FUORI_DAI_RAMI=1; fi
+if [[ $CONTROLLATO -eq 1 && ${#FUORI[@]} -eq 0 && -z "$RAMO_SOLO" && $FUORI_DAI_RAMI -eq 0 ]]; then
+  echo "Fatto. Backup: $BACKUP"
+  exit 0
+fi
+echo "Finito, ma leggi qui sotto: non è tutto a posto. Backup: $BACKUP"
+if [[ $CONTROLLATO -eq 0 ]]; then
+  echo "- Non sono riuscito a controllare se è entrato tutto nel salvataggio. Guardalo tu con: git status"
+fi
+if [[ ${#FUORI[@]} -gt 0 ]]; then
+  echo "- Queste modifiche NON sono nel salvataggio, perché il file sta nella parte del progetto non scaricata. Sul computer restano:"
+  for file in "${FUORI[@]}"; do
+    if e_chiave "$file"; then
+      printf '   %s (di solito contiene chiavi: non salvarlo)\n' "$file"
+    else
+      printf '   %s\n' "$file"
+    fi
+  done
+  echo "  Per salvare un file (solo se dentro non ci sono chiavi): git update-index --no-skip-worktree -- <file>,"
+  echo "  poi git add --sparse -- <file>, git commit$([[ $NO_GITHUB -eq 1 ]] || echo " e git push")."
+fi
+if [[ -n "$RAMO_SOLO" ]]; then
+  echo "- Su GitHub è arrivato solo il ramo di lavoro $RAMO_SOLO. Il ramo principale $PRINCIPALE è rimasto sul computer."
+  echo "  Per mandare anche quello: git push origin $PRINCIPALE"
+  if [[ ${#CHIAVI[@]} -gt 0 || ${#ILLEGGIBILI[@]} -gt 0 ]]; then
+    echo "  Prima guarda l'elenco qui sopra: spingi solo se quelle chiavi le hai già cambiate."
+  fi
+fi
+if [[ $FUORI_DAI_RAMI -eq 1 ]]; then
+  echo "- Il salvataggio attuale è fuori dai rami. $CONSIGLIO_RAMO."
+fi

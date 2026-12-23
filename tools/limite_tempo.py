@@ -18,6 +18,9 @@ si dà CODICE_RESTA_ACCESO e mai CODICE_SCADUTO.
 G92: il dubbio cade solo con una prova che quel processo non può essere un pezzo del comando (vedi `_scegli`);
 senza prova il dubbio resta. Chi raccoglie gli orfani non si indovina: si chiede al sistema con un orfano di
 prova (`_raccoglitore`). Accanto a ogni numero si scrive il nome del programma, mai i suoi argomenti.
+G92c: nomi, comandi e ambienti li scrivono gli altri programmi, e possono avere pezzi che non sono lettere intere:
+si leggono sempre con `errors="replace"`. Se l'elenco si rompe lo stesso, per qualunque motivo, il limite va avanti:
+il comando parte, allo scadere si ferma, e quello che non si è potuto controllare si scrive.
 """
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ class _Elenco(dict):
 def _elenco_ps() -> dict[int, tuple[int, str]]:
     """numero → (padre, comando e ambiente) dei processi dell'utente, da `ps -E` (Mac e BSD)."""
     argv = ["ps", "-E", "-x", "-ww", "-o", "pid=,ppid=,pgid=,command="]
-    uscita = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=True,
+    uscita = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=30, check=True,
                             env={**os.environ, "LC_ALL": "C"}).stdout
     processi = _Elenco()
     for riga in uscita.splitlines():
@@ -88,7 +91,7 @@ def _elenco_ps() -> dict[int, tuple[int, str]]:
 def _leggi_proc(cartella: Path) -> tuple[int, int, str] | None:
     """(padre, gruppo, comando e ambiente) di un processo in /proc; None se è finito o è di un altro utente."""
     try:
-        stato = (cartella / "stat").read_text()
+        stato = (cartella / "stat").read_text(errors="replace")  # Linux taglia i nomi, anche a metà di una lettera
     except OSError:  # finito nel frattempo
         return None
     campi = stato.rsplit(")", 1)[-1].split()
@@ -246,7 +249,7 @@ def _aggiorna(radice: int, noti: dict[int, str]) -> bool:
     """Aggiorna l'elenco dei discendenti; False se l'elenco dei processi non si legge (es. `ps` vietato)."""
     try:
         _aggiungi_discendenti(radice, _processi(), noti)
-    except (OSError, subprocess.SubprocessError):
+    except Exception:  # qualunque errore: senza elenco si va avanti, senza limite di tempo no
         return False
     return True
 
@@ -378,7 +381,7 @@ def _identita(numero: int) -> _Identita | None:
 def _servizio(numero: int) -> str:
     """Su Linux il servizio di systemd (`….service`) in cui gira il processo; vuoto se non c'è o non si sa."""
     try:
-        righe = (PROC / str(numero) / "cgroup").read_text().splitlines()
+        righe = (PROC / str(numero) / "cgroup").read_text(errors="replace").splitlines()
     except OSError:
         return ""
     for riga in righe:
@@ -505,7 +508,7 @@ def _finito(codice: int, radice: int, segno: str, noti: dict[int, str]) -> int:
     try:
         trovati = _rimasti(segno, noti)
         rimasti = _ferma_rimasti(segno, noti) if trovati else []
-    except (OSError, subprocess.SubprocessError) as errore:
+    except Exception as errore:
         print(f"Non riesco a cercare i pezzi staccati rimasti accesi: {errore}", file=sys.stderr)
         return codice
     if rimasti:
@@ -531,7 +534,7 @@ def _scaduto(p: subprocess.Popen, secondi: int, segno: str, noti: dict[int, str]
     try:
         rimasti = _ferma_rimasti(segno, noti)
         dubbi = {} if rimasti else _dubbi(prima)
-    except (OSError, subprocess.SubprocessError) as errore:
+    except Exception as errore:
         print(f"Fermato dopo {secondi} secondi, ma non riesco a controllare se resta acceso un processo: "
               f"{errore}", file=sys.stderr)
         return CODICE_RESTA_ACCESO
@@ -555,7 +558,7 @@ def esegui_con_limite(argv: list[str], secondi: int, env: dict | None = None) ->
     ambiente = {**(os.environ if env is None else env), NOME_SEGNO: segno}
     try:
         prima = _processi()  # chi c'era già prima non è del comando
-    except (OSError, subprocess.SubprocessError):
+    except Exception:  # il comando parte lo stesso; allo scadere `_orfani_nuovi` dice che l'elenco manca
         prima = None
     p = subprocess.Popen(argv, env=ambiente, start_new_session=True)
     noti: dict[int, str] = {}

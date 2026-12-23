@@ -3,6 +3,7 @@ quando non spinge; una chiave che sta solo sul disco non la salva mai lo script.
 
 Git è vero (cartelle temporanee, un remoto «bare» al posto di GitHub), gh è finto.
 """
+import json
 import os
 import re
 import shutil
@@ -505,7 +506,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.git("checkout", "-q", "--detach")
         esito = self.importa("--no-github")
         self.assertEqual(esito.returncode, 0, esito.stderr)
-        self.assertIn("Fatto. Backup:", esito.stdout)
+        self.assertIn("non è tutto a posto. Backup:", esito.stdout)
 
     def test_git_troppo_vecchio_si_ferma_prima_di_salvare(self):
         prima = self.git("rev-parse", "HEAD")
@@ -698,6 +699,126 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         indice = {"GIT_INDEX_FILE": str(self.a.dir / "indice-finto")}
         self.git("update-index", "--add", "--cacheinfo", f"100644,{file},{nome}", env=indice)
         return self.git("write-tree", env=indice).strip()
+
+    # Ordine G74c: «Fatto» da solo solo quando è arrivato tutto.
+
+    def concluso_con_avviso(self, *opzioni: str) -> subprocess.CompletedProcess:
+        esito = self.importa(*opzioni)
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertNotIn("Fatto. Backup:", esito.stdout)
+        self.assertIn("Finito, ma leggi qui sotto", esito.stdout)
+        self.assertNotIn("SEGRETO", esito.stdout + esito.stderr)
+        return esito
+
+    def modifica_fuori(self, *nomi: str) -> None:
+        for nome in nomi:
+            (self.progetto / nome).parent.mkdir(exist_ok=True)
+            (self.progetto / nome).write_text("SEGRETO=2\n", encoding="utf-8")
+
+    def test_modifica_fuori_dalla_parte_scaricata_viene_detta(self):
+        self.salva("dentro/a.txt", "fuori/b c.txt", "fuori/.npmrc", "fuori/uguale.txt")
+        self.git("sparse-checkout", "set", "dentro")
+        self.modifica_fuori("fuori/b c.txt", "fuori/.npmrc")
+        (self.progetto / "fuori" / "uguale.txt").write_text("contenuto di fuori/uguale.txt\n", encoding="utf-8")
+        remoto = self.remoto()
+        uscita = self.concluso_con_avviso(OPZIONE).stdout  # .npmrc è già nella storia
+        self.assertIn("NON sono nel salvataggio", uscita)
+        self.assertIn("   fuori/b c.txt\n", uscita)
+        self.assertIn("   fuori/.npmrc (di solito contiene chiavi: non salvarlo)\n", uscita)
+        self.assertNotIn("uguale.txt", uscita)
+        self.assertIn("git commit e git push.", uscita)
+        # il comando consigliato funziona davvero
+        self.git("update-index", "--no-skip-worktree", "--", "fuori/b c.txt")
+        self.git("add", "--sparse", "--", "fuori/b c.txt")
+        self.assertIn("fuori/b c.txt", self.git("diff", "--cached", "--name-only"))
+        self.assertEqual(self.git("show", "main:fuori/b c.txt", cartella=remoto), "contenuto di fuori/b c.txt\n")
+
+    def test_modifica_a_un_file_segnato_da_saltare_viene_detta(self):
+        self.git("update-index", "--skip-worktree", "file.txt")
+        self.modifica_fuori("file.txt")
+        uscita = self.concluso_con_avviso("--no-github").stdout
+        self.assertIn("   file.txt\n", uscita)
+        self.assertNotIn("git push", uscita)
+        self.git("update-index", "--no-skip-worktree", "--", "file.txt")
+        self.git("add", "--sparse", "--", "file.txt")
+        self.assertIn("file.txt", self.git("diff", "--cached", "--name-only"))
+
+    def test_parte_non_scaricata_senza_modifiche_scrive_fatto(self):
+        self.salva("dentro/a.txt", "fuori/b.txt")
+        self.git("sparse-checkout", "set", "dentro")
+        esito = self.importa("--no-github")
+        self.assertIn("Fatto. Backup:", esito.stdout, esito.stderr)
+
+    def test_se_non_riesce_a_controllare_lo_dice(self):
+        self.git("update-index", "--skip-worktree", "file.txt")
+        vero = shutil.which("git")
+        self.a.finto("git", f'case " $* " in *" --no-skip-worktree "*) exit 1;; esac\nexec "{vero}" "$@"')
+        self.assertIn("Non sono riuscito a controllare", self.concluso_con_avviso("--no-github").stdout)
+
+    def foglio(self, ramo_base) -> Path:
+        file = self.progetto / "house-config.json"
+        file.write_text(json.dumps({"github": {"base_branch": ramo_base}}), encoding="utf-8")
+        return file
+
+    def test_github_nuovo_con_il_solo_ramo_di_lavoro_lo_dice(self):
+        self.git("checkout", "-q", "-b", "importazione-1")
+        uscita = self.concluso_con_avviso().stdout
+        self.assertIn("arrivato solo il ramo di lavoro importazione-1. Il ramo principale main", uscita)
+        self.assertIn("git push origin main\n", uscita)
+        self.assertNotIn("Prima guarda l'elenco", uscita)
+
+    def test_un_foglio_gia_presente_non_si_tocca(self):
+        self.git("branch", "-m", "master")
+        self.git("checkout", "-q", "-b", "lavoro")
+        file = self.foglio(None)
+        prima = file.read_text(encoding="utf-8")
+        self.assertIn("git push origin master\n", self.concluso_con_avviso().stdout)
+        self.assertEqual(file.read_text(encoding="utf-8"), prima)
+
+    def test_i_file_python_del_progetto_non_partono(self):
+        self.git("checkout", "-q", "-b", "lavoro")
+        self.foglio(None)
+        (self.progetto / "json.py").write_text('open("partito", "w").close()\n', encoding="utf-8")
+        self.concluso_con_avviso()
+        self.assertFalse((self.progetto / "partito").exists())
+
+    def test_fuori_dai_rami_il_foglio_nasce_dopo_con_il_ramo_giusto(self):
+        # il generatore finto fa come quello vero: un foglio già presente resta, il ramo base è quello attuale
+        (self.script.parent.parent / "tools" / "project_config.py").write_text(
+            "import pathlib, subprocess, sys\n"
+            "foglio = pathlib.Path(sys.argv[1]) / 'house-config.json'\n"
+            "if not foglio.exists():\n"
+            "    ramo = subprocess.run(['git', '-C', sys.argv[1], 'branch', '--show-current'],\n"
+            "                          capture_output=True, text=True).stdout.strip()\n"
+            "    foglio.write_text(ramo)\n", encoding="utf-8")
+        self.git("checkout", "-q", "--detach")
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        foglio = self.progetto / "house-config.json"
+        self.assertFalse(foglio.exists())
+        consiglio = re.search(CONSIGLIO, esito.stderr)
+        self.git(*consiglio.group(1).split()[1:])
+        self.concluso_con_avviso()
+        self.assertEqual(foglio.read_text(encoding="utf-8"), consiglio.group(1).split()[-1])
+
+    def test_con_chiavi_nella_storia_non_consiglia_di_spingere_alla_cieca(self):
+        self.salva(".env")
+        self.git("checkout", "-q", "-b", "lavoro")
+        esito = self.concluso_con_avviso(OPZIONE)  # nessun messaggio di errore
+        self.assertIn("Prima guarda l'elenco qui sopra", esito.stdout)
+        self.assertEqual(esito.stderr, "")
+
+    def test_con_origin_gia_presente_resta_fatto(self):
+        self.git("checkout", "-q", "-b", "lavoro")
+        self.remoto()
+        file = self.foglio(None)
+        self.assertIn("Fatto. Backup:", self.importa().stdout)
+        self.assertIsNone(json.loads(file.read_text())["github"]["base_branch"])
+
+    def test_senza_github_fuori_dai_rami_consiglia_un_ramo(self):
+        self.git("checkout", "-q", "--detach")
+        uscita = self.concluso_con_avviso("--no-github").stdout
+        self.assertRegex(uscita, r"crea un ramo nuovo da qui \(git checkout -b importazione-[0-9-]+\)")
 
 
 if __name__ == "__main__":

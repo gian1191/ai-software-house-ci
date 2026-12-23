@@ -40,6 +40,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, TypedDict, cast
 
@@ -386,13 +387,15 @@ def role_limits(models: dict) -> dict:
     return roles
 
 
-# G87a: voci che il foglio di un progetto non cambia. Le prime due toccano le regole e le abilità degli aiutanti (la
-# memoria sceglie le abilità e porta le lezioni); le altre due decidono dove va la chiave di Sonar e che programma
-# parte sul computer, fuori dal recinto. Si cambiano solo nel house-config.json della casa.
-SOLO_DELLA_CASA = (("workflow", "qa_checklist"), ("memory", "url"), ("sonar", "host_url"),
+# G87a: voci che il foglio di un progetto non cambia. Le prime tre toccano le regole e le abilità degli aiutanti (la
+# squadra porta regole sue per il Product Manager, la memoria sceglie le abilità e porta le lezioni); le altre due
+# decidono dove va la chiave di Sonar e che programma parte sul computer, fuori dal recinto. Si cambiano solo nel
+# house-config.json della casa.
+SOLO_DELLA_CASA = (("workflow", "qa_checklist"), ("workflow", "squad_pm"), ("memory", "url"), ("sonar", "host_url"),
                    ("models", "claude_code", "command"))
-# I nomi dei rami li sceglie il progetto, ma uno che comincia con «-» per git non è un nome: è un'opzione.
-RAMI_DEL_PROGETTO = (("github", "base_branch"), ("sonar", "branch"))
+# G74d: un ramo ha un nome normale, come in tools/ramo_base.py più il punto. Per git il resto può essere un'opzione
+# («-x») o l'ordine di spostare un altro ramo («+a:b»).
+RAMO_NORMALE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/._-]*")
 # In models.roles il progetto sceglie solo questi limiti: ogni altra voce finirebbe nella richiesta al modello così
 # com'è, e una («extra_body») può sostituire tutti i messaggi, regole comprese.
 LIMITI_DEL_PROGETTO = ("chain", "max_history", "max_chars", "max_tokens")
@@ -424,12 +427,26 @@ def _solo_limiti(ruoli: dict) -> dict:
             for ruolo, limiti in ruoli.items() if isinstance(limiti, dict)}
 
 
-def _rimetti(nuovo: dict, config: dict, percorso: tuple, inizio: str = "") -> None:
-    """Rimette la voce della casa al posto di quella del progetto, se quella del progetto comincia con `inizio`."""
+def _ramo_normale(ramo: Any) -> bool:
+    return ramo is None or (isinstance(ramo, str) and bool(RAMO_NORMALE.fullmatch(ramo)) and ".." not in ramo)
+
+
+def _nome_normale(nome: Any) -> bool:
+    """Il nome del progetto comincia il nome della sessione, che è una cartella di runs/: una riga sola e niente percorsi."""
+    return not nome or (isinstance(nome, str) and nome.isprintable() and visual_office.safe_session(nome) is not None)
+
+
+# Voci che il progetto sceglie, ma solo con un valore normale: altrimenti resta quello della casa.
+VALORI_NORMALI = ((("github", "base_branch"), _ramo_normale), (("sonar", "branch"), _ramo_normale),
+                  (("project", "name"), _nome_normale))
+
+
+def _rimetti(nuovo: dict, config: dict, percorso: tuple, va_bene: Callable[[Any], bool] = lambda _: False) -> None:
+    """Rimette la voce della casa al posto di quella del progetto, se quella del progetto non va bene."""
     *sezioni, voce = percorso
     for sezione in sezioni:
         nuovo, config = nuovo.get(sezione) or {}, config.get(sezione) or {}
-    if voce in nuovo and str(nuovo[voce]).startswith(inizio):
+    if voce in nuovo and not va_bene(nuovo[voce]):
         nuovo[voce] = config.get(voce)
 
 
@@ -448,8 +465,8 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path) -> dict:
     nuovo["skills"] = _con_cartelle(config.get("skills") or {}, foglio.get("skills"), cartella)
     for percorso in SOLO_DELLA_CASA:
         _rimetti(nuovo, config, percorso)
-    for percorso in RAMI_DEL_PROGETTO:
-        _rimetti(nuovo, config, percorso, "-")
+    for percorso, va_bene in VALORI_NORMALI:
+        _rimetti(nuovo, config, percorso, va_bene)
     return nuovo
 
 
