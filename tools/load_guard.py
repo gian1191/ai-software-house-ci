@@ -21,13 +21,18 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Callable, Iterator, Optional
+
+if not __package__:  # lanciato per percorso: la cima della casa serve a «from tools import …»
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools import limite_tempo, sistema, spazio_disco
 
@@ -38,6 +43,8 @@ CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
 SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
 MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso (e un altro ogni altrettanto)
 MEMINFO = "/proc/meminfo"  # dove Linux dice quanta memoria resta
+ARGOMENTO = r"^[\w ./:=@,+%-]{1,4000}$"  # l'unico tipo di argomento che la coda accetta
+DISCO_PIENO = "poco spazio su disco"  # inizio del motivo quando il guaio è il disco: aspettare non serve
 
 
 def _dir() -> Path:
@@ -94,8 +101,20 @@ def disco_pieno() -> Optional[str]:
     except OSError:
         return None
     if spazio_disco.livello_spazio(libero, totale) == "critico":
-        return f"poco spazio su disco ({libero:.1f} GB liberi)"
+        return f"{DISCO_PIENO} ({libero:.1f} GB liberi)"
     return None
+
+
+def coda_accetta(parole: list[str]) -> bool:
+    """Vero se la coda non rifiuta nessun argomento di `parole`."""
+    return all(re.match(ARGOMENTO, parola) for parola in parole[1:])
+
+
+def prefisso_coda(kind: str, radice: str) -> str:
+    """Quello che si scrive davanti a un comando per metterlo in coda, da qualunque cartella.
+
+    Lancia il foglio per percorso: non tocca PYTHONPATH, che resta quello del comando, e vale anche dopo `nice`."""
+    return f"python3 {shlex.quote(os.path.join(radice, 'tools', 'load_guard.py'))} run {kind} -- "
 
 
 def lower_priority(kind: str) -> None:
@@ -133,8 +152,9 @@ class Slot:
 
     def release(self) -> None:
         if self._fd is not None:
-            from tools import stima_coda
-            stima_coda.registra(self.kind, time.monotonic() - self._preso)
+            with suppress(Exception):  # serve solo alle stime: un lavoro riuscito non diventa rosso per questo
+                from tools import stima_coda
+                stima_coda.registra(self.kind, time.monotonic() - self._preso)
             try:
                 fcntl.flock(self._fd, fcntl.LOCK_UN)
                 os.close(self._fd)
@@ -154,6 +174,15 @@ def _try_take(kind: str) -> Optional[Slot]:
         os.write(fd, f"{os.getpid()}\n".encode())
         return Slot(kind, fd, i)
     return None
+
+
+def _stima_minuti(kind: str) -> Optional[int]:
+    """Tra quanti minuti si libera un posto, o None: senza la stima (Python 3.9 non la carica) si aspetta lo stesso."""
+    try:
+        from tools import stima_coda
+        return stima_coda.stima_minuti(kind)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _avvisa_coda(kind: str, what: str, ore: float, notifica: Optional[Callable[[str], None]] = None) -> None:
@@ -203,8 +232,7 @@ def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str =
         if time.monotonic() - last_say >= SAY_EVERY or last_say <= 0.0:
             last_say = time.monotonic()
             if slot is None:
-                from tools import stima_coda
-                minuti = stima_coda.stima_minuti(kind)
+                minuti = _stima_minuti(kind)
                 extra = f", parte tra circa {minuti} min" if minuti else ""
                 say(f"⏳ In attesa: il Mac è occupato con altri lavori {kind} ({LIMITS[kind]} alla volta). «{what}» è in coda{extra}")
             else:
@@ -232,10 +260,9 @@ def main(argv: list[str]) -> int:
             return 2
         with slot(kind, say=lambda t: print(t, flush=True), label=" ".join(cmd)[:60], lower=False):
             # Il figlio non rifà la coda: il suo posto lo tengo io (altrimenti una suite che lancia run_tests si bloccherebbe).
-            import re
             command = [str(shutil.which(cmd[0]))]
             for arg in cmd[1:]:
-                if not re.match(r"^[\w ./:=@,+%-]{1,4000}$", arg):
+                if not re.match(ARGOMENTO, arg):
                     print("Uso: load_guard run <tipo> -- <comando>: argomento non valido", flush=True)
                     return 2
                 command.append(arg)
