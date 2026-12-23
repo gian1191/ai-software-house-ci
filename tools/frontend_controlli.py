@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from tools import workspace
+from tools.untrusted import RULE, wrap
 
 log = logging.getLogger("orchestrator")
 
@@ -35,7 +36,10 @@ def is_frontend_task(text: str) -> bool:
 
 
 def design_digest(worktree: Path) -> str:
-    """Inizio del DESIGN.md del progetto (palette e tipografia con i valori esatti), per i prompt di Developer e QA."""
+    """Inizio del DESIGN.md del progetto (palette e tipografia con i valori esatti), per i prompt di Developer e QA.
+
+    Lo scrive chi ha fatto il progetto: sta nel recinto, tagliato prima di chiuderlo.
+    """
     try:
         text = (Path(worktree) / "DESIGN.md").read_text(errors="ignore")
     except OSError:
@@ -44,7 +48,7 @@ def design_digest(worktree: Path) -> str:
     start = body.find("colors:")
     chunk = body[start if start != -1 else 0:][:DESIGN_DIGEST_CHARS]
     return ("DESIGN.md del progetto: colori, font e spaziatura vanno presi da qui con questi valori esatti, "
-            "mai inventati:\n" + chunk.rsplit("\n", 1)[0]) if chunk.strip() else ""
+            f"mai inventati. {RULE}\n" + wrap(chunk.rsplit("\n", 1)[0], "DESIGN.md")) if chunk.strip() else ""
 
 
 def page_outline(worktree: Path, limit: int = 2500) -> str:
