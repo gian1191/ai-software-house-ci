@@ -569,8 +569,8 @@ class HouseNodes:
         self.mobile_on = config["mobile"]["enabled"]
         self.qa_checklist = config["workflow"].get("qa_checklist", True)
         skills_cfg = config.get("skills") or {}
-        self.skills = skills.load([self.project_path / Path(d).expanduser() for d in skills_cfg.get("dirs", [])]
-                                  ) if skills_cfg.get("enabled") else {}
+        self.skills = skills.load([self.project_path / Path(d).expanduser() for d in skills_cfg.get("dirs", [])],
+                                  HOUSE_DIR / "skills") if skills_cfg.get("enabled") else {}
         self.protected = workspace.DEFAULT_PROTECTED + list(config["workflow"].get("protected_paths") or [])
         self.noted_checks: set[tuple[str, str]] = set()  # note dei controlli già dette in questa sessione
 
@@ -631,7 +631,7 @@ class HouseNodes:
                                          float(cfg.get("max_distance", 1.3))) if s not in pinned]
         if not is_frontend_task(task_text):
             rest = [s for s in rest if s["name"] not in SKILLS_SOLO_FRONTEND]
-        chosen = pinned + (rest[:max(0, k - len(pinned))] if not pinned else [])
+        chosen = pinned or rest  # `select` ha già tenuto al massimo k skill della casa e k del progetto
         for words, wanted in TASK_SKILLS:
             if any(re.search(rf"\b{re.escape(w)}\b", task_text) for w in words):
                 chosen = chosen + [self.skills[n] for n in wanted if n in self.skills
