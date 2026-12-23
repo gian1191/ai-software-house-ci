@@ -558,6 +558,14 @@ tools/comandi_distruttivi_regola.py
 scripts/import_project.sh
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L305, ordine G83
 tools/chiedi_cervello.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L337, ordine G51b
+tools/allarme_rami_casa.py
+tools/notifica_cliccabile.py
+tools/notifica_mac.py
+tools/notifica_esito.py
+tools/telegram_notifica.py
+tools/fila_non_partiti.py
+tools/workspace.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L339, ordine G52c
 .claude/settings.json
 tools/hooks/comune.py

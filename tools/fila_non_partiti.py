@@ -60,13 +60,12 @@ def avvisa(cartella: Path, riga: str, motivo: str, adesso: datetime | None = Non
     with (cartella / AVVISATI).open("a", encoding="utf-8") as registro:
         registro.write(voce + "\n")
     try:
-        notifica_mac.manda(["osascript", "-e", "on run argv", "-e",
-                            'display notification (item 1 of argv) with title "Ordine in attesa"',
-                            "-e", "end run", f"{riga}: manca {motivo}"[:200]],
-                           esegui, check=False, capture_output=True, timeout=30)
+        return notifica_mac.manda(["osascript", "-e", "on run argv", "-e",
+                                   'display notification (item 1 of argv) with title "Ordine in attesa"',
+                                   "-e", "end run", f"{riga}: manca {motivo}"[:200]],
+                                  esegui, check=False, capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return False  # senza osascript resta la riga in non-partiti-avvisati.txt
-    return True
 
 
 def guardia(cartella: Path, radice: Path) -> Callable[[str], bool]:

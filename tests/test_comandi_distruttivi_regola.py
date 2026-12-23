@@ -1065,24 +1065,46 @@ class LeStradeAttraversoUnaShell(unittest.TestCase):
                 with self.subTest(comando=comando):
                     self.assertEqual(decidi(comando), risposta)
 
-    def test_i_testi_lunghissimi(self):
-        """20.000 segni pieni delle forme nuove, sui due guardiani."""
+    def secondi_per_leggere(self, guarda, testo, volte):
+        """Il tempo di processore per leggere `volte` volte lo stesso testo, ogni volta senza ricordi."""
         import time
+        spesi = 0
+        for _ in range(volte):
+            regola._nascosti_nei_testi.cache_clear()
+            regola._dati_a_una_shell.cache_clear()
+            inizio = time.process_time()
+            guarda(testo)
+            spesi += time.process_time() - inizio
+        return spesi
+
+    def test_i_testi_lunghissimi(self):
+        """20.000 segni pieni delle forme nuove, sui due guardiani.
+
+        Ordine S18: niente limite stretto in secondi, perché dipende da quanto è veloce o occupato il computer. Lo stesso
+        testo si legge in due modi, uno subito dopo l'altro: dieci pezzi lunghi un decimo e il testo intero. Un guardiano
+        sano ci mette da 1 a poco più di 3 volte tanto sull'intero; uno che esplode sui testi lunghi, decine di volte. Vale
+        il tempo migliore di più giri, e appena basta ci si ferma. Si prova prima su un testo corto, perché un guardiano
+        rotto su quello intero non finirebbe più. Il tetto in secondi serve solo per un blocco vero.
+        """
+        volte_in_piu, tetto, giri = 6, 60, 3
         for pezzo in ("<(", "<(a b ", "bash <<E\n$(a)\nE\n", "bash <<E\ncat <<'F'\n$(ls)\nF\nE\n", "cat <<'E' | bash\nx\nE\n",
                       "cat <<'E' | bash\n", "$x ", "$x sudo ", "bash -co ", "bash -c bash ", "x | while a; do bash; ",
                       "bash; } <<< 'a\\b' ", "echo a\\b | while x; do bash; done; ", "echo 'x' | . /dev/stdin; ",
                       "eval $x ", "eval $(ls) "):
-            # la cartella condivisa era già più lenta (ordine G52c): il suo limite è più largo
-            for nome, guarda, limite in (("regola", decidi, 3), ("condivisa", self._condivisa, 5)):
+            for nome, guarda in (("regola", decidi), ("condivisa", self._condivisa)):
                 with self.subTest(pezzo=pezzo, guardiano=nome):
-                    tempi = []
-                    while len(tempi) < 3 and (not tempi or min(tempi) >= limite):
-                        regola._nascosti_nei_testi.cache_clear()
-                        regola._dati_a_una_shell.cache_clear()
-                        inizio = time.monotonic()
-                        guarda((pezzo * 20000)[:20000])
-                        tempi.append(time.monotonic() - inizio)
-                    self.assertLess(min(tempi), limite)
+                    for lungo in (1000, 20000):
+                        testo = (pezzo * lungo)[:lungo]
+                        a_pezzi = intero = float("inf")
+                        for _ in range(giri):
+                            a_pezzi = min(a_pezzi, self.secondi_per_leggere(guarda, testo[:lungo // 10], volte=10))
+                            intero = min(intero, self.secondi_per_leggere(guarda, testo, volte=1))
+                            if intero < a_pezzi * volte_in_piu:
+                                break
+                        misura = (f"{lungo} segni: tutto insieme {intero:.2f} secondi, dieci pezzi {a_pezzi:.2f}: "
+                                  f"{intero / a_pezzi:.1f} volte")
+                        self.assertLess(intero, a_pezzi * volte_in_piu, misura)
+                        self.assertLess(intero, tetto, misura)
 
 
 class FileSenzaAvvisi(unittest.TestCase):
