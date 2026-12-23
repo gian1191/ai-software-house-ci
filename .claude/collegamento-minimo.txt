@@ -618,3 +618,5 @@ tools/workspace.py
 tools/oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L347, ordine K89c)
 tools/pubblico_scanner.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L346, ordine G87c)
+tools/untrusted.py
