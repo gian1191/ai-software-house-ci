@@ -671,7 +671,8 @@ class LaParteDavantiComeLaShell(unittest.TestCase):
     def test_un_testo_lunghissimo_non_rallenta(self):
         for pezzo in ("$(", "`", "\"${x:-", "x='a;b' ", "eval ", "env -S ", "env -u ", "$'a' ", "git ", "<<- E ", "\\\""):
             with self.subTest(pezzo=pezzo):
-                controlla_il_tempo(self, decidi, lambda n: pezzo * n + "``" * (n // 4), (1000, 20000), dimentica)
+                # prima 12 pezzi: rileggere due volte lo stesso testo fa raddoppiare il tempo a ogni pezzo
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: pezzo * n + "``" * (n // 4), (12, 1000, 20000), dimentica)
 
 
 class LeScrittureRimaste(unittest.TestCase):
@@ -882,7 +883,7 @@ class LeScrittureRimaste(unittest.TestCase):
         for pezzo in ("env -u ", "env -u env ", "bash -", "-bash ", "bash -c ", "timeout 5 nice ", "find -exec ", "(a)|sh;",
                       "echo x|sh\n", "{,}{,}{,}{,}{,}{,}{,} ", "{a{,}{,}{,}{,}{,}{,},", "case x in a) ", "`\\\\"):
             with self.subTest(pezzo=pezzo):
-                controlla_il_tempo(self, decidi, lambda n: (pezzo * n)[:n], (1000, 20000), dimentica)
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: (pezzo * n)[:n], (1000, 20000), dimentica)
 
 
 class LeStradeAttraversoUnaShell(unittest.TestCase):
