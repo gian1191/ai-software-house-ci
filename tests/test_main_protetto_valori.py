@@ -5,12 +5,12 @@ un solo comando, dentro una funzione): il guardiano leggeva un comando e ne part
 giudizio al guardiano: niente si lancia.
 """
 import sys
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
+from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
 import main_protetto as mp  # noqa: E402
 
 P = "pu" + "sh"
@@ -87,6 +87,10 @@ class TestAltreStradePerScrivereUnValore(Base):
                        "command printf -v G git", "set -A G git", "declare -n R=G; R=git", "repeat 1 G=git", "let G=git",
                        "sh -c 'G=git'; read -r H G"):
             self.fermati((f"{scrive}; false && G=ls; $G {P} origin main",))
+
+    def test_un_elenco_con_il_suo_nome(self):
+        self.fermati(("(G=ls); G+=(git); $G branch -D main",))
+        self.fermati(("declare G=(git); $G commit -m x",), ramo="main")
 
     def test_un_valore_che_riprende_quello_di_prima(self):
         self.fermati(("C='gh pr'; C=\"$C merge 5\"; false && C=ls; $C", "C=gh; C+=' pr merge 5'; false && C=ls; eval \"$C\"",
@@ -294,12 +298,17 @@ class TestIlTetto(Base):
             self.fermati(("C='A=1'; (C=:); eval \"$C\"; X=\"A=$A$A\"; eval \"$X\"",))
 
     def test_il_giudizio_resta_veloce(self):
-        inizio = time.perf_counter()
-        for testo in ("G=git; " + "G=ls; " * 3000 + "$G status", "zz " + "{" * 20000, "zz " + "{a,{b,c}} " * 1000,
-                      "".join(f"{v}={i}; " for v in "abcd" for i in range(4)) + "echo $a $b $c $d; " * 300,
-                      "A=$B; B=$A; A=x$B; B=y$A; " * 200 + "echo $A $B", "O=\"$O riga\"; echo \"$O\"; " * 500):
-            mp.decidi(testo, "ai/x")
-        self.assertLess(time.perf_counter() - inizio, 20)
+        lunghi = {"tanti valori": ((300, 3000), lambda n: "G=git; " + "G=ls; " * n + "$G status"),
+                  "tante graffe aperte": ((2000, 20000), lambda n: "zz " + "{" * n),
+                  "tante graffe annidate": ((100, 1000), lambda n: "zz " + "{a,{b,c}} " * n),
+                  "tanti usi": ((10, 40), lambda n: "".join(f"{v}={i}; " for v in "abcd" for i in range(4))
+                                + "echo $a $b $c $d; " * n),
+                  "valori che si chiamano a vicenda": ((20, 200), lambda n: "A=$B; B=$A; A=x$B; B=y$A; " * n + "echo $A $B"),
+                  "una nota che cresce": ((50, 500), lambda n: "O=\"$O riga\"; echo \"$O\"; " * n)}
+        for nome, (misure, testo) in lunghi.items():
+            with self.subTest(caso=nome):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, misure,
+                                   mp._blocchi_della_shell.cache_clear)
 
 
 if __name__ == "__main__":

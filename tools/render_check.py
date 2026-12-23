@@ -427,7 +427,7 @@ ELENCO_SCRIPT = """() => [...document.querySelectorAll('__COMANDI__')].map((e, p
   const nome = (e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.id || e.name || '')
     .trim().replace(/\\s+/g, ' ').slice(0, 40);
   const tipo = e.tagName === 'INPUT' ? e.type : e.tagName.toLowerCase();
-  return {posto, tipo, nome};
+  return {posto, tipo, nome, voci: e.options ? e.options.length : 0};
 }).filter(Boolean)""".replace("__COMANDI__", COMANDI)
 
 # pagina bianca, oppure testo tagliato dal bordo destro (non conta quello dentro un riquadro che scorre)
@@ -453,6 +453,11 @@ GUASTI_SCRIPT = """() => {
 NUMERI = ("-1", "0", "-999999999", "999999999999", "0.0000001", "1e308")
 TESTI = ("", "   ", "x" * 3000, "<img src=x onerror=alert(1)>", "'\";--{}[]%s\\", "😀🔥 مرحبا", "-1", "null")
 SCRITTURA = ("text", "search", "textarea", "email", "password", "tel", "url", "number", "range", "date")
+
+
+# millisecondi concessi a un gesto. Con pochi (500) un computer carico rispondeva tardi: il gesto, pur fatto,
+# risultava «non riuscito» e lo stesso seme dava storie diverse. Chi è coperto o bloccato aspetta fino in fondo.
+ATTESA_GESTO = 5000
 
 
 def apri_browser(p, casa: str = ""):
@@ -539,11 +544,11 @@ def _gesto(pagina, caso: random.Random, comandi: list) -> tuple:
     if tipo in SCRITTURA:
         valore = caso.choice(NUMERI if tipo in ("number", "range") else TESTI)
         corto = valore if len(valore) <= 30 else f"{valore[:10]}… ({len(valore)} segni)"
-        return f"scrivo «{corto}» in {tipo} «{nome}»", lambda: elemento().fill(valore, timeout=500)
+        return f"scrivo «{corto}» in {tipo} «{nome}»", lambda: elemento().fill(valore, timeout=ATTESA_GESTO)
     if tipo == "select":
-        voce = caso.randrange(4)
-        return f"scelgo la voce {voce + 1} di «{nome}»", lambda: elemento().select_option(index=voce, timeout=500)
-    return f"tocco {tipo} «{nome}»", lambda: elemento().click(timeout=500)
+        voce = caso.randrange(4) % (scelto.get("voci") or 4)  # una voce che c'è: se manca si aspetta a vuoto
+        return f"scelgo la voce {voce + 1} di «{nome}»", lambda: elemento().select_option(index=voce, timeout=ATTESA_GESTO)
+    return f"tocco {tipo} «{nome}»", lambda: elemento().click(timeout=ATTESA_GESTO)
 
 
 def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, gesti: int, finito) -> list:

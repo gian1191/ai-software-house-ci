@@ -76,8 +76,8 @@ Tutto atterra nella cartella **`runs/`** della house:
 Nel `house-config.json` del progetto (o in `~/Ai-Software-House/house-config.json`):
 - **GitHub**: attiva `workflow.apply_patches: true` + `github.enabled: true` → pubblica i commit,
   apre **draft PR**, aspetta SonarCloud sul codice nuovo.
-- **Product Manager**: le skill si configurano in `skills.enabled: true`, `skills.dirs` (cartelle),
-  `skills.k` (quante skill per agente), `skills.max_chars`. A parità di `name` vince
+- **Product Manager**: le skill si configurano nel foglio della casa: `skills.enabled: true`, `skills.dirs` (cartelle),
+  `skills.k` (quante skill per agente), `skills.max_chars`. Il foglio del progetto può solo aggiungere cartelle sue. A parità di `name` vince
   sempre la skill della casa; quelle del progetto si aggiungono, e l'agente le riceve come testo da leggere. Il PM riceve anche lezioni brevi dagli errori passati (`memory.lessons`, attive di default, frasi di circa 200 caratteri).
 
 **File da non toccare.** Se in un ordine scrivi «Non modificare altri file: solo tale file», la casa capisce che quel
