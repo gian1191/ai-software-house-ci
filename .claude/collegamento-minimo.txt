@@ -590,3 +590,5 @@ youtube_tool/visual.py
 tools/load_guard.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L342, ordine G80a)
 tools/hooks/main_protetto.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L353, ordine O14
+tools/semaforo_richiesta.py
