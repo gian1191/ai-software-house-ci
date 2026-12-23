@@ -4,12 +4,15 @@ Usa il Chrome installato sul Mac. Se non c'è, o se Playwright manca, non contro
 
 Il «clicca a caso» (O16) tocca i comandi di una pagina e scrive cose assurde nei campi:
     python -m tools.render_check clic <pagina.html> [--seme 1]
-    python -m tools.render_check clic --ufficio          (ufficio con dati finti)
+    python -m tools.render_check clic --ufficio          (ufficio con dati finti, anche la pagina /git)
+La pagina si apre da un piccolo server usa e getta (solo 127.0.0.1, porta a caso), così funzionano anche
+le pagine fatte di più file. Il server dà solo i file della cartella della pagina, mai quelli nascosti.
 Gira anche con il browser di Playwright (Linux); CLIC_CHROME indica un altro programma Chrome.
 Esce con 0 (verde), 1 (rosso) o 3 (non provato).
 """
 import argparse
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -19,6 +22,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -430,10 +434,24 @@ ELENCO_SCRIPT = """() => [...document.querySelectorAll('__COMANDI__')].map((e, p
   return {posto, tipo, nome, voci: e.options ? e.options.length : 0};
 }).filter(Boolean)""".replace("__COMANDI__", COMANDI)
 
-# pagina bianca, oppure testo tagliato dal bordo destro (non conta quello dentro un riquadro che scorre)
+NASCOSTA = "la pagina è tutta nascosta"
+PAGINA_CRUSCOTTO = "/git"  # la seconda pagina dell'ufficio
+
+# pagina bianca o tutta nascosta, oppure testo tagliato dal bordo destro (non conta quello dentro un riquadro che scorre)
 GUASTI_SCRIPT = """() => {
   const out = [], w = document.documentElement.clientWidth, body = document.body;
   if (!body || (!body.innerText.trim() && !body.querySelector('img,canvas,svg,video,input,button'))) return ['la pagina è bianca'];
+  const inVista = (e, r) => r.width > 1 && r.height > 1 && e.checkVisibility({opacityProperty: true, visibilityProperty: true});
+  const testoInVista = () => {
+    const nodi = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let t = nodi.nextNode(); t; t = nodi.nextNode()) {
+      const pezzo = document.createRange(); pezzo.selectNodeContents(t);
+      if (t.textContent.trim() && inVista(t.parentElement, pezzo.getBoundingClientRect())) return true;
+    }
+    return false;
+  };
+  if (![...body.querySelectorAll('img,canvas,svg,video,iframe,input,button,select,textarea')]
+      .some(e => inVista(e, e.getBoundingClientRect())) && !testoInVista()) return ['__NASCOSTA__'];
   if (document.documentElement.scrollWidth > w + 2) out.push('la pagina scorre di lato: qualcosa esce dallo schermo');
   const riparato = e => { for (let n = e; n && n !== body; n = n.parentElement) {
     if (/auto|scroll|hidden|clip/.test(getComputedStyle(n).overflowX) && n.getBoundingClientRect().right <= w + 2) return true; }
@@ -448,7 +466,7 @@ GUASTI_SCRIPT = """() => {
       out.push(`un testo esce dallo schermo: "${testo.slice(0, 40)}"`); break; }
   }
   return out;
-}"""
+}""".replace("__NASCOSTA__", NASCOSTA)
 
 NUMERI = ("-1", "0", "-999999999", "999999999999", "0.0000001", "1e308")
 TESTI = ("", "   ", "x" * 3000, "<img src=x onerror=alert(1)>", "'\";--{}[]%s\\", "😀🔥 مرحبا", "-1", "null")
@@ -458,6 +476,58 @@ SCRITTURA = ("text", "search", "textarea", "email", "password", "tel", "url", "n
 # millisecondi concessi a un gesto. Con pochi (500) un computer carico rispondeva tardi: il gesto, pur fatto,
 # risultava «non riuscito» e lo stesso seme dava storie diverse. Chi è coperto o bloccato aspetta fino in fondo.
 ATTESA_GESTO = 5000
+
+
+# I timer della pagina (setTimeout, setInterval) non seguono l'orologio vero: avanzano solo fra un gesto e l'altro,
+# di quanto dice il robot. Così un pulsante che cambia «dopo 5 secondi» cambia sempre dopo lo stesso gesto, su un
+# computer veloce come su uno lento. Date e performance restano vere: chi le legge in un ciclo non si blocca.
+OROLOGIO_SCRIPT = """(() => {
+  let ora = 0, numero = 0;
+  const coda = new Map();
+  const metti = (cosa, attesa, ripete, argomenti) => {
+    const passo = Math.max(Number(attesa) || 0, ripete ? 1 : 0);
+    coda.set(++numero, {cosa, quando: ora + passo, ogni: ripete ? passo : 0, argomenti});
+    return numero;
+  };
+  window.setTimeout = (cosa, attesa, ...argomenti) => metti(cosa, attesa, false, argomenti);
+  window.setInterval = (cosa, attesa, ...argomenti) => metti(cosa, attesa, true, argomenti);
+  window.clearTimeout = window.clearInterval = id => { coda.delete(id); };
+  window.__avanza = millisecondi => {
+    const fine = ora + millisecondi;
+    for (let giri = 0; giri < 10000; giri++) {
+      let primo = null;
+      for (const [id, t] of coda) if (t.quando <= fine && (!primo || t.quando < primo[1].quando)) primo = [id, t];
+      if (!primo) break;
+      const [id, t] = primo;
+      ora = t.quando;
+      if (t.ogni) t.quando += t.ogni; else coda.delete(id);
+      try { if (typeof t.cosa === 'function') t.cosa(...t.argomenti); } catch (errore) { reportError(errore); }
+    }
+    ora = fine;
+  };
+  // il filo sempre aperto (EventSource) porta notizie quando vuole lui: si conta cosa arriva, per aspettarlo
+  const Filo = window.EventSource;
+  if (!Filo) return;
+  const fili = window.__fili = {aperti: 0, muti: new Set(), arrivati: 0};
+  window.EventSource = class extends Filo {
+    constructor(...argomenti) {
+      super(...argomenti);
+      fili.aperti++;
+      fili.muti.add(this);
+      this.arrivato = () => { fili.muti.delete(this); fili.arrivati++; };
+      super.addEventListener('message', this.arrivato);
+      super.addEventListener('error', () => fili.muti.delete(this));
+    }
+    addEventListener(tipo, ascolto, opzioni) {
+      if (tipo !== 'open' && tipo !== 'error') super.addEventListener(tipo, this.arrivato);
+      super.addEventListener(tipo, ascolto, opzioni);
+    }
+  };
+})();"""
+# lo stato dei fili: quanti aperti, quanti ancora senza notizie, quante notizie arrivate
+FILI_SCRIPT = "() => window.__fili ? [window.__fili.aperti, window.__fili.muti.size, window.__fili.arrivati] : [0, 0, 0]"
+PASSO_OROLOGIO = 500  # millisecondi che passano per la pagina a ogni gesto
+GIRI_DI_ATTESA = 600  # quante volte si guarda se la rete è ferma (almeno 30 secondi): largo, per i computer lenti
 
 
 def apri_browser(p, casa: str = ""):
@@ -478,6 +548,14 @@ def apri_browser(p, casa: str = ""):
     return p.chromium.launch(**opzioni)
 
 
+def _chiedi(pagina, script: str, valore=None):
+    """Un comando alla pagina; se proprio in quel momento sta cambiando indirizzo non risponde, e non è un guasto."""
+    try:
+        return pagina.evaluate(script, valore)
+    except Exception:  # noqa: BLE001 - se invece il browser si è chiuso, se ne accorge l'attesa dopo
+        return None
+
+
 class _Guardiano:
     """Raccoglie i guasti (ognuno con il gesto che lo ha fatto uscire) e tiene le richieste in casa."""
 
@@ -488,6 +566,35 @@ class _Guardiano:
         self.errori: dict = {}
         self.fermate = 0
         self.finte = 0
+        self.rilanci = 0
+        self.in_volo: set = set()
+        self.fili = (0, 0)  # quanti fili aperti e quante notizie erano arrivate l'ultima volta che tutto era fermo
+
+    def partita(self, richiesta) -> None:
+        if richiesta.resource_type != "eventsource":  # il filo sempre aperto non finisce mai: non si aspetta
+            self.in_volo.add(richiesta)
+
+    def calma(self, pagina, millisecondi: int = PASSO_OROLOGIO) -> None:
+        """Aspetta le risposte in arrivo, poi fa avanzare l'orologio della pagina e aspetta quelle nuove."""
+        self._rete_ferma(pagina)
+        _chiedi(pagina, "ms => window.__avanza && window.__avanza(ms)", millisecondi)
+        self._rete_ferma(pagina)
+
+    def _rete_ferma(self, pagina) -> None:
+        prima, quieti = None, 0
+        for _giro in range(GIRI_DI_ATTESA):
+            pagina.wait_for_timeout(50)
+            # chiedendo i fili, la pagina finisce anche di lavorare quello che le è arrivato
+            aperti, muti, arrivati = _chiedi(pagina, FILI_SCRIPT) or (0, 0, 0)
+            quieti = quieti + 1 if not self.in_volo and not muti and arrivati == prima else 0
+            prima = arrivati
+            # se dall'ultima volta i fili non hanno portato niente di nuovo, basta che la rete sia ferma
+            if not self.in_volo and not muti and ((aperti, arrivati) == self.fili or quieti >= 4):
+                self.fili = (aperti, arrivati)
+                return
+        # una risposta o un filo che non dà mai niente non deve fermare il robot a ogni gesto
+        self.in_volo.clear()
+        _chiedi(pagina, "() => window.__fili && window.__fili.muti.clear()")
 
     def mio(self, url: str) -> bool:
         parti = urllib.parse.urlsplit(url)
@@ -500,10 +607,13 @@ class _Guardiano:
         richiesta = rotta.request
         if not self.mio(richiesta.url):
             self.fermate += 1
-            # un cambio di pagina verso fuori riceve «niente di nuovo»: si resta dove si era
-            return rotta.fulfill(status=204) if richiesta.is_navigation_request() else rotta.abort()
+            # «aborted»: un cambio di pagina verso fuori si annulla e si resta dove si era. Con la risposta vuota (204)
+            # Playwright 1.64 aspettava per sempre quel cambio di pagina, e ogni tocco dopo finiva il suo tempo
+            # Per i dati chiesti dalla pagina resta «failed»: con «aborted» il suo «onerror» non partirebbe
+            return rotta.abort("aborted" if richiesta.is_navigation_request() else "failed")
         if richiesta.method not in ("GET", "HEAD"):
             self.finte += 1  # rilanci, pubblicazioni, «Ferma tutto»: mai al programma vero
+            self.rilanci += urllib.parse.urlsplit(richiesta.url).path == "/api/rilancia"
             return rotta.fulfill(status=200, content_type="application/json",
                                  body=json.dumps({"ok": True, "testo": "Prova: non ho fatto niente."}))
         return rotta.continue_()
@@ -518,6 +628,11 @@ class _Guardiano:
             self.guasto(f"risposta di errore {risposta.status} da {urllib.parse.urlsplit(risposta.url).path}")
 
     def collega(self, contesto, pagina) -> None:
+        contesto.add_init_script(OROLOGIO_SCRIPT)
+        pagina.on("request", self.partita)
+        # Playwright 1.64 (quello del Mac) non accetta un metodo di serie come «set.discard»: serve una funzione nostra
+        for fine in ("requestfinished", "requestfailed"):
+            pagina.on(fine, lambda richiesta: self.in_volo.discard(richiesta))
         contesto.route("**/*", self.rotta)
         contesto.route_web_socket("**/*", lambda presa: presa.close())
         pagina.on("console", self.console)
@@ -527,15 +642,23 @@ class _Guardiano:
         pagina.on("popup", lambda nuova: nuova.close())
 
     def guarda(self, pagina) -> None:
-        for testo in pagina.evaluate(GUASTI_SCRIPT):
+        trovati = pagina.evaluate(GUASTI_SCRIPT)
+        if NASCOSTA in trovati:
+            pagina.wait_for_timeout(800)  # una dissolvenza fra due schermate non è un guasto: si riguarda
+            self.calma(pagina, 800)
+            trovati = pagina.evaluate(GUASTI_SCRIPT)
+        for testo in trovati:
             self.guasto(testo)
 
 
-def _gesto(pagina, caso: random.Random, comandi: list) -> tuple:
+def _gesto(pagina, caso: random.Random, comandi: list, toccati: set) -> tuple:
     """Sceglie un gesto: la sua descrizione e la funzione che lo fa. Il caso viene tutto dal seme."""
     if caso.random() < 0.08:
         return "tasto Esc", lambda: pagina.keyboard.press("Escape")
-    scelto = caso.choice(comandi)
+    # tre volte su quattro un comando mai toccato, se ce n'è: così il robot arriva anche a quelli rari
+    nuovi = [c for c in comandi if (c["tipo"], c["nome"]) not in toccati]
+    scelto = caso.choice(nuovi if nuovi and caso.random() < 0.75 else comandi)
+    toccati.add((scelto["tipo"], scelto["nome"]))
     tipo, nome = scelto["tipo"], scelto["nome"]
 
     def elemento():
@@ -551,25 +674,32 @@ def _gesto(pagina, caso: random.Random, comandi: list) -> tuple:
     return f"tocco {tipo} «{nome}»", lambda: elemento().click(timeout=ATTESA_GESTO)
 
 
-def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, gesti: int, finito) -> list:
-    storia: list = []
+def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, gesti: int, finito,
+           storia: list, toccati: set) -> None:
+    """Aggiunge gesti a `storia` finché ne contiene `gesti`."""
     while len(storia) < gesti and not finito():
         comandi = pagina.evaluate(ELENCO_SCRIPT)
         if not comandi:
-            pagina.goto(indirizzo, wait_until="load")  # pagina senza comandi: si torna all'inizio
+            _apri(pagina, guardiano, indirizzo)  # pagina senza comandi: si torna all'inizio
             comandi = pagina.evaluate(ELENCO_SCRIPT)
         if not comandi:
             break
-        nome, azione = _gesto(pagina, caso, comandi)
+        nome, azione = _gesto(pagina, caso, comandi, toccati)
         guardiano.gesto = f"gesto {len(storia) + 1}: {nome}"
         try:
             azione()
         except Exception:  # noqa: BLE001 - coperto, sparito o non scrivibile: non è un guasto della pagina
             nome += " (non riuscito)"
         storia.append(nome)
-        pagina.wait_for_timeout(120)
+        guardiano.calma(pagina)  # comincia con una piccola attesa vera
         guardiano.guarda(pagina)
-    return storia
+
+
+def _apri(pagina, guardiano: _Guardiano, indirizzo: str) -> None:
+    pagina.goto(indirizzo, wait_until="load")
+    pagina.wait_for_timeout(500)
+    guardiano.calma(pagina, 1500)
+    guardiano.guarda(pagina)
 
 
 def _non_provato(seme: int, motivo: str) -> dict:
@@ -577,10 +707,11 @@ def _non_provato(seme: int, motivo: str) -> dict:
             "riga": f"Clic a caso: NON PROVATO ({motivo})"}
 
 
-def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float = 60.0,
-                orologio=time.monotonic) -> dict:
+def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float = 600.0,
+                orologio=time.monotonic, altre: tuple = ()) -> dict:
     """Apre `indirizzo` su uno schermo da telefono e fa fino a `gesti` gesti a caso, per al massimo `secondi`.
 
+    `altre` sono pagine in più dello stesso sito (percorsi), ognuna con un quinto dei gesti in aggiunta.
     `ok` è True (nessun guasto), False (guasti, ognuno con il gesto e il seme) o None (non provato).
     """
     try:
@@ -596,23 +727,89 @@ def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float 
                                                service_workers="block", accept_downloads=False)
                 pagina = contesto.new_page()
                 guardiano.collega(contesto, pagina)
-                pagina.goto(indirizzo, wait_until="load")
-                pagina.wait_for_timeout(1500)
-                guardiano.guarda(pagina)
+                _apri(pagina, guardiano, indirizzo)
                 limite = orologio() + secondi
                 # caso con il seme, apposta: deve ridare gli stessi gesti e non protegge nessun segreto
                 caso = random.Random(seme)  # noqa: S311
-                storia = _tocca(pagina, guardiano, indirizzo, caso, gesti,
-                                lambda: orologio() >= limite)
+                storia: list = []
+                toccati: set = set()
+
+                def finito() -> bool:
+                    return orologio() >= limite
+
+                _tocca(pagina, guardiano, indirizzo, caso, gesti, finito, storia, toccati)
+                for altra in altre:
+                    dove = urllib.parse.urljoin(indirizzo, altra)
+                    guardiano.gesto = f"apertura di {altra}"
+                    _apri(pagina, guardiano, dove)
+                    _tocca(pagina, guardiano, dove, caso, len(storia) + max(1, gesti // 5), finito, storia, toccati)
             finally:
                 browser.close()
     except Exception as err:  # noqa: BLE001 - senza un browser funzionante non si dice mai «verde»
         log.warning("clic a caso non riuscito: %s", err)
         return _non_provato(seme, "il browser non è partito o si è chiuso")
     errori = [f"{testo} [{gesto}, seme {seme}]" for testo, gesto in guardiano.errori.items()]
-    return {"ok": not errori, "seme": seme, "gesti": len(storia), "errori": errori, "storia": storia,
-            "comandi_finti": guardiano.finte, "richieste_fermate": guardiano.fermate,
-            "riga": f"Clic a caso: {len(storia)} gesti, {len(errori)} errori (seme {seme})"}
+    diversi = len({gesto.removesuffix(" (non riuscito)") for gesto in storia})
+    return {"ok": not errori, "seme": seme, "gesti": len(storia), "diversi": diversi, "errori": errori,
+            "storia": storia, "comandi_finti": guardiano.finte, "rilanci_finti": guardiano.rilanci,
+            "richieste_fermate": guardiano.fermate,
+            "riga": f"Clic a caso: {len(storia)} gesti, {len(errori)} errori (seme {seme}), "
+                    f"gesti diversi {diversi} su {len(storia)}"}
+
+
+def _nella_cartella(percorso: Path, radice: Path) -> bool:
+    """Vero se il file sta davvero nella cartella (i collegamenti si seguono) e non è nascosto (.env, .git)."""
+    vero = percorso.resolve()
+    return vero.is_relative_to(radice) and not any(p.startswith(".") for p in vero.relative_to(radice).parts)
+
+
+class _Cartella(SimpleHTTPRequestHandler):
+    """Dà al browser i soli file della cartella della pagina."""
+
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript",
+                      ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm"}
+
+    def send_head(self):
+        # il nome chiesto deve essere il nostro: un sito aperto altrove non può farsi passare per questo
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_address[1]}":
+            return self.send_error(403)
+        radice = Path(self.directory).resolve()
+        chiesto = Path(self.translate_path(self.path))
+        candidati = [chiesto]
+        if chiesto.is_dir():
+            candidati += [chiesto / "index.html", chiesto / "index.htm"]
+        if not all(_nella_cartella(c, radice) for c in candidati):
+            return self.send_error(404)
+        if self.path == "/favicon.ico" and not chiesto.exists():
+            self.send_response(204)  # la chiede il browser, non la pagina: se manca non è un guasto
+            return self.end_headers()
+        return super().send_head()
+
+    def list_directory(self, _path):
+        return self.send_error(404)  # mai l'elenco dei file
+
+    def do_POST(self) -> None:
+        """Un comando scappato mentre la pagina si chiude non fa niente."""
+        self.close_connection = True
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_a) -> None:
+        """Il server usa e getta non scrive niente."""
+
+
+@contextlib.contextmanager
+def pagina_servita(pagina: Path):
+    """Accende un server locale sulla cartella della pagina e dà l'indirizzo con cui aprirla."""
+    pagina = pagina.resolve()
+    gestore = functools.partial(_Cartella, directory=str(pagina.parent))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), gestore)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/{urllib.parse.quote(pagina.name)}"
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 @contextlib.contextmanager
@@ -625,14 +822,24 @@ def ufficio_finto():
         runs.mkdir()
         lungo = "Aggiungere il riepilogo settimanale " + "con_un_nome_lunghissimo_senza_spazi_" * 4
         passi = [(nodo, "end", testo) for nodo, testo in visual_office.DEMO]
-        for sessione, eventi in (("Demo-20261222-100000", passi),
-                                 ("Demo-20261222-110000", [("Product_Manager", "start", lungo),
-                                                           ("QA_Agent", "errore", lungo)])):
+        adesso = time.time()
+        # con le ultime due compare «Rilancia»: una tace da venti minuti (ferma), una è finita in errore
+        for sessione, eventi, quando in (
+                ("Demo-20261222-100000", passi, adesso),
+                ("Demo-20261222-110000", [("Product_Manager", "start", lungo), ("QA_Agent", "errore", lungo)], adesso),
+                ("Demo-20261222-120000", [("Developer_Agent", "start", lungo)], adesso - 20 * 60),
+                ("Demo-20261222-130000", [("Developer_Agent", "error", "Il modello non risponde.")], adesso)):
             for nodo, fase, testo in eventi:
                 visual_office.append_event(runs, {"session": sessione, "project": "Demo", "node": nodo,
-                                                  "phase": fase, "text": testo, "task": f"{sessione}: {lungo}", "ts": time.time(),
+                                                  "phase": fase, "text": testo, "task": f"{sessione}: {lungo}", "ts": quando,
                                                   "avatar": visual_office.AVATAR_OF.get(nodo, "house")})
-        cruscotto = {"repo": "prova/finta", "aggiornato": 0, "aperte": [], "chiuse": [], "esecuzioni": []}
+        indirizzo_finto = "https://example.invalid/pr/"
+        cruscotto = {"repo": "prova/finta", "aggiornato": 0,
+                     "aperte": [{"numero": 2, "titolo": "Aggiungere il riepilogo settimanale dei pasti con il totale", "bozza": True, "ci": "rosso", "sonar": "verde",
+                                 "url": indirizzo_finto + "2"}],
+                     "chiuse": [{"numero": 1, "titolo": "Prima prova", "unita": True, "url": indirizzo_finto + "1"}],
+                     "esecuzioni": [{"nome": "prove", "ramo": "ai/prova", "esito": "success",
+                                     "url": indirizzo_finto + "3"}]}
         pubblicazione = {"lock": None, "coda": [], "commit": [], "pr_aperte": []}
         with mock.patch.object(visual_office, "HOUSE_DIR", casa), \
                 mock.patch.object(pr_aperte_elenco, "elenco", return_value=[]), \
@@ -641,12 +848,20 @@ def ufficio_finto():
                 mock.patch.object(claude_al_lavoro, "publishing", return_value=pubblicazione):
             server = visual_office.serve(port=0, runs_dir=runs, watch=False)
             server.RequestHandlerClass.do_POST = _comando_finto
+            server.office.since = _niente_di_nuovo
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 yield f"http://127.0.0.1:{server.server_address[1]}/"
             finally:
                 server.shutdown()
                 server.server_close()
+
+
+def _niente_di_nuovo(_ultimo, timeout: float) -> list:
+    """Nella casa finta non succede mai niente. L'ufficio vero aspetta 5 secondi prima di mandare l'elenco sul filo:
+    quelle notizie arrivavano in mezzo ai gesti, in un punto diverso a ogni giro."""
+    time.sleep(min(timeout, 0.05))
+    return []
 
 
 def _comando_finto(richiesta) -> None:
@@ -662,11 +877,18 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--ufficio", action="store_true", help="prova l'ufficio, acceso con dati finti")
     parser.add_argument("--seme", type=int, default=1)
     parser.add_argument("--gesti", type=int, default=100)
-    parser.add_argument("--secondi", type=float, default=60.0)
+    parser.add_argument("--secondi", type=float, default=600.0)
     args = parser.parse_args(argv)
-    dove = ufficio_finto() if args.ufficio else contextlib.nullcontext(Path(args.pagina).resolve().as_uri())
-    with dove as indirizzo:
-        esito = clic_a_caso(indirizzo, seme=args.seme, gesti=args.gesti, secondi=args.secondi)
+    altre: tuple = ()
+    if args.ufficio:
+        dove, altre = ufficio_finto(), (PAGINA_CRUSCOTTO,)
+    else:
+        dove = pagina_servita(Path(args.pagina))
+    if not args.ufficio and not Path(args.pagina).is_file():
+        esito = _non_provato(args.seme, "la pagina non c'è")
+    else:
+        with dove as indirizzo:
+            esito = clic_a_caso(indirizzo, seme=args.seme, gesti=args.gesti, secondi=args.secondi, altre=altre)
     print(esito["riga"])
     for errore in esito["errori"]:
         print(f"  - {errore}")
