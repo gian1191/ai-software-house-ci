@@ -604,6 +604,8 @@ tools/hooks/main_protetto.py
 tools/semaforo_richiesta.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L367, ordine S19)
 tools/hooks/performance.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L341, ordine G80c)
+tools/hooks/main_protetto.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L372, ordine G87d)
 tools/skills.py
 tools/frontend_controlli.py
