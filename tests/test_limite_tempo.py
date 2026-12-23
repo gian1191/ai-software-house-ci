@@ -506,6 +506,14 @@ class DubbiTest(unittest.TestCase):
         limite_tempo._aggiungi_discendenti(8, {8: (1, "comando"), 20: (1, "un altro col suo numero")}, noti)
         self.assertEqual(noti[20], "nipote")  # numero riusato da un altro: non diventa del comando
 
+    def test_noto_che_per_un_momento_non_si_lascia_leggere_tiene_il_suo_testo(self):
+        # Con il testo vuoto al posto di quello buono, quando torna leggibile non si riconoscerebbe e resterebbe acceso.
+        noti = {20: "nipote"}
+        limite_tempo._aggiungi_discendenti(8, {8: (1, "comando"), 20: (8, ""), 21: (8, "")}, noti)
+        self.assertEqual(noti, {8: "comando", 20: "nipote", 21: ""})
+        limite_tempo._aggiungi_discendenti(8, {8: (1, "comando"), 20: (8, "ha cambiato programma")}, noti)
+        self.assertEqual(noti[20], "ha cambiato programma")  # un testo vero invece si aggiorna
+
 
 def _identita(versione: int, versione_primo_padre: int):
     return limite_tempo._Identita(versione=versione, versione_primo_padre=versione_primo_padre)

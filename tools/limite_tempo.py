@@ -238,7 +238,7 @@ def _aggiungi_discendenti(radice: int, processi: dict[int, tuple[int, str]], not
     radici = [radice] + [n for n, testo in noti.items() if n in processi and _stesso(processi[n][1], testo)]
     for numero in radici:
         for figlio, testo in _discendenti(numero, processi).items():
-            if figlio in processi:
+            if figlio in processi and (testo or figlio not in noti):  # vuoto: adesso è vietato leggerlo
                 noti[figlio] = testo
 
 
