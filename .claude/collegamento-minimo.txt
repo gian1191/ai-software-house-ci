@@ -622,3 +622,5 @@ tools/pubblico_scanner.py
 tools/untrusted.py
 # 23/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L360, ordine K95b
 tools/hooks/revisione_protetta.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L366, ordine G92b)
+tools/limite_tempo.py
