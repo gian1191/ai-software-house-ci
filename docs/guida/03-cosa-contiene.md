@@ -55,7 +55,7 @@ L'ufficio mostra la cronaca in parole semplici (con «Mostra originale»), la sc
 
 ## La documentazione si controlla da sola
 
-Dopo ogni lavoro che la casa porta in main, un piccolo controllo guarda se ci sono pezzi di codice che nessun documento nomina e lo dice in un avviso (non ferma nulla). Un solo comando, `python -m tools.doc_allineata --scrivi`, riscrive l'elenco di tutti i pezzi e il blocco dei moduli principali partendo dal codice, così le pagine `docs/architettura/08-elenco-moduli.md` e `03-moduli-tools.md` sono sempre giuste.
+Dopo ogni lavoro che la casa porta in main, un piccolo controllo guarda se ci sono pezzi di codice che nessun documento nomina e lo scrive in una nota (non ferma nulla). Una volta al giorno la casa guarda anche se le pagine nominano file che non esistono più, e in quel caso ti avvisa. Un solo comando, `python -m tools.doc_allineata --scrivi`, riscrive l'elenco di tutti i pezzi e il blocco dei moduli principali partendo dal codice, così le pagine `docs/architettura/08-elenco-moduli.md` e `03-moduli-tools.md` sono sempre giuste.
 
 ## La coda «Pubblicazione in main» mostra solo ciò che è aperto
 
