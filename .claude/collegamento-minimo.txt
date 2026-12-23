@@ -661,6 +661,10 @@ tests/test_oracle_posto.py
 tools/hooks/main_protetto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L331, ordine G91c)
 tools/hooks/main_protetto.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L386, ordine S19b)
+tools/hooks/performance.py
+tools/load_guard.py
+tools/hooks/rete_regressioni.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L272, ordine K97)
 tools/recinto.py
 tools/hooks/revisione_protetta.py
