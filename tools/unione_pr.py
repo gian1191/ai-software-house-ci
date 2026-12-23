@@ -10,9 +10,6 @@ from tools.ramo_base import ramo_base, riferimento
 from tools.rami_protetti import comando_cancella, protetto
 
 _TEMA = re.compile(r"[^A-Za-z0-9]+")
-# Le PR della casa non scrivono ancora i documenti: per ora solo avviso, così la fila di unione non si ferma.
-# Il ritardo lo mostra tools/doc_giro_settimanale.py. Per renderlo bloccante anche per la casa: "DOC_OBBLIGATORIA=blocca".
-AVVISO_DOCUMENTI = "DOC_OBBLIGATORIA=avviso"
 _RAMO_VALIDO = re.compile(r"^[A-Za-z0-9/_-]+$")
 _SHA = re.compile(r"[0-9a-f]{40}")
 # G35: senza lo sha controllato dal «sì» la ricetta non ha niente da unire. Con gli spazi dentro, git non lo accetta
@@ -65,11 +62,11 @@ def passi_pr(numero: int, ramo: str, radice: str, richiesta: str, testa: str | N
         *testa_ferma,
         {"nome": "porta il lavoro", "comando": ["git", "merge", "--squash", sha], "cartella": lavoro},
         {"nome": "salva", "comando": ["git", "commit", "-m", f"Unione automatica della PR {numero}"], "cartella": lavoro},
-        {"nome": "documentazione obbligatoria", "comando": ["env", AVVISO_DOCUMENTI, sys.executable, "-m", "tools.doc_obbligatoria", riferimento()], "cartella": lavoro},
+        {"nome": "documentazione obbligatoria", "comando": [sys.executable, "-m", "tools.doc_obbligatoria", riferimento()], "cartella": lavoro},
         {"nome": "numeri nei documenti", "comando": [sys.executable, "-m", "tools.doc_costanti"], "cartella": lavoro},
         {"nome": "revisione firmata", "comando": [".venv/bin/python", "-m", "tools.revisore_cli", tema, "--richiesta", richiesta], "cartella": lavoro},
         {"nome": "Duplicazione prima", "comando": controllo_duplicazione, "cartella": radice},
-        {"nome": "pubblica", "comando": ["env", AVVISO_DOCUMENTI, *(f"{k}={v}" for k, v in sonar_correzione.ambiente_land(richiesta).items()), "tools/session_sync.sh", "land", tema], "cartella": radice},
+        {"nome": "pubblica", "comando": ["env", *(f"{k}={v}" for k, v in sonar_correzione.ambiente_land(richiesta).items()), "tools/session_sync.sh", "land", tema], "cartella": radice},
         {"nome": "Sonar dopo", "comando": controllo_sonar, "cartella": radice},
         {"nome": "Duplicazione dopo", "comando": controllo_duplicazione, "cartella": radice},
         {"nome": "documentazione allineata", "comando": [sys.executable, "-m", "tools.doc_allineata"], "cartella": radice},

@@ -5,6 +5,7 @@ La casa ha alcuni «guardiani» che fermano le azioni rischiose prima che partan
 I guardiani che proteggono hanno un orologio: se dopo 8 secondi non hanno ancora deciso, fermano il comando e lo dicono con una frase chiara. Di solito rispondono in meno di un decimo di secondo. Se succede, accorcia il comando o spezzalo in due.
 
 - **Verde pubblico**: non si apre una PR se nel testo non c'è la riga «Verde pubblico: True». Il verde vero si legge sulla copia pubblica del repo, non sulla CI privata.
+- **Guide aggiornate** (`tools/hooks/documentazione.py`): quando Claude apre una richiesta di unione, o la segna pronta, il guardiano guarda se il lavoro cambia il codice. Se manca la guida tecnica o quella semplice ferma il comando e dice quale. Cosa fare: aggiorna la pagina che parla già di quel pezzo, salva e riprova. Un lavoro di sole prove o di soli documenti passa. Se il guardiano non capisce, lascia passare: poi decide il controllo sulla copia pubblica.
 - **Rete del Mac**: da una macchina nel cloud non si usano git e gh. Si passa dalla sessione sul Mac.
 - **Pubblicazione (land)**: non si pubblica su sviluppo senza una prova mirata e senza il verde pubblico per lo stesso identico commit.
 - **Script di pubblicazione**: devono controllare il verde, usare prove mirate e mandare una notifica sul Mac.

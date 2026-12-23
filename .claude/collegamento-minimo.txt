@@ -657,6 +657,10 @@ scripts/import_project.sh
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L389, ordine O12d)
 tools/oracle_posto.py
 tests/test_oracle_posto.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L393, ordine G74e)
+scripts/import_project.sh
+tools/project_config.py
+tools/hooks/copertura_nuovi.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L325, ordine G96c)
 tools/hooks/main_protetto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L331, ordine G91c)
@@ -670,3 +674,23 @@ tools/recinto.py
 tools/hooks/revisione_protetta.py
 tools/hooks/settings.esempio.json
 .claude/settings.json
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L404, ordine S24)
+.github/workflows/ci.yml
+docs/GUIDA_SEMPLICE.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/architettura/08-elenco-moduli.md
+docs/architettura/controlli-pubblici.md
+docs/architettura/hook-doc-messaggi.md
+docs/guida/03-cosa-contiene.md
+docs/guida/controlli-pubblici.md
+docs/guida/hook-di-controllo.md
+tools/controlli_pubblici.py
+tools/doc_giro_settimanale.py
+tools/doc_obbligatoria.py
+tools/hooks/documentazione.py
+tools/pubblico_giro.py
+tools/pulizia_tutta.py
+tools/session_sync.sh
+tools/unione_pr.py
