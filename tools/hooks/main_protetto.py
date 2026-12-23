@@ -3,6 +3,8 @@
 import ast
 import codecs
 import fnmatch
+import itertools
+import math
 import os
 import re
 import shlex
@@ -156,6 +158,24 @@ MOTIVO_NOME_CORTO = ("Mai creare un nome corto della shell (alias, anche BASH_AL
 NOTA_DAVANTI = (" (Il guardiano ha trovato git o gh, o una parola che può diventarlo, più avanti nel comando: quello "
                 "che c'è davanti potrebbe lanciarlo, e nel dubbio si ferma. "
                 "Se è solo un testo da stampare o da cercare, scrivilo tutto fra virgolette.)")
+# G80c: una variabile con più valori scritti nel comando
+NOTA_VALORI = (" (Una variabile di questo comando può avere più di un valore, o riceverne uno che la shell non tiene: il "
+               "guardiano li prova tutti, e con uno di questi il comando è vietato. Scrivi il valore al posto della "
+               "variabile, oppure dividi il lavoro in due comandi.)")
+
+
+# G96c: il programma sorvegliato chiamato con un nome diverso
+MOTIVO_ALTRO_NOME = ("Mai dare a git o gh un altro nome: niente tabella dei programmi della shell (hash, BASH_CMDS, "
+                     "commands), niente collegamento, copia o installazione del programma (ln, cp, mv, install, cat > …), "
+                     "nemmeno passando da un altro programma. Con un nome diverso il guardiano non lo riconosce più. "
+                     "Usa git e gh con il loro nome. Se volevi copiare un'altra cosa, scrivi per intero che cosa copi, "
+                     "in un comando a parte che non nomina git o gh.")
+MOTIVO_NOMI_ACCESI = ("Questo comando accende i nomi corti della shell (expand_aliases, bash -i, --posix) e nomina git o gh: "
+                      "lì un nome corto può nascondere git o gh. Togli quell'opzione, oppure lancia git o gh "
+                      "direttamente, senza un'altra shell.")
+MOTIVO_AVVIO = ("Questo comando sceglie un file di avvio per una shell (BASH_ENV, ENV, ZDOTDIR, --rcfile, --init-file) e "
+                "le dà un testo da eseguire: il guardiano non può leggere dentro quel file, che può dare a git un altro "
+                "nome. Lancia il comando senza il file di avvio.")
 
 
 def _pr_da_protetto(parole, ramo):
@@ -709,6 +729,38 @@ def _graffe(parola):
         if len(fatte) + len(da_fare) > _TETTO_GRAFFE:
             return None
     return fatte
+
+
+def _graffe_della_shell(parola):
+    """G80c: come `_graffe`, ma nell'ordine della shell e anche con le graffe una dentro l'altra: `{x,{git,push}}` sono tre
+    parole. Una sequenza (`{1..3}`), una variabile (`${X}`) e una graffa senza virgola o che non si chiude restano come
+    sono. None se le parole sono più di `_TETTO_GRAFFE`, o se le graffe sono troppe per leggerle."""
+    if parola.count("{") > _TETTO_ANNIDATE:
+        return None
+    for trovato in re.finditer(r"(?<!\$)\{", parola):
+        virgole, fine = _virgole_e_fine(parola, trovato.start())
+        if fine is None or not virgole:
+            continue
+        tagli = [trovato.start(), *virgole, fine]
+        pezzi = [_graffe_della_shell(parola[a + 1:b]) for a, b in zip(tagli, tagli[1:])]
+        dopo = _graffe_della_shell(parola[fine + 1:])
+        if dopo is None or None in pezzi or sum(map(len, pezzi)) * len(dopo) > _TETTO_GRAFFE:
+            return None
+        return [parola[:tagli[0]] + pezzo + coda for alternative in pezzi for pezzo in alternative for coda in dopo]
+    return [parola]
+
+
+def _virgole_e_fine(parola, inizio):
+    """G80c: per la graffa aperta in `inizio`, dove sono le sue virgole (non quelle delle graffe di dentro) e dove si chiude
+    (None se non si chiude)."""
+    virgole, livello = [], 0
+    for i in range(inizio, len(parola)):
+        livello += {"{": 1, "}": -1}.get(parola[i], 0)
+        if livello == 0:
+            return virgole, i
+        if livello == 1 and parola[i] == ",":
+            virgole.append(i)
+    return virgole, None
 
 
 def _nome_ricomposto(nome):
@@ -1851,6 +1903,8 @@ _ALLARGA = re.compile(r"[{*?\[]")
 _GRAFFE = re.compile(r"\{([^{},]*,[^{}]*)\}")  # le graffe più interne con una virgola: `{a,b}`
 _SEQUENZA = re.compile(r"\{[^{}.]*(?:\.[^{}.]+)*\.\.[^{}]*\}")  # `{a..z}`, `{1..9..2}` (G90: letti una volta sola)
 _TETTO_GRAFFE = 256
+_TETTO_ANNIDATE = 40  # G80c: graffe in una parola sola
+_COMINCIA_UN_NOME = re.compile(r"(?:.*/)?(?:git|gh|gi|g)")
 # G82 bis: nella parola del sottocomando contano anche `$` e gli apici inversi: la shell fa sparire o riempie quel
 # pezzo e ricompone la parola (`pu$()sh` diventa push). `${DIR}` sono le graffe di una variabile, non da allargare
 _RICOMPONE = re.compile(r"[{*?\[$`]")
@@ -1926,6 +1980,24 @@ class _Flusso(str):
     """Il comando dentro `<(…)` o `>(…)`: al suo posto la shell mette un nome di file come `/dev/fd/63`."""
 
 
+class _Conto(str):
+    """G80c: un conto, `$((…))`: quello che ha dentro non è un comando (i `$(…)` che contiene sì)."""
+
+
+_FORMA_DI_CONTO = re.compile(r"\([^;&\"'`\\\n#]*\)")
+
+
+def _e_un_conto(interno):
+    """G80c: vero se l'interno di `$(…)` è un conto e basta: una parentesi sola, aperta all'inizio e chiusa in fondo, senza
+    niente che possa separare due comandi. Nel dubbio no: `$((a); (b))` sono comandi."""
+    return _FORMA_DI_CONTO.fullmatch(interno) is not None and _chiusura("$" + interno, 0) == len(interno)
+
+
+def _segna_conto(segno, interno):
+    """G80c: l'interno di `$(…)` come `_Conto`, se lo è. Fra apici inversi un conto non c'è."""
+    return _Conto(interno) if segno == "$" and _e_un_conto(interno) else interno
+
+
 def _annidati(testo, chiusura=_chiusura):
     """Toglie `$(…)`, gli apici inversi, `<(…)` e `>(…)` (non quelli tra apici): ritorna (testo con un segnaposto al
     loro posto, comandi che c'erano dentro). Il segnaposto comincia con `$`: per il guardiano è un pezzo da non
@@ -1947,6 +2019,7 @@ def _annidati(testo, chiusura=_chiusura):
             fine = chiusura(testo, i)
             interno = testo[i + (1 if c == "`" else 2):fine]
             # `tee >(sh)`: quello che sta dentro `>(…)` legge da un altro comando, come dopo una barra
+            interno = _segna_conto(c, interno)
             dentro.append(_Flusso(f"cat | {interno}" if c == ">" else interno) if c in "<>" else interno)
             fuori.append(_SEGNAPOSTO.format(len(dentro) - 1))
             if della_shell and c == "`" and "\\" in interno:
@@ -1968,7 +2041,14 @@ def _gettoni(testo):
 
 
 def _nuovo_segmento(da_pipe):
-    return {"parole": [], "scritture": [], "ingressi": [], "testo_incorporato": False, "da_pipe": da_pipe}
+    return {"parole": [], "scritture": [], "ingressi": [], "testo_incorporato": False, "da_pipe": da_pipe,
+            "letti": [], "zitto": False}  # G96c: i file letti con `<`; vero se la stampa si butta via (`>/dev/null`)
+
+
+def _segna_il_canale(segmento, segno, canale, file):
+    """G96c: `< file` è un file letto; `> /dev/null` butta via la stampa del comando."""
+    segmento["letti"] += [file] if segno == "<" else []
+    segmento["zitto"] = segmento["zitto"] or (">" in segno and canale == "1" and file == "/dev/null")
 
 
 def _segmenti(testo):
@@ -1983,8 +2063,10 @@ def _segmenti(testo):
             continue
         if ("<" in g or ">" in g) and "(" not in g and ")" not in g:
             prossimo = gettoni[i + 1] if i + 1 < len(gettoni) else ""
+            canale = "1"
             if attuale["parole"] and attuale["parole"][-1].isdigit():
-                attuale["parole"].pop()  # `2>`: il numero è il canale, non una parola del comando
+                canale = attuale["parole"].pop()  # `2>`: il numero è il canale, non una parola del comando
+            _segna_il_canale(attuale, g, canale, prossimo)
             if ">" in g and not (g.endswith("&") and (prossimo.isdigit() or prossimo == "-")):
                 attuale["scritture"].append(prossimo)
             elif g == "<<<":
@@ -2316,14 +2398,24 @@ def _esegui_testo(testo, stato, profondita):
     """Un testo che una shell esegue come comando (`sh -c`, `eval`, la barra `|`, `bash <(…)`): al posto delle
     variabili scritte nel comando e di `$(…)` si mette il loro valore, poi si giudica con le stesse regole. Dentro,
     un comando che è una variabile che non si conosce si ferma: può essere qualunque cosa."""
+    scritto = _da_distendere(testo, stato)
     testo = _con_le_stampe(_risolvi(testo, stato["variabili"], stato["annidati"], False), stato)
     if testo is None:
         return ("blocca", MOTIVO_CHIARO)
     prima, stato["eseguito"] = stato.get("eseguito", False), True
+    parole, stato["solo_parole"] = stato.get("solo_parole", False), False
+    copia = _copia_dello_stato(stato)
     try:
-        return _decidi(testo, stato, profondita + 1)
+        return _decidi(testo, stato, profondita + 1) or (_decidi(scritto, copia, profondita + 1) if scritto else None)
     finally:
-        stato["eseguito"] = prima
+        stato["eseguito"], stato["solo_parole"] = prima, parole
+
+
+def _da_distendere(testo, stato):
+    """G80c: il testo con le sue variabili ancora al loro posto (`eval '$C'`), se una arriva senza virgolette: messo nel
+    testo, il suo valore diventerebbe un altro comando (vedi `_parole_distese`). Altrimenti None."""
+    nude = stato.get("fra_apici", set()) | stato.get("nude", set())
+    return _con_le_stampe(testo, stato) if nude & _nomi_in(testo) else None
 
 
 def _parole_lette(parole, stato, profondita):
@@ -2346,7 +2438,42 @@ def _parole_lette(parole, stato, profondita):
     if len(spezzate) > _LUNGHEZZA:  # `C='$C $C'; $C`: il testo cresce a ogni giro
         return ("blocca", MOTIVO_CHIARO)
     intere = " ".join([risolte[0] if cambiate[0] else shlex.quote(risolte[0]), *map(shlex.quote, risolte[1:])])
-    return _decidi(spezzate, stato, profondita + 1) or _decidi(intere, stato, profondita + 1)
+    prima, stato["solo_parole"] = stato.get("solo_parole", False), True  # G80c: vedi `_valori_del_comando`
+    try:
+        return _decidi(spezzate, stato, profondita + 1) or _decidi(intere, stato, profondita + 1)
+    finally:
+        stato["solo_parole"] = prima
+
+
+def _parole_distese(parole, stato):
+    """G80c: le parole come le riceve il programma quando la variabile, o il `$(…)`, è senza virgolette (`nude`): dentro il
+    valore un a capo è uno spazio, e un punto e virgola, un cancelletto o un apice sono lettere come le altre. None se così
+    non cambia niente, o se il testo è già fatto con i valori: la shell non li rilegge."""
+    if "nude" not in stato or stato.get("solo_parole"):
+        return None
+    distese, spezza = [], False
+    for parola in parole:
+        valore = _risolvi(parola, stato["variabili"], stato["annidati"])
+        if not stato["nude"] & _nomi_in(parola):
+            distese.append(valore)
+            continue
+        valore = _con_le_stampe(valore, stato) or valore
+        spezza = spezza or _DA_SPEZZARE.search(valore) is not None
+        # `;;` da solo: una parola qualunque
+        distese += ["x" if all(c in _PUNTEGGIATURA for c in pezzo) else pezzo for pezzo in valore.split()]
+    return " ".join(map(shlex.quote, distese)) if spezza else None
+
+
+def _con_i_valori_distesi(testo, copia, stato, profondita):
+    """G80c: giudica in più il comando con le `_parole_distese`, su una copia dello stato di prima. Un `cd` fatto così porta
+    in un posto possibile in più."""
+    if testo is None:
+        return None
+    copia["solo_parole"] = True
+    risultato = _decidi(testo, copia, profondita + 1)
+    if "posti" in stato:
+        stato["posti"] = stato["posti"] + [posto for posto in copia["posti"] if posto not in stato["posti"]]
+    return risultato
 
 
 def _codice_vietato(argomenti, testi):
@@ -2454,6 +2581,8 @@ def _cambia_cartella(argomenti, stato):
     stato["dove"] = {"git": _entra_in_git(cartella), "ganci": ganci}
     if stato["ramo_di"]:
         stato["ramo"] = stato["ramo_di"](cartella)
+    if "posti" in stato:
+        stato["posti"] = [(stato["ramo"], stato["dove"])]
 
 
 def _testi_annidati(nome, argomenti, testi):
@@ -2540,6 +2669,9 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
         return ("blocca", MOTIVO_CHIARO)
     if _variabili_config(segmento["parole"]):
         return ("blocca", MOTIVO_TUTTI)
+    altro_nome = _giudica_altro_nome(segmento, stato, profondita)
+    if altro_nome:
+        return altro_nome
     parole, interni = _senza_davanti(segmento["parole"], stato)
     # G81: `GIT_EDITOR='…' git commit`, `export GIT_PAGER=…`: il programma scritto davanti è un testo eseguito
     programmi = [p.split("=", 1)[1] for p in segmento["parole"][:len(segmento["parole"]) - len(parole)]
@@ -2552,9 +2684,26 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
         risultato = risultato or (("blocca", motivo) if motivo else None)
     if risultato or not parole:
         return risultato
-    riletto = _parole_lette(parole, stato, profondita)
-    if riletto != "uguale":
-        return riletto
+    distese, copia = _parole_distese(parole, stato), _copia_dello_stato(stato)
+    risultato = _parole_lette(parole, stato, profondita)
+    if risultato == "uguale":
+        risultato = _giudica_le_parole(parole, segmento, stato, profondita, da_xargs)
+    else:
+        risultato = risultato or _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs)
+    return risultato or _con_i_valori_distesi(distese, copia, stato, profondita)
+
+
+def _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs):
+    """G80c: `eval '$C'`: fra apici il nome della variabile arriva intero al programma, che lo legge da sé. Il comando si
+    giudica anche così, su una copia dello stato."""
+    if not stato.get("fra_apici", set()) & set(stato["variabili"]) & _nomi_in(" ".join(parole[1:])):
+        return None
+    scritte = [parola.replace("\\$", "$") for parola in parole]  # `bash -c "\$C"`
+    return _giudica_le_parole(scritte, segmento, _copia_dello_stato(stato), profondita, da_xargs)
+
+
+def _giudica_le_parole(parole, segmento, stato, profondita, da_xargs):
+    """Giudica un comando semplice dalla prima parola e, nella lettura di G96a, anche più avanti."""
     risultato = _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs)
     if risultato or not stato.get("piu_avanti"):
         return risultato
@@ -2566,7 +2715,7 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     nome, argomenti = os.path.basename(parole[0]).lower(), parole[1:]
     if _DINAMICO.search(parole[0]) and any(p.lower() in _SOTTO_PERICOLOSI for p in argomenti):
         return ("blocca", MOTIVO_CHIARO)
-    if nome in ("cd", "pushd"):
+    if nome in _cambiano_cartella(stato):
         return _cambia_cartella(argomenti, stato)
     testi = list(segmento["ingressi"]) + (stato["corpi"] if segmento["testo_incorporato"] else [])
     risultato = _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs)
@@ -2604,9 +2753,22 @@ _DI_RISERVA = re.compile(r"\$\{\w+:?[-=+]([^{}$`]*)\}")
 def _valore_scritto(parola, stato):
     """G96a: la parola con il valore che il comando stesso scrive al posto di `$G` (`G=git`), di `$(echo git)` o di
     `${G:-git}`; quello che non si sa leggere resta com'è."""
-    letta = _DI_RISERVA.sub(r"\1", _risolvi(parola, stato["variabili"], stato["annidati"], False))
+    letta = _senza_tilde(parola, stato["variabili"])
+    letta = _DI_RISERVA.sub(r"\1", _risolvi(letta, stato["variabili"], stato["annidati"], False))
     # la barra davanti al dollaro la toglie la shell (`bash -c "zz \\$G …"`)
     return (_con_le_stampe(letta, stato) or letta).replace("\\$", "$")
+
+
+# G96c: una parola che comincia con la tilde: `~`, `~+` (PWD), `~-` (OLDPWD), `~nome` (in zsh anche una variabile)
+_TILDE = re.compile(r"~([+-]|\w*)(?=/|$)")
+_NOMI_TILDE = {"": "HOME", "+": "PWD", "-": "OLDPWD"}
+
+
+def _senza_tilde(parola, variabili):
+    """G96c: al posto della tilde quello che il comando stesso ci ha scritto (`HOME=…; ~ push`)."""
+    trovato = _TILDE.match(parola)
+    nome = trovato and _NOMI_TILDE.get(trovato.group(1), trovato.group(1))
+    return variabili[nome] + parola[trovato.end():] if nome in variabili else parola
 
 
 def _sorvegliati_in(parola, stato):
@@ -2621,11 +2783,25 @@ def _sorvegliati_in(parola, stato):
         nome = re.split(r"[/=]", scritta)[-1].lower()
         if nome in _SORVEGLIATI:
             return (nome,), True
+    if _TILDE.fullmatch(letta):  # G96c: `~g` può essere il nome di una cartella che in realtà è un programma
+        return _SORVEGLIATI, False
     if parola in _NON_PROGRAMMI or not _DINAMICO.search(letta):
         return (), False
     pezzi = re.split("\0+", _PEZZO_DINAMICO.sub("\0", letta).rpartition("/")[2].lower())
     regola = ".*".join(map(re.escape, pezzi))
     return tuple(n for n in _SORVEGLIATI if re.fullmatch(regola, n)), False
+
+
+def _con_le_graffe_della_shell(parole):
+    """G80c: come `_con_le_graffe`, con `_graffe_della_shell`. None se una parola ne diventa troppe e una può essere git o gh;
+    senza quei nomi resta com'è (un lungo testo JSON fra apici)."""
+    larghe = []
+    for parola in parole:
+        alternative = _graffe_della_shell(parola) if "{" in parola else [parola]
+        if alternative is None and any(map(_COMINCIA_UN_NOME.fullmatch, re.split(r"[{},]", parola.lower()))):
+            return None
+        larghe += [p for p in alternative or [parola] if p]
+    return larghe
 
 
 def _con_le_graffe(parole):
@@ -2697,6 +2873,8 @@ def _comandi_piu_avanti(parole, segmento, stato):
         dopo = parole[i + 1:]
         if i and not _e_filtro(parole) and _lancia_un_comando(parole[i:], legge):
             trovati.append([os.path.basename(parola).lower(), *dopo])
+        elif i and _altro_sorvegliato(parole, i, filtro):
+            trovati.append([_nome_del_programma(parole[i:]), *dopo])
         nomi, sicuro = _sorvegliati_in(parola, stato)
         trovati += [[nome, *dopo] for nome in nomi if _da_giudicare([nome, *dopo], sicuro, filtro)]
         if sicuro and nomi == ("git",):
@@ -2733,7 +2911,13 @@ def _giudica_piu_avanti(parole, segmento, stato, profondita, da_xargs):
     Lo stesso per il testo di `env -S`, che è un comando scritto dentro una parola. Lo `stato` è una copia: una lettura
     in più non deve cambiare il giudizio sul resto. Il conto delle parole rilette è uno solo per tutto il comando."""
     risolte = [_valore_scritto(p, stato) for p in parole]
-    letture = dict.fromkeys(map(tuple, (parole, risolte, _con_le_graffe(parole), _con_le_graffe(risolte))))
+    allargate = [_con_le_graffe_della_shell(lette) for lette in (parole, risolte)]
+    if None in allargate:
+        return ("blocca", MOTIVO_CHIARO)
+    letture = dict.fromkeys(map(tuple, (parole, risolte, _con_le_graffe(parole), _con_le_graffe(risolte), *allargate)))
+    if any(map(_trattino_oscuro, letture)):
+        return ("blocca", MOTIVO_GIT_SENZA_NOME)
+    letture.update(dict.fromkeys(map(_senza_trattino, letture)))
     for lettura in letture:
         # ogni `find -exec`, `xargs` o `eval` rilegge tutto quello che ha dopo: si conta prima di cominciare
         lanci = sum(p.startswith("-exec") or os.path.basename(p).lower() in _LANCIANO for p in lettura)
@@ -2742,10 +2926,732 @@ def _giudica_piu_avanti(parole, segmento, stato, profondita, da_xargs):
         for comando in _comandi_piu_avanti(list(lettura), segmento, stato):
             if _troppe_riletture(stato, len(comando)):
                 return ("blocca", MOTIVO_CHIARO + NOTA_DAVANTI)
-            risultato = _giudica_dal_nome(comando, segmento, _copia_dello_stato(stato), profondita, da_xargs)
+            copia = _copia_dello_stato(stato)
+            risultato = _giudica_dal_nome(comando, segmento, copia, profondita, da_xargs)
             if risultato:
                 return ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_DAVANTI)
+            _forse_altrove(comando[0], stato, copia)
     return _primo_fermo(_testi_di_env(parole), _copia_dello_stato(stato), profondita)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G96c: il programma sorvegliato con un altro nome. Il guardiano riconosce git e gh dal nome: qui si ferma chi gliene
+# dà un altro (la tabella dei programmi della shell, un collegamento, una copia) e si riconoscono i nomi che ha già
+# (`git-push`, `~g`). Tutto questo vive solo nelle letture aggiunte (`piu_avanti`): può fermare di più, mai di meno.
+#
+# LIMITE, da sapere: il guardiano legge il comando, non i file. Se un file che c'è già (uno script, un `source f`, il
+# file di avvio di una shell, una funzione caricata con `autoload`) dà a git un altro nome, da qui non si vede. Per i
+# file di avvio scelti nel comando (BASH_ENV, ENV, ZDOTDIR, --rcfile, --init-file) si ferma la shell che poi esegue un
+# testo; per `source f` e per gli script no, perché fermerebbe il lavoro di tutti i giorni.
+# ---------------------------------------------------------------------------------------------------------------
+_CAMBIANO_CARTELLA = ("cd", "pushd", "chdir")
+_STAMPANO = {"echo", "printf", "print"}  # quello che hanno dopo è un testo da stampare, non un comando
+# i comandi che mettono un file da un'altra parte, anche con i nomi di GNU sul Mac (`gcp`) e di zsh (`zf_ln`)
+_COPIANO = {"cp", "mv", "ln", "link", "install", "rsync", "ditto", "scp", "pax", "cpio", "update-alternatives", "mount",
+            "gcp", "gmv", "gln", "glink", "ginstall", "zf_ln", "zf_mv"}
+# qui il file può stare in qualunque posto (`strip -o g /usr/bin/git`)
+_RINOMINANO = {"rename", "prename", "zmv", "mmv", "split", "csplit", "objcopy", "strip"}
+# gli altri programmi che questo guardiano sorveglia quando stanno al primo posto
+_ALTRI_SORVEGLIATI = (_SCRIVE_ULTIMO | _SCRIVE_TUTTI | _TOCCA_GANCI | set(_SCRITTURE_WEB) | set(_CAMBIANO_CARTELLA)
+                      | {"dd", "sed", "gsed"})
+# `brew install gh`, `npm link`: un sottocomando di un gestore di pacchetti, non il programma che copia
+_GESTORI = {"brew", "apt", "apt-get", "npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "conda", "mamba", "cargo",
+            "gem", "go", "dnf", "yum", "apk", "pacman", "port", "snap", "nix-env", "mise", "asdf", "poetry", "gh", "make"}
+_OPZIONI_SOLE = {"-E", "-H", "-n", "-S", "-i", "--"}  # opzioni senza un valore dopo: `sudo -E apt-get install git`
+# i programmi che ridanno il contenuto di un file com'è: con una scrittura nello stesso comando sono una copia
+_RIDANNO = {"cat", "tac", "tee", "dd", "head", "tail", "base64", "gzip", "bzip2", "xz", "zstd", "xxd", "pv", "sponge",
+            "openssl", "tar", "bsdtar", "gtar", "zcat", "gzcat", "bzcat", "xzcat", "lzcat", "zstdcat",
+            "gunzip", "bunzip2", "unxz", "unzstd", "iconv", "expand", "unexpand", "fmt", "pr"}
+# questi hanno anche altri argomenti (`grep git f`): il file del programma conta solo con la sua cartella
+_FILTRANO = {"grep", "egrep", "fgrep", "rg", "sort", "cut", "less", "more", "nl", "fold", "rev", "paste", "uniq", "od",
+             "sed", "gsed", "awk", "gawk", "perl", "ruby"}
+_DICONO_DOVE = {"which", "type", "whence", "where", "whereis", "command", "hash"}
+_CERCANO = {"grep", "egrep", "fgrep", "rg"}
+# altri nomi con cui lo stesso programma sta su disco: con un nome nuovo anche `git-status` fa tutto, conta il file e non il
+# nome. Sono i comandi interni di git (`git --list-cmds=builtins`); nella sua cartella, `git-core`, ogni file
+_INTERNI = """add am annotate apply archive bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap
+    check-ref-format checkout checkout--worker checkout-index cherry cherry-pick clean clone column commit commit-graph
+    commit-tree config count-objects credential credential-cache credential-cache--daemon credential-store describe diagnose
+    diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref
+    for-each-repo format-patch fsck fsck-objects fsmonitor--daemon gc get-tar-commit-id grep hash-object help hook index-pack
+    init init-db interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file
+    merge-index merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-subtree merge-tree mktag mktree
+    multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push
+    range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd repack replace replay rerere reset restore
+    rev-list rev-parse revert rm send-pack shortlog show show-branch show-index show-ref sparse-checkout stage stash status
+    stripspace submodule submodule--helper subtree switch symbolic-ref tag unpack-file unpack-objects update-index update-ref
+    update-server-info upload-archive upload-archive--writer upload-pack var verify-commit verify-pack verify-tag version
+    whatchanged worktree write-tree"""
+_GIT_COL_TRATTINO = re.compile(r"git-(?:" + "|".join(
+    sorted({*_INTERNI.split(), *_SOTTO_PERICOLOSI, *_OPZIONI_PROGRAMMA} - {"api"})) + ")")
+_FILE_DI_GIT = [f"git-{nome}" for nome in _INTERNI.split()]
+_FILE_DI_GIT_SCRITTO = re.compile(r"\bgit-core/[^\s/\"'\\]+|" + _GIT_COL_TRATTINO.pattern + r"(?![\w./-])")
+_CARTELLA_DI_GIT = re.compile(r"/git-core/[^/]+$")
+_COL_TRATTINO = re.compile(r"(?:.*/)?git-([a-z][a-z-]*)")
+_CARTELLA_NOTA = re.compile(r"(?:^|/)\.config/(?:git|gh)$")  # le impostazioni, non il programma
+_CARTELLA_IN_CASA = re.compile(r"(?:~|\$HOME|\$\{HOME\})/(?:git|gh)")  # `cp -r ~/git /tmp/x`: i progetti di chi lavora
+_INSIEME = ({"luogo", "incerta"}, {"legge", "scrive"}, {"luogo", "legge forse", "scrive"}, {"casa", "altra copia"})
+_DA_LEGGERE = re.compile(r"[$`*?\[{~]")  # la parola non è scritta per intero
+_LETTERE_DEL_NOME = re.compile(r"[gith]", re.I)
+_TABELLA_LETTA = re.compile(r"(?:commands|BASH_CMDS|mapfile)\[([^]]*)\]")  # `$commands[git]`: dove sta il programma
+# le tabelle della shell: nome del comando, e il programma (o il testo) che parte
+_TABELLE = r"(?:BASH_CMDS|commands|functions|dis_functions|nameddirs|mapfile)"
+_ELENCO_DI_NOMI = re.compile(_TABELLE + r"\+?=")
+_POSTO_IN_TABELLA = re.compile(r"\W*(\w*)\[.*?\]:{0,2}\+?=(.*)", re.S)
+# la tabella scritta in una parola sola: `declare 'BASH_CMDS=([g]=/usr/bin/git)'`, `declare BASH_CMDS="$X"`
+_TABELLA_INTERA = re.compile(r"BASH_CMDS\+?=(.+)|" + _TABELLE + r"\+?=\((.*)\)", re.S)
+_AVVIO = {"BASH_ENV", "ZDOTDIR"}
+_FILE_NEL_TESTO = re.compile(r"/(?:git|gh)[ \t]*$", re.I | re.M)  # una riga di `<<EOF` che finisce con il programma
+_SCRIVE_DA_SOLO = re.compile(r"of=|--transform|--xform|-s\W|(?:[^\w]|\d)?w\s+\S|.*\bprintf?\b[^>]*>", re.S)  # `sed 'w f'`, `awk`
+_NO, _FORSE, _SI = 0, 1, 2
+
+
+def _nome_del_programma(parole):
+    """G96c: il nome semplice della prima parola (`/bin/cp`, `--coreutils-prog=cp` → `cp`); vuoto se non ci sono parole."""
+    return re.split(r"[/=]", "".join(parole[:1]))[-1].lower()
+
+
+def _altro_sorvegliato(parole, i, filtro):
+    """G96c: la parola numero `i` è un altro dei programmi che il guardiano sorveglia quando stanno al primo posto. Dopo un
+    filtro o un `echo` è solo un testo."""
+    if filtro or _nome_del_programma(parole) in _STAMPANO:
+        return False
+    nome = _nome_del_programma(parole[i:])
+    if nome in _CAMBIANO_CARTELLA and any(_nome_del_programma([p]) in _SORVEGLIATI for p in parole[:i]):
+        return False  # `git bisect run cd x`: lo lancia git, la cartella della shell non cambia
+    return (nome in _ALTRI_SORVEGLIATI or _INTERPRETE.fullmatch(nome) is not None) and not _di_un_gestore(parole, i)
+
+
+def _di_un_gestore(parole, i):
+    """G96c: `install` e `link` subito dopo un gestore di pacchetti (`brew install gh`, `apt-get -y install git`) sono un
+    suo sottocomando; così `rm` e `mv` subito dopo git. Non se quel nome è solo il valore di un'opzione (`env -u make
+    install …`)."""
+    nome, posto = _nome_del_programma(parole[i:]), i - 1
+    if nome not in ("install", "link", "rm", "mv"):
+        return False
+    while posto >= 0 and parole[posto].startswith("-"):
+        posto -= 1
+    gestori = _GESTORI if nome in ("install", "link") else ("git",)
+    if posto < 0 or _nome_del_programma([parole[posto]]) not in gestori:
+        return False
+    opzione = parole[posto - 1] if posto else ""
+    return not opzione.startswith("-") or opzione in _OPZIONI_SOLE
+
+
+def _ultimo_percorso(parole, stato):
+    """G96c: il posto dell'ultima parola che è il percorso intero di un programma sorvegliato, o -1. Un gestore di pacchetti
+    vuole un nome (`brew install gh`), non un percorso (`… make install /usr/bin/git g`)."""
+    intero = re.compile(r"/|" + _SEGNAPOSTO_TROVA.pattern)
+    return max((i for i, p in enumerate(parole) if intero.match(_valore_scritto(p, stato)) and _che_file(p, stato) == _SI),
+               default=-1)
+
+
+def _cambiano_cartella(stato):
+    """G96c: `chdir` è `cd` in zsh e in dash. La prima lettura resta com'era."""
+    return _CAMBIANO_CARTELLA if "visti" in stato else ("cd", "pushd")
+
+
+def _forse_altrove(nome, stato, copia):
+    """G96c: un `cd` dietro una parola mai vista può esserci stato oppure no: valgono tutti e due i posti."""
+    if nome not in _CAMBIANO_CARTELLA:
+        return
+    stato["dove"] = {nome: stato["dove"][nome] or copia["dove"][nome] for nome in stato["dove"]}
+    if _tra(copia["ramo"] or "", _PRINCIPALI):
+        stato["ramo"] = copia["ramo"]
+    if "posti" in stato:
+        stato["posti"] = stato["posti"] + [posto for posto in copia["posti"] if posto not in stato["posti"]]
+
+
+def _senza_trattino(parole):
+    """G96c: `git-push` è lo stesso programma di `git push`: le parole con il nome diviso in due. Dopo un filtro, un
+    `echo`, `man` o git stesso (`git help git-push`) è solo un testo."""
+    if _e_filtro(parole) or _nome_del_programma(parole) in {*_STAMPANO, *_SORVEGLIATI, "man"}:
+        return parole
+    divise = []
+    for parola in parole:
+        trovato = _COL_TRATTINO.fullmatch(parola)
+        divise += ["git", trovato.group(1)] if trovato else [parola]
+    return tuple(divise)
+
+
+def _trattino_oscuro(parole):
+    """G96c: il programma è `git-` con un pezzo che non si sa leggere (`git-$X`)."""
+    nome = "".join(parole[:1]).rpartition("/")[2]
+    return nome.startswith("git-") and _DINAMICO.search(nome) is not None
+
+
+def _nome_sorvegliato(parola):
+    """G96c: la parola, scritta per intero, è il file di git o di gh (`/usr/bin/git`, `=gh`, `git-core/git-push`)."""
+    nome = re.split(r"[/=]", parola)[-1].rstrip("}").lower()
+    if nome in _SORVEGLIATI:
+        return _CARTELLA_NOTA.search(parola) is None and _CARTELLA_IN_CASA.fullmatch(parola) is None
+    return _GIT_COL_TRATTINO.fullmatch(nome) is not None or _CARTELLA_DI_GIT.search(parola) is not None
+
+
+def _che_file(parola, stato):
+    """G96c: la parola è il file di un programma sorvegliato? `_SI`, `_NO`, o `_FORSE` se ha un pezzo che non si legge."""
+    if not _DA_LEGGERE.search(parola):
+        return _SI if _nome_sorvegliato(parola) else _NO
+    letta = _valore_scritto(parola, stato)
+    if _nome_sorvegliato(letta) or any(_tabella_nomina(chiave, stato) for chiave in _TABELLA_LETTA.findall(letta)):
+        return _SI
+    if letta in ("$@", "$*"):
+        return _FORSE
+    fine = letta.rpartition("/")[2]
+    numeri = [int(n) for n in _SEGNAPOSTO_TROVA.findall(fine)]
+    if any(_dice_dove("".join(stato["annidati"][n:n + 1]), stato) for n in numeri):
+        return _SI
+    if not _DA_LEGGERE.search(fine) or not _nome_a_pezzi_sorvegliato(parola, fine, stato):
+        return _NO
+    if "$" in fine or "`" in fine:
+        return _FORSE
+    # un carattere jolly: `/usr/bin/g?t` sì, `/x/*` può essere qualunque cosa, tranne nella cartella del programma
+    return _SI if _LETTERE_DEL_NOME.search(_PEZZO_DINAMICO.sub("", fine)) or re.search(r"/g(it|h)/(.*/)?bin/", letta) else _FORSE
+
+
+def _nome_a_pezzi_sorvegliato(parola, fine, stato):
+    """G96c: `g?t`, `$X`, `git-statu?`: il nome non è scritto per intero e può essere quello di un programma sorvegliato."""
+    if fine.startswith("git-") and fnmatch.filter(_FILE_DI_GIT, _PEZZO_DINAMICO.sub("*", fine)):
+        return True
+    return bool(_sorvegliati_in(parola, stato)[0])
+
+
+def _tabella_nomina(chiave, stato):
+    """G96c: `$commands[git]`, `${BASH_CMDS[$X]}`: la tabella dice dove sta un programma sorvegliato, o non si sa quale."""
+    return _nome_sorvegliato(chiave) or bool(_sorvegliati_in(chiave, stato)[0])
+
+
+def _dice_dove(comando, stato):
+    """G96c: il comando dentro `$(…)` stampa dove sta un programma sorvegliato (`which git`, `readlink -f /usr/bin/git`,
+    `ls /usr/bin | grep git`). Non basta che lo lanci (`git ls-files`)."""
+    if not _forse_interessa(comando):
+        return False
+    try:
+        segmenti = _segmenti(comando)
+    except ValueError:
+        return _GIT_O_GH.search(comando) is not None
+    return any(_nomina_il_file(segmento, stato, True) for segmento in segmenti)
+
+
+def _nomina_il_file(segmento, stato, stampa):
+    """G96c: fra gli argomenti (non al posto del programma) c'è il file di un programma sorvegliato. Con `stampa` conta
+    anche il nome da solo, perché il risultato si usa: `which git`. Se no conta solo dove il nome è un file."""
+    scritte = segmento["parole"]
+    parole, _ = _senza_davanti(scritte, {"variabili": {}})
+    # `a=(/usr/bin/git)`: dopo un elenco che si apre anche la prima parola è un valore
+    dove, elenco = _chiede_dove(scritte), "".join(stato["prima"][-1:]).endswith("=")
+    programma = _nome_del_programma(parole)
+    if programma in _CERCANO and segmento["da_pipe"]:  # `ls /usr/bin | grep '^git$'`
+        return stampa and any(map(_GIT_O_GH.search, parole[1:]))
+    if not (dove or elenco) and programma in (*_SORVEGLIATI, *_CERCANO):
+        return False
+    argomenti = (*(scritte if dove or elenco else parole[1:]), *segmento["ingressi"])
+    if dove and stampa:
+        return any(_che_file(p, stato) != _NO for p in argomenti)
+    basta_il_nome = stampa or programma == "find" or (dove and not segmento["zitto"])
+    return any(_che_file(p, stato) == _SI and (basta_il_nome or _e_un_percorso(p)) for p in argomenti)
+
+
+def _e_un_percorso(parola):
+    """G96c: la parola indica un file, non solo un nome: `/usr/bin/git`, `=git`, `$commands[git]`; non un indirizzo di rete."""
+    return ("/" in parola and "://" not in parola) or _DA_LEGGERE.search(parola) is not None or parola.startswith("=")
+
+
+def _chiede_dove(parole):
+    """G96c: `which`, `type -p`, `command -v`: un comando che dice dove sta un programma, anche dietro altre parole."""
+    return any(_nome_del_programma([p]) in _DICONO_DOVE and (p != "command" or re.match("-[pvV]*[vV]", "".join(parole[i + 1:i + 2])))
+               for i, p in enumerate(parole))
+
+
+def _giudica_altro_nome(segmento, stato, profondita):
+    """G96c: il giudizio di `_altro_nome` e delle funzioni scritte nella loro tabella. Non nella prima lettura."""
+    if "visti" not in stato:
+        return None
+    motivo = _altro_nome(segmento, stato)
+    if motivo:
+        return ("blocca", motivo)
+    risultati = (_esegui_testo(testo, stato, profondita) for testo in _corpi_di_funzione(segmento["parole"], stato))
+    return next(filter(None, risultati), None)
+
+
+def _altro_nome(segmento, stato):
+    """G96c: il motivo per fermare un comando semplice che dà a git o gh un altro nome, o None.
+
+    `stato["visti"]` è uno solo per tutta la lettura, perché i pezzi (`_INSIEME`) possono stare in comandi diversi:
+    «luogo» (si nomina il file del programma) e «incerta» (si copia un file che non si sa leggere: `cp $1 g`); «legge»
+    (si legge il file del programma, o «legge forse» un file che non si sa leggere) e «scrive» (si scrive un file); «casa»
+    (si copia `~/git`, che di solito è una cartella) e «altra copia» (che poteva averci messo il programma)."""
+    visti, parole = stato["visti"], segmento["parole"]
+    # quello che la shell mette al posto delle variabili può essere più di una parola: `C='cp /usr/bin/git'; $C g`
+    if any(_scrive_la_tabella(parole, i, stato) for i in range(len(parole))) or _valore_di_un_elenco(parole, stato):
+        return MOTIVO_ALTRO_NOME
+    if _con_un_file_di_avvio(parole, segmento, stato):
+        return MOTIVO_AVVIO
+    comando, _ = _senza_davanti(parole, _copia_dello_stato(stato))
+    if len(comando) > 1 and _TILDE.fullmatch(comando[0]):  # `~g "$@"`: una cartella non è un programma
+        return MOTIVO_CHIARO
+    copia = _copia_un_file(parole, stato)
+    if copia == _SI:
+        return MOTIVO_ALTRO_NOME
+    if copia == _FORSE:
+        visti.add("incerta")
+    if any(_nome_del_programma([p]) in _COPIANO for p in parole):
+        visti.add("casa" if any(map(_CARTELLA_IN_CASA.fullmatch, parole)) else "altra copia")
+    if _nomina_il_file(segmento, stato, False) or any(map(_FILE_NEL_TESTO.search, stato["corpi"])):
+        visti.add("luogo")
+    _segna_letture_e_scritture(segmento, stato)
+    return MOTIVO_ALTRO_NOME if any(pezzi <= visti for pezzi in _INSIEME) else None
+
+
+def _copia_un_file(parole, stato):
+    """G96c: il comando, o uno che comincia più avanti, copia, sposta o collega il file di un programma sorvegliato?"""
+    if _e_filtro(parole) or _nome_del_programma(parole) in _STAMPANO:
+        return _NO
+    che_file = lru_cache(maxsize=None)(lambda parola: _che_file(parola, stato))  # le stesse parole si guardano per ogni `cp`
+    trovato = max([_NO, *(che_file(p) for p in parole if p.startswith("file:"))])  # `curl file:///usr/bin/git -o g`
+    con_le_graffe, da_fuori = [_graffe_della_shell(p) or [p] for p in parole], _NO
+    percorso = _ultimo_percorso(parole, stato)
+    for i, parola in enumerate(parole):
+        nome = _nome_del_programma([parola])
+        if nome in ("xargs", "parallel") or parola.startswith("-exec"):
+            da_fuori = _FORSE  # `xargs cp`, `find -exec cp {} g`: i file arrivano da fuori
+        if nome in _RINOMINANO:
+            trovato = max([trovato, *map(che_file, parole[i + 1:])])
+        if nome in _COPIANO and (i < percorso or not _di_un_gestore(parole, i)):
+            trovato = max([trovato, da_fuori, *map(che_file, _da_copiare(con_le_graffe[i + 1:]))])
+    return trovato
+
+
+def _da_copiare(argomenti):
+    """G96c: i file di partenza di `cp`, `ln`, `install`, …: tutti tranne l'ultimo, che è dove si copia. Con un nome solo
+    (`ln -s /usr/bin/git`) o con la cartella d'arrivo scritta prima (`-t`), tutti. Ogni argomento è l'elenco delle parole
+    che ne fa la shell (`{a,b}` sono due)."""
+    argomenti = list(itertools.chain.from_iterable(argomenti))
+    nomi = [p for p in argomenti if not p.startswith("-")]
+    arrivo = any(re.match(r"-[A-Za-su-z]*t|--target-directory", p) for p in argomenti)
+    return nomi if arrivo or len(nomi) < 2 else nomi[:-1]
+
+
+def _scrive_la_tabella(parole, i, stato):
+    """G96c: la parola numero `i` scrive nella tabella dei programmi della shell (`hash g=/usr/bin/git`, `hash -p … g`,
+    `BASH_CMDS[g]=…`, `commands[g]=…`, `printf -v 'BASH_CMDS[g]' …`) un programma sorvegliato, o un valore che non si legge."""
+    parola, dopo = _valore_scritto(parole[i], stato), parole[i + 1:]
+    if _nome_del_programma([parola]) == "hash":
+        return _hash_da_un_nome(dopo, stato)
+    if "::=" in parola:  # zsh: `${(P)n::=/usr/bin/git}`
+        return _che_file(parola.rpartition("::=")[2], stato) != _NO
+    posto = _POSTO_IN_TABELLA.fullmatch(parola)
+    if posto:
+        return _valore_in_tabella(posto.group(1), posto.group(2), stato)
+    intera = _TABELLA_INTERA.fullmatch(parola)
+    if intera:
+        valori = re.sub(r"\[[^]]*\]=|[\"'\\]", "", intera.group(1) or intera.group(2))
+        return any(map(_puo_essere_sorvegliato, valori.strip("()").split()))
+    prima = parole[:i]
+    if re.fullmatch(r"\w+=BASH_CMDS(?:\[.*)?", parola):  # `declare -n r=BASH_CMDS`: un altro nome per la tabella
+        return True
+    if not (re.fullmatch(r"\w*\[.*", parola) or re.fullmatch(_TABELLE, parola)):
+        return False
+    if {"read", "vared"}.intersection(prima):
+        return True
+    return any(re.fullmatch(r"-[a-z]*v|-A", p) for p in prima) and any(_che_file(p, stato) != _NO for p in dopo)
+
+
+def _puo_essere_sorvegliato(valore):
+    """G96c: un valore dentro un testo che la shell rilegge: un programma sorvegliato, o un pezzo che non è scritto per intero."""
+    return _nome_sorvegliato(valore) or _DA_LEGGERE.search(valore) is not None
+
+
+def _hash_da_un_nome(argomenti, stato):
+    """G96c: `hash nome=programma` (zsh) o `hash -p programma nome` (bash). `hash git` e `hash -r` non danno nomi nuovi."""
+    con_file = any(re.match(r"-[a-z]*p", p) for p in argomenti)
+    for parola in argomenti:
+        parola = _valore_scritto(re.sub(r"^-[a-z]*p", "", parola), stato)
+        dopo = parola.partition("=")[2]
+        if _che_file(dopo or parola, stato) != _NO and (con_file or dopo or _parola_ignota(parola, stato)):
+            return True
+    return False
+
+
+def _parola_ignota(parola, stato):
+    """G96c: `hash $X`: il valore può essere un nome con il suo programma. Conta solo nella lettura con tutti i valori, che
+    di `for X in jq git; do hash $X` conosce i due nomi."""
+    return "posti" in stato and bool(_nomi_in(parola))
+
+
+def _valore_in_tabella(tabella, valore, stato):
+    """G96c: `X[g]=valore`: fermo se il valore è un programma sorvegliato o, in una tabella della shell, se può esserlo."""
+    file = _che_file(valore, stato)
+    return file == _SI or (file == _FORSE and re.fullmatch(_TABELLE, tabella) is not None)
+
+
+def _valore_di_un_elenco(parole, stato):
+    """G96c: `commands=(g /usr/bin/git)`: le parentesi staccano l'elenco dal suo nome, che è l'ultima parola di prima."""
+    if not _ELENCO_DI_NOMI.fullmatch("".join(stato["prima"][-1:])):
+        return False
+    return any(_che_file(p, stato) != _NO and (_DA_LEGGERE.search(p) or "/" in p or p[:1] == "=") for p in parole)
+
+
+def _corpi_di_funzione(parole, stato):
+    """G96c: `functions[g]='…'` e `functions=(g '…')` di zsh scrivono una funzione: il valore è un testo di comandi."""
+    if re.fullmatch(r"(?:dis_)?functions\+?=", "".join(stato["prima"][-1:])):
+        return [p for p in parole[1::2] if re.search(r"\s", p)]
+    posti = [_POSTO_IN_TABELLA.fullmatch(p) for p in parole if "functions[" in p]
+    return [posto.group(2) for posto in posti if posto]
+
+
+def _con_un_file_di_avvio(parole, segmento, stato):
+    """G96c punto 4: una shell che esegue un testo (`-c`, la barra, `<<<`) con un file di avvio scelto nel comando."""
+    dopo, _ = _senza_davanti(parole, _copia_dello_stato(stato))
+    for i, parola in enumerate(dopo):
+        nome, argomenti = os.path.basename(parola).lower(), dopo[i + 1:]
+        if not _e_shell(nome) or not _esegue_un_testo(argomenti, segmento):
+            continue
+        interattiva = any(re.fullmatch(r"-[A-Za-hj-z]*i[A-Za-z]*", p) for p in argomenti)
+        scelti = [stato["variabili"].get(n) for n in (*_AVVIO, *(("ENV",) if interattiva else ()))]
+        scelti += [p.split("=", 1)[1] for p in parole if p.split("=", 1)[0] in _AVVIO and "=" in p]
+        scelti += [argomenti[j + 1] for j, p in enumerate(argomenti[:-1]) if p in ("--rcfile", "--init-file")]
+        scelti += [p.split("=", 1)[1] for p in argomenti if p.startswith(("--rcfile=", "--init-file="))]
+        if any(scelto and scelto != "/dev/null" for scelto in scelti):
+            return True
+    return False
+
+
+def _esegue_un_testo(argomenti, segmento):
+    """G96c: la shell riceve un testo da eseguire: con `-c`, dalla barra, da `<<<` o da un blocco `<<EOF`."""
+    return (_comando_della_shell(argomenti) is not None or segmento["da_pipe"] or bool(segmento["ingressi"])
+            or segmento["testo_incorporato"])
+
+
+def _segna_letture_e_scritture(segmento, stato):
+    """G96c: `cat /usr/bin/git > g`, anche in due comandi (`cat … | tee g`, `{ cat …; } > g`): segna chi legge il file del
+    programma e chi scrive un file."""
+    visti, parole = stato["visti"], segmento["parole"]
+    nomi = list(map(_nome_del_programma, ([p] for p in parole)))
+    da_leggere = parole[1:] if _RIDANNO.intersection(nomi) else (
+        [p for p in parole[1:] if re.search(r"[/$`=]", p)] if _FILTRANO.intersection(nomi) else [])
+    letti = {_che_file(p.removeprefix("if="), stato) for p in (*segmento["letti"], *da_leggere)}
+    visti.update({"legge"} if _SI in letti else (), {"legge forse"} if _FORSE in letti else ())
+    if (any(not f.startswith("/dev/") for f in segmento["scritture"]) or {"tee", "sponge"}.intersection(nomi)
+            or any(map(_SCRIVE_DA_SOLO.match, parole)) or ("sort" in nomi and any(p.startswith("-o") for p in parole))
+            or ("uniq" in nomi and len(parole) > 2)):  # `uniq a b` scrive b
+        visti.add("scrive")
+
+
+# il codice di un altro linguaggio che copia o collega il programma: `os.symlink('/usr/bin/git', …)`
+_FILE_NEL_CODICE = re.compile(r"(?:/|\bwhich\(\s*\\?[\"'])g(?:it|h)\\?[\"']|/git-core/")
+_COPIA_NEL_CODICE = re.compile(
+    r"\b(?:sym)?link(?:sync|_to)?\b|\bhardlink_to\b|\bcopy(?:file|2|filesync)?\b|\brename(?:sync|s)?\b|\bmove\b|\bln_s\b"
+    r"|\bwrite(?:_bytes|filesync)?\b|[\"'](?:cp|ln|mv|install)[\"']", re.I)
+_NOMI_ACCESI = re.compile(r"expand_aliases|(?:-O|shopt\s+-s)\s+\S*[$`]|--posix\b|-o\s+posix\b|POSIXLY_CORRECT")
+_GIT_DIVISO = re.compile(r"(?<![\w.-])git-(?=[a-z])(?![\w-]*[./])")
+
+
+def _altro_nome_nel_testo(comando, ramo, ramo_di):
+    """G96c: le stesse regole nei testi che un altro programma rilegge come comandi (`python3 -c "os.system('cp …')"`, uno
+    script scritto e poi lanciato), nel codice di un altro linguaggio, e una shell lanciata con i nomi corti accesi."""
+    if not _ha_esecutore(comando) and "trap" not in comando:
+        return None
+    pulito = re.sub(r"[\"'\\]", "", comando)
+    if _GIT_O_GH.search(pulito) and (_NOMI_ACCESI.search(pulito) or _shell_interattiva(comando)):
+        return ("blocca", MOTIVO_NOMI_ACCESI)
+    if _copia_nel_codice(comando):
+        return ("blocca", MOTIVO_ALTRO_NOME)
+    # qui un file come `git-core/git-status` vale come git: chi sceglie i testi da rileggere cerca quel nome
+    con_git = _FILE_DI_GIT_SCRITTO.sub("git", comando)
+    corpi = [corpo for _, testi, _ in _letture_dei_blocchi(comando) for corpo in testi]
+    for testo in dict.fromkeys((*(_tutti_i_riletti(comando) or ()), *(_tutti_i_riletti(con_git) or ()), *corpi)):
+        motivo = _altro_nome_in_un_testo(testo)
+        if motivo:
+            return ("blocca", motivo)
+    diviso = _GIT_DIVISO.sub("git ", comando)
+    return _rete_di_sicurezza(diviso, ramo, ramo_di) if diviso != comando else None
+
+
+def _copia_nel_codice(comando):
+    """G96c: nel comando c'è un interprete, il file di un programma sorvegliato scritto fra virgolette (o come argomento
+    del codice) e una funzione che copia, collega, sposta o scrive un file."""
+    parole = [_senza_virgolette(p) for p in _parole_grezze(comando)]
+    if not any(_INTERPRETE.fullmatch(_nome_del_programma([p])) for p in parole):
+        return False
+    nominato = _FILE_NEL_CODICE.search(comando) or any("/" in p and _nome_sorvegliato(p) for p in parole[1:])
+    return bool(nominato and _COPIA_NEL_CODICE.search(comando))
+
+
+def _shell_interattiva(comando):
+    """G96c: nel comando parte una shell con `-i` e un testo da eseguire (`bash -ic '…'`): lì i nomi corti sono accesi."""
+    parole = [_senza_virgolette(p) for p in _parole_grezze(comando)]
+    for i, parola in enumerate(parole):
+        if _e_shell(os.path.basename(parola).lower()):
+            fine = next((j for j in range(i + 1, len(parole)) if parole[j] in _FINE_COMANDO), len(parole))
+            opzioni = "".join(itertools.takewhile(lambda p: re.fullmatch(r"-[A-Za-z]+", p), parole[i + 1:fine]))
+            if "i" in opzioni and "c" in opzioni:
+                return True
+    return False
+
+
+def _segmenti_leggibili(testi):
+    """G96c: i comandi semplici dei testi, senza quelli con le virgolette che non si chiudono."""
+    trovati = []
+    for testo in testi:
+        try:
+            trovati += _segmenti(testo)
+        except ValueError:
+            continue
+    return trovati
+
+
+def _altro_nome_in_un_testo(testo):
+    """G96c: `_altro_nome` per ogni comando semplice di un testo che non è detto sia un comando. Un testo che non si legge
+    intero (un apostrofo spaiato) si guarda una riga alla volta, e le righe che non si leggono si saltano."""
+    fuori, dentro = _annidati(_senza_commenti(testo, False))
+    stato = {**_stato_nuovo(testo, None, None), "visti": set(), "annidati": dentro}
+    segmenti = _segmenti_leggibili([fuori]) or _segmenti_leggibili(fuori.split("\n"))
+    for segmento in segmenti:
+        motivo = _altro_nome(segmento, stato)
+        if motivo:
+            return motivo
+        # qui di una variabile si tiene un valore solo: quello pericoloso, se c'è stato (`Q=/usr/bin/git; false && Q=ls`)
+        tenuti = {nome: valore for nome, valore in stato["variabili"].items() if _nome_sorvegliato(valore)}
+        _senza_davanti(segmento["parole"], stato)
+        stato["variabili"].update(tenuti)
+        stato["prima"] = segmento["parole"]
+    return None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G80c: la lettura pulita tiene l'ultimo valore scritto per una variabile. La shell no, quando quel valore sta dopo una
+# condizione, in una sottoshell, in una funzione, davanti a un solo comando. Il guardiano non prova a indovinare quale
+# vale: rilegge il comando con TUTTI i valori scritti, ovunque stiano, e lo ferma se uno qualunque lo rende vietato.
+# ---------------------------------------------------------------------------------------------------------------
+_TETTO_VALORI = 64  # valori possibili di una variabile: oltre, nel dubbio fermo
+_TETTO_MONDI = 256  # modi di combinare i valori in un comando semplice: oltre, nel dubbio fermo
+_GIRI_DEI_VALORI = 4  # un valore può scriverne un altro (`eval "$C"`): giri per trovarli tutti, oltre fermo
+_IGNOTO = None  # la variabile riceve un valore che non si legge (`read G`, `G[1]=x`, `G=(…)`): resta `$G`
+_DI_UN_ELENCO = re.compile(r"(\w+)\[[^]]*\]\+?=.*", re.S)
+_AGGIUNTA = re.compile(r"(?<=\w)\+=")
+_CON_RISERVA = re.compile(r"\$\{(\w+):?=([^{}]*)\}")
+_DICHIARANO = {"export", "local", "declare", "typeset", "readonly", "integer", "{"}  # dopo c'è `nome=valore`
+_NOMINA = re.compile(r"git|hook|config|(?<![a-z])gh(?![a-z])|(?<!\w)(?:g|gi)$|^(?:it|t|h)(?!\w)")
+_VALORE_SEMPLICE = re.compile(r"[\w./${}-]*")
+_LEGGONO_VARIABILI = {"read", "mapfile", "readarray", "getopts"}
+
+
+_FRA_VIRGOLETTE = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+_DOPO_LA_BARRA = re.compile(r"\\\$\{?(\w+)")  # `"\$C"`
+_DA_SPEZZARE = re.compile(r"[\s;&|<>()#'\"\\]")
+_SEGNI_NEL_VALORE = re.compile(r"[;&|<>()#'\"\\]")
+
+
+class _TroppiValori(Exception):
+    """G80c: una variabile, o un comando, ha troppi valori possibili per provarli tutti."""
+
+
+def _numera(dentro, stato):
+    """Aggiunge i comandi di `$(…)` a quelli già visti e dice il numero di ognuno. G80c: lo stesso comando tiene lo stesso
+    numero in tutte le letture di `_decidi_con_ogni_valore` e in quella che gli trova i valori, così un valore scritto in
+    una (`G=$(echo git)`) si può leggere anche in un'altra."""
+    if "numeri" not in stato:
+        base, stato["annidati"] = len(stato["annidati"]), stato["annidati"] + dentro
+        return {i: base + i for i in range(len(dentro))}
+    for comando in dentro:
+        chiave = (type(comando), comando)
+        if chiave not in stato["numeri"]:
+            stato["numeri"][chiave] = len(stato["annidati"])
+            stato["annidati"].append(comando)
+    return {i: stato["numeri"][type(comando), comando] for i, comando in enumerate(dentro)}
+
+
+def _valori_della_parola(parola, assegna):
+    """G80c: le coppie (nome, valore) che una parola scrive: `G=x`, `G+=x` (il valore di prima con qualcosa in più),
+    `G[1]=x`, `${G:=x}`. Nel dubbio anche quando è un argomento (`repeat 1 G=x`); ma senza `assegna` si tiene solo un
+    valore semplice: gli altri sono il testo di un messaggio (`echo "n=$n, …"`) o di un altro comando (`trap 'n=1; …'`)."""
+    yield from _CON_RISERVA.findall(parola)
+    elenco, (aggiunto, segno, coda) = _DI_UN_ELENCO.fullmatch(parola), parola.partition("+=")
+    if elenco:
+        yield elenco.group(1), _IGNOTO
+    elif segno and re.fullmatch(r"\w+", aggiunto):
+        yield aggiunto, f"${{{aggiunto}}}{coda}"
+    elif _ASSEGNA.match(parola):
+        nome, valore = parola.split("=", 1)
+        if assegna or (_VALORE_SEMPLICE.fullmatch(valore) and nome not in _nomi_in(valore)):
+            yield nome, valore
+
+
+def _valori_del_comando(parole, solo_parole):
+    """G80c: le coppie (nome, valore) scritte da un comando semplice, anche senza `=`: `for G in a b`, `read G S`,
+    `printf -v G …`. Di un ciclo si tengono solo i valori scritti per esteso. Con `solo_parole` il comando viene dal valore
+    di una variabile (`$C`): la shell lo spezza in parole ma non ci cerca assegnazioni, tranne dopo `export` e simili."""
+    assegna, dichiara = not solo_parole, False
+    for i, parola in enumerate(parole):
+        assegna = assegna and (_ASSEGNA.match(parola) is not None or parola in _DAVANTI)
+        if dichiara or not solo_parole:
+            yield from _valori_della_parola(parola, assegna or dichiara)
+        dichiara = dichiara or parola in _DICHIARANO
+        if parola in ("for", "select", "foreach"):
+            yield from _valori_di_un_ciclo(parole[i + 1:])
+        else:
+            yield from ((nome, _IGNOTO) for nome in _nomi_riempiti(parole, i))
+
+
+def _valori_di_un_ciclo(parole):
+    """G80c: le coppie (nome, valore) di `for G in a b`. Senza un elenco scritto per esteso (`for G; do`, `for G in $(ls)`,
+    e in zsh `for G (a b)`, `for A B in a b`) il valore non si legge."""
+    if parole[1:2] == ["in"] and len(parole) <= _TETTO_VALORI and not any(map(_DINAMICO.search, parole[2:])):
+        return [(parole[0], v) for v in parole[2:]]
+    return [(nome, _IGNOTO) for nome in itertools.takewhile(lambda p: p != "in", parole)]
+
+
+def _nomi_riempiti(parole, i):
+    """G80c: le variabili che la parola numero `i` fa riempire con un valore che non si legge: `read G S`, `printf -v G …`,
+    `set -A G …` (zsh), e `declare -n R=G`, dove scrivere R scrive G."""
+    if parole[i] in _LEGGONO_VARIABILI:
+        return parole[i + 1:]
+    if {"-v": "printf", "-A": "set"}.get(parole[i]) in parole[:i]:
+        return parole[i + 1:i + 2]
+    if _DICHIARANO.intersection(parole[:i]) and parole[i][:1] == "-" and "n" in parole[i]:
+        return [p.split("=", 1)[1] for p in parole[i + 1:] if _ASSEGNA.match(p)]
+    return []
+
+
+def _elenchi_scritti(testo):
+    """G80c: i nomi scritti come elenco: `G=(…)`, `G+=(…)`."""
+    nomi = [re.split(r"\W", prima.removesuffix("+"))[-1] for prima in testo.split("=(")[:-1]]
+    return [nome for nome in nomi if nome]
+
+
+def _ricorda_i_valori(testo, segmenti, stato):
+    """G80c: segna ogni valore che il testo scrive in una variabile, in qualunque posto del comando stia. `scritti` è uno
+    solo per tutte le copie dello stato."""
+    trovati = [(nome, _IGNOTO) for nome in _elenchi_scritti(testo)]
+    for segmento in segmenti:
+        trovati += _valori_del_comando(segmento["parole"], stato.get("solo_parole"))
+    _segna(trovati, stato)
+
+
+def _segna(trovati, stato):
+    """G80c: aggiunge le coppie (nome, valore) ai valori scritti, senza doppioni, e segna quelle scritte fuori dal testo
+    di un'altra shell (`sh -c`)."""
+    for nome, valore in trovati:
+        if not stato.get("eseguito"):
+            stato["fuori"].add((nome, valore))
+        valori = stato["scritti"].setdefault(nome, [])
+        if valore not in valori:
+            valori.append(valore)
+
+
+def _nomi_in(testo):
+    """G80c: le variabili che il testo nomina (`$G`, `${G}`)."""
+    return {uno or altro for uno, altro in _VARIABILE.findall(testo)}
+
+
+def _valori_possibili(nome, stato):
+    """G80c: i valori che la variabile può avere, e se ci sono tutti. Un valore che riprende quello di prima
+    (`C="$C origin"`, `C+=x`) si legge dopo ognuno degli altri (o da solo, se non ce ne sono). Se diventano troppi (una nota
+    lunga scritta una riga alla volta) si tiene solo la fila com'è scritta, e non ci sono tutti. Un `$(…)` scritto solo
+    dentro il testo di un'altra shell (`sh -c 'Y=$(cat f); …'`) fuori non si conosce: si legge quando si legge quel testo."""
+    scritti = [_IGNOTO if v and _SEGNAPOSTO_TROVA.search(v) and not stato.get("eseguito") and (nome, v) not in stato["fuori"]
+               else v for v in stato["scritti"][nome]]
+    riprende = [v for v in scritti if v is not _IGNOTO and nome in _nomi_in(v)]
+    valori, tutti = [v for v in scritti if v not in riprende], True
+    for scritto in riprende:
+        prima = [v for v in valori if v is not _IGNOTO] or [""]
+        tutti = tutti and len(prima) * 2 <= _TETTO_VALORI and sum(map(len, prima)) <= _LUNGHEZZA
+        nuovi = [_VARIABILE.sub(lambda m, v=v: v if nome in m.groups() else m.group(), scritto)
+                 for v in (prima if tutti else prima[-1:])]
+        valori = [v for v in valori if tutti or v != prima[-1]] + [v for v in dict.fromkeys(nuovi) if v not in valori]
+    return valori, tutti and len(valori) <= _TETTO_VALORI
+
+
+def _puo_nominare(testi, stato):
+    """G80c: mettendo insieme i testi in un modo qualunque può venire fuori git, gh, o un file che git legge? Serve solo
+    quando i valori sono troppi per provarli tutti. Conta anche un pezzo di nome attaccato a una variabile (`${A}it`), e un
+    valore che esce da un altro comando (`$(…)`, non un conto) può essere qualunque cosa."""
+    # un numero che non c'è l'ha scritto a mano chi ha scritto il comando
+    comandi = [(stato["annidati"][int(n):] or [""])[0] for testo in testi for n in _SEGNAPOSTO_TROVA.findall(testo)]
+    if any(dove["git"] or dove["ganci"] for _, dove in stato["posti"]) or not all(isinstance(c, _Conto) for c in comandi):
+        return True
+    pezzi = [re.sub(r"[\"'\\]", "", pezzo).lower() for testo in testi for pezzo in _VARIABILE.sub("\0", testo).split("\0")]
+    return any(map(_NOMINA.search, pezzi))
+
+
+def _mondi(segmento, stato):
+    """G80c: tutti i modi di dare un valore alle variabili che il comando semplice nomina, anche passando da un'altra
+    variabile (`B='$A push'`). Se sono troppi: fermo, se quei testi possono nominare git; altrimenti si prova ogni valore,
+    cambiando una variabile alla volta. Le variabili di un testo che una shell riceve dalla barra o da `<<EOF` si guardano
+    quando si legge quel testo."""
+    # le parole del comando fra due spazi: il loro inizio e la loro fine non si attaccano a una variabile
+    testi = [f" {testo} " for testo in (*segmento["parole"], *segmento["scritture"], *segmento["ingressi"], *segmento["letti"])]
+    possibili, tutti, da_vedere = {}, True, set().union(*map(_nomi_in, testi))
+    while da_vedere:
+        nome = da_vedere.pop()
+        if nome in possibili or nome not in stato["scritti"]:
+            continue
+        possibili[nome], completi = _valori_possibili(nome, stato)
+        tutti = tutti and completi
+        testi += [v for v in stato["scritti"][nome] if v]
+        da_vedere |= set().union(*(_nomi_in(v) for v in possibili[nome] if v))
+    if tutti and math.prod(map(len, possibili.values())) <= _TETTO_MONDI:
+        scelte = itertools.product(*possibili.values())
+    elif segmento["parole"][:1] in (["cd"], ["pushd"]) or _puo_nominare(testi, stato):
+        raise _TroppiValori
+    else:
+        primi = [valori[0] for valori in possibili.values()]
+        scelte = [(*primi[:i], v, *primi[i + 1:]) for i, valori in enumerate(possibili.values()) for v in valori]
+    for scelti in scelte:
+        yield {nome: valore for nome, valore in zip(possibili, scelti) if valore is not _IGNOTO}
+
+
+def _giudica_con_ogni_valore(segmento, stato, profondita):
+    """G80c: giudica un comando semplice una volta per ogni valore delle sue variabili e per ogni posto (ramo e cartella)
+    in cui un `cd "$D"` di prima può aver portato."""
+    # `G+=x` è una scrittura, non il nome di un programma
+    segmento = {**segmento, "parole": [_AGGIUNTA.sub("=", parola, count=1) for parola in segmento["parole"]]}
+    dopo, parole = [], 3 * len(segmento["parole"]) + 3  # ogni giro costa come tre riletture di `_giudica_piu_avanti`
+    for ramo, dove in stato["posti"]:
+        for variabili in _mondi(segmento, stato):
+            if _troppe_riletture(stato, parole):
+                raise _TroppiValori
+            for lettura in _con_i_valori_al_loro_posto(segmento, variabili, stato):
+                copia = {**stato, "variabili": variabili, "ramo": ramo, "dove": dove, "posti": [(ramo, dove)]}
+                risultato = _giudica_pulito(lettura, copia, profondita)
+                if risultato:
+                    return risultato
+                dopo += [posto for posto in copia["posti"] if posto not in dopo]
+    stato["posti"] = dopo
+    return None
+
+
+def _con_i_valori_al_loro_posto(segmento, variabili, stato):
+    """G80c: il comando semplice com'è scritto e, se cambia, con i valori già al loro posto, come lo riceve il programma
+    (`xargs $G …`). Segna anche i valori scritti così: `export $X` con X='G=git', `printf -v $N git`."""
+    risolte = [_risolvi(parola, variabili, stato["annidati"]) for parola in segmento["parole"]]
+    if risolte == segmento["parole"]:
+        return [segmento]
+    spezzate = [p for parola, risolta in zip(segmento["parole"], risolte)
+                for p in ([parola] if _ASSEGNA.match(parola) else risolta.split())]
+    _segna(_valori_del_comando(spezzate, True), stato)
+    return [segmento, {**segmento, "parole": risolte}]
+
+
+def _decidi_con_ogni_valore(lettura, ramo, ramo_di):
+    """G80c: legge il comando una volta per trovare i valori scritti, poi lo rilegge con tutti. Se rileggendo se ne trovano
+    altri (un testo che scrive una variabile, eseguito solo con un certo valore), si ricomincia con anche quelli."""
+    comune = {"piu_avanti": True, "visti": set(), "annidati": [], "numeri": {}, "scritti": {}, "fuori": set(),
+              "nude": set(), "fra_apici": set()}
+    risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo, ramo_di), **comune}, 0)
+    if risultato or not comune["scritti"]:
+        return risultato
+    stato = {**_stato_nuovo(lettura, ramo, ramo_di), **comune}
+    for _ in range(_GIRI_DEI_VALORI):
+        trovati = sum(map(len, comune["scritti"].values()))
+        try:
+            risultato = _decidi(lettura, {**stato, "posti": [(ramo, stato["dove"])]}, 0)
+        except _TroppiValori:
+            break
+        if risultato or trovati == sum(map(len, comune["scritti"].values())):
+            return risultato
+    return ("blocca", MOTIVO_CHIARO)
 
 
 # un pezzo di testo per volta: una barra con la sua lettera, un testo fra virgolette, `${`, o un segno solo
@@ -2847,15 +3753,32 @@ def _fino_all_apice_aperto(testo):
     return testo[:next((m.start() for m in _APICE_APERTO.finditer(testo) if m.group(1)), len(testo))]
 
 
+def _senza_conto(interno, stato):
+    """G80c: di un conto restano solo i comandi che ha dentro: `i=$(($i + 1))` non lancia il valore di `$i`."""
+    if "posti" not in stato or not isinstance(interno, _Conto):
+        return interno
+    return " ".join(f"$({pezzo})" for pezzo in _annidati(interno, _chiusura_della_shell)[1])
+
+
+def _ricorda_le_virgolette(testo, stato):
+    """G80c: segna le variabili scritte senza virgolette (`nude`) e quelle il cui nome arriva intero al programma
+    (`fra_apici`). Un testo rifatto con i valori (`solo_parole`) ha virgolette messe dal guardiano: non conta."""
+    if "nude" not in stato or stato.get("solo_parole"):
+        return
+    pezzi = _FRA_VIRGOLETTE.findall(testo)
+    stato["nude"] = stato["nude"] | _nomi_in(_FRA_VIRGOLETTE.sub(" ", testo))
+    stato["fra_apici"] = stato["fra_apici"].union(
+        _DOPO_LA_BARRA.findall(testo), *(_nomi_in(pezzo) for pezzo in pezzi if pezzo[0] == "'"))
+
+
 def _decidi_annidati(testo, dentro, stato, profondita):
     """Il giudizio di un testo già diviso nei comandi che ha dentro (`dentro`) e in quello che resta fuori."""
     for interno in dentro:
-        risultato = _decidi(interno, stato, profondita + 1)
+        risultato = _decidi(_senza_conto(interno, stato), stato, profondita + 1)
         if risultato:
             return risultato
-    stato["annidati"] = stato["annidati"] + dentro
-    base = len(stato["annidati"]) - len(dentro)
-    testo = re.sub(r"\$__annidato(\d+)__", lambda m: _SEGNAPOSTO.format(base + int(m.group(1))), testo)
+    base, numeri = len(stato["annidati"]), _numera(dentro, stato)
+    testo = _SEGNAPOSTO_TROVA.sub(lambda m: _SEGNAPOSTO.format(numeri.get(int(m[1]), base + int(m[1]))), testo)
     try:
         segmenti = _segmenti(testo)
     except ValueError:  # virgolette che non si chiudono: la shell non lo lancerebbe, ma nel dubbio
@@ -2863,10 +3786,14 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         if _PAROLE_PERICOLOSE.search(pulito):
             return ("blocca", MOTIVO_CHIARO)
         segmenti = _segmenti(_fino_all_apice_aperto(testo))  # G80a: le righe prima di quell'apice la shell le lancia
+    _ricorda_le_virgolette(testo, stato)
+    if "scritti" in stato:
+        _ricorda_i_valori(testo, segmenti, stato)
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo
         _senza_davanti(segmento["parole"], {"variabili": stato["variabili"]})
+    giudica = _giudica_con_ogni_valore if "posti" in stato else _giudica_pulito
     for segmento in segmenti:
-        risultato = _giudica_pulito(segmento, stato, profondita)
+        risultato = giudica(segmento, stato, profondita)
         stato["prima"] = segmento["parole"]
         if risultato:
             return risultato
@@ -2954,7 +3881,10 @@ def decidi(comando, ramo_corrente, ramo_di=None):
     G96 punto 5.1: e, se ha `$'…'` o `$"…"`, anche con quei testi scritti come li legge la shell.
     G80b, G80a: e, con quei testi, anche senza i testi incorporati e i commenti.
     G96a: se nessuna lettura lo ferma, si rilegge cercando git e gh anche più avanti della prima parola. Viene per
-    ultima: può solo fermare un comando che prima passava, e non cambia il motivo di quelli già fermi."""
+    ultima: può solo fermare un comando che prima passava, e non cambia il motivo di quelli già fermi.
+    G80c: e poi si rilegge con tutti i valori che le variabili possono avere (vedi `_decidi_con_ogni_valore`).
+    G96c: nelle ultime due letture, e alla fine nei testi che un altro programma rilegge, è fermo anche dare a git o
+    gh un altro nome (vedi `_altro_nome`)."""
     comando = comando or ""
     incollato = _righe_incollate(comando)
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
@@ -2965,7 +3895,16 @@ def decidi(comando, ramo_corrente, ramo_di=None):
         if risultato:
             return risultato
     for lettura in letture:
-        risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo_corrente, ramo_di), "piu_avanti": True}, 0)
+        risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo_corrente, ramo_di), "piu_avanti": True,
+                                      "visti": set()}, 0)
+        if risultato:
+            return risultato
+    for lettura in letture:
+        risultato = _decidi_con_ogni_valore(lettura, ramo_corrente, ramo_di)
+        if risultato:
+            return ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
+    for lettura in letture:
+        risultato = _altro_nome_nel_testo(lettura, ramo_corrente, ramo_di)
         if risultato:
             return risultato
     return None
