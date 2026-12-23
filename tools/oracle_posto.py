@@ -14,8 +14,17 @@ Uso, dalla cartella del progetto:
 Opzioni: --profilo NOME (quello scritto nelle impostazioni dell'attrezzo di Oracle; di solito DEFAULT),
 --chiave-pubblica FILE.pub (per entrare nella macchina; di solito ~/.ssh/id_ed25519.pub).
 
-Mai a pagamento: le forme ammesse sono la lista chiusa FORME, si lavora solo nella zona di casa del conto (il gratuito
-vale lì) e una seconda macchina Arm non si chiede. Le copie di scorta non passano mai le cinque gratuite.
+Mai a pagamento, nemmeno se un giorno il conto diventa «paghi quello che usi»: le forme ammesse sono la lista chiusa
+FORME, si lavora solo nella zona di casa del conto (il gratuito vale lì) e una seconda macchina Arm non si chiede. Prima
+di chiedere una macchina o una copia si sommano i dischi: oltre 200 GB ci si ferma. Macchine, dischi e copie si cercano
+in tutto il conto, anche nelle sottocartelle. Quello che sta fuori dalla zona di casa non si guarda.
+Le copie di scorta non passano mai le cinque gratuite. Per far posto si tolgono prima le nostre copie rotte, poi la
+nostra buona più vecchia, ma due buone restano sempre: se non basta ci si ferma e si avvisa.
+Se la copia buona più nuova ha più di 14 giorni parte un avviso, al massimo uno a settimana. Quando è partito l'ultimo
+si ricorda in un file accanto al registro, su questo computer.
+
+La copia a orario: `python -m tools.oracle_posto --help` mostra la riga pronta e dove metterla. Qui non si accende
+niente da solo: lo decide Titolare, insieme al trasloco della casa su Oracle.
 Mai le chiavi: qui non si aprono. All'attrezzo ufficiale (`oci`) si passa il nome del profilo e legge lui il resto.
 Quello che l'attrezzo risponde può contenere i codici del conto: a video, nel registro e negli avvisi vanno solo le
 frasi scritte in questo file. L'iscrizione, le chiavi e il passaggio a un conto a pagamento li fa solo Titolare.
@@ -30,7 +39,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tools import log_tetto, notifica_esito, sistema
@@ -43,10 +52,29 @@ NOME_COPIA = f"{NOME}-copia-"
 PAUSA, PAUSA_MASSIMA = 5 * 60, 30 * 60  # secondi
 RIPROVE = 48  # intoppi di fila sopportati: con mezz'ora di attesa sono un giorno intero
 TEMPO_COMANDO = 10 * 60  # secondi: oltre, l'attrezzo è piantato
+# Dischi e copie gratuiti di tutto il conto, dalla pagina di Oracle com'era il 22/12/2026:
+# docs.oracle.com/en-us/iaas/Content/FreeTier/resourceref.htm: 200 GB fra dischi di avvio e altri dischi, cinque copie.
+DISCHI_GRATUITI = 200
+DISCO_NUOVO = 50  # GB: il più piccolo che Oracle lascia scegliere. Si chiede scritto, così è proprio quello contato
 COPIE_GRATUITE = 5
+COPIE_BUONE = 2  # sotto queste non si scende mai
 SETTIMANA = timedelta(days=6, hours=12)  # mezza giornata di margine: chi la lancia non è puntuale al secondo
-REGISTRO, TURNO = "oracle-posto.log", "oracle-posto.turno"
+VECCHIA = 14  # giorni: con una buona più vecchia di così le copie non stanno riuscendo
+TRA_AVVISI = 7  # giorni
+REGISTRO, TURNO, RICORDO = "oracle-posto.log", "oracle-posto.turno", "oracle-posto.copie"
 CHIAVE_PUBBLICA = Path.home() / ".ssh" / "id_ed25519.pub"
+RIGA_ORARIO = ('30 12 * * * cd "$HOME/Ai-Software-House" && PATH="$HOME/bin:$HOME/.local/bin:'
+               '/opt/homebrew/bin:'  # solo-mac: ok (una cartella in più dove cercare «oci»: su Linux non c'è e si salta)
+               '/usr/local/bin:$PATH" .venv/bin/python -m tools.oracle_posto copia')
+GUIDA_ORARIO = f"""La copia di scorta a orario (la accende solo Titolare, insieme al trasloco su Oracle):
+1. sul computer che la deve lanciare, uno solo, scrivi nel Terminale: crontab -e
+2. aggiungi in fondo questa riga, tutta intera, e salva:
+
+{RIGA_ORARIO}
+
+Parte ogni giorno alle 12:30, ma la copia la fa una volta a settimana: gli altri giorni guarda ed esce. Così, se un
+giorno va male, ci riprova il giorno dopo. Se il progetto non sta in «Ai-Software-House», cambia quel nome nella riga.
+Per spegnerla: di nuovo crontab -e, e togli la riga."""
 
 _PROFILO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 _ESAURITI = ("out of host capacity", "out of capacity")
@@ -149,10 +177,36 @@ def _zone(attrezzo: Attrezzo) -> tuple[str, list[str]]:
     return _prendi(trovate, 0, "compartment-id"), [_prendi(z, "name") for z in trovate]
 
 
-def _macchina(attrezzo: Attrezzo, conto: str) -> dict | None:
+def _cartelle(attrezzo: Attrezzo, conto: str) -> list[str]:
+    """Il conto e tutte le sue sottocartelle, anche quelle una dentro l'altra. «ANY»: pure quelle che non si possono
+    aprire, così ci si ferma invece di non sapere che ci sono."""
+    sotto = attrezzo("iam", "compartment", "list", "--compartment-id", conto, "--compartment-id-in-subtree", "true",
+                     "--access-level", "ANY", "--all")
+    return [conto, *(_prendi(c, "id") for c in sotto if c.get("lifecycle-state") != "DELETED")]
+
+
+def _in_tutto_il_conto(attrezzo: Attrezzo, cartelle: list[str], *cosa: str) -> list[dict]:
+    """Le cose di un tipo in ogni cartella del conto, senza quelle già cancellate."""
+    return [voce for cartella in cartelle for voce in attrezzo(*cosa, "list", "--compartment-id", cartella, "--all")
+            if voce.get("lifecycle-state") != "TERMINATED"]
+
+
+def _controlla_dischi(attrezzo: Attrezzo, cartelle: list[str], in_piu: int) -> None:
+    """Si ferma se i dischi del conto, più quello che sta per nascere, passano la parte gratuita."""
+    dischi = [d for tipo in ("boot-volume", "volume") for d in _in_tutto_il_conto(attrezzo, cartelle, "bv", tipo)]
+    try:
+        totale = in_piu + sum(_prendi(d, "size-in-gbs") for d in dischi)
+    except TypeError:
+        raise Fermo("risposta strana di Oracle: la misura di un disco non si legge") from None
+    if totale > DISCHI_GRATUITI:
+        raise Fermo(f"i dischi del conto sarebbero in tutto {totale} GB e oltre {DISCHI_GRATUITI} si paga: "
+                    "togli dal sito di Oracle quelli che non servono")
+
+
+def _macchina(attrezzo: Attrezzo, cartelle: list[str]) -> dict | None:
     """La nostra macchina, se c'è. Con un'altra macchina Arm ci si ferma: due insieme non sono più gratuite."""
-    vive = [m for m in attrezzo("compute", "instance", "list", "--compartment-id", conto, "--all")
-            if m.get("shape") in FORME and m.get("lifecycle-state") not in ("TERMINATING", "TERMINATED")]
+    vive = [m for m in _in_tutto_il_conto(attrezzo, cartelle, "compute", "instance")
+            if m.get("shape") in FORME and m.get("lifecycle-state") != "TERMINATING"]
     nostra = next((m for m in vive if m.get("display-name") == NOME), None)
     if vive and nostra is None:
         raise Fermo("sul conto c'è già un'altra macchina Arm: con una in più si pagherebbe")
@@ -171,6 +225,7 @@ def _comando_lancio(attrezzo: Attrezzo, conto: str, forma: str, chiave: Path) ->
         raise Fermo("sul conto manca una rete pubblica: si crea una volta sola dal sito di Oracle (Networking, VCN)")
     return ["compute", "instance", "launch", "--compartment-id", conto, "--shape", forma,
             "--shape-config", misure(forma), "--image-id", _prendi(sistemi, 0, "id"),
+            "--boot-volume-size-in-gbs", str(DISCO_NUOVO),
             "--subnet-id", _prendi(reti, 0, "id"), "--display-name", NOME, "--assign-public-ip", "true",
             "--ssh-authorized-keys-file", str(chiave)]
 
@@ -205,9 +260,13 @@ def chiedi(attrezzo: Attrezzo, forma: str, chiave: Path, dormi, scrivi) -> None:
         try:
             pronto = pronto or _prepara(attrezzo, forma, chiave)
             conto, zone, lancio = pronto
-            # Il controllo si rifà a ogni giro: la macchina può essere nata nel frattempo, creata a mano dal sito
-            # o chiesta da noi con la risposta persa per strada.
-            if _macchina(attrezzo, conto) is not None or _un_giro(attrezzo, lancio, zone):
+            # I controlli si rifanno a ogni giro: la macchina può essere nata nel frattempo, creata a mano dal sito
+            # o chiesta da noi con la risposta persa per strada, e i dischi possono essere cresciuti.
+            cartelle = _cartelle(attrezzo, conto)
+            if _macchina(attrezzo, cartelle) is not None:
+                return
+            _controlla_dischi(attrezzo, cartelle, DISCO_NUOVO)
+            if _un_giro(attrezzo, lancio, zone):
                 return
         except Passeggero as intoppo:
             intoppi += 1
@@ -229,40 +288,95 @@ def _quando(copia: dict) -> datetime:
         raise Fermo("risposta strana di Oracle: la data di una copia non si legge") from None
 
 
-def _da_togliere(tutte: list[dict], nostre: list[dict]) -> str | None:
-    """Il codice della copia da cancellare per far posto a una nuova, o None se il posto c'è già."""
-    if len(tutte) < COPIE_GRATUITE:
+def _da_togliere(quante: int, rotte: list[dict], buone: list[dict]) -> list[str]:
+    """I codici delle copie da cancellare per far posto a una nuova: prima le nostre rotte, poi la buona più vecchia.
+
+    Si decide tutto prima di cancellare: se il posto non si può fare, non si tocca niente.
+    """
+    if quante < COPIE_GRATUITE:
+        return []
+    restano = quante - len(rotte)
+    via = rotte
+    if restano >= COPIE_GRATUITE:
+        if restano > COPIE_GRATUITE or len(buone) <= COPIE_BUONE:
+            raise Fermo("le cinque copie gratuite sono già usate e non posso far posto senza scendere sotto due copie "
+                        "buone: togline una dal sito di Oracle")
+        via = [*rotte, buone[0]]
+    return [_prendi(c, "id") for c in via]
+
+
+def _giorno(scritto) -> date | None:
+    try:
+        return date.fromisoformat(scritto)
+    except (TypeError, ValueError):
         return None
-    if len(tutte) > COPIE_GRATUITE or len(nostre) < 2:  # mai l'unica copia nostra, mai quelle fatte da altri
-        raise Fermo("le cinque copie gratuite sono già usate e non posso far posto da solo: togline una dal sito")
-    return _prendi(nostre[0], "id")
 
 
-def fai_copia(attrezzo: Attrezzo, adesso: datetime) -> str:
-    """La copia di scorta della settimana. Alla quinta copia toglie prima la più vecchia fra le sue."""
+def _ricordato(ricordo: Path) -> dict:
+    """Quello che ci si era segnati. Un file che manca o rovinato vale come vuoto: al peggio arriva un avviso in più."""
+    try:
+        dati = json.loads(ricordo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return dati if isinstance(dati, dict) else {}
+
+
+def _controlla_eta(buone: list[dict], adesso: datetime, ricordo: Path, avvisa, scrivi) -> None:
+    """Avvisa se le copie non riescono da troppo. «buone» va dalla più vecchia alla più nuova; senza nessuna buona si
+    conta dal primo giorno in cui non se ne è trovata."""
+    oggi = adesso.date()
+    dati = _ricordato(ricordo)
+    if buone:
+        dal = _quando(buone[-1]).astimezone(timezone.utc).date()
+        dati.pop("senza_buone_da", None)
+    else:
+        dal = _giorno(dati.get("senza_buone_da")) or oggi
+        dati["senza_buone_da"] = dal.isoformat()
+    giorni = (oggi - dal).days
+    ultimo = _giorno(dati.get("ultimo_avviso"))
+    if giorni > VECCHIA and (ultimo is None or not 0 <= (oggi - ultimo).days < TRA_AVVISI):
+        frase = f"la copia di scorta non riesce da {giorni} giorni"
+        scrivi(frase)
+        partito = avvisa("Serve te: la copia di scorta di Oracle non riesce",
+                         f"{frase[0].upper()}{frase[1:]} ({_dove()}).\nTu: guarda le copie di scorta sul sito di Oracle")
+        if partito is not False:  # un avviso non partito si riprova al lancio dopo
+            dati["ultimo_avviso"] = oggi.isoformat()
+    ricordo.write_text(json.dumps(dati), encoding="utf-8")
+
+
+def fai_copia(attrezzo: Attrezzo, adesso: datetime, controlla_eta) -> str:
+    """La copia di scorta della settimana. Se il posto è finito toglie prima le sue rotte, poi la sua più vecchia."""
     attrezzo.vai_nella_zona_di_casa()
     conto, _ = _zone(attrezzo)
-    macchina = _macchina(attrezzo, conto)
+    cartelle = _cartelle(attrezzo, conto)
+    macchina = _macchina(attrezzo, cartelle)
     if macchina is None:
         raise Fermo("la macchina Oracle non c'è ancora: niente da copiare")
-    dischi = attrezzo("compute", "boot-volume-attachment", "list", "--compartment-id", conto, "--instance-id",
-                      _prendi(macchina, "id"), "--availability-domain", _prendi(macchina, "availability-domain"))
-    disco = _prendi(dischi, 0, "boot-volume-id")
-    del_disco, di_blocchi = ([c for c in attrezzo("bv", tipo, "list", "--compartment-id", conto, "--all")
-                              if c.get("lifecycle-state") != "TERMINATED"]
+    attaccati = attrezzo("compute", "boot-volume-attachment", "list", "--compartment-id",
+                         _prendi(macchina, "compartment-id"), "--instance-id", _prendi(macchina, "id"),
+                         "--availability-domain", _prendi(macchina, "availability-domain"))
+    disco = _prendi(attaccati, 0, "boot-volume-id")
+    del_disco, di_blocchi = (_in_tutto_il_conto(attrezzo, cartelle, "bv", tipo)
                              for tipo in ("boot-volume-backup", "backup"))
-    nostre = sorted((c for c in del_disco if c.get("boot-volume-id") == disco
-                     and str(c.get("display-name")).startswith(NOME_COPIA)
-                     and c.get("lifecycle-state") in ("AVAILABLE", "CREATING", "REQUEST_RECEIVED")), key=_quando)
-    if nostre and adesso - _quando(nostre[-1]) < SETTIMANA:
+    nostre = [c for c in del_disco if c.get("boot-volume-id") == disco
+              and str(c.get("display-name")).startswith(NOME_COPIA)]
+    rotte = [c for c in nostre if c.get("lifecycle-state") == "FAULTY"]
+    sane = sorted((c for c in nostre if c.get("lifecycle-state") in ("AVAILABLE", "CREATING", "REQUEST_RECEIVED")),
+                  key=_quando)
+    # Una copia che sta ancora nascendo può venire rotta: fra le buone non si conta.
+    buone = [c for c in sane if c.get("lifecycle-state") == "AVAILABLE"]
+    controlla_eta(buone)  # prima di ogni uscita: l'età si guarda a ogni lancio
+    if sane and adesso - _quando(sane[-1]) < SETTIMANA:
         return "la copia di questa settimana c'è già"
-    vecchia = _da_togliere([*del_disco, *di_blocchi], nostre)
-    if vecchia:
+    _controlla_dischi(attrezzo, cartelle, 0)  # una copia non aggiunge dischi
+    via = _da_togliere(len(del_disco) + len(di_blocchi), rotte, buone)
+    for vecchia in via:
         attrezzo("bv", "boot-volume-backup", "delete", "--boot-volume-backup-id", vecchia, "--force",
                  "--wait-for-state", "TERMINATED", "--max-wait-seconds", "300")
     attrezzo("bv", "boot-volume-backup", "create", "--boot-volume-id", disco, "--display-name",
              f"{NOME_COPIA}{adesso:%Y-%m-%d}")
-    return "copia di scorta chiesta" + (", tolta la più vecchia" if vecchia else "")
+    return (f"copia di scorta chiesta (tolte per far posto: {len(via)}, copie rotte trovate: {len(rotte)}, "
+            f"buone rimaste: {len([c for c in buone if c.get('id') not in via])})")
 
 
 def _dove() -> str:
@@ -275,7 +389,8 @@ def _lavora(opzioni: argparse.Namespace, esegui, dormi, avvisa, adesso, scrivi) 
         raise Fermo("il nome del profilo non è valido")
     attrezzo = Attrezzo(opzioni.profilo, esegui)
     if opzioni.cosa == "copia":
-        scrivi(fai_copia(attrezzo, adesso()))
+        ora = adesso()
+        scrivi(fai_copia(attrezzo, ora, lambda buone: _controlla_eta(buone, ora, opzioni.ricordo, avvisa, scrivi)))
         return
     chiedi(attrezzo, opzioni.forma, opzioni.chiave_pubblica, dormi, scrivi)
     scrivi("la macchina Oracle c'è: mi fermo")
@@ -304,14 +419,16 @@ def _a_turno(opzioni: argparse.Namespace, esegui, dormi, avvisa, adesso, scrivi)
 def main(argv: list[str], esegui=subprocess.run, dormi=time.sleep, avvisa=None,
          adesso=lambda: datetime.now(timezone.utc)) -> int:
     """0 fatto · 1 fermo per un errore · 3 un'altra copia è già accesa · 130 fermato da tastiera."""
-    leggi = argparse.ArgumentParser(prog="python -m tools.oracle_posto", description=(
-        "La macchina gratuita di Oracle. Accendilo su un computer solo: due computer non si vedono fra loro."))
+    leggi = argparse.ArgumentParser(
+        prog="python -m tools.oracle_posto", epilog=GUIDA_ORARIO, formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="La macchina gratuita di Oracle. Accendilo su un computer solo: due computer non si vedono fra loro.")
     leggi.add_argument("cosa", nargs="?", choices=("chiedi", "copia"), default="chiedi")
     leggi.add_argument("--profilo", default="DEFAULT")
     leggi.add_argument("--forma", default=FORMA)
     leggi.add_argument("--chiave-pubblica", type=Path, default=CHIAVE_PUBBLICA)
     opzioni = leggi.parse_args(argv)
     cartella = sistema.cartella_registri()
+    opzioni.ricordo = cartella / RICORDO
 
     def scrivi(frase: str) -> None:
         riga = f"{time.strftime('%d/%m/%Y %H:%M')} {frase}"
