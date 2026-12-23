@@ -4,12 +4,15 @@ Script, generatore del foglio e git sono veri, in cartelle temporanee. Ogni caso
 porta a una cosa che c'è, e a una che non c'è. Fuori dal progetto non deve nascere né cambiare niente.
 """
 import io
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -72,8 +75,8 @@ class Cartelle(unittest.TestCase):
         return {str(p): p.read_bytes() if p.is_file() else None for c in cartelle for p in sorted(c.rglob("*"))}
 
 
-class ImportazioneVeraTest(Cartelle):
-    """Lo script intero, con il generatore del foglio vero."""
+class ConLaCasa(Cartelle):
+    """In più: una copia della casa con lo script e il generatore del foglio veri."""
 
     def setUp(self):
         super().setUp()
@@ -84,6 +87,10 @@ class ImportazioneVeraTest(Cartelle):
         shutil.copytree(RADICE / "templates", casa / "templates")
         shutil.copy(RADICE / "house-config.example.json", casa)
         (self.a.home / "Desktop").mkdir()
+
+
+class ImportazioneVeraTest(ConLaCasa):
+    """Lo script intero, con il generatore del foglio vero."""
 
     def importa(self) -> subprocess.CompletedProcess:
         return self.a.lancia(self.script, "--no-github", str(self.progetto), extra=FIRMA)
@@ -119,6 +126,17 @@ class ImportazioneVeraTest(Cartelle):
         self.prova_i_due_arrivi(".claude", VUOTA, ".claude/settings.json")
         self.prova_i_due_arrivi(".github", VUOTA, ".github/workflows/copertura.yml")
         self.prova_i_due_arrivi("tools", VUOTA, "tools/copertura_totale.py")
+
+    def test_un_file_di_partenza_non_nasce_sotto_un_altro_nome(self):
+        """Un collegamento verso una cosa che non c'è, tutto dentro il progetto: la copia nascerebbe là, dopo il controllo."""
+        for nome, arrivo, detto in ((".claude/settings.json", "../.git/commondir", ""), ("tools/copertura_shell.py", "../a.py", ""),
+                                    (".claude", "non-c-e", ".claude/settings.json"),
+                                    (".github/workflows", "../non-c-e", ".github/workflows/copertura.yml")):
+            with self.subTest(nome=nome):
+                self.progetto = self.nuovo()
+                self.git("init", "-q", "-b", "main")
+                self.collega(nome, arrivo)
+                self.si_ferma(detto or nome)
 
     def test_deposito_di_git(self):
         self.prova_i_due_arrivi(".git", VUOTA)
@@ -240,15 +258,110 @@ class ImportazioneVeraTest(Cartelle):
         self.assertEqual(self.foto(self.fuori), prima)
 
     def test_se_a_meta_cambia_la_cartella_di_lavoro_git_resta_nel_progetto(self):
+        """Prima di ogni passo che scrive si richiede a git dove lavora: qui cambia subito prima di preparare il salvataggio."""
         self.git("init", "-q", "-b", "main")
         prima, vero = self.foto(self.fuori), shutil.which("git")
         cambia = f'"{vero}" config -f "{self.progetto}/.git/config" core.worktree "{self.fuori}"'
-        self.a.finto("git", f'case " $* " in *" add -A "*) {cambia};; esac\nexec "{vero}" "$@"')
+        self.a.finto("git", f'case " $* " in *" ls-files -z "*) {cambia};; esac\nexec "{vero}" "$@"')
         esito = self.importa()
-        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.assertEqual(esito.returncode, 1, esito.stdout + esito.stderr)
+        self.assertIn("a metà strada git ha smesso di usare la cartella '.git' di questo progetto", esito.stderr)
         self.assertEqual(self.foto(self.fuori), prima)
         self.git("config", "-f", ".git/config", "--unset", "core.worktree")
-        self.assertIn("README.md", self.git("ls-tree", "-r", "--name-only", "HEAD").split())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")  # niente preparato: nemmeno i file dell'altra cartella
+        self.assertEqual(self.git("for-each-ref"), "")  # e niente salvataggio
+
+    def test_l_ultimo_controllo_legge_il_progetto_anche_se_il_deposito_indica_un_altra_cartella(self):
+        """Un file messo da parte e poi cambiato va detto: git lo cerca nel progetto, non nella cartella scritta nel deposito."""
+        self.git("init", "-q", "-b", "main")
+        (self.progetto / "da-parte.txt").write_text("uno\n")
+        self.git("add", "da-parte.txt")
+        self.git("-c", "user.name=Io", "-c", "user.email=io@example.com", "commit", "-q", "-m", "x")
+        self.git("update-index", "--skip-worktree", "da-parte.txt")
+        (self.progetto / "da-parte.txt").write_text("due\n")
+        prima, vero = self.foto(self.fuori), shutil.which("git")
+        cambia = f'"{vero}" config -f "{self.progetto}/.git/config" core.worktree "{self.fuori}/manca"'
+        self.a.finto("git", f'case " $* " in *" diff-files "*) {cambia};; esac\nexec "{vero}" "$@"')
+        esito = self.importa()
+        tutto = esito.stdout + esito.stderr
+        self.assertEqual(esito.returncode, 0, tutto)
+        self.assertNotIn("Non sono riuscito a controllare", tutto)
+        self.assertIn("da-parte.txt", tutto)
+        self.assertEqual(self.foto(self.fuori), prima)
+
+    def test_se_a_meta_cambia_il_deposito_non_si_salva_in_un_altro(self):
+        """Appena prima di salvare «.git» non vale più, e più in alto c'è un deposito che porta fuori: ci si ferma."""
+        madre = self.deposito("madre")
+        self.git("config", "core.worktree", "../dentro", cartella=madre)
+        self.progetto = self.nuovo("madre/dentro")
+        self.git("init", "-q", "-b", "main")
+        for nome, arrivo in (("logs/HEAD", "manca"), ("COMMIT_EDITMSG", "esiste.json")):
+            self.collega_in(madre / ".git" / nome, self.fuori / arrivo)
+        prima, vero = self.foto(self.fuori), shutil.which("git")
+        self.a.finto("git", f'case " $* " in *" diff --cached --quiet "*) rm "{self.progetto}/.git/HEAD";; esac\nexec "{vero}" "$@"')
+        esito = self.importa()
+        self.assertEqual(esito.returncode, 1, esito.stdout + esito.stderr)
+        self.assertIn("a metà strada git ha smesso di usare la cartella '.git' di questo progetto", esito.stderr)
+        self.assertEqual(self.foto(self.fuori), prima)
+        self.assertEqual(self.git("log", "--format=%s", cartella=madre).split(), ["x"])
+
+    AGGANCIO = """#!/bin/sh
+[ -n "$GIA" ] && exit 0
+export GIA=1
+unset GIT_INDEX_FILE
+cd "{altrove}" && git init -q -b main . && git config user.name prova && git config user.email p@p &&
+  echo z > z && git add z && git commit -q -m DALLA-PROVA
+"""
+
+    def test_gli_agganci_del_progetto_lavorano_come_prima(self):
+        """Un aggancio che lancia una prova con un deposito suo, in un'altra cartella: non deve finire in questo progetto."""
+        for aggancio in ("post-index-change", "pre-commit", "commit-msg", "post-commit"):
+            with self.subTest(aggancio=aggancio):
+                self.progetto = self.deposito("progetto")
+                self.git("config", "user.name", "Io")
+                (self.progetto / "nuovo.txt").write_text("da salvare\n", encoding="utf-8")
+                altrove = self.nuovo("della-prova")
+                file = self.progetto / ".git" / "hooks" / aggancio
+                file.parent.mkdir(exist_ok=True)
+                file.write_text(self.AGGANCIO.format(altrove=altrove), encoding="utf-8")
+                file.chmod(0o755)
+                esito = self.importa()
+                self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+                self.assertEqual(self.git("log", "--format=%s").splitlines(), ["Import in Ai-Software-House", "x"])
+                self.assertEqual(self.git("config", "user.name").strip(), "Io")
+                self.assertEqual(self.git("status", "--short"), "")
+                self.assertEqual(self.git("log", "--format=%s", cartella=altrove).strip(), "DALLA-PROVA")
+
+    def chiave_gia_preparata(self) -> None:
+        (self.progetto / ".env").write_text("CHIAVE=1\n", encoding="utf-8")
+        self.git("add", ".env")
+
+    def chiave_riaccesa_da_una_sottocartella(self) -> None:
+        (self.progetto / "sotto").mkdir()
+        (self.progetto / "sotto" / ".gitignore").write_text("!.env\n", encoding="utf-8")
+        (self.progetto / "sotto" / ".env").write_text("CHIAVE=1\n", encoding="utf-8")
+
+    def file_messo_da_parte_e_toccato(self) -> None:
+        self.git("update-index", "--skip-worktree", "README.md")
+        os.utime(self.progetto / "README.md", (1_000_000_000, 1_000_000_000))
+
+    def test_l_aggancio_dell_elenco_lavora_come_prima_in_ogni_passo_che_lo_fa_partire(self):
+        """L'elenco dei file da salvare cambia anche quando si toglie una chiave e nell'ultimo controllo: stessa regola."""
+        for prepara in (self.chiave_gia_preparata, self.chiave_riaccesa_da_una_sottocartella, self.file_messo_da_parte_e_toccato):
+            with self.subTest(caso=prepara.__name__):
+                self.progetto = self.deposito("progetto")
+                self.git("config", "user.name", "Io")
+                prepara()
+                altrove = self.nuovo("della-prova")
+                file = self.progetto / ".git" / "hooks" / "post-index-change"
+                file.parent.mkdir(exist_ok=True)
+                file.write_text(self.AGGANCIO.format(altrove=altrove), encoding="utf-8")
+                file.chmod(0o755)
+                esito = self.importa()
+                self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+                self.assertEqual(self.git("log", "--format=%s").splitlines(), ["Import in Ai-Software-House", "x"])
+                self.assertEqual(self.git("config", "user.name").strip(), "Io")
+                self.assertEqual(self.git("log", "--format=%s", cartella=altrove).strip(), "DALLA-PROVA")
 
     def test_se_git_usa_un_altro_deposito_ci_si_ferma(self):
         """La regola vale qualunque sia il motivo: qui git risponde «un altro» senza che si sappia perché."""
@@ -296,6 +409,144 @@ class ImportazioneVeraTest(Cartelle):
         self.assertEqual(self.importa().returncode, 0)  # e una seconda volta
 
 
+GH_COME_IL_VERO = r'''case "$1 $2" in
+  "api user") echo io ;;
+  "repo create")  # come il gh vero: guarda la cartella, crea il deposito, lo collega e spinge
+    detto="$(git rev-parse --git-dir 2>/dev/null)"
+    printf '%s\n' "$detto" "$(git rev-parse --absolute-git-dir 2>/dev/null)" "${GIT_DIR-}" "${GIT_WORK_TREE-}" > "$GITHUB_FINTO/detto"
+    if [ "$detto" != .git ]; then
+      echo 'current directory is not a git repository. Run `git init` to initialize it' >&2
+      exit 1
+    fi
+    (unset GIT_DIR GIT_WORK_TREE; git init -q --bare "$GITHUB_FINTO/io/$3.git")  # questo lo fa GitHub, a casa sua
+    git remote add origin "$GITHUB_FINTO/io/$3.git" && git push -q --set-upstream origin HEAD ;;
+esac'''
+
+
+class GitHubFinto(BaseHTTPRequestHandler):
+    """Risponde come GitHub alle domande di «gh repo create»: il deposito nasce solo se è stato chiesto, e privato."""
+
+    depositi: Path  # la cartella dove nascono i depositi: la dice la prova
+
+    def do_GET(self) -> None:
+        self.rispondi({"login": "io"})
+
+    def do_POST(self) -> None:
+        chiesto = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["variables"]["input"]
+        if chiesto["visibility"] != "PRIVATE":
+            return self.rispondi({"errors": [{"message": "non privato"}]})
+        cartella = self.depositi / "io" / f"{chiesto['name']}.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(cartella)], check=True)
+        nato = {"id": "R_1", "name": chiesto["name"], "owner": {"login": "io"}, "url": f"http://github.localhost/io/{chiesto['name']}"}
+        self.rispondi({"data": {"createRepository": {"repository": nato}}})
+
+    def rispondi(self, corpo: dict) -> None:
+        dati = json.dumps(corpo).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(dati)))
+        self.end_headers()
+        self.wfile.write(dati)
+
+    def log_message(self, *_args) -> None:
+        """Niente righe sul terminale delle prove."""
+
+
+class ArrivoSuGitHubTest(ConLaCasa):
+    """Con GitHub acceso un progetto normale ci arriva davvero: non basta un gh finto che dice sempre di sì."""
+
+    def setUp(self):
+        super().setUp()
+        self.github = self.dir / "github"
+        (self.github / "io").mkdir(parents=True)
+
+    def arrivato(self, ramo: str = "main") -> None:
+        deposito = self.github / "io" / "progetto.git"
+        self.assertEqual(self.git("log", "-1", "--format=%s", ramo, cartella=deposito).strip(), "Import in Ai-Software-House")
+        self.assertEqual(self.git("rev-parse", ramo, cartella=deposito), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "@{upstream}").strip(), f"origin/{ramo}")
+
+    def test_con_un_gh_che_guarda_la_cartella_come_quello_vero(self):
+        self.a.finto("gh", GH_COME_IL_VERO)
+        for caso in ("senza git", "con un salvataggio", "su un ramo di lavoro"):
+            with self.subTest(caso=caso):
+                shutil.rmtree(self.github / "io" / "progetto.git", ignore_errors=True)
+                self.progetto = self.nuovo() if caso == "senza git" else self.deposito("progetto")
+                if caso == "su un ramo di lavoro":
+                    self.git("checkout", "-q", "-b", "lavoro")
+                esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "GITHUB_FINTO": str(self.github)})
+                self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+                self.arrivato("lavoro" if caso == "su un ramo di lavoro" else "main")
+                visto = (self.github / "detto").read_text(encoding="utf-8").splitlines()  # gh lavora come su sviluppo
+                self.assertEqual(visto, [".git", str(self.progetto / ".git"), "", ""])
+
+    def test_una_seconda_cartella_di_lavoro_gh_la_rifiuta_come_prima(self):
+        """Lì git da solo risponde con un percorso intero: gh non la riconosce, e non nasce un deposito a metà."""
+        altro = self.deposito("altro")
+        shutil.rmtree(self.progetto)
+        self.git("worktree", "add", "-q", "-b", "ramo", str(self.progetto), cartella=altro)
+        da_solo = self.git("rev-parse", "--git-dir").strip()
+        self.a.finto("gh", GH_COME_IL_VERO)
+        esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "GITHUB_FINTO": str(self.github)})
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        self.assertIn("not a git repository", esito.stderr)
+        visto = (self.github / "detto").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(visto, [da_solo, da_solo, "", ""])
+        self.assertEqual(list((self.github / "io").iterdir()), [])
+
+    def test_gli_agganci_di_chi_spinge_lavorano_come_prima(self):
+        """Un «pre-push» che entra in una sottocartella e fa una domanda a git, o che lancia una prova con un deposito suo."""
+        altrove = self.dir / "della-prova"
+        prova = ('[ -n "$GIA" ] && exit 0; export GIA=1\n'
+                 f'mkdir "{altrove}" && cd "{altrove}" && git init -q . && git config user.name prova && echo z > z && git add z')
+        self.a.finto("gh", GH_COME_IL_VERO)
+        for nome, aggancio in (("sottocartella", "cd web && git diff --name-only HEAD >/dev/null"), ("deposito suo", prova)):
+            for con_origin in (False, True):
+                with self.subTest(aggancio=nome, con_origin=con_origin):
+                    shutil.rmtree(self.github / "io" / "progetto.git", ignore_errors=True)
+                    shutil.rmtree(altrove, ignore_errors=True)
+                    self.progetto = self.nuovo()
+                    (self.progetto / "web").mkdir()
+                    (self.progetto / "web" / "pagina.txt").write_text("ciao\n", encoding="utf-8")
+                    self.git("init", "-q", "-b", "main")
+                    self.git("config", "user.name", "Io")
+                    if con_origin:
+                        self.git("init", "-q", "--bare", str(self.github / "io" / "progetto.git"))
+                        self.git("remote", "add", "origin", str(self.github / "io" / "progetto.git"))
+                    file = self.progetto / ".git" / "hooks" / "pre-push"
+                    file.parent.mkdir(exist_ok=True)
+                    file.write_text(f"#!/bin/sh\n{aggancio}\n", encoding="utf-8")
+                    file.chmod(0o755)
+                    esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "GITHUB_FINTO": str(self.github)})
+                    self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+                    self.arrivato()
+                    self.assertEqual(self.git("config", "user.name").strip(), "Io")
+
+    @unittest.skipUnless(shutil.which("gh"), "qui non c'è il programma gh vero")
+    def test_con_il_gh_vero_e_un_github_finto_sul_disco(self):
+        """Il gh vero parla con un GitHub finto su questo computer (mai con quello vero) e spinge in una cartella."""
+        GitHubFinto.depositi = self.github
+        server = ThreadingHTTPServer(("127.0.0.1", 0), GitHubFinto)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        globale = self.dir / "gitconfig"  # git manda nella cartella quello che gh crede di spingere su GitHub
+        globale.write_text(f'[url "{self.github}/"]\n' + "".join(
+            f"\tinsteadOf = {inizio}\n" for inizio in ("http://github.localhost/", "https://github.localhost/",
+                                                        "git@github.localhost:")), encoding="utf-8")
+        self.a.finto("gh", f'case "$1 $2" in "auth status") exit 0;; esac\nexec "{shutil.which("gh")}" "$@"')
+        posta = f"http://127.0.0.1:{server.server_address[1]}"
+        ambiente = {**FIRMA, "GIT_CONFIG_GLOBAL": str(globale), "GH_HOST": "github.localhost", "GH_TOKEN": "finto",
+                    "GH_CONFIG_DIR": str(self.dir / "gh"), "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
+                    "HTTP_PROXY": posta, "http_proxy": posta, "NO_PROXY": "", "no_proxy": ""}
+        esito = self.a.lancia(self.script, str(self.progetto), extra=ambiente)
+        self.assertNotIn("not a git repository", esito.stderr)  # il gh vero ha riconosciuto la cartella
+        if not (self.github / "io" / "progetto.git").is_dir():
+            self.skipTest(f"qui il gh vero non raggiunge il GitHub finto: {esito.stderr[-300:]}")
+        self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
+        self.arrivato()
+
+
 class ControlloTest(Cartelle):
     """I pezzi del controllo, uno per uno."""
 
@@ -328,9 +579,27 @@ class ControlloTest(Cartelle):
     def test_una_cartella_collegata_dentro_il_progetto_va_bene(self):
         (self.progetto / "attrezzi").mkdir()
         self.collega("tools", "attrezzi")
+        self.collega(".claude/settings.json", "../README.md")  # c'è già: lì non si scrive
         pc.controlla(self.progetto)
         self.assertIsNotNone(pc.ensure_config(self.progetto))
         self.assertTrue((self.progetto / "attrezzi" / "copertura_totale.py").is_file())
+        self.assertEqual((self.progetto / "README.md").read_text(encoding="utf-8"), "Un progetto di prova.\n")
+
+    def test_una_copia_non_nasce_sotto_un_altro_nome(self):
+        for nome, arrivo in ((".claude/settings.json", "../nata-dopo"), ("tools", "non-c-e"), (".github/workflows", "../non-c-e")):
+            with self.subTest(nome=nome):
+                self.progetto = self.nuovo()
+                self.collega(nome, arrivo)
+                config: dict = {}
+                self.fermo(pc.copertura_nuovi.applica, self.progetto, config)
+                self.assertEqual(config, {})
+                self.fermo(pc.controlla, self.progetto)
+
+    def test_dove_non_c_e_un_deposito_non_si_chiede_niente_a_git(self):
+        """Un progetto ha migliaia di cartelle: una domanda a git per ognuna fa aspettare minuti."""
+        (self.progetto / "node_modules" / "a" / "b").mkdir(parents=True)
+        with mock.patch.object(pc.subprocess, "run", side_effect=AssertionError("domanda a git")):
+            self.assertIsNone(pc.git_fuori(self.progetto))
 
     def test_un_progetto_con_codice_non_riceve_copie_e_non_si_ferma(self):
         (self.progetto / "app.py").write_text("x = 1\n", encoding="utf-8")

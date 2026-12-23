@@ -663,3 +663,8 @@ tools/project_config.py
 tools/hooks/copertura_nuovi.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L325, ordine G96c)
 tools/hooks/main_protetto.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L272, ordine K97)
+tools/recinto.py
+tools/hooks/revisione_protetta.py
+tools/hooks/settings.esempio.json
+.claude/settings.json

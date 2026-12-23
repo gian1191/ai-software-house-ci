@@ -57,10 +57,16 @@ def ferma(nome: str) -> None:
              "Se il progetto è tuo, metti lì un file o una cartella normale e rilancia.")
 
 
+def _appeso(posto: Path) -> bool:
+    """Un pezzo del percorso è un collegamento verso una cosa che non c'è: la copia nascerebbe là, sotto un altro nome."""
+    return any(pezzo.is_symlink() and not pezzo.exists() for pezzo in (posto, *posto.parents))
+
+
 def copia_fuori(progetto: Path) -> str | None:
-    """La prima copia che, seguendo i collegamenti, finirebbe fuori dal progetto."""
+    """La prima copia che non nascerebbe al suo posto: fuori dal progetto, oppure dentro ma sotto un altro nome."""
     radice = progetto.resolve()
-    return next((nome for _, nome in COPIE if not (radice / nome).resolve().is_relative_to(radice)), None)
+    return next((nome for _, nome in COPIE if not (radice / nome).resolve().is_relative_to(radice)
+                 or _appeso(radice / nome)), None)
 
 
 def applica(progetto: Path, config: dict) -> list[str]:

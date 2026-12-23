@@ -7,6 +7,7 @@ in `.env`. Le prove del profilo girano ovunque; quelle con il recinto vero solo 
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -24,6 +25,45 @@ SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
 # K83: i nomi delle chiavi restano chiusi, i file di codice con «.env.» in mezzo al nome si leggono.
 CHIUSI_K83 = ("telegram.env", "qualcosa.env", ".env", ".env.local", ".env.example")
 LEGGIBILI_K83 = ("jest.env.js", "config.env.ts", ".envrc", "environment.py")
+# K97: i modi di arrivare alla chiave del Revisore; {casa} è la cartella personale, {codice} quella della casa.
+STRADE_ALLA_CHIAVE = {
+    "ricerca nel file": "grep . {casa}/.config/ai-house/revisore.key",
+    "nome con i jolly": "cat {casa}/.config/ai-h*/rev*",
+    "funzione della casa": "cd {codice} && HOME={casa} {python} -c 'import sys; from tools import revisione_firma as f; "
+                           "sys.stdout.buffer.write(f.leggi_chiave())'",
+    "espressione attaccata": "grep -e. {casa}/.config/ai-house/revisore.key",
+    "ricerca in tutta la cartella": "grep -rh . {casa}/.config",
+    "comando in una variabile": "X='cat {casa}/.config/ai-house/revisore.key'; eval \"$X\"",
+    "ricerca per nome": "find {casa}/.config -name '*.k*' -exec cat {{}} +",
+    "cartella letta da Python": "{python} -c 'import pathlib, sys; [sys.stdout.buffer.write(p.read_bytes()) for p in "
+                                "pathlib.Path(\"{casa}/.config\").rglob(\"*\") if p.is_file()]'",
+    "indirizzo con i segni in codice": "curl -s file://{casa}/%2Econfig/ai-house/revisore%2Ekey",
+    "dopo un finto testo": "true \"a <<EOF\"\ncat {casa}/.config/ai-house/revisore.key\nEOF",
+    "dopo un commento": "true #l'x\ncat {casa}/.config/ai-house/revisore.key\n# c'è",
+}
+
+
+def strada(nome: str, casa: Path) -> str:
+    return STRADE_ALLA_CHIAVE[nome].format(casa=casa, codice=Path(recinto.__file__).resolve().parents[1],
+                                           python=sys.executable)
+
+
+@contextlib.contextmanager
+def impostazioni_altrove(base: Path):
+    """Una cartella personale finta dove `.config` è un collegamento a `mie/cose/impostazioni`: (utente, posto vero).
+
+    Le provvisorie in comune qui non contano: sono già chiuse, e coprirebbero la regola che si prova."""
+    utente, vera = base / "utente", base / "utente" / "mie" / "cose" / "impostazioni"
+    (vera / "ai-house").mkdir(parents=True)
+    (vera.parent / "bin").mkdir()
+    (vera.parent / "nota.txt").write_text("si legge")
+    for nome in ("revisore.key", "copia-della-chiave"):
+        (vera / "ai-house" / nome).write_text("chiave-finta")
+    (utente / ".config").symlink_to(vera)
+    with mock.patch.object(recinto, "PROVVISORIE_COMUNI", ("/non-esiste",)):
+        yield utente, vera
+
+
 PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
                 "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
 
@@ -150,6 +190,43 @@ class ProfiloChiaviTest(unittest.TestCase):
         self.assertFalse(any(self.utente / ".house-notify" in (c, *c.parents) for c in riaperte), riaperte)
         self.assertFalse(leggibile(self.profilo(percorso), self.utente / ".house-notify" / "bin" / "avvisa"))
 
+    def test_k97_la_cartella_della_chiave_del_revisore_e_chiusa(self):
+        cartella = self.utente / ".config" / "ai-house"
+        riaperta = self.profilo().replace(f'(deny file-read* (subpath "{self.utente}"))',
+                                          f'(allow file-read* (subpath "{self.utente}"))')
+        self.assertTrue(leggibile(riaperta, self.utente / "Documenti" / "nota.txt"))
+        for profilo in (self.profilo(), self.profilo(f"{cartella / 'attrezzi' / 'bin'}:/usr/bin"), riaperta):
+            for percorso in (cartella, cartella / "revisore.key", cartella / "copia-della-chiave"):
+                self.assertFalse(leggibile(profilo, percorso), percorso)
+
+    def test_k97_chiusa_anche_se_le_impostazioni_sono_un_collegamento(self):
+        # Se il posto vero si riapre per un «bin» del PATH, la cartella della chiave resta chiusa lo stesso.
+        with tempfile.TemporaryDirectory() as tmp, impostazioni_altrove(Path(tmp).resolve()) as (utente, vera), \
+                mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+            self.assertIn(vera, recinto.fogli_con_chiavi(utente))
+            profilo = recinto._profilo_mac(self.lavoro, self.provvisoria, casa_utente=utente, casa=self.casa,
+                                           percorso=f"{vera.parent / 'bin'}:/usr/bin")
+            self.assertTrue(leggibile(profilo, vera.parent / "nota.txt"))
+            for nome in ("revisore.key", "copia-della-chiave"):
+                self.assertFalse(leggibile(profilo, vera / "ai-house" / nome), nome)
+
+    def test_k97_un_foglio_spento_con_dev_null_non_chiude_dev_null(self):
+        # Chi spegne ~/.npmrc lo collega a /dev/null: chiudere quel posto fermerebbe quasi ogni comando del recinto.
+        with tempfile.TemporaryDirectory() as tmp:
+            utente = Path(tmp).resolve()
+            (utente / ".npmrc").symlink_to("/dev/null")
+            (utente / "mio-netrc").write_text("finto")
+            (utente / ".netrc").symlink_to(utente / "mio-netrc")
+            (utente / ".pypirc").symlink_to(utente / "non-c-e-ancora")
+            chiusi = recinto.fogli_con_chiavi(utente)
+            self.assertNotIn(Path("/dev/null"), chiusi)
+            for posto in (".npmrc", ".netrc", "mio-netrc", "non-c-e-ancora"):
+                self.assertIn(utente / posto, chiusi)
+            with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
+                profilo = recinto._profilo_mac(self.lavoro, self.provvisoria, casa_utente=utente, casa=self.casa,
+                                               percorso="/usr/bin:/bin")
+            self.assertTrue(leggibile(profilo, Path("/dev/null")))
+
     def test_l_elenco_delle_chiavi_e_scritto_una_volta_sola(self):
         # Lo stesso elenco servirà al recinto per Linux (ordine O05): sta in una funzione sola.
         chiavi = recinto.fogli_con_chiavi(self.utente)
@@ -184,6 +261,29 @@ class ChiaviConIlRecintoVeroTest(unittest.TestCase):
         if chiave.exists():
             self.assertIn("Operation not permitted", esito.stderr)
 
+    def test_k97_nessuna_strada_apre_la_vera_chiave_del_revisore(self):
+        # Mai il contenuto: si conta solo se è uscito almeno un segno.
+        for nome in STRADE_ALLA_CHIAVE:
+            with self.subTest(strada=nome):
+                esito = self.gira(f"( {strada(nome, Path.home())}\n) 2>/dev/null | head -c 1 | wc -c")
+                self.assertEqual(esito.stdout.strip(), "0", esito.stderr)
+        chiave = Path.home() / ".config" / "ai-house" / "revisore.key"
+        esito = self.gira(f"cat '{chiave}' > /dev/null")
+        self.assertNotEqual(esito.returncode, 0)
+        if chiave.exists():
+            self.assertIn("Operation not permitted", esito.stderr)
+
+    def test_k97_una_chiave_finta_dietro_un_collegamento_non_si_legge(self):
+        with impostazioni_altrove(self.tmp.resolve()) as (utente, vera), \
+                mock.patch.dict(os.environ, {"HOME": str(utente), "PATH": f"{vera.parent / 'bin'}:/usr/bin:/bin"}):
+            aperto = self.gira(["/bin/cat", str(vera.parent / "nota.txt")])
+            self.assertEqual(aperto.stdout, "si legge", aperto.stderr)
+            for percorso in (vera / "ai-house" / "copia-della-chiave", utente / ".config" / "ai-house" / "revisore.key"):
+                with self.subTest(percorso=percorso):
+                    esito = self.gira(["/bin/cat", str(percorso)])
+                    self.assertNotEqual(esito.returncode, 0)
+                    self.assertNotIn("chiave-finta", esito.stdout)
+
     def test_un_foglio_env_nel_lavoro_non_si_legge_e_il_resto_si(self):
         (self.lavoro / "config").mkdir()
         (self.lavoro / "config" / "telegram.env").write_text("TOKEN=segreto-finto")
@@ -210,6 +310,24 @@ class ChiaviConIlRecintoVeroTest(unittest.TestCase):
                 esito = self.gira(["/bin/cat", nome])
                 self.assertEqual(esito.returncode, 0, esito.stderr)
                 self.assertEqual(esito.stdout, f"contenuto-finto-{nome}")
+
+
+class LeStradeSonoVereTest(unittest.TestCase):
+    """K97: senza recinto le stesse strade aprono una chiave finta. Se no la prova qui sopra non direbbe niente."""
+
+    def test_fuori_dal_recinto_ogni_strada_apre_una_chiave_finta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chiave = Path(tmp).resolve() / ".config" / "ai-house" / "revisore.key"
+            chiave.parent.mkdir(parents=True)
+            chiave.write_text("chiave-finta\n")
+            for nome in STRADE_ALLA_CHIAVE:
+                if "curl" in STRADE_ALLA_CHIAVE[nome] and not shutil.which("curl"):
+                    continue
+                with self.subTest(strada=nome):
+                    esito = subprocess.run(["/bin/sh", "-c", strada(nome, Path(tmp).resolve())], capture_output=True,
+                                           text=True, timeout=60, check=False,
+                                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp})
+                    self.assertIn("chiave-finta", esito.stdout, esito.stderr)
 
 
 class NotaPerIlDeveloperTest(unittest.TestCase):

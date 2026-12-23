@@ -333,6 +333,8 @@ def _voce_fuori(file: Path) -> bool:
     """La configurazione del deposito fa tenere a git dei dati in un altro posto, o forse sì e non lo sappiamo dire.
 
     Le «extensions» cambiano dove stanno i dati: passano solo quelle conosciute, le nuove di domani no."""
+    if not os.path.lexists(file):  # quasi tutte le cartelle di un progetto non hanno un deposito: niente domanda a git
+        return False
     voci = _config(file, "--includes", "-z", "--get-regexp", VOCI_DA_GUARDARE)
     return any(voce not in ESTENSIONI_BUONE and voce.partition("\n")[0] not in ESTENSIONI_BUONE
                for voce in voci.split("\0") if voce)
