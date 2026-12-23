@@ -607,8 +607,9 @@ class _Guardiano:
         richiesta = rotta.request
         if not self.mio(richiesta.url):
             self.fermate += 1
-            # un cambio di pagina verso fuori riceve «niente di nuovo»: si resta dove si era
-            return rotta.fulfill(status=204) if richiesta.is_navigation_request() else rotta.abort()
+            # «aborted»: un cambio di pagina verso fuori si annulla e si resta dove si era. Con la risposta vuota (204)
+            # Playwright 1.64 aspettava per sempre quel cambio di pagina, e ogni tocco dopo finiva il suo tempo
+            return rotta.abort("aborted")
         if richiesta.method not in ("GET", "HEAD"):
             self.finte += 1  # rilanci, pubblicazioni, «Ferma tutto»: mai al programma vero
             self.rilanci += urllib.parse.urlsplit(richiesta.url).path == "/api/rilancia"
@@ -628,8 +629,9 @@ class _Guardiano:
     def collega(self, contesto, pagina) -> None:
         contesto.add_init_script(OROLOGIO_SCRIPT)
         pagina.on("request", self.partita)
-        pagina.on("requestfinished", self.in_volo.discard)
-        pagina.on("requestfailed", self.in_volo.discard)
+        # Playwright 1.64 (quello del Mac) non accetta un metodo di serie come «set.discard»: serve una funzione nostra
+        for fine in ("requestfinished", "requestfailed"):
+            pagina.on(fine, lambda richiesta: self.in_volo.discard(richiesta))
         contesto.route("**/*", self.rotta)
         contesto.route_web_socket("**/*", lambda presa: presa.close())
         pagina.on("console", self.console)

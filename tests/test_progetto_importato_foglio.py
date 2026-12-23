@@ -100,6 +100,22 @@ class RegoleDegliAiutantiTest(FoglioFinto):
         self.assertEqual(self.forte(orch.QA).splitlines()[0], "Regole nuove della casa.")
         self.assertNotIn(orch.QA_CHECKLIST, self.forte(orch.QA))
 
+    def test_le_regole_della_casa_per_il_pentest_restano_anche_con_una_nota(self):
+        self.foglio_casa(agents={orch.PENTEST: "Regole nuove della casa."})
+        forte = self.forte(orch.PENTEST, {"agents": {orch.PENTEST: "Usa i tab."}})
+        self.assertEqual(forte.splitlines()[0], "Regole nuove della casa.")
+        self.assertNotIn(orch.pentest_tools.PROMPT, forte)
+
+    def test_il_progetto_non_cambia_le_regole_del_product_manager_con_la_squadra(self):
+        foglio = {"workflow": {"squad_pm": True}}
+        with mock.patch.object(orch.router, "classify", return_value="complesso"), \
+                mock.patch.object(orch.squad_pm, "scrivi_con_squadra", return_value="piano") as squadra:
+            self.assertEqual(self.forte(orch.PM, foglio), self.forte(orch.PM))
+            squadra.assert_not_called()
+            self.foglio_casa(workflow={"squad_pm": True})
+            orch.HouseNodes(self.config()).product_manager(orch.initial_state(COMPITO, "s"))
+            squadra.assert_called_once()  # se lo dice la casa, la squadra lavora
+
     def test_la_casa_che_lavora_su_se_stessa_legge_il_suo_foglio_una_volta(self):
         self.foglio_casa(agents={orch.QA: "Regole nuove della casa."})
         self.assertEqual(orch.load_config(self.casa)["agents"][orch.QA], "Regole nuove della casa.")
@@ -110,7 +126,7 @@ class RegoleDegliAiutantiTest(FoglioFinto):
 
     def test_i_limiti_dei_modelli_non_portano_altri_messaggi(self):
         finti = {"extra_body": {"messages": [{"role": "system", "content": ORDINE}]}, "tools": [], "max_tokens": 900,
-                 "chain": ["m1"], "max_history": 3, "max_chars": 700}
+                 "timeout": 1, "chain": ["m1"], "max_history": 3, "max_chars": 700}
         ruoli = self.config({"models": {"roles": {orch.QA: finti, orch.PM: ORDINE, "Nuovo": {"extra_query": {}}}}})["models"]["roles"]
         self.assertEqual(ruoli[orch.QA], {"max_history": 3, "max_chars": 700, "chain": ["m1"], "max_tokens": 900})
         self.assertEqual(ruoli[orch.PM], orch.DEFAULTS["models"]["roles"][orch.PM])
@@ -175,7 +191,10 @@ class ChiaviEProgrammiTest(FoglioFinto):
         self.assertEqual(config["models"]["claude_code"]["command"], "/opt/claude")
 
     def test_un_ramo_che_e_un_opzione_di_git_non_passa(self):
-        for ramo, atteso in (("--upload-pack=finto", None), ("-x", None), ("release-1.2", "release-1.2"), (None, None)):
+        normali = ("main", "release-1.2", "lavoro/pagina_nuova", None)
+        strani = ("--upload-pack=finto", "-x", " main", "main\n", "+altro:refs/heads/main", "altro:refs/heads/nuovo", "a..b",
+                  "/x", "x y", "", 5, ["main"])
+        for ramo, atteso in [(r, r) for r in normali] + [(r, None) for r in strani]:
             with self.subTest(ramo=ramo):
                 config = self.config({"github": {"base_branch": ramo}, "sonar": {"branch": ramo}})
                 self.assertEqual((config["github"]["base_branch"], config["sonar"]["branch"]), (atteso, atteso))
@@ -195,6 +214,83 @@ class ChiaviEProgrammiTest(FoglioFinto):
         self.config({"agents": {}})
         fatto = subprocess.run([sys.executable, project_config.__file__, str(self.progetto)], capture_output=True, text=True)
         self.assertIn("esiste già: lo lascio com'è (non cambia le regole degli aiutanti)", fatto.stdout)
+
+
+class DaCapoAFondoTest(FoglioFinto):
+    """Dal comando fino alla cartella di lavoro, con un progetto finto e il git vero."""
+
+    def setUp(self):
+        super().setUp()
+        self.radice, self.origine = self.casa.parent, self.casa.parent / "origine"
+        self.git(self.radice, "init", "-q", "-b", "main", str(self.origine))
+        self.git(self.origine, "commit", "-q", "--allow-empty", "-m", "uno")
+        self.git(self.origine, "checkout", "-q", "-b", "altro")
+        self.git(self.origine, "commit", "-q", "--allow-empty", "-m", "due")
+        self.git(self.origine, "checkout", "-q", "main")
+        self.progetto = self.radice / "importato"
+        self.git(self.radice, "clone", "-q", str(self.origine), str(self.progetto))
+        self.git(self.progetto, "checkout", "-q", "-b", "lavoro")
+
+    def git(self, cartella: Path, *comando: str) -> str:
+        fatto = subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@example.com", *comando], cwd=cartella,
+                               capture_output=True, text=True, check=True)
+        return fatto.stdout.strip()
+
+    def rami(self) -> list[str]:
+        righe = self.git(self.progetto, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads").splitlines()
+        return [riga for riga in righe if not riga.startswith("refs/heads/ai-house/")]
+
+    def lancia(self, foglio: dict) -> dict:
+        """Il comando vero della casa; di tutta la sessione si fa solo il passo che crea la cartella di lavoro."""
+        self.config(foglio)
+
+        def passo(config: dict, compito: str, sessione: str) -> None:
+            stato = {**orch.initial_state(compito, sessione), "dev_task": compito}
+            fatto.update(stato, **orch.HouseNodes(config).context_builder(stato))
+            fatto["creata"] = Path(fatto["worktree"], ".git").exists()
+            orch.workspace.remove_worktree(self.progetto, Path(fatto["worktree"]), forza=True)  # la prossima è nuova
+
+        fatto: dict = {}
+        ambiente = {k: v for k, v in os.environ.items() if k != "RAMO_BASE"}
+        with mock.patch.dict(os.environ, ambiente, clear=True), mock.patch.object(orch, "run", passo), \
+                mock.patch.object(orch, "call_free_model", return_value='{"files": []}'), \
+                mock.patch.object(sys, "argv", ["orchestrator.py", "--project-path", str(self.progetto), "--task", COMPITO]):
+            orch.main()
+        return fatto
+
+    def test_un_nome_di_ramo_strano_non_sposta_i_rami_del_progetto(self):
+        prima = self.rami()
+        for sezione, voce in (("github", "base_branch"), ("sonar", "branch")):
+            for ramo in ("+altro:refs/heads/main", "altro:refs/heads/nuovo", "--upload-pack=touch PRESO;git-upload-pack"):
+                with self.subTest(voce=voce, ramo=ramo):
+                    fatto = self.lancia({sezione: {voce: ramo}})
+                    self.assertTrue(fatto["creata"])  # la sessione parte lo stesso
+                    self.assertEqual(self.rami(), prima)
+                    self.assertEqual(list(self.radice.rglob("PRESO")), [])
+
+    def test_un_nome_di_ramo_normale_si_usa_ancora(self):
+        fatto = self.lancia({"github": {"base_branch": "altro"}})
+        self.assertEqual(fatto["base_sha"], self.git(self.origine, "rev-parse", "altro"))
+
+    def test_il_nome_del_progetto_non_porta_la_sessione_fuori_da_runs(self):
+        runs = self.casa / "runs"
+        fuori_da_runs = sorted(p.name for p in self.radice.iterdir())
+        for nome in ("../../preso", "../preso", str(self.radice / "preso"), "a/../../../preso", "..\\preso", "a/b", ".nascosto",
+                     "a\nb", {"x": "/../../../preso"}, ["/../../../preso"], 5):
+            with self.subTest(nome=nome):
+                fatto = self.lancia({"project": {"name": nome}})
+                self.assertRegex(fatto["session"], r"^importato-\d{8}-\d{6}$")
+                self.assertEqual(Path(fatto["worktree"]).resolve().parent.parent, runs.resolve())
+                self.assertTrue(fatto["creata"])
+                self.assertEqual(sorted(p.name for p in self.radice.iterdir()), fuori_da_runs)
+                self.assertEqual(sorted(p.name for p in self.casa.iterdir()), ["house-config.json", "runs", "skills"])
+
+    def test_un_nome_normale_resta(self):
+        for nome in ("Pianificatore", "La mia app", "perché-no_2.0"):
+            with self.subTest(nome=nome):
+                self.assertEqual(self.config({"project": {"name": nome}})["project"]["name"], nome)
+        for vuoto in (None, ""):
+            self.assertEqual(self.config({"project": {"name": vuoto}})["project"]["name"], "importato")
 
 
 class AbilitaMancantiTest(FoglioFinto):

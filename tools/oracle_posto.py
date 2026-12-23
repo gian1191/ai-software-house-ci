@@ -20,6 +20,8 @@ di chiedere una macchina o una copia si sommano i dischi: oltre 200 GB ci si fer
 in tutto il conto, anche nelle sottocartelle. Quello che sta fuori dalla zona di casa non si guarda.
 Le copie di scorta non passano mai le cinque gratuite. Per far posto si tolgono prima le nostre copie rotte, poi la
 nostra buona più vecchia, ma due buone restano sempre: se non basta ci si ferma e si avvisa.
+Se la copia buona più nuova ha più di 14 giorni parte un avviso, al massimo uno a settimana. Quando è partito l'ultimo
+si ricorda in un file accanto al registro, su questo computer.
 
 La copia a orario: `python -m tools.oracle_posto --help` mostra la riga pronta e dove metterla. Qui non si accende
 niente da solo: lo decide Titolare, insieme al trasloco della casa su Oracle.
@@ -37,7 +39,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tools import log_tetto, notifica_esito, sistema
@@ -57,7 +59,9 @@ DISCO_NUOVO = 50  # GB: il più piccolo che Oracle lascia scegliere. Si chiede s
 COPIE_GRATUITE = 5
 COPIE_BUONE = 2  # sotto queste non si scende mai
 SETTIMANA = timedelta(days=6, hours=12)  # mezza giornata di margine: chi la lancia non è puntuale al secondo
-REGISTRO, TURNO = "oracle-posto.log", "oracle-posto.turno"
+VECCHIA = 14  # giorni: con una buona più vecchia di così le copie non stanno riuscendo
+TRA_AVVISI = 7  # giorni
+REGISTRO, TURNO, RICORDO = "oracle-posto.log", "oracle-posto.turno", "oracle-posto.copie"
 CHIAVE_PUBBLICA = Path.home() / ".ssh" / "id_ed25519.pub"
 RIGA_ORARIO = ('30 12 * * * cd "$HOME/Ai-Software-House" && PATH="$HOME/bin:$HOME/.local/bin:'
                '/opt/homebrew/bin:'  # solo-mac: ok (una cartella in più dove cercare «oci»: su Linux non c'è e si salta)
@@ -301,7 +305,46 @@ def _da_togliere(quante: int, rotte: list[dict], buone: list[dict]) -> list[str]
     return [_prendi(c, "id") for c in via]
 
 
-def fai_copia(attrezzo: Attrezzo, adesso: datetime) -> str:
+def _giorno(scritto) -> date | None:
+    try:
+        return date.fromisoformat(scritto)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ricordato(ricordo: Path) -> dict:
+    """Quello che ci si era segnati. Un file che manca o rovinato vale come vuoto: al peggio arriva un avviso in più."""
+    try:
+        dati = json.loads(ricordo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return dati if isinstance(dati, dict) else {}
+
+
+def _controlla_eta(buone: list[dict], adesso: datetime, ricordo: Path, avvisa, scrivi) -> None:
+    """Avvisa se le copie non riescono da troppo. «buone» va dalla più vecchia alla più nuova; senza nessuna buona si
+    conta dal primo giorno in cui non se ne è trovata."""
+    oggi = adesso.date()
+    dati = _ricordato(ricordo)
+    if buone:
+        dal = _quando(buone[-1]).astimezone(timezone.utc).date()
+        dati.pop("senza_buone_da", None)
+    else:
+        dal = _giorno(dati.get("senza_buone_da")) or oggi
+        dati["senza_buone_da"] = dal.isoformat()
+    giorni = (oggi - dal).days
+    ultimo = _giorno(dati.get("ultimo_avviso"))
+    if giorni > VECCHIA and (ultimo is None or not 0 <= (oggi - ultimo).days < TRA_AVVISI):
+        frase = f"la copia di scorta non riesce da {giorni} giorni"
+        scrivi(frase)
+        partito = avvisa("Serve te: la copia di scorta di Oracle non riesce",
+                         f"{frase[0].upper()}{frase[1:]} ({_dove()}).\nTu: guarda le copie di scorta sul sito di Oracle")
+        if partito is not False:  # un avviso non partito si riprova al lancio dopo
+            dati["ultimo_avviso"] = oggi.isoformat()
+    ricordo.write_text(json.dumps(dati), encoding="utf-8")
+
+
+def fai_copia(attrezzo: Attrezzo, adesso: datetime, controlla_eta) -> str:
     """La copia di scorta della settimana. Se il posto è finito toglie prima le sue rotte, poi la sua più vecchia."""
     attrezzo.vai_nella_zona_di_casa()
     conto, _ = _zone(attrezzo)
@@ -320,11 +363,12 @@ def fai_copia(attrezzo: Attrezzo, adesso: datetime) -> str:
     rotte = [c for c in nostre if c.get("lifecycle-state") == "FAULTY"]
     sane = sorted((c for c in nostre if c.get("lifecycle-state") in ("AVAILABLE", "CREATING", "REQUEST_RECEIVED")),
                   key=_quando)
+    # Una copia che sta ancora nascendo può venire rotta: fra le buone non si conta.
+    buone = [c for c in sane if c.get("lifecycle-state") == "AVAILABLE"]
+    controlla_eta(buone)  # prima di ogni uscita: l'età si guarda a ogni lancio
     if sane and adesso - _quando(sane[-1]) < SETTIMANA:
         return "la copia di questa settimana c'è già"
     _controlla_dischi(attrezzo, cartelle, 0)  # una copia non aggiunge dischi
-    # Una copia che sta ancora nascendo può venire rotta: fra le buone non si conta.
-    buone = [c for c in sane if c.get("lifecycle-state") == "AVAILABLE"]
     via = _da_togliere(len(del_disco) + len(di_blocchi), rotte, buone)
     for vecchia in via:
         attrezzo("bv", "boot-volume-backup", "delete", "--boot-volume-backup-id", vecchia, "--force",
@@ -345,7 +389,8 @@ def _lavora(opzioni: argparse.Namespace, esegui, dormi, avvisa, adesso, scrivi) 
         raise Fermo("il nome del profilo non è valido")
     attrezzo = Attrezzo(opzioni.profilo, esegui)
     if opzioni.cosa == "copia":
-        scrivi(fai_copia(attrezzo, adesso()))
+        ora = adesso()
+        scrivi(fai_copia(attrezzo, ora, lambda buone: _controlla_eta(buone, ora, opzioni.ricordo, avvisa, scrivi)))
         return
     chiedi(attrezzo, opzioni.forma, opzioni.chiave_pubblica, dormi, scrivi)
     scrivi("la macchina Oracle c'è: mi fermo")
@@ -383,6 +428,7 @@ def main(argv: list[str], esegui=subprocess.run, dormi=time.sleep, avvisa=None,
     leggi.add_argument("--chiave-pubblica", type=Path, default=CHIAVE_PUBBLICA)
     opzioni = leggi.parse_args(argv)
     cartella = sistema.cartella_registri()
+    opzioni.ricordo = cartella / RICORDO
 
     def scrivi(frase: str) -> None:
         riga = f"{time.strftime('%d/%m/%Y %H:%M')} {frase}"

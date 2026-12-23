@@ -1,5 +1,6 @@
 """Il «clicca a caso» (O16): un robot tocca tutto, scrive cose assurde e dice quale gesto ha rotto la pagina."""
 import contextlib
+import inspect
 import io
 import json
 import runpy
@@ -137,8 +138,8 @@ class Rotta:
     def continue_(self):
         self.esito = "passa"
 
-    def abort(self):
-        self.esito = "fermata"
+    def abort(self, motivo="failed"):
+        self.esito = f"fermata: {motivo}"
 
     def fulfill(self, **k):
         self.esito = k
@@ -207,8 +208,8 @@ class ConBrowserFinto(unittest.TestCase):
         esito = prova(Finto(al_gesto=usa), gesti=1)
         self.assertEqual(rotte[0].esito, "passa")
         self.assertTrue(json.loads(rotte[1].esito["body"])["ok"])
-        self.assertEqual(rotte[2].esito, "fermata")
-        self.assertEqual(rotte[3].esito, {"status": 204})
+        self.assertEqual(rotte[2].esito, "fermata: aborted")
+        self.assertEqual(rotte[3].esito, "fermata: aborted")
         self.assertEqual(rotte[4].esito, "passa")
         self.assertEqual((esito["comandi_finti"], esito["richieste_fermate"]), (1, 2))
 
@@ -334,6 +335,17 @@ class OrologioEAttese(unittest.TestCase):
         guardiano.in_volo.add("mai")
         guardiano._rete_ferma(pagina)
         self.assertEqual((self.guardati(fatti), guardiano.in_volo), (rc.GIRI_DI_ATTESA, set()))
+
+    def test_gli_ascolti_sono_funzioni_che_playwright_1_64_accetta(self):
+        finto = Finto()
+        guardiano = rc._Guardiano("http://127.0.0.1:1/")
+        guardiano.collega(finto, finto)
+        # con un metodo di serie («set.discard») Playwright 1.64 si ferma e il giro non parte
+        self.assertEqual([nome for nome, f in finto.ascolti.items() if inspect.isbuiltin(f)], [])
+        for fine in ("requestfinished", "requestfailed"):
+            guardiano.in_volo.add(fine)
+            finto.ascolti[fine](fine)
+        self.assertEqual(guardiano.in_volo, set())
 
     def test_pagina_che_non_risponde_un_momento_non_e_un_guasto(self):
         pagina, _ = self.pagina(rotta=True)
@@ -526,6 +538,17 @@ class ConBrowserVero(unittest.TestCase):
                     storie.append(self.storia(indirizzo, lento, seme=seme, gesti=24, altre=("/git",)))
             self.assertEqual(storie[0], storie[1], seme)
             self.assertEqual(storie[0], storie[2], seme)
+
+    def test_un_collegamento_verso_fuori_non_blocca_i_tocchi_dopo(self):
+        with tempfile.TemporaryDirectory() as d:
+            pagina = Path(d) / "index.html"
+            pagina.write_text(PULSANTE.format(azione="this.blur()") + '<a href="https://example.invalid/x">Fuori</a>',
+                              encoding="utf-8")
+            esito = rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=20)
+        self.assertTrue(esito["ok"], esito["errori"])
+        self.assertGreater(esito["richieste_fermate"], 0)
+        # un valore che il campo non accetta può non riuscire: un tocco no
+        self.assertEqual([g for g in esito["storia"] if g.startswith("tocco") and "non riuscito" in g], [])
 
     def test_computer_lento_stessa_storia(self):
         # ogni tocco risponde dopo quasi un secondo, come su un Mac carico: il gesto è fatto, non «non riuscito»
