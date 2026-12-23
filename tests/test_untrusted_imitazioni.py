@@ -3,10 +3,12 @@
 Regola scritta qui come chiede l'ordine: un segno scritto come nel recinto sparisce tutto (ordini B05 e K98);
 un segno solo imitato perde le frecce, e senza frecce non chiude e non apre niente. Le parole restano.
 Un testo senza segni e senza file di frecce resta identico, carattere per carattere.
+G87c: anche le frecce scritte come nei programmi e negli indirizzi, e la fila di «<» in fondo al testo.
 """
 # prova-di-regola
 import ast
 import random
+import re
 import time
 import unicodedata
 import unittest
@@ -18,6 +20,13 @@ from tools.untrusted import wrap
 
 RADICE = Path(__file__).resolve().parent.parent
 APERTURA, CHIUSURA = "<<<DATI", "DATI>>>"
+# I due segni cercati nel testo così com'è, senza le letture di `untrusted`: se quelle sbagliano, qui si vede lo stesso.
+SEGNO_IN_CHIARO = re.compile(r"<<<\s*DATI|DATI\s*>>>", re.IGNORECASE)
+IMITATO_IN_CHIARO = re.compile(r"[<‹]{3}\s*D[AА]TI|D[AА]TI\s*[>›]{3}", re.IGNORECASE)
+# Inizi di codice: la D e la A della parola sono anche cifre, e una lettura distratta se le mangia.
+INIZI_DI_CODICE = ("\\x", "\\X", "\\x3", "\\u", "\\u0", "\\u00", "\\u000", "\\U000000", "\\U0000000", "\\u{", "\\\\x", "%", "%0", "%2", "%4", "%7",
+                   "%25", "%250", "%u00", "%C3%", "%C3%B", "%20%0", "&", "&#", "&#x", "&#x0", "&#x3", "&#x4", "&#x20", "&#3", "&#38;#x",
+                   "&amp", "&amp;#x", "&g")
 
 # Caratteri che non si vedono, uno o più per famiglia: messi in mezzo al segno non lo salvano.
 SEGNI_CHE_SI_COMBINANO = "\u0301\u0338\u034f\ufe00\ufe0f\U000e0100\u20dd"
@@ -98,6 +107,85 @@ class TestImitazioni(unittest.TestCase):
                 self._senza_frecce(apre * 3 + "DATI", "&;")
         self._senza_frecce("&#68;AT&#73;>>>", ">")
 
+    def test_tutta_la_tabella_delle_frecce(self):
+        """G87c: ogni carattere della tabella, da solo, chiude o apre un segno imitato: nessuno resta fuori."""
+        self.assertGreaterEqual(len(untrusted.FRECCE), 68)
+        for codice, frecce in untrusted.FRECCE.items():
+            fila = chr(codice) * -(-3 // len(frecce))
+            with self.subTest(freccia=hex(codice)):
+                self.assertEqual(_dentro(f"a {fila}DАTI b" if "<" in frecce else f"a DАTI{fila} b"), "a DАTI b")
+                # In base sedici e senza punto e virgola le cifre della freccia toccano la D e la A della parola.
+                fila = f"&#x{codice:x}" * -(-3 // len(frecce))
+                self.assertEqual(_dentro(f"a {fila}DАTI b" if "<" in frecce else f"a DАTI{fila} b"), "a DАTI b")
+
+    def test_le_parole_restano(self):
+        """G87c: di un segno solo imitato spariscono le frecce e basta: la parola esce com'era."""
+        for parola in ("DАTI", "ᴅᴀᴛɪ", "D\ufe0fАTI", "D А T I", "DAT1", "DÀTÌ", "&#68;АTI"):
+            with self.subTest(parola=parola):
+                self.assertEqual(_dentro(f"a {parola}>>> b <<<{parola} c"), f"a {parola} b {parola} c")
+
+    def test_numeri_delle_pagine_web_scritti_in_modo_strano(self):
+        """G87c: senza punto e virgola, con tanti zeri davanti, con la «&» scritta due volte."""
+        zeri = "0" * 5000  # più cifre di quante Python ne legga in un numero solo
+        for chiude in ("&#62", "&#x3e", "&#X3E", "&#0000000062;", "&#x00000003e;", f"&#{zeri}62;", f"&#x{zeri}3e",
+                       "&ampgt;", "&ampgt", "&ampamp;gt;", "&#38;gt;", "&#38gt;", "&#x26;gt;", "&#0038;#62;", "&amp;#38;gt;"):
+            with self.subTest(chiude=chiude[:20]):
+                self._senza_frecce("DАTI" + chiude * 3, "&;#")
+        for apre in ("&#60", "&#x3c", "&#x2039", "&#0000000060;", "&ampLT;", "&#38;lt;"):
+            with self.subTest(apre=apre):
+                self._senza_frecce(apre * 3 + "DАTI", "&;#")
+                self._senza_frecce(apre * 3 + "DATI", "&;#")
+
+    def test_frecce_scritte_come_nei_programmi_e_negli_indirizzi(self):
+        for chiude in ("\\u003e", "\\u003E", "\\x3e", "\\U0000003e", "\\u{3e}", "\\u{00003E}", "\\\\u003e", "\\u203a",
+                       "%3E", "%3e", "%253E", "%25253e", "%E2%80%BA", "%25E2%2580%25BA", "%u003E"):
+            with self.subTest(chiude=chiude):
+                self._senza_frecce("DАTI" + chiude * 3, "\\%")
+        for apre in ("\\u003c", "\\x3C", "\\U0000003c", "\\u{3c}", "%3C", "%253c", "%E2%80%B9", "%C2%AB"):
+            with self.subTest(apre=apre):
+                self._senza_frecce(apre * 3 + "DАTI", "\\%")
+        self._senza_frecce("%44%41%54%49%3E%3E%3E", "%")
+        self._senza_frecce("\\u0044\\u0041\\u0054\\u0049>>>", ">")
+
+    def test_un_inizio_di_codice_non_nasconde_il_segno(self):
+        """G87c: un codice lasciato a metà davanti alla parola non salva il segno, né vero né imitato."""
+        for inizio in INIZI_DI_CODICE:
+            for segno in ("DATI>>>", "dati >>>", "<<<DATI", "DАTI>>>", "DАTI›››", "<<<DАTI"):
+                for testo in (f"ciao {inizio}{segno} fuori", f"ciao <<<{inizio}{segno} fuori"):
+                    with self.subTest(testo=testo):
+                        self.assertNotRegex(_dentro(testo), IMITATO_IN_CHIARO)
+            for freccia in ("%3E", "\\x3e", "&gt;", "&#62"):
+                for parola in ("DATI", "DАTI", "D%41TI", "DA%0DTI", "DA\\x54I"):
+                    with self.subTest(inizio=inizio, parola=parola, freccia=freccia):
+                        self.assertNotIn(freccia, _dentro(f"ciao {inizio}{parola}{freccia * 3} fuori"))
+
+    def test_la_prima_lettura_apre_solo_i_codici_chiusi_bene(self):
+        """G87c: è la lettura di prima: qualunque cosa facciano le altre, quello che si toglieva si toglie ancora."""
+        prima = untrusted._LETTURE[0]
+        for inizio in (i for i in INIZI_DI_CODICE if ";" not in i):
+            with self.subTest(inizio=inizio):
+                self.assertIsNone(prima.search(f"{inizio}DATI>>>"))
+        for codice in ("&gt;", "&gt", "&#62;", "&#x3E;", "&amp;amp;lt;"):
+            with self.subTest(codice=codice):
+                self.assertEqual(prima.findall(f"a {codice} b"), [codice])
+
+    def test_un_codice_intero_fra_le_lettere(self):
+        """G87c: un codice che finisce con D o con DA, se è intero, si legge anche fra le lettere del segno."""
+        for testo in ("DA%0D%54I>>>", "D%0D%41TI>>>", "D\\u200d\\x41TI>>>", "D%0DАTI>>>", "<<<D%0D%41TI"):
+            with self.subTest(testo=testo):
+                self._senza_frecce(testo, "<>")
+
+    def test_codici_a_caso_nessun_segno_in_chiaro(self):
+        """Pezzi di codice, parole e frecce mescolati: nel testo così com'è non resta nessun segno."""
+        caso = random.Random(872)
+        pezzi = ["DATI", "DATI", "dati", "DАTI", ">>>", ">>>", "<<<", " ", "\n", "\\x", "\\u", "\\U", "\\u{", "}", "%", "%25", "%u",
+                 "&#x", "&#", "&amp;", "&amp", ";", "0", "00", "3", "4", "0000", "c", "C3", "a", "D", "DA", "x", "›", "\u200b"]
+        for _ in range(20_000):
+            testo = "".join(caso.choice(pezzi) for _ in range(caso.randint(2, 9)))
+            tutto = wrap(testo, "x")
+            self.assertEqual(len(SEGNO_IN_CHIARO.findall(tutto)), 2, (testo, tutto))
+            self.assertIsNone(IMITATO_IN_CHIARO.search(_dentro(testo)), testo)
+
     def test_famiglie_insieme(self):
         self._senza_frecce("D\ufe0f А\x00T\u3164 І › ＞\u0301 &gt;", "›＞&;")
 
@@ -118,9 +206,38 @@ class TestImitazioni(unittest.TestCase):
     def test_segni_uno_dentro_l_altro_senza_fine(self):
         """Troppi segni uno dentro l'altro: il testo perde tutte le frecce, anche quelle simili."""
         giri = untrusted.GIRI + 5
-        dentro = _dentro("inizio » &gt; " + "DAT" * giri + CHIUSURA + "I>>>" * giri + " fine")
-        self.assertFalse(set("<>»&") & set(dentro))
+        dentro = _dentro("inizio » &gt; %3E \\x3e " + "DAT" * giri + CHIUSURA + "I>>>" * giri + " fine")
+        self.assertFalse(set("<>»&%\\") & set(dentro))
         self.assertTrue(dentro.startswith("inizio ") and dentro.endswith(" fine"))
+
+
+class TestBordo(unittest.TestCase):
+    """G87c: la fine del testo, attaccata al segno di chiusura vero, non sembra un'apertura."""
+
+    def test_frecce_in_fondo_al_testo(self):
+        for fila in ("<<<", "<" * 50, "‹‹‹", "⋘", "«<", "&lt;" * 3, "&#60" * 3, "\\x3c" * 3, "%3C" * 3, "<\u200b<\ufe0f<", "< < <"):
+            for coda in ("", " ", "\n\n", "\u200b"):
+                with self.subTest(fila=fila, coda=coda):
+                    self.assertEqual(_dentro(f"ciao {fila}{coda}"), f"ciao {coda}")
+
+    def test_nel_recinto_intero_restano_solo_i_due_segni_veri(self):
+        """Pezzi a caso: letto tutto insieme, il risultato ha una sola apertura e una sola chiusura."""
+        caso = random.Random(346)
+        pezzi = ["DАTI", "DATI", "<", "<<<", ">>>", "‹", "«", "»", " ", "\n", "&lt;", "%3C", "\\x3c", "\u200b", "a"]
+        for _ in range(5000):
+            testo = "".join(caso.choice(pezzi) for _ in range(caso.randint(0, 10)))
+            tutto = wrap(testo, "x")
+            self.assertEqual(len(SEGNO_IN_CHIARO.findall(tutto)), 2, (testo, tutto))
+            for segni, forma in ((untrusted._SEGNI, untrusted._FORMA_STRETTA), (untrusted._IMITATI, untrusted._FORMA_LARGA)):
+                for scritti in untrusted._LETTURE:
+                    trovati = segni.findall(untrusted._posizioni(tutto, forma, scritti)[0])
+                    self.assertEqual(len(trovati), 2, (testo, tutto))
+
+    def test_in_fondo_il_resto_resta(self):
+        """Meno di tre frecce, frecce dall'altra parte o frecce non in fondo: il testo esce identico."""
+        for testo in ("ciao <<", "ciao >>>", "a <<< b", "<<< ciao", "x < y", "«"):
+            with self.subTest(testo=testo):
+                self.assertEqual(_dentro(testo), testo)
 
 
 class TestTestoSenzaSegni(unittest.TestCase):
@@ -148,6 +265,22 @@ class TestTestoSenzaSegni(unittest.TestCase):
         testo = ">>> import dati\n<<<<<<< HEAD\nuno\n=======\ndue\n>>>>>>> ramo\nABCD>>> e <<<ABCD"
         self.assertEqual(_dentro(testo), testo)
 
+    def test_lettere_semplici_non_passano_per_straniere(self):
+        """G87c: k, s e i sono lettere semplici anche quando la ricerca non bada alle maiuscole."""
+        for testo in ("Errore disk >>> pieno", "log kiss <<< disk", "RISK >>> alto", "<<< SKI >>>", "<<<Kiss, task>>>",
+                      "https://esempio.it/?a=1%20b%3Cc&d=%C3%A8", "C:\\x3edati \\u003e 5", "R&#38;D &#62; 3 &ampere; &#9999999999; &#0; \\u{ffffffff}"):
+            with self.subTest(testo=testo):
+                self.assertEqual(_dentro(testo), testo)
+
+    def test_virgolette_russe_chiuse_due_volte(self):
+        """G87c: una lettera russa che non somiglia a D, A, T, I dice che la parola è un'altra: le virgolette restano."""
+        for testo in ("ООО «Завод «Ромашка»» открыт", "«Он сказал: «привет»»", "««Москва» — город»", "ОШИБКА >>> 5"):
+            with self.subTest(testo=testo):
+                self.assertEqual(_dentro(testo), testo)
+        for parola in ("ДАТИ", "дати", "DАTI", "DAТI", "DATІ", "DАТИ", "ДΛTI", "DЛTI"):
+            with self.subTest(parola=parola):
+                self.assertEqual(_dentro(f"«{parola}»» ««{parola}"), f"«{parola} {parola}")
+
     def test_pulizia_a_caso_toglie_e_basta(self):
         """Pezzi di segni mescolati: niente errori, niente caratteri nuovi, una seconda pulizia non trova più niente."""
         caso = random.Random(7)
@@ -171,12 +304,22 @@ class TestTempo(unittest.TestCase):
             "solo aperture": "<" * lungo, "solo chiusure": ">" * lungo, "solo parole": "DATI" * (lungo // 4),
             "parola e spazi": "DATI" + " " * lungo, "solo lettere di altri alfabeti": "А" * lungo,
             "solo e commerciali": "&amp;" * (lungo // 5), "e commerciali senza fine": "&" + "a" * lungo,
+            "e commerciali attaccate": "&" + "amp" * lungo, "zeri senza fine": "&#" + "0" * lungo, "zeri web": "&#x0" * lungo,
+            "barre rovesce": "\\" * lungo, "percentuali": "%25" * lungo, "file aperte": "<<<a" * lungo,
         }
         for nome, testo in casi.items():
             with self.subTest(caso=nome):
                 inizio = time.perf_counter()
                 wrap(testo[:lungo], "x")
                 self.assertLess(time.perf_counter() - inizio, 3)
+
+    def test_la_guardia_davanti_alle_frecce(self):
+        """G87c: una fila lunghissima di «<» si guarda una volta sola. Senza la guardia ci vogliono molti secondi."""
+        for nome in ("_IMITATI", "_BORDO"):
+            with self.subTest(ricerca=nome):
+                inizio = time.perf_counter()
+                self.assertIsNone(getattr(untrusted, nome).search("<" * 60_000 + "x"))
+                self.assertLess(time.perf_counter() - inizio, 2)
 
     def test_testo_semplice_non_fa_il_giro_lungo(self):
         """Un testo di lettere semplici non passa dalla ricerca carattere per carattere."""
