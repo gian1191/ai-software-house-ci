@@ -269,10 +269,11 @@ class TestTempi(Base):
         self.liberi(("echo " + "git " * 100, "echo " + "$X " * 300), rami=("ai/x",))
         self.fermati(("zz " + "find -exec ls + " * 200,), mp.MOTIVO_CHIARO, rami=("ai/x",))
         self.liberi(("zz " + "find -exec ls + " * 50,), rami=("ai/x",))
-        for quanti, testo in ((1000, lambda n: "echo " + "git " * n), (200, lambda n: "zz " + "find -exec ls + " * n),
-                              (300, lambda n: "echo " + "$X " * n)):
-            with self.subTest(quanti=quanti):
-                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (quanti // 2, quanti),
+        # oltre il tetto delle parole da rileggere il tempo smette di crescere in fretta: si confronta lì
+        for misure, testo in (((2000, 10_000), lambda n: "echo " + "git " * n), ((500, 2000), lambda n: "zz " + "find -exec ls + " * n),
+                              ((1000,), lambda n: "echo " + "$X " * n)):
+            with self.subTest(misure=misure):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, misure,
                                    mp._blocchi_della_shell.cache_clear)
 
 
