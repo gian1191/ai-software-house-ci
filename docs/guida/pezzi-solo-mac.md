@@ -8,31 +8,31 @@ Totale: 30 file.
 
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 70, 76
 - `start_house.py`: righe 36
-- `tools/controllo_canale_notifiche.py`: righe 1, 3, 26, 66
+- `tools/controllo_canale_notifiche.py`: righe 1, 3, 27, 67
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
-- `tools/hooks/copertura_notte.py`: righe 117, 124, 127, 128
+- `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
 - `tools/hooks/performance.py`: righe 14
 - `tools/hooks/script_pubblicazione.py`: righe 8, 25
 - `tools/hooks/unioni_ferme.py`: righe 15
 - `tools/keep-awake/ac-nosleep.sh`: righe 7, 13, 17
 - `tools/keep-awake/install.sh`: righe 8, 10, 15, 16, 17
 - `tools/keep-awake/uninstall.sh`: righe 4, 6, 7
-- `tools/land_automatico.py`: righe 10, 165
+- `tools/land_automatico.py`: righe 17, 292
 - `tools/limite_claude_giro.py`: righe 23
-- `tools/mutazioni_critici.py`: righe 154, 159, 168, 178
+- `tools/mutazioni_critici.py`: righe 48, 280, 293, 294
 - `tools/non_rompere.py`: righe 82
-- `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 61, 62, 110, 117, 118, 133, 145
+- `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 165, 166, 187, 199
 - `tools/notifica_esito.py`: righe 21
-- `tools/notifica_mac.py`: righe 4, 25, 36, 82
+- `tools/notifica_mac.py`: righe 4, 30, 44, 117
 - `tools/office_service.sh`: righe 13, 14, 23, 42, 43, 47, 57
 - `tools/percorso_gh.py`: righe 1, 5
 - `tools/pulizia_automatica.py`: righe 16
 - `tools/pulizia_tutta_installa.sh`: righe 7, 9, 13, 14
-- `tools/rea_tool.py`: righe 64
+- `tools/rea_tool.py`: righe 70
 - `tools/rimetti_non_pronti.py`: righe 62
 - `tools/solo_mac_elenco.py`: righe 8, 9
 - `tools/trova_eseguibile.py`: righe 19
 - `tools/unioni-automatiche-installa.sh`: righe 5, 6, 9, 19, 20
 - `tools/unioni_automatiche.sh`: righe 13, 15
-- `tools/visual_office.py`: righe 1654
+- `tools/visual_office.py`: righe 1739
