@@ -602,3 +602,5 @@ orchestrator.py
 README.md
 docs/architettura/02-agenti-e-modelli.md
 docs/guida/02-come-si-usa.md
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L355, ordine O16)
+tools/render_check.py
