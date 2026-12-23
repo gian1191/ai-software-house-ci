@@ -31,7 +31,8 @@ def _zombie(pid: int) -> bool:
         return False
     # Il nome del processo sta fra parentesi e può contenere spazi: lo stato viene dopo l'ultima «)».
     dopo = riga.rpartition(")")[2].split()
-    return bool(dopo) and dopo[0] == "Z"
+    # Se è finito solo il primo filo (18° campo: quanti fili restano) il programma lavora ancora.
+    return bool(dopo) and dopo[0] == "Z" and dopo[17] in ("0", "1")
 
 
 def _senza_dubbi():
@@ -149,6 +150,18 @@ class RestaAccesoTest(unittest.TestCase):
         self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
         self.assertIn("non riesco a controllare", scritto)
 
+    def test_chi_non_ascolta_la_richiesta_gentile_viene_spento_a_forza(self):
+        p = mock.Mock(pid=4242)
+        p.wait.side_effect = [subprocess.TimeoutExpired("x", 10), -9]
+        with mock.patch.object(limite_tempo.os, "getpgid", return_value=7), \
+                mock.patch.object(limite_tempo.os, "killpg") as killpg, \
+                mock.patch.object(limite_tempo, "_processi", return_value={}), \
+                mock.patch.object(limite_tempo, "_ferma_rimasti", return_value=[]), \
+                mock.patch.object(limite_tempo, "_dubbi", return_value={}), mock.patch("sys.stderr"):
+            self.assertEqual(limite_tempo._scaduto(p, 1, "s", {}, {}), limite_tempo.CODICE_SCADUTO)
+        self.assertEqual([c.args for c in killpg.call_args_list], [(7, signal.SIGTERM), (7, signal.SIGKILL)])
+        self.assertEqual(p.wait.call_count, 2)
+
     def test_segno_nell_ambiente_del_comando(self):
         _, _, popen = self._scade(return_value=[])
         ambiente = popen.call_args.kwargs["env"]
@@ -160,6 +173,21 @@ class RestaAccesoTest(unittest.TestCase):
             popen.return_value.wait.return_value = 0
             limite_tempo.esegui_con_limite(["x"], 1, env={"PATH": "/bin"})
         self.assertEqual(set(popen.call_args.kwargs["env"]), {"PATH", limite_tempo.NOME_SEGNO})
+
+
+def _stato(stato="S", fili="1", nascita="100"):
+    """Il pezzo di /proc/<numero>/stat dopo il nome: padre 1, gruppo 9, sessione 5, fili (18°) e nascita (20°)."""
+    return " ".join([stato, "1", "9", "5", *["0"] * 13, fili, "0", nascita])
+
+
+def _finto_processo(radice, numero, stato, ambiente=None) -> Path:
+    cartella = Path(radice) / str(numero)
+    cartella.mkdir(parents=True)
+    (cartella / "stat").write_text(f"{numero} (x) {stato}")
+    (cartella / "cmdline").write_bytes(b"x\0")
+    if ambiente is not None:
+        (cartella / "environ").write_bytes(ambiente)
+    return cartella
 
 
 class ElenchiProcessiTest(unittest.TestCase):
@@ -204,6 +232,43 @@ class ElenchiProcessiTest(unittest.TestCase):
         self.assertEqual(sorted(processi), [20, 21])
         self.assertEqual(processi[21][0], 20)
         self.assertIn("ASH_LIMITE_TEMPO_SEGNO=xyz", processi[21][1])
+
+    def test_leggi_proc_non_scambia_padre_e_gruppo(self):
+        # Numeri tutti diversi: vale comunque si lanci la prova, anche quando chi la lancia è capo del suo gruppo.
+        with tempfile.TemporaryDirectory() as radice:
+            cartella = _finto_processo(radice, 30, "S 1 9 5", ambiente=b"A=1\0")
+            self.assertEqual(limite_tempo._leggi_proc(cartella), (1, 9, "x  A=1 "))
+
+    def test_elenco_proc_ricorda_quando_e_nato_ogni_processo(self):
+        with tempfile.TemporaryDirectory() as radice:
+            _finto_processo(radice, 30, _stato(nascita="4321"), ambiente=b"")
+            _finto_processo(radice, 31, "S 1 9 5", ambiente=b"")  # riga corta: la nascita non si sa
+            elenco = limite_tempo._elenco_proc(Path(radice))
+            self.assertEqual(limite_tempo._nascita(Path(radice) / "32"), "")  # finito nel frattempo
+        self.assertEqual((sorted(elenco), elenco.nascite), ([30, 31], {30: "4321", 31: ""}))
+
+    def test_se_e_finito_solo_il_primo_filo_si_legge_da_un_altro(self):
+        with tempfile.TemporaryDirectory() as radice:
+            cartella = _finto_processo(radice, 30, _stato("Z", fili="3"))  # qui l'ambiente non c'è più
+            # Il 30 è il primo filo (certi sistemi rispondono vuoto, senza errore); il 31 finisce proprio adesso.
+            for filo, ambiente in ((30, b""), (31, None), (32, b"A=1\0")):
+                _finto_processo(cartella / "task", filo, "S 1 9 5", ambiente=ambiente)
+            self.assertEqual(limite_tempo._leggi_proc(cartella), (1, 9, "x  A=1 "))
+            (cartella / "task" / "32" / "environ").unlink()
+            self.assertIsNone(limite_tempo._leggi_proc(cartella))  # finiti tutti mentre si legge
+            _finto_processo(radice, 40, _stato("Z", fili="3"))
+            self.assertIsNone(limite_tempo._leggi_proc(Path(radice) / "40"))  # sparita anche la cartella dei fili
+
+    def test_chi_non_si_lascia_leggere_resta_nell_elenco_solo_se_e_dell_utente(self):
+        io, altro = os.getuid(), os.getuid() + 1
+        with tempfile.TemporaryDirectory() as radice, \
+                mock.patch.object(Path, "read_bytes", side_effect=PermissionError):
+            for numero, utenti in ((30, f"Uid:\t{io}\t{altro}\t{altro}\t{altro}"),
+                                   (31, f"Uid:\t{altro}\t{io}\t{io}\t{io}")):
+                (_finto_processo(radice, numero, _stato()) / "status").write_text(f"Name:\tx\n{utenti}\nGid:\t{io}\n")
+            _finto_processo(radice, 32, _stato())  # finito prima di sapere di chi è
+            elenco = limite_tempo._elenco_proc(Path(radice))
+        self.assertEqual((elenco, elenco.gruppi), ({30: (1, "")}, {30: 9}))
 
     def test_elenco_proc_legge_anche_chi_nasce_mentre_si_legge(self):
         nomi = [["20"], ["20", "21"], ["20", "21"]]
@@ -617,6 +682,33 @@ class GruppoTest(unittest.TestCase):
             self.assertEqual(limite_tempo._orfani_nuovi({40: (1, "di prima")}), [51])
 
 
+class NumeroRiusatoTest(unittest.TestCase):
+    """Un processo si riconosce dal numero e da quando è nato: un numero tornato libero può prenderlo un altro."""
+
+    def _elenco(self, nascita, testo="stesso testo"):
+        elenco = limite_tempo._Elenco()
+        elenco[51] = (1, testo)
+        if nascita is not None:
+            elenco.nascite[51] = nascita
+        return elenco
+
+    def test_numero_di_prima_preso_da_un_processo_nuovo(self):
+        for prima, adesso, nuovi in (("100", "200", [51]), ("100", "100", []),
+                                     # dove la nascita non si sa (sul Mac, o finito mentre si legge) conta il numero
+                                     ("", "200", []), ("100", "", []), (None, "200", []), ("100", None, [])):
+            with self.subTest(prima=prima, adesso=adesso), \
+                    mock.patch.object(limite_tempo, "_processi", return_value=self._elenco(adesso)), \
+                    mock.patch.object(limite_tempo, "_raccoglitore", return_value=1):
+                self.assertEqual(limite_tempo._orfani_nuovi(self._elenco(prima)), nuovi)
+                self.assertEqual(limite_tempo._ancora_accesi(self._elenco(prima), self._elenco(adesso)),
+                                 [] if nuovi else [51])
+
+    def test_chi_cambia_programma_resta_lo_stesso_processo(self):
+        with mock.patch.object(limite_tempo, "_processi", return_value=self._elenco("100", "un altro testo")), \
+                mock.patch.object(limite_tempo, "_raccoglitore", return_value=1):
+            self.assertEqual(limite_tempo._orfani_nuovi(self._elenco("100")), [])
+
+
 class RaccoglitoreTest(unittest.TestCase):
     def test_orfano_di_chi_raccoglie_e_un_dubbio_anche_se_non_e_un_antenato_visibile(self):
         io = os.getpid()
@@ -672,18 +764,16 @@ class RaccoglitoreTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 limite_tempo._orfano_di_prova()
 
-    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux ha un raccoglitore diverso dal processo 1")
-    def test_linux_pezzo_adottato_da_un_raccoglitore_che_non_si_vede(self):
+    def _scena(self, nipote):
         with tempfile.TemporaryDirectory() as cartella:
-            if os.getuid() == 0:  # da amministratore si legge tutto: la scena passa a un utente qualunque
-                os.chown(cartella, 65534, 65534)
+            utente = _utente_qualunque(cartella)
             file_pid = os.path.join(cartella, "pid")
             uscita = Path(cartella) / "uscita"  # un file, non un tubo: il nipote acceso terrebbe aperto il tubo
             with uscita.open("w") as dove:
                 codice = subprocess.run(
                     [sys.executable, "-c", CODICE_RACCOGLITORE, sys.executable, "-c", CODICE_LIMITE,
-                     CODICE_NIPOTE, file_pid, NIPOTE_DORME], stdout=dove, stderr=subprocess.STDOUT,
-                    timeout=60, check=False, cwd=Path(__file__).resolve().parent.parent).returncode
+                     CODICE_NIPOTE, file_pid, nipote], stdout=dove, stderr=subprocess.STDOUT,
+                    timeout=60, check=False, cwd=PROGETTO, **utente).returncode
             scritto = uscita.read_text()
             if codice == 77:
                 self.skipTest(f"qui la scena non si può preparare: {scritto.strip()}")
@@ -693,26 +783,68 @@ class RaccoglitoreTest(unittest.TestCase):
         self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO, scritto)
         self.assertIn(f"{pid} = ", scritto)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux ha un raccoglitore diverso dal processo 1")
+    def test_linux_pezzo_adottato_da_un_raccoglitore_che_non_si_vede(self):
+        self._scena(NIPOTE_DORME)
 
-# G92, solo Linux. Tre processi in fila: il primo raccoglie gli orfani (PR_SET_CHILD_SUBREAPER, 36); il secondo non
-# si lascia leggere (PR_SET_DUMPABLE, 4) e così nasconde il primo a chi segue i padri; il terzo è il limite di tempo.
+    @unittest.skipUnless(sys.platform.startswith("linux"), "altrove l'elenco dice sempre tutti i processi dell'utente")
+    def test_linux_pezzo_che_non_si_lascia_leggere(self):
+        self._scena("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n" + NIPOTE_DORME)  # PR_SET_DUMPABLE
+
+    def test_se_l_utente_qualunque_non_puo_lavorare_la_scena_si_salta(self):
+        for guasto in (PermissionError("interprete chiuso"), subprocess.CalledProcessError(1, "cartella chiusa")):
+            with self.subTest(guasto=guasto), mock.patch.object(os, "getuid", return_value=0), \
+                    mock.patch.object(os, "chown"), mock.patch.object(subprocess, "run", side_effect=guasto), \
+                    self.assertRaisesRegex(unittest.SkipTest, "qui la scena non si può preparare"):
+                _utente_qualunque("x")
+
+    def test_se_l_utente_qualunque_puo_lavorare_la_scena_si_fa_con_lui(self):
+        with mock.patch.object(os, "getuid", return_value=0), mock.patch.object(os, "chown") as chown, \
+                mock.patch.object(subprocess, "run") as run:
+            utente = _utente_qualunque("x")
+        self.assertEqual(utente, {"user": 65534, "group": 65534, "extra_groups": []})
+        chown.assert_called_once_with("x", 65534, 65534)
+        self.assertEqual({nome: run.call_args.kwargs[nome] for nome in utente}, utente)
+        with mock.patch.object(os, "getuid", return_value=1000):
+            self.assertEqual(_utente_qualunque("x"), {})
+
+
+PROGETTO = Path(__file__).resolve().parent.parent
+
+
+def _utente_qualunque(cartella: str) -> dict:
+    """Chi fa la scena. Un amministratore legge tutto, quindi la passa a un utente qualunque; ma se quello non può
+    usare questo Python, il progetto o la cartella provvisoria, la prova si salta."""
+    if os.getuid() != 0:
+        return {}
+    os.chown(cartella, 65534, 65534)
+    utente = {"user": 65534, "group": 65534, "extra_groups": []}
+    prova = "import sys; from tools import limite_tempo; open(sys.argv[1] + '/prova', 'w').close()"
+    try:
+        subprocess.run([sys.executable, "-c", prova, cartella], cwd=PROGETTO, check=True, capture_output=True,
+                       timeout=60, **utente)
+    except (OSError, subprocess.CalledProcessError) as errore:
+        raise unittest.SkipTest("qui la scena non si può preparare: un utente qualunque non può usare questo Python, "
+                                "il progetto o la cartella provvisoria") from errore
+    return utente
+
+
+# G92, solo Linux. Tre processi in fila: il primo raccoglie gli orfani (PR_SET_CHILD_SUBREAPER, 36); il terzo è il
+# limite di tempo, e non vede il secondo, come se fosse di un altro utente: così chi segue i padri non trova il primo.
 CODICE_RACCOGLITORE = (
     "import ctypes,os,subprocess,sys\n"
-    "if os.getuid() == 0:\n"
-    "    os.setgroups([]); os.setgid(65534); os.setuid(65534)\n"
     "if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:\n"
     "    print('il sistema non lascia raccogliere gli orfani'); sys.exit(77)\n"
     "figlio = os.fork()\n"
     "if figlio == 0:\n"
-    "    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
     "    os._exit(subprocess.run(sys.argv[1:]).returncode)\n"
     "sys.exit(os.waitstatus_to_exitcode(os.waitpid(figlio, 0)[1]))\n"
 )
 CODICE_LIMITE = (
     "import os,sys\n"
     "from tools import limite_tempo\n"
-    "if os.getppid() in limite_tempo._processi():\n"
-    "    print('il secondo processo si lascia leggere'); sys.exit(77)\n"
+    "secondo, leggi = str(os.getppid()), limite_tempo._leggi_proc\n"
+    "limite_tempo._leggi_proc = lambda cartella: None if cartella.name == secondo else leggi(cartella)\n"
     "limite_tempo.INTERVALLO_ELENCO = 100\n"  # nessuno vede il nipote mentre il comando lavora
     "sys.exit(limite_tempo.esegui_con_limite([sys.executable, '-c', sys.argv[1], sys.argv[2], '0', sys.argv[3]], 3))\n"
 )
@@ -750,6 +882,15 @@ CODICE_DUE_VOLTE_STACCATO = (
     "        os.execve(sys.executable, [sys.executable, '-c', sys.argv[2], sys.argv[1]], {})\n"
     "    os._exit(0)\n"
     "time.sleep(30)\n"
+)
+
+
+# Un programma che lavora ancora con un altro filo quando il primo è già finito.
+SENZA_PRIMO_FILO = (
+    "import ctypes,os,sys,threading,time\n"
+    "threading.Thread(target=time.sleep, args=(30,)).start()\n"
+    "open(sys.argv[1],'w').write(str(os.getpid()))\n"
+    "ctypes.CDLL(None).pthread_exit(None)\n"
 )
 
 
@@ -814,6 +955,34 @@ class LavoroVeroTest(unittest.TestCase):
         self.assertTrue(vivo)
         self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
         self.assertRegex(scritto, rf"{pid} = \w")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "solo Linux nasconde un programma senza il primo filo")
+    def test_linux_pezzo_con_il_primo_filo_finito_e_un_dubbio(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            codice, pid, vivo, scritto = self._scade(cartella, [
+                sys.executable, "-c", CODICE_DUE_VOLTE_STACCATO, os.path.join(cartella, "pid"), SENZA_PRIMO_FILO])
+        self.assertTrue(vivo)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO, scritto)
+        self.assertIn(f"{pid} = ", scritto)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "sul Mac non si sa quando è nato un processo")
+    def test_linux_pezzo_che_ha_preso_il_numero_di_un_processo_di_prima_e_un_dubbio(self):
+        # Il pezzo è vero; che il suo numero fosse già di un processo di prima si finge nell'elenco preso all'inizio.
+        vero = limite_tempo._orfani_nuovi
+        with tempfile.TemporaryDirectory() as cartella:
+            file_pid = os.path.join(cartella, "pid")
+
+            def con_quel_numero(prima):
+                pid = _leggi_numero(file_pid)
+                prima[pid], prima.nascite[pid] = (1, "finito durante il lavoro"), "1"
+                return vero(prima)
+
+            with mock.patch.object(limite_tempo, "_orfani_nuovi", side_effect=con_quel_numero):
+                codice, pid, vivo, scritto = self._scade(cartella, [
+                    sys.executable, "-c", CODICE_DUE_VOLTE_STACCATO, file_pid, NIPOTE_DORME])
+        self.assertTrue(vivo)
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO, scritto)
+        self.assertIn(f"{pid} = ", scritto)
 
     def test_pezzo_che_si_riaccende_di_continuo_e_un_dubbio(self):
         with tempfile.TemporaryDirectory() as cartella:

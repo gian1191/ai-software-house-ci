@@ -573,6 +573,8 @@ tools/cartella_neutra.py
 scripts/import_project.sh
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L279, ordine G53)
 tools/workspace.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L348, ordine G49c
+tools/comandi_distruttivi_regola.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L336, ordine G80b)
 tools/hooks/main_protetto.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L35, ordine K14)
@@ -588,3 +590,9 @@ tools/research.py
 youtube_tool/visual.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L74, ordine O10)
 tools/load_guard.py
+# 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L342, ordine G80a)
+tools/hooks/main_protetto.py
+# 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L353, ordine O14
+tools/semaforo_richiesta.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L366, ordine G92b)
+tools/limite_tempo.py
