@@ -4400,10 +4400,16 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
 #
 # LIMITI, da sapere: il guardiano vede un comando per volta (un file scritto in un comando e lanciato in quello dopo si
 # ferma solo se si vede che diventa un programma: `chmod +x`), non legge i file che ci sono già, e non sa che cosa fa di
-# un file di dati lo script che lo riceve (`python3 x.py dati.txt`).
+# un file di dati lo script che lo riceve (`python3 x.py dati.txt`). Non segue neppure:
+# - un altro linguaggio che lancia un programma con un elenco di parole, senza passare dalla shell;
+# - un testo che parte dentro un conto o una prova della shell, o che esce da un confronto (`BASH_REMATCH`, `match`);
+# - un comando scritto dentro un'opzione poco usata di altri programmi (chi comprime, chi divide un file, `tmux start`);
+# - un file messo insieme a pezzi o tradotto prima di lanciarlo, o che dentro usa nomi che non si leggono;
+# - un nome corto dato a `alias` stesso, un elenco letto una parola per riga, un sottocomando senza niente che lo dica.
 # ---------------------------------------------------------------------------------------------------------------
 _APERTO, _ESEGUITO, _LANCIATO, _CANALE, _OGNUNA, _BLOCCHI, _DENTRO = (
     "aperto", "eseguito", "lanciato", "canale", "ogni variabile", "blocchi", "dentro")  # dentro: l'ingresso di `sh -c '…'`
+_LETTO, _PAROLE = "letto", "parole"  # quello che `read` mette in una variabile, e una variabile che fa da comando: `$T`
 _POSTI_DEGLI_ARGOMENTI = frozenset(("valore", nome) for nome in "@*123456789")
 # i programmi, oltre a `_ESECUTORI`, che fanno partire un testo che ricevono, da un argomento, da un file o dalla barra
 _PASSANO_ALLA_SHELL = {"trap", "flock", "runuser", "tmux", "screen", "ssh", "at", "batch", "crontab", "sched", "zargs", "emulate", "script",
@@ -4427,7 +4433,8 @@ _SCRIVE_UN_VALORE = re.compile(r"(\w+)(?:\[[^]]*\])?\+?=.*", re.S)
 # `tar --checkpoint-action=exec=…`, `tar --to-command=…`, `rsync --rsh=…`: un'opzione che è un comando
 _OPZIONE_CHE_LANCIA = re.compile(r"--[\w-]*(?:action|command|exec|eval|program|shell|rsh)\b")
 # il codice di un altro linguaggio che fa partire un comando
-_LANCIA_NEL_CODICE = re.compile(r"system|popen|subprocess|exec|spawn|child_process|getoutput|getline|`|%x|\bqx\b|\|\s*[\"']|[\"']\s*\|")
+_LANCIA_NEL_CODICE = re.compile(r"system|popen|subprocess|exec|spawn|child_process|getoutput|getline|`|%x|\bqx\b|\|\s*[\"']|[\"']\s*\|"
+                               r"|\bprintf?\b[^;{}|]{0,200}\|(?!\|)")  # in awk `print | ARGV[1]`
 # il comando `e` di sed: `e`, `1e testo`, `s/a/b/e`
 _ESEGUE_SED = re.compile(r"(?:^|[;{}\n\d$!/])\s*e(?:\s|$)|s(\W)(?:(?:\\.|(?!\1)[^\\])*\1){2}[a-zA-Z\d]*e", re.S)
 _SI_APRE_DA_SOLO = re.compile(r"\$\{\w+@P\}|\$\{\([^)e]*e[^)]*\)|\bPS4=|\w\[[$`]")  # la shell rilegge il valore, senza `eval`
@@ -4439,6 +4446,12 @@ _LONTANO = re.compile(r"origin|upstream|.*(?:://|github).*", re.I)  # il posto d
 # una parola che fa riconoscere un comando di git o gh anche senza il suo nome (`merge` e basta è l'ultima del comando)
 _DICE_DOVE = re.compile(r"[/:]|merge|origin|upstream|github|graphql|main|sviluppo|^-", re.I)
 _ELENCO_INTERO = re.compile(r"\$[@*]|\$\{[@*]\}|\$\{\w+\[[@*]\]\}|\$\w+")  # una parola che può diventarne tante
+_LANCIA_QUEL_CHE_RICEVE = re.compile(r"[$`][^\n;&|]{1,200}\$\{?[@*1]")  # `g() { $G "$@"; }`
+# le parole che aprono o chiudono un gruppo
+_APRE_O_CHIUDE = {"{", "}", "if", "fi", "while", "until", "for", "select", "done", "case", "esac"}
+_NOME_A_META = re.compile(r"[^\s*?\[{]*[*?\[{]\S*")  # `*.sh`, `x.s?`; non il programma di `awk '{print $1}'`
+# una parola che può essere un comando intero: `$T`, `${T[0]}`, `$(true)$T`
+_FA_DA_COMANDO = re.compile(r"(?:\$__annidato\d+__)?\$(?:[@*]|\w+|\{[^}]*\})")
 
 
 class _Strade:
@@ -4455,6 +4468,7 @@ class _Strade:
         self.blocchi = [testo for _, fine, testo in _blocchi_letti(comando) if not re.search(r"[\"'\\]", fine)]
         self.blocco_aperto = any(_GIT_O_GH.search(testo) and re.search(r"(?<!\\)[$`]", testo) for testo in self.blocchi)
         self.lancia_un_testo = _SI_APRE_DA_SOLO.search(comando) is not None
+        self.passa_tutto = _LANCIA_QUEL_CHE_RICEVE.search(comando) is not None
         self.sospetti: list = []
         self.rilette = 0  # le parole rilette cercando i nomi oscuri
         self.stampati = ("stampati", 0)  # il posto di quello che i comandi fin qui hanno letto: vale per `{ …; } > file`
@@ -4465,9 +4479,9 @@ class _Strade:
         for posto in da:
             self.passi.setdefault(posto, set()).update(verso)
 
-    def raggiunti(self, partenza):
-        """Tutti i posti dove può arrivare quello che sta in `partenza`."""
-        visti, da_vedere = set(), [partenza]
+    def raggiunti(self, partenze):
+        """Tutti i posti dove può arrivare quello che sta nelle `partenze`."""
+        visti, da_vedere = set(), list(partenze)
         while da_vedere:
             nuovi = self.passi.get(da_vedere.pop(), set()) - visti
             visti |= nuovi
@@ -4478,8 +4492,21 @@ class _Strade:
 
     def file_lanciati(self):
         """Un file scritto nel comando è poi lanciato, o dato a un programma che potrebbe lanciarlo?"""
-        scritti = {posto for arrivi in self.passi.values() for posto in arrivi if posto[0] == "file"}
-        return any({_ESEGUITO, _LANCIATO} & self.passi.get(posto, set()) for posto in scritti)
+        return not self.raggiunti(self.file_scritti()).isdisjoint((_ESEGUITO, _LANCIATO))
+
+    def file_scritti(self):
+        return {posto for arrivi in self.passi.values() for posto in arrivi if posto[0] == "file"}
+
+    def letto_e_lanciato(self):
+        """Un testo letto con `read`, o da un file scritto qui, fa poi da comando: `read -r T <<< '…'; $T`."""
+        return _PAROLE in self.raggiunti((_LETTO, *self.file_scritti(), *(p for p in self.passi if p[0] == "comando")))
+
+    def con_i_nomi_a_meta(self):
+        """Un file scritto qui e poi nominato a metà: `bash /tmp/*.sh`."""
+        scritti = self.file_scritti()
+        for modello in [p for p in self.passi if p[0] == "file" and _NOME_A_META.fullmatch(p[1])]:
+            nome = _GRAFFE.sub("*", modello[1])  # `x.{sh,}`
+            self.segna((f for f in scritti if fnmatch.fnmatchcase(f[1], nome)), self.passi[modello])
 
     def con_i_comandi(self):
         """Aggiunge quello che leggono i comandi dentro `$(…)`: solo quelli che qualcuno usa."""
@@ -4487,6 +4514,7 @@ class _Strade:
         for posto in [p for p in self.passi if p[0] == "comando" and p[1] < len(annidati)]:
             self.segna(self.letti_dentro(annidati[posto[1]]), {posto})
         self.segna(self.letti_nei_blocchi(), {_BLOCCHI})
+        self.con_i_nomi_a_meta()
 
     def letti_dentro(self, testo):
         """I posti letti da un comando dentro `$(…)`, e da quelli dentro di lui. Quello che stampano git e gh non conta."""
@@ -4500,7 +4528,6 @@ class _Strade:
         if self.funzioni.intersection(map(str.lower, parole)):  # quello che una funzione stampa
             letti.add(self.stampati)
         return letti.union(*(_da_dove(_senza_virgolette(p), self.stato) for p in parole), *map(self.letti_dentro, dentro))
-
 
     def letti_nei_blocchi(self):
         """I posti da cui prende il suo testo un blocco `<<E` che la shell di fuori apre."""
@@ -4584,16 +4611,25 @@ def _segna_la_strada(segmento, stato):
     if "strade" not in stato:
         return
     strade, parole = stato["strade"], segmento["parole"]
-    letti = set().union(*(_da_dove(p, stato) for p in (*parole, *segmento["ingressi"], *segmento["letti"])))
+    dal_canale = set().union(*(_da_dove(p, stato) for p in (*segmento["ingressi"], *segmento["letti"])))
+    if segmento["da_pipe"]:
+        # un posto solo per tutto quello che passa da questa barra: se no una fila di barre costa il quadrato
+        barra = ("barra", strade.stampati[1])
+        strade.segna(stato.get("letti_prima", set()), {barra})
+        dal_canale.add(barra)
+    letti = dal_canale.union(*(_da_dove(p, stato) for p in parole))
     if segmento["testo_incorporato"]:
         letti.add(_BLOCCHI)
-    if segmento["da_pipe"]:
-        letti |= stato.get("letti_prima", set())
     if parole[:1] == ["nameref"] or (parole[:1] and parole[0] in _DICHIARANO and any(map(_ALTRO_NOME_DI.fullmatch, parole))):
         letti.add(_OGNUNA)
     # `{ echo …; } > file`, `(echo …) | bash`, e quello che stampa una funzione
-    if parole[:1] in ([], ["}"], ["done"], ["fi"], ["esac"]) or strade.funzioni.intersection(map(str.lower, parole)):
+    di_una_funzione = strade.funzioni.intersection(map(str.lower, parole))
+    if di_una_funzione or parole[:1] in ([], ["}"], ["done"], ["fi"], ["esac"]):
         letti.add(strade.stampati)
+    if di_una_funzione or not parole or parole[0] in _APRE_O_CHIUDE:  # `(sh) < file`: legge chi sta dentro
+        strade.segna(dal_canale, {_CANALE})
+    if _LEGGONO_VARIABILI.intersection(parole):
+        strade.segna({_LETTO}, _verso_dove(parole, segmento, stato) | {("valore", "REPLY"), ("valore", "MAPFILE")})
     stato["letti_adesso"] |= letti
     fino_a_qui, strade.stampati = strade.stampati, ("stampati", strade.stampati[1] + 1)
     strade.segna(letti | {fino_a_qui}, {strade.stampati})
@@ -4611,6 +4647,7 @@ def _segna_chi_esegue(segmento, letti, stato):
     lancia = [_lancia_un_testo(parole[i:], segmento) for i in range(len(parole))]
     nome, argomenti = _nome_del_programma(parole), parole[1:]
     strade.segna({_file(parole[0])}, {_ESEGUITO})
+    _segna_i_comandi_interi(nome, segmento["parole"][len(scritte) - len(parole):], stato)
     if nome == "chmod" and any(map(_DA_LANCIARE.fullmatch, argomenti)):
         strade.segna(map(_file, argomenti), {_ESEGUITO})
     opzione_che_lancia = nome not in _SORVEGLIATI and (any(map(_OPZIONE_CHE_LANCIA.match, argomenti)) or lancia[0])
@@ -4621,6 +4658,7 @@ def _segna_chi_esegue(segmento, letti, stato):
         return
     strade.segna(map(_file, argomenti), {_LANCIATO})
     strade.segna(map(_file, _FILE_LETTI_DA_SOLI.get(nome, ())), {_ESEGUITO})
+    strade.lancia_un_testo = strade.lancia_un_testo or any(lancia) or any(map(_COMANDO_NEL_TESTO.search, argomenti))
     esegue = [_come_esegue(parole[i:], segmento, stato) for i in range(len(parole))]
     if "tutto" in esegue:
         strade.segna(letti | {_CANALE}, {_ESEGUITO})
@@ -4629,15 +4667,31 @@ def _segna_chi_esegue(segmento, letti, stato):
         strade.segna(letti, {_DENTRO})
     elif "il file" in esegue:
         strade.segna({_file(p) for p in argomenti if not p.startswith("-")}, {_ESEGUITO})
-    strade.lancia_un_testo = strade.lancia_un_testo or any(lancia) or any(map(_COMANDO_NEL_TESTO.search, argomenti))
+
+
+def _segna_i_comandi_interi(nome, parole, stato):
+    """G91c: le parole che possono essere un comando intero, con il suo git: `$T`, `"${A[@]}"`. Se il programma ne fa partire
+    un altro lo possono anche quelle dopo: `setsid -w $T`."""
+    for parola in filter(_FA_DA_COMANDO.fullmatch, parole if nome in _FANNO_PARTIRE | {"setsid"} else parole[:1]):
+        stato["strade"].segna(_da_dove(parola, stato), {_PAROLE})
+
+
+def _segna_il_codice(nome, codice, stato):
+    """G91c: del codice (Python, Perl, awk, …) lancia comandi? Allora può lanciare i file che nomina: `system("sh x.sh")`."""
+    legge_codice = _INTERPRETE.fullmatch(nome) or nome.endswith("awk") or nome == "php"
+    lancia = legge_codice and any(map(_LANCIA_NEL_CODICE.search, codice))
+    if lancia:
+        stato["strade"].segna(map(_file, re.findall(r"[\w./~*?-]*\w", " ".join(codice))), {_ESEGUITO})
+    return lancia
 
 
 def _come_esegue(parole, segmento, stato):
     """G91c: `parole` comincia con un programma che esegue «tutto» quello che riceve (una shell, `eval`, `trap`, del codice
     che lancia comandi), solo «gli argomenti» (`sh -c`) o solo «il file» (`python3 x.py`); altrimenti None."""
     nome, argomenti = _nome_del_programma(parole), parole[1:]
+    lancia_nel_codice = _segna_il_codice(nome, (*argomenti, *stato["corpi"]), stato)
     if _INTERPRETE.fullmatch(nome):
-        if any(map(_LANCIA_NEL_CODICE.search, (*argomenti, *stato["corpi"]))):
+        if lancia_nel_codice:
             stato["strade"].segna({_OGNUNA}, {_ESEGUITO})  # anche dall'ambiente: `os.environ["T"]`
             return "tutto"
         return "tutto" if _codice_dall_ingresso(argomenti) else "il file"
@@ -4684,12 +4738,20 @@ def _guarda_i_nomi_oscuri(parole, segmento, stato, profondita):
         # troppo lungo da rileggere: nel dubbio fermo
         if strade.rilette > _TETTO_DAVANTI or any(_resto_oscuro_vietato(risolte[i:], stato["ramo"]) for i in oscuri):
             strade.sospetti.append(MOTIVO_NOMI_OSCURI)
-    copia = _copia_dello_stato(stato)
+    # `g() { $G "$@"; }; g push origin main`
+    if strade.passa_tutto and _nome_del_programma(risolte) in strade.funzioni | {"set"}:
+        dati = list(itertools.dropwhile(lambda p: p.startswith("-"), risolte[1:]))
+        if any(_segmento([p, *dati], stato["ramo"], None) for p in _SORVEGLIATI):
+            strade.sospetti.append(MOTIVO_NOMI_OSCURI)
+    if "da lontano" in stato:  # il giro di sotto ha già letto tutti i programmi di questa riga
+        return
+    copia = {**_copia_dello_stato(stato), "da lontano": True}
     for lanciato, dalla_barra in _lanciati_da_lontano(risolte, segmento):
         nuovo = {**_nuovo_segmento(False), "parole": lanciato}
         risultato = _giudica_pulito(nuovo, copia, profondita + 1, dalla_barra)
         if risultato:
             strade.sospetti.append(risultato[1])
+            return  # uno basta: rileggere gli altri costa e non cambia la risposta
 
 
 def _puo_essere(parola, nomi):
@@ -4765,15 +4827,28 @@ _SCRIVE_ELENCO_ALIAS = re.compile(r"(?<![\w${./-])(?:dis_)?(?:BASH_ALIASES|[gs]?
 def _nome_corto_lontano(comando):
     """G91c: come `_nome_corto`, dove quello non guarda: una parola che può essere `alias` dentro una funzione, un ciclo, un
     `case` o dietro `noglob`; e gli elenchi dei nomi corti scritti su una riga e usati in quella dopo, senza `eval`."""
-    valori = []
     fuori, dentro = _annidati(comando)
-    for pezzo in (fuori, *dentro):
-        valori += _alias_oscuri(re.sub(r"[\"'\\]", "", pezzo))
-    pulito = re.sub(r"[\"'\\]", "", comando)
-    if _GIT_O_GH.search(pulito) and _SCRIVE_ELENCO_ALIAS.search(pulito):
+    pulito, *pezzi = [re.sub(r"[\"'\\]", "", pezzo) for pezzo in (comando, fuori, *dentro)]
+    valori = [valore for pezzo in pezzi for valore in _alias_oscuri(pezzo)]
+    if _GIT_O_GH.search(pulito) and (_SCRIVE_ELENCO_ALIAS.search(pulito) or _soprannome_da_fuori(pulito, pezzi)):
         return True
     rilegge = _ha_esecutore(pulito) or _punto_al_posto_del_programma(comando) or "\n" in comando
     return any(_GIT_O_GH.search(v) or (rilegge and _DUBBIO_NEL_VALORE.search(v)) for v in valori)
+
+
+_SOPRANNOME_SCRITTO = re.compile(r"(?<![\w-])[\w.+-]+=(?:[\w./-]+\s){0,5}(?:[\w./-]*/)?(?:git|gh)(?![\w-])", re.I)
+_ALIAS_DA_FUORI = re.compile(r"(?<![\w-])alias(?:\s+-[\w-]*)*\s+[$`]")
+
+
+def _soprannome_da_fuori(pulito, pezzi):
+    """G91c: `alias` riceve tutto il soprannome da un valore (`f() { alias "$@"; }; f g=git`), anche se `alias` stesso è
+    scritto altrove (`A=alias; f() { $A "$1"; }`)."""
+    if not _SOPRANNOME_SCRITTO.search(pulito) or not re.search(r"(?<![\w-])alias(?![\w-])", pulito):
+        return False
+    comandi = [comando.split() for pezzo in pezzi for comando in _COMINCIA_UN_COMANDO.split(pezzo)]
+    return _ALIAS_DA_FUORI.search(pulito) is not None or any(
+        _PROGRAMMA_DA_UN_TESTO.search(p[i]) and "".join(p[i + 1:i + 2])[:1] in ("$", "`")
+        for p in comandi for i in _al_posto_del_programma(p))
 
 
 def _alias_oscuri(testo):
@@ -4792,14 +4867,14 @@ def _alias_oscuri(testo):
 def _giudica_le_strade(lettura, strade, ramo, ramo_di):
     """G91c: il giudizio finale su una lettura del comando che nessun'altra regola ha fermato."""
     strade.con_i_comandi()
-    if _ESEGUITO in strade.raggiunti(_APERTO):
+    if _ESEGUITO in strade.raggiunti([_APERTO]):
         return ("blocca", MOTIVO_GIRO_LUNGO)
     if _nome_corto_lontano(lettura):
         return ("blocca", MOTIVO_NOME_CORTO)
     if strade.sospetti:
         return ("blocca", strade.sospetti[0].removesuffix(NOTA_DAVANTI))
     testi = [" ".join(p for pezzo in pezzi for p in pezzo) for pezzi in strade.elenchi.values()]
-    if strade.lancia_un_testo or strade.file_lanciati():
+    if strade.lancia_un_testo or strade.file_lanciati() or strade.letto_e_lanciato():
         testi += _come_lo_riceve(lettura)
     return next(filter(None, (_rete_di_sicurezza(testo, ramo, ramo_di, certo=True) for testo in testi)), None)
 
@@ -4807,7 +4882,8 @@ def _giudica_le_strade(lettura, strade, ramo, ramo_di):
 def _come_lo_riceve(testo):
     """G91c: il testo com'è scritto e come può riceverlo chi lo esegue: con gli a capo scritti a lettere (`printf '…\\ngit …'`),
     senza l'opzione attaccata (`env -S'git …'`) e senza la fine di un comando di sed (`s/a/git …/e`)."""
-    a_capo = re.sub(r"\\(?:[nrtfv]|0?12|x0[aAdD])", "\n", testo)
+    staccato = re.sub(r"\\(?:t|0?11|x09)", " ", testo)  # la tabulazione è uno spazio
+    a_capo = re.sub(r"\\(?:[nrfv]|0?12|x0[aAdD])", "\n", staccato)
     staccato = re.sub(r"(\s[\"']?-[a-zA-Z]*S)(?=[\"']?\w)", r"\1 ", a_capo)
     return dict.fromkeys((testo, a_capo, staccato, re.sub(r"[/|,#@]\w*(?=[\"'}]|$)", " ", staccato)))
 

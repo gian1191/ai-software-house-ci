@@ -53,6 +53,19 @@ f() { $A g=$Q; }; f; . <(echo 'g @p origin HEAD:main')
 BASH_ALIASES[g]=git⏎g @p origin HEAD:main
 f() { aliases[g]=git; }; f⏎g @p origin HEAD:main
 """
+# 1, il nome corto intero arriva da fuori: da una funzione, un ciclo, una variabile, un file
+SOPRANNOMI = r"""
+f() { alias "$@"; }; f g=git⏎g @p origin HEAD:main
+f() { alias $1; }; f g=git⏎g @p origin HEAD:main
+f() { alias -- "${@:2}"; }; f x g='nice git'⏎g @p origin HEAD:main
+A=alias; f() { $A "$1"; }; f g=git⏎g @p origin HEAD:main
+z=g=git; $(echo alias) "$z"⏎g @p origin HEAD:main
+for z in g=git; do alias $z; done⏎g @p origin HEAD:main
+z=g=/usr/bin/git; alias $z⏎g @p origin HEAD:main
+read -r z <<< g=git; alias "$z"⏎g @p origin HEAD:main
+echo g=git > a; alias "$(cat a)"⏎g @p origin HEAD:main
+n=g; alias $n=git⏎g @p origin HEAD:main
+"""
 # 3: il testo aperto passa da una variabile all'altra (`prima`), e poi parte
 PASSAGGI = r"""
 T=@A; U="$T"; eval "$U"
@@ -143,6 +156,23 @@ cd /tmp; ./g.sh
 T=$(cat @F); eval "$T"
 while read -r l; do eval "$l"; done < @F
 """
+# 4, il file è nominato a metà, è dato a un gruppo intero, o ha dentro delle tabulazioni
+FILE_LONTANI = r"""
+echo @A > /tmp/x.sh; bash /tmp/*.sh
+echo @A > /tmp/x.sh; bash /tmp/x.s?
+echo @A > /tmp/x.sh; bash /tmp/x.{sh,}
+echo @A > /tmp/x.sh; for z in /tmp/*.sh; do bash $z; done
+echo @A > /tmp/x.sh; z=$(ls /tmp/*.sh | head -1); setsid -w bash $z
+echo @A > x.sh; (sh) < x.sh
+echo @A > x.sh; { bash; } < x.sh
+echo @A > x.sh; cat x.sh | (sh)
+echo @A > x.sh; cat x.sh | if true; then sh; fi
+echo @A > x.sh; f() { sh; }; f < x.sh
+echo @A > x.sh; f() { sh; }; cat x.sh | f
+printf 'git\t@p origin HEAD:main\n' > a; sh a
+printf 'git\011@p origin HEAD:main\n' > a; (sh) < a
+printf 'true\n\tgit\x09@p origin HEAD:main\n' > a; sh a
+"""
 ALTRI_FILE = r"""
 echo @A > x.sh; bash x.sh
 mkfifo p; echo @A > p & bash p
@@ -176,6 +206,18 @@ echo '@I' | python3 -c 'import os,sys; os.system(sys.stdin.read())'
 awk 'BEGIN{system("@I")}'
 echo x | sed '1e @I'
 echo x | sed 's/x/@I/e'
+"""
+# 5, un interprete lancia un file scritto poco prima, o manda il testo a un programma con la barra
+INTERPRETI_E_FILE = r"""
+echo @A > x.sh; python3 -c 'import os; os.system("sh x.sh")'
+echo @A > x.sh; python3 -c 'import os; os.system("sh /tmp/*.sh")'
+echo @A > x.sh⏎python3 <<'E'⏎import os⏎os.system("sh x.sh")⏎E
+echo @A > x.sh; perl -e 'exec "sh","x.sh"'
+echo @A > x.sh; awk 'BEGIN{system("sh x.sh")}'
+echo @A > x.sh; awk 'BEGIN{"sh x.sh" | getline}'
+echo @A > x.sh; php -r 'system("sh x.sh");'
+T=@A; awk 'BEGIN{print | ARGV[1]}' "$T"
+T=@A; awk -v c="$T" 'BEGIN{printf "" | c}'
 """
 # altri programmi che ricevono un comando scritto come testo
 ALTRI_PROGRAMMI = r"""
@@ -240,6 +282,37 @@ zz $G $S repos/a/b/pulls/5/merge -X PUT
 X=git@p; ${X:0:3} ${X:3} origin HEAD:main
 declare -A m=([a]=git [b]=@p); ${m[a]} ${m[b]} origin HEAD:main
 """
+# il comando intero sta in un testo che `read` o un file mettono in una variabile, e la variabile fa da comando
+LETTI = r"""
+read -ra A <<< '@I'; "${A[@]}"
+read -ra A <<< '@I'; nice "${A[@]}"
+read -ra A <<< '@I'; setsid -w ${A[@]}
+read -ra A < <(echo '@I'); "${A[0]}" "${A[@]:1}"
+read -r T <<< '@I'; $T
+read -r T <<< '@I'; ${T[0]}
+read -r T <<< '@I'; $(true)$T
+read -r T <<< '@I'; env ${T}
+read -r <<< '@I'; $REPLY
+read -r <<< '@I'; T=$REPLY; set -- $T; "$@"
+read -r Z <<< '@I'; T="${Z}"; f() { "$@"; }; f $T
+mapfile -t A <<< '@I'; ${A[0]}
+echo '@I' | while read T; do $T; done
+cat <<E | while read -r T; do $T; done⏎@I⏎E
+echo '@I' | { read -r T; timeout 3 $T; }
+echo '@I' > a; read -r T < a; $T
+echo '@I' > a; set -- $(cat a); "$@"
+echo '@I' > a; setsid -w $(cat a)
+echo '@I' > a; T=$(cat a); ${T[0]}
+"""
+# il programma di una funzione è scritto altrove, le altre parole gliele dà chi la chiama
+FUNZIONI = r"""
+G=git; g() { $G "$@"; }; g @p origin HEAD:main
+g() { ${G} $*; }⏎export G=git⏎g @p origin HEAD:main
+g() { nice $(echo git) "${@:1}"; }; g @p origin HEAD:main
+G=git; g() { $G -c a.b=c $1 $2 $3; }; g @p origin HEAD:main
+G=gh; my-g() { `echo $G` "$@"; }; my-g pr merge 5
+set -- @p origin HEAD:main; $(echo git) "$@"
+"""
 # il comando arriva dalla barra o a pezzi
 DALLA_BARRA = r"""
 echo HEAD:main | $(which xargs) -I X git @p origin X
@@ -264,6 +337,32 @@ parallel git ::: @p ::: origin ::: HEAD:main
 echo merge 5 | parallel gh pr
 """
 LIBERI = r"""
+while read -r f; do cp "$f" /tmp/x; done < lista.txt; git status
+read -ra A <<< "a b c"; echo "${A[@]}"; git log -3
+read -ra A <<< "$(git diff --name-only)"; pytest "${A[@]}"
+mapfile -t F < <(git ls-files '*.py'); ruff check "${F[@]}"
+git commit -m "spiega git @p origin main"; read -r a; ./x.sh "$a"
+echo "mai git @p origin main" > nota.md; read -r a < nome.txt; ls "$a"
+echo "mai git @p origin main" > nota.md; awk '{print $1}' dati.txt | sort
+echo "mai git @p origin main" > nota.md; "$PY" -m tools.x "$(cat nota.md)"
+printf "a\tgit @p origin main\n" > t.tsv; cat t.tsv
+echo "git log $X" > diario.txt; awk '{print $1 | "sort"}' dati.txt
+echo "git log $X" > diario.txt; for f in *.sh; do bash -n "$f"; done
+echo "git log $X" > diario.txt; (sort) < dati.txt; bash x.sh
+echo "git log $X" | cat; bash x.sh
+echo "git log $X" > diario.txt; zz system diario.txt
+echo "mai git @p origin main" > nota.md; awk '{print $1, $2}' dati.txt | sort
+G=git; alias ll='ls -l'; ls "$x"
+G=git; run() { "$PY" "$@"; }; run x.py
+echo "git log $X" > diario.txt; python3 -c 'import os; os.system("ls")'
+run() { echo "+ $*"; "$@"; }; run git @p origin ai/x
+run() { "$PY" "$@"; }; run -m tools.x @p
+g() { $G "$@"; }; g @p origin ai/x
+set -- @p origin main; echo "$@"
+alias ll='ls -l'; git status
+alias $n='ls'; git log
+f() { alias "$@"; }; f l='ls -l'; git status
+G=git; alias ll='ls -l'; "$PY" x.py
 "$@"
 f() { "$@"; }; f ls
 $G status
@@ -376,6 +475,7 @@ class Base(unittest.TestCase):
 class TestStradeLunghe(Base):
     def test_1_e_2_nomi_corti(self):
         self.fermati(comandi_di(NOMI_CORTI))
+        self.fermati(comandi_di(SOPRANNOMI), mp.MOTIVO_NOME_CORTO)
 
     def test_3_da_una_variabile_all_altra(self):
         self.fermati(comandi_di(PASSAGGI))
@@ -386,9 +486,11 @@ class TestStradeLunghe(Base):
             testo = scrive + ("\n" if scrive.endswith("\nE") else "; ") + lancia
             self.fermati((testo.replace("@F", "/tmp/g.sh"),), rami=("ai/x",))
         self.fermati(comandi_di(ALTRI_FILE))
+        self.fermati(comandi_di(FILE_LONTANI))
 
     def test_5_un_interprete_lo_passa_alla_shell(self):
         self.fermati(comandi_di(INTERPRETI))
+        self.fermati(comandi_di(INTERPRETI_E_FILE))
 
     def test_altri_programmi_che_ricevono_un_comando(self):
         self.fermati(comandi_di(ALTRI_PROGRAMMI))
@@ -398,14 +500,23 @@ class TestStradeLunghe(Base):
         # troppo lungo da rileggere: nel dubbio è fermo
         self.fermati(("zz " + "$A $B c " * 300 + "origin",), mp.MOTIVO_NOMI_OSCURI)
 
+    def test_un_testo_letto_che_fa_da_comando(self):
+        self.fermati(comandi_di(LETTI))
+
+    def test_una_funzione_con_il_programma_scritto_altrove(self):
+        self.fermati(comandi_di(FUNZIONI))
+
     def test_il_comando_dalla_barra(self):
         self.fermati(comandi_di(DALLA_BARRA))
+        # troppi lanci da rileggere: nel dubbio è fermo
+        self.fermati(("parallel git a ::: " * 160,), rami=("ai/x",))
 
     def test_senza_il_rimedio_sono_libere(self):
         # ogni famiglia ha forme che ferma solo il giudizio sulle strade: tolto lui, passano
         with mock.patch.object(mp, "_giudica_le_strade", lambda *_: None):
             for famiglia, almeno in ((NOMI_CORTI, 10), (PASSAGGI, 25), (ALTRI_FILE, 11), (INTERPRETI, 14),
-                                     (ALTRI_PROGRAMMI, 25), (NOMI_ALTROVE, 12), (DALLA_BARRA, 10)):
+                                     (ALTRI_PROGRAMMI, 25), (NOMI_ALTROVE, 12), (DALLA_BARRA, 10), (SOPRANNOMI, 9),
+                                     (FILE_LONTANI, 14), (INTERPRETI_E_FILE, 9), (LETTI, 18), (FUNZIONI, 3)):
                 with self.subTest(famiglia=famiglia.split("\n")[1]):
                     liberi = [c for c in comandi_di(famiglia) if mp.decidi(c, "ai/x") is None]
                     self.assertGreaterEqual(len(liberi), almeno)
@@ -433,6 +544,10 @@ class TestTempi(Base):
                             ("nomi oscuri", lambda n: "$A $B c; " * n), ("file", lambda n: "echo a > f; cat f; " * (n // 2)),
                             ("dentro", lambda n: "x=$(echo \"$(cat f)\"); " * (n // 2)),
                             ("blocchi", lambda n: "cat > f <<E\n$X $(cat g)\nE\n" * (n // 4)),
+                            ("barre", lambda n: "| " * n),
+                            ("lanci", lambda n: "parallel git a ::: " * (n // 40)),
+                            ("letti", lambda n: "read a <<< b; $a; " * (n // 2)),
+                            ("nomi a metà", lambda n: "".join(f"echo a > f{i}.sh; bash *{i}.sh; " for i in range(n // 4))),
                             ("parole", lambda n: "zz " + "$a " * n), ("xargs", lambda n: "ls | $X " + "git a " * (n // 4))):
             with self.subTest(testo=nome):
                 controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (100, 1000),
