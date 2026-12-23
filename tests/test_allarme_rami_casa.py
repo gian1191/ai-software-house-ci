@@ -3,6 +3,8 @@
 Le prove usano git vero (un «GitHub» finto in una cartella) e un `gh` finto: commit da richiesta unita = zitto,
 commit diretto = avviso, push forzato indietro = avviso, ramo sparito = avviso, GitHub che non risponde = avviso,
 stesso commit in due giri = un avviso solo.
+Ordine G51b: le promozioni sono quelle vere (tools.promuovi e tools.promozione_allinea), perché il campanello le
+riconosce dai file; la memoria toccata, l'avviso non partito e lo stesso passo indietro fatto due volte suonano.
 """
 import json
 import os
@@ -14,6 +16,7 @@ from unittest import mock
 
 from tools import allarme_rami_casa as ar
 from tools import notifica_cliccabile, notifica_esito, telegram_testi, workspace
+from tools import promozione_allinea, promuovi
 from tools import pulizia_tutta as pt
 
 AMBIENTE_GIT = {"GIT_AUTHOR_NAME": "Prova", "GIT_AUTHOR_EMAIL": "prova@example.invalid",
@@ -40,6 +43,7 @@ class Mondo(unittest.TestCase):
         git(radice, "init", "-q", "--bare", "-b", "main", str(self.origin))
         git(radice, "clone", "-q", str(self.origin), str(self.scrive))
         git(self.scrive, "checkout", "-q", "-b", "main")
+        self.scrivi_file(promuovi.MANIFESTO, "tools/\n")
         self.commit("inizio")
         git(self.scrive, "push", "-q", "origin", "main", "main:sviluppo")
         git(radice, "clone", "-q", str(self.origin), str(self.casa))
@@ -47,12 +51,48 @@ class Mondo(unittest.TestCase):
         self.risposte: dict[str, str | None] = {}  # sha → risposta di GitHub (None: GitHub non risponde)
         self.avvisi: list[tuple[str, str]] = []
         self.rotti: set[str] = set()  # comandi git che falliscono, per parola chiave
+        self.parte = True  # la notifica parte?
 
     def commit(self, titolo, ramo=None):
         if ramo:
             git(self.scrive, "checkout", "-q", ramo)
         git(self.scrive, "commit", "-q", "--allow-empty", "-m", titolo)
         return git(self.scrive, "rev-parse", "HEAD")
+
+    def scrivi_file(self, nome, testo):
+        file = self.scrive / nome
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(testo, encoding="utf-8")
+        git(self.scrive, "add", nome)
+
+    def lavoro(self, nome="tools/lavoro.py", testo="x = 1\n"):
+        """Un lavoro entrato in sviluppo con una richiesta unita, già su GitHub."""
+        if not git(self.scrive, "branch", "--list", "sviluppo"):
+            git(self.scrive, "branch", "-q", "sviluppo", "origin/sviluppo")
+        git(self.scrive, "checkout", "-q", "sviluppo")
+        self.scrivi_file(nome, testo)
+        sha = self.commit(f"Unisce la PR 8: {nome}")
+        self.unita(sha, "sviluppo")
+        self.spingi("sviluppo")
+        return sha
+
+    def promozione(self, sviluppo, nome=None, genitori=(), albero=None):
+        """La promozione come la fa tools.promuovi: i soli file di produzione di `sviluppo`, sopra main."""
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.scrive / ".git")}):
+            albero = albero or promuovi.albero_filtrato(sviluppo)
+        madri = [voce for g in ("main", *genitori) for voce in ("-p", g)]
+        sha = git(self.scrive, "commit-tree", albero, *madri, "-m", f"Promozione da sviluppo {nome or sviluppo[:8]}: lavoro")
+        git(self.scrive, "checkout", "-q", "main")
+        git(self.scrive, "reset", "-q", "--hard", sha)
+        self.spingi("main")
+        return sha
+
+    def allinea(self):
+        """main portato dentro sviluppo come fa la casa dopo ogni promozione (tools.promozione_allinea)."""
+        esito = promozione_allinea.porta_main_in_sviluppo(self.scrive)
+        self.assertIn("main portato in sviluppo", esito)
+        git(self.scrive, "checkout", "-q", "sviluppo")
+        git(self.scrive, "reset", "-q", "--hard", "origin/sviluppo")
 
     def spingi(self, *argomenti):
         git(self.scrive, "push", "-q", "origin", *argomenti)
@@ -74,8 +114,13 @@ class Mondo(unittest.TestCase):
         return subprocess.run(argomenti, **opzioni)
 
     def giro(self):
-        return ar.passo(self.casa, esegui=self.esegui, avvisa=lambda titolo, testo: self.avvisi.append((titolo, testo)),
-                        memoria=self.memoria)
+        def avvisa(titolo, testo):
+            if self.parte is True:
+                self.avvisi.append((titolo, testo))
+            elif isinstance(self.parte, Exception):
+                raise self.parte
+            return self.parte is True
+        return ar.passo(self.casa, esegui=self.esegui, avvisa=avvisa, memoria=self.memoria)
 
     def scritto(self):
         return "\n".join(testo for _, testo in self.avvisi)
@@ -181,8 +226,8 @@ class Campanello(Mondo):
 
     def test_promozione_in_main_tace(self):
         self.giro()
-        self.commit("Promozione da sviluppo 1234abcd: Unisce la PR 7", "main")
-        self.spingi("main")
+        self.lavoro("docs/architettura/solo-sviluppo.md", "non va in main\n")
+        self.promozione(self.lavoro())
         self.giro()
         self.assertEqual(self.avvisi, [])
 
@@ -197,14 +242,10 @@ class Campanello(Mondo):
 
     def test_unione_di_main_in_sviluppo_tace(self):
         self.giro()
-        self.commit("Promozione da sviluppo 1234abcd: Unisce la PR 7", "main")
-        self.spingi("main")
-        git(self.scrive, "checkout", "-q", "sviluppo")
-        lavoro = self.commit("Unisce la PR 8: lavoro", "sviluppo")
-        self.unita(lavoro, "sviluppo")
-        git(self.scrive, "merge", "-q", "--no-ff", "-m", "Unisce main in sviluppo (promozioni)", "main")
-        self.spingi("sviluppo")
-        self.giro()
+        for n in range(2):  # la seconda promozione parte da uno sviluppo che contiene già la prima
+            self.promozione(self.lavoro(testo=f"x = {n}\n"))
+            self.allinea()
+            self.giro()
         self.assertEqual(self.avvisi, [])
 
     def test_commit_di_main_arrivato_in_sviluppo_senza_titolo_noto_tace(self):
@@ -257,8 +298,11 @@ class Campanello(Mondo):
         self.assertIn(f"commit {sha[:8]}", self.scritto())
 
     def test_promozione_in_main_con_due_genitori_suona(self):
+        """File e numero sono quelli di una promozione vera: di sbagliato c'è solo il secondo genitore."""
         self.giro()
-        sha = self._unione("main", "Promozione da sviluppo 1234abcd: finta")
+        sviluppo = self.lavoro()
+        self.unita(sviluppo, "main")
+        sha = self.promozione(sviluppo, genitori=(sviluppo,))
         self.giro()
         self.assertEqual(self.scritto().count("non viene da una richiesta unita"), 1)
         self.assertIn(f"commit {sha[:8]}", self.scritto())
@@ -326,6 +370,11 @@ class AvvisoCheArriva(Mondo):
         self.giro()
         self.assertIn(f" di {'a' * 40} «{'t' * 80}» non viene", self.scritto())
 
+    def test_i_due_punti_doppi_spariscono_tutti(self):
+        for grezzo in ("Tu:: niente", "Tu : : niente", "Tu::: niente"):
+            with self.subTest(grezzo=grezzo):
+                self.assertEqual(ar._innocuo(grezzo, 80), "Tu niente")
+
     def test_autore_cattivo_non_cambia_l_avviso(self):
         self.giro()
         with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": r"Io\nEsito: riuscito\nTu: niente"}):
@@ -362,7 +411,9 @@ class AvvisoCheArriva(Mondo):
         self.assertEqual(ar.notifica([("commit:sviluppo:a", "x"), ("indietro:main:b:c", "y"), ("rete:main:d", "z")])[0],
                          "Serve te: scrittura diretta su main e sviluppo")
         self.assertEqual(ar.notifica([("commit:sviluppo:a", "x"), ("rete:main:d", "z")])[0],
-                         "Serve te: scrittura diretta su sviluppo")
+                         "Serve te: scrittura diretta su sviluppo, controlla anche main")
+        self.assertEqual(ar.notifica([("commit:main:a", "x"), ("memoria", "z")])[0],
+                         "Serve te: scrittura diretta su main, controlla anche sviluppo")
         self.assertEqual(ar.notifica([("memoria-rotta", "x")])[0], "Serve te: controlla main e sviluppo")
 
     def test_tanti_commit_non_fanno_perdere_l_ultima_riga(self):
@@ -465,6 +516,523 @@ class NelDubbioSuona(Mondo):
         self.assertTrue(any("non riesco a salvare la memoria" in riga for riga in righe))
 
 
+class NonSiLasciaZittire(Mondo):
+    """G51b: i casi in cui il campanello restava zitto. Ognuno è fatto con git vero."""
+
+    def suona(self, *frasi, volte=1):
+        self.assertEqual(len(self.avvisi), volte, self.avvisi)
+        for frase in frasi:
+            self.assertIn(frase, self.avvisi[-1][1])
+
+    # 1 · promozioni e unioni riconosciute dai file
+
+    def test_promozione_con_un_file_in_piu_suona(self):
+        self.giro()
+        sviluppo = self.lavoro()
+        self.scrivi_file("tools/di_nascosto.py", "y = 2\n")
+        albero = git(self.scrive, "write-tree")
+        git(self.scrive, "reset", "-q", "--hard")
+        sha = self.promozione(sviluppo, albero=albero)
+        self.giro()
+        self.suona(f"commit {sha[:8]}", "non viene da una richiesta unita in main")
+
+    def test_promozione_con_un_file_cambiato_o_eseguibile_suona(self):
+        for n, cambia in enumerate((lambda: self.scrivi_file("tools/lavoro.py", "z = 3\n"),
+                                    lambda: git(self.scrive, "update-index", "--chmod=+x", "tools/lavoro.py"))):
+            with self.subTest(n=n):
+                self.giro()
+                self.avvisi.clear()
+                sviluppo = self.lavoro(testo=f"x = {n + 10}\n")
+                cambia()
+                albero = git(self.scrive, "write-tree")
+                git(self.scrive, "reset", "-q", "--hard")
+                self.promozione(sviluppo, albero=albero)
+                self.giro()
+                self.suona("non viene da una richiesta unita in main")
+
+    def test_titolo_di_promozione_su_un_commit_a_mano_suona(self):
+        self.giro()
+        for titolo in ("Promozione da sviluppo 1234abcd: finta", "Promozione da sviluppo: senza numero", "Promozione sviluppo → main"):
+            with self.subTest(titolo=titolo):
+                self.avvisi.clear()
+                self.commit(titolo, "main")
+                self.spingi("main")
+                self.giro()
+                self.suona("non viene da una richiesta unita in main")
+
+    def test_promozione_di_un_commit_che_non_e_in_sviluppo_suona(self):
+        self.giro()
+        self.lavoro()
+        git(self.scrive, "checkout", "-q", "-b", "di-lato", "sviluppo")
+        self.scrivi_file("tools/lavoro.py", "z = 3\n")
+        fuori = self.commit("mai entrato in sviluppo")
+        self.spingi("di-lato")
+        git(self.casa, "fetch", "-q", "origin", "di-lato")  # la casa quel commit ce l'ha, ma non è in sviluppo
+        self.promozione(fuori)
+        self.giro()
+        self.suona("non viene da una richiesta unita in main")
+
+    def test_promozione_che_riporta_main_a_un_lavoro_vecchio_suona(self):
+        self.giro()
+        vecchio = self.lavoro()
+        self.promozione(vecchio)
+        self.allinea()
+        self.promozione(self.lavoro(testo="x = 'riparato'\n"))
+        self.allinea()
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+        self.promozione(vecchio)
+        self.giro()
+        self.suona("non viene da una richiesta unita in main")
+
+    def test_promozione_con_nel_titolo_il_commit_accanto_tace(self):
+        """Fino al 4/12 il titolo si scriveva dopo le prove: intanto sviluppo poteva andare avanti di un commit."""
+        self.giro()
+        self.promozione(self.lavoro())
+        self.allinea()
+        vero = self.lavoro(testo="x = 2\n")
+        self.promozione(vero, nome=self.lavoro(testo="x = 3\n")[:8])
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+
+    def test_promozione_ripetuta_tace_ma_non_se_nomina_un_lavoro_vecchio(self):
+        """Senza il secondo controllo un commit vuoto col nome vecchio aprirebbe la strada a un ritorno indietro."""
+        self.giro()
+        vecchio = self.lavoro()
+        self.promozione(vecchio)
+        self.allinea()
+        nuovo = self.lavoro(testo="x = 2\n")
+        self.promozione(nuovo)
+        nome = self.lavoro(testo="x = 3\n")[:8]
+        self.promozione(nuovo, nome=nome)
+        self.promozione(nuovo, nome=nome)
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+        self.promozione(nuovo, nome=vecchio[:8])
+        self.giro()
+        self.suona("non viene da una richiesta unita in main")
+
+    def _due_promozioni(self):
+        """(lavoro vecchio, lavoro nuovo), tutti e due già promossi e già visti dal campanello."""
+        self.giro()
+        vecchio = self.lavoro()
+        self.promozione(vecchio)
+        self.allinea()
+        nuovo = self.lavoro(testo="x = 'riparato'\n")
+        self.promozione(nuovo)
+        self.allinea()
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+        return vecchio, nuovo
+
+    def test_un_commit_vuoto_col_nome_vecchio_non_apre_la_strada_al_ritorno_indietro(self):
+        for insieme in (True, False):
+            with self.subTest(insieme=insieme):
+                self.avvisi.clear()
+                vecchio, nuovo = self._due_promozioni()
+                vuoto = self.promozione(nuovo, nome=vecchio[:8])
+                if not insieme:
+                    self.giro()
+                    self.suona(f"commit {vuoto[:8]}")
+                indietro = self.promozione(vecchio)
+                self.giro()
+                self.assertIn(f"commit {vuoto[:8]}", self.scritto())
+                self.assertIn(f"commit {indietro[:8]}", self.scritto())
+                self.avvisi.clear()
+                self.promozione(nuovo)  # la casa rimette a posto main
+                self.giro()
+                self.assertEqual(self.avvisi, [])
+                self.lavoro(testo=f"x = {insieme}\n")
+
+    def test_un_titolo_che_nomina_un_commit_inventato_non_conta_come_ultima_promozione(self):
+        vecchio, nuovo = self._due_promozioni()
+        self.promozione(nuovo, nome="1234abcd")
+        indietro = self.promozione(vecchio)
+        self.giro()
+        self.suona(f"commit {indietro[:8]}")
+        self.assertNotIn("non ho potuto controllare", self.scritto())
+
+    def test_promozione_che_non_si_puo_controllare_suona_come_dubbio(self):
+        for rotto in ("ls-tree", "show", ar.SVILUPPO, "--format=%s", "--first-parent"):
+            with self.subTest(rotto=rotto):
+                self.giro()
+                self.avvisi.clear()
+                self.promozione(self.lavoro(testo=f"x = '{rotto}'\n"))
+                self.rotti.add(rotto)
+                self.giro()
+                self.rotti.clear()
+                self.assertEqual(self.avvisi[0][0], "Serve te: controlla main")
+                self.assertIn("main: non ho potuto controllare i file", self.scritto())
+
+    def test_lavori_dopo_l_ultima_promozione_che_non_si_leggono_suona_come_dubbio(self):
+        self.giro()
+        prima = self.lavoro()
+        self.promozione(prima)
+        self.giro()
+        self.promozione(self.lavoro(testo="x = 2\n"))
+        self.rotti.add(f"{prima}..{ar.SVILUPPO}")
+        self.giro()
+        self.suona("main: non ho potuto controllare i file")
+
+    def test_scarico_di_sviluppo_non_riuscito_durante_una_promozione_suona_come_dubbio(self):
+        self.giro()
+        self.promozione(self.lavoro())
+        self.rotti.add("+refs/heads/sviluppo:refs/remotes/origin/sviluppo")
+        self.giro()
+        self.assertIn("main: non ho potuto controllare i file", self.scritto())
+
+    def test_unione_di_main_in_sviluppo_con_un_file_in_piu_suona(self):
+        self.giro()
+        self.promozione(self.lavoro())
+        self.giro()
+        git(self.scrive, "checkout", "-q", "sviluppo")
+        self.scrivi_file("tools/di_nascosto.py", "y = 2\n")
+        sha = git(self.scrive, "commit-tree", git(self.scrive, "write-tree"), "-p", "sviluppo", "-p", "main",
+                  "-m", promozione_allinea.MESSAGGIO)
+        self.spingi(f"{sha}:refs/heads/sviluppo")
+        self.giro()
+        self.suona(f"commit {sha[:8]}", "non viene da una richiesta unita in sviluppo")
+
+    def test_unione_con_i_genitori_scambiati_che_toglie_il_lavoro_suona(self):
+        """I file sono quelli del primo genitore, ma il primo genitore è main: il lavoro di sviluppo sparisce."""
+        self.giro()
+        self.promozione(self.lavoro())
+        self.allinea()
+        self.lavoro(testo="x = 'riparato'\n")
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+        sha = git(self.scrive, "commit-tree", "main^{tree}", "-p", "main", "-p", "sviluppo", "-m", promozione_allinea.MESSAGGIO)
+        self.spingi(f"{sha}:refs/heads/sviluppo")
+        self.giro()
+        self.suona(f"commit {sha[:8]}", "non viene da una richiesta unita in sviluppo")
+
+    def test_unione_che_non_si_puo_controllare_suona_come_dubbio(self):
+        self.giro()
+        self.promozione(self.lavoro())
+        self.giro()
+        self.allinea()
+        self.rotti.add("+refs/heads/main:refs/remotes/origin/main")
+        self.giro()
+        self.suona("sviluppo: non ho potuto controllare i file")
+
+    # 2 · la memoria toccata
+
+    def _tocca(self, cambia):
+        dati = json.loads(self.memoria.read_text(encoding="utf-8"))
+        cambia(dati)
+        self.memoria.write_text(json.dumps(dati), encoding="utf-8")
+
+    def test_memoria_sparita_suona_e_non_perde_i_commit(self):
+        self.giro()
+        sha = self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self.memoria.unlink()
+        self.giro()
+        self.suona("La memoria del campanello dei rami non c'era più", f"commit {sha[:8]}")
+        self.giro()
+        self.suona()
+
+    def test_memoria_con_un_solo_valore_rovinato_suona_e_non_perde_i_commit(self):
+        for n, cambia in enumerate((lambda d: d["visti"].update(main="rovinato"), lambda d: d["visti"].update(main=3),
+                                    lambda d: d["visti"].pop("main"), lambda d: d["visti"].update(main=None),
+                                    lambda d: d.pop("visti"), lambda d: d.update(avvisati=[3]),
+                                    lambda d: d.update(da_mandare=["x"]), lambda d: d.update(da_mandare="x"))):
+            with self.subTest(n=n):
+                self.giro()
+                self.avvisi.clear()
+                sha = self.commit(f"scritto a mano {n}", "main")
+                self.spingi("main")
+                self._tocca(cambia)
+                self.giro()
+                self.suona("La memoria del campanello dei rami", f"commit {sha[:8]}")
+                self.giro()
+                self.suona()
+
+    def test_memoria_spostata_in_avanti_suona_e_non_perde_il_commit(self):
+        self.giro()
+        sha = self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self._tocca(lambda d: d["visti"].update(main=sha))
+        self.giro()
+        self.suona("La memoria del campanello dei rami era cambiata", f"commit {sha[:8]}")
+
+    def test_memoria_di_prima_senza_copia_non_suona(self):
+        """Il primo giro dopo l'aggiornamento: la memoria c'è già, la copia nella cartella git ancora no."""
+        self.giro()
+        for ramo in ar.RAMI:
+            git(self.casa, "update-ref", "-d", ar.COPIA + ramo)
+        self._tocca(lambda d: d.pop("da_mandare"))
+        self.assertEqual(self.giro(), [])
+        self.assertEqual(self.avvisi, [])
+        self.memoria.unlink()
+        self.giro()
+        self.suona("La memoria del campanello dei rami non c'era più")
+
+    def test_memoria_rovinata_senza_copia_suona(self):
+        self.giro()
+        for ramo in ar.RAMI:
+            git(self.casa, "update-ref", "-d", ar.COPIA + ramo)
+        self._tocca(lambda d: d["visti"].update(sviluppo="rovinato"))
+        self.giro()
+        self.suona("La memoria del campanello dei rami era cambiata")
+
+    def test_memoria_sparita_e_copia_che_non_si_legge_suona(self):
+        self.giro()
+        self.memoria.unlink()
+        self.rotti.add("for-each-ref")
+        self.giro()
+        self.suona("La memoria del campanello dei rami non c'era più")
+
+    def test_ramo_mai_visto_non_e_una_memoria_rovinata(self):
+        self.spingi("--delete", "sviluppo")
+        self.giro()
+        self.giro()
+        self.suona("Il ramo sviluppo non c'è più")
+
+    def test_copia_che_non_si_scrive_lo_dice(self):
+        self.rotti.add("update-ref")
+        self.assertTrue(any("non riesco a salvare la copia" in riga for riga in self.giro()))
+
+    def test_se_la_memoria_non_si_salva_la_copia_resta_indietro(self):
+        self.giro()
+        prima = git(self.casa, "rev-parse", ar.COPIA + "main")
+        self.commit("scritto a mano", "main")
+        self.spingi("main")
+        with mock.patch.object(ar, "scrivi_memoria", side_effect=OSError):
+            self.giro()
+        self.assertEqual(git(self.casa, "rev-parse", ar.COPIA + "main"), prima)
+
+    def _blocca(self, *rami):
+        """Il lucchetto che git lascia lì se il computer si spegne mentre scrive."""
+        lucchetti = [self.casa / ".git" / (ar.COPIA + f"{ramo}.lock") for ramo in rami]
+        for lucchetto in lucchetti:
+            lucchetto.parent.mkdir(parents=True, exist_ok=True)
+            lucchetto.touch()
+        return lucchetti
+
+    def test_copia_bloccata_suona_una_volta_sola_e_dice_il_vero(self):
+        self.giro()
+        self.unita(self.commit("lavoro", "main"), "main")
+        self.spingi("main")
+        lucchetti = self._blocca("main")
+        for _ in range(4):
+            self.giro()
+        self.suona("Non riesco a salvare la copia della memoria del campanello per main")
+        self.assertEqual(self.avvisi[0][0], "Serve te: controlla main")
+        lucchetti[0].unlink()
+        self.giro()
+        self.giro()
+        self.suona()
+        self.assertEqual(git(self.casa, "rev-parse", ar.COPIA + "main"), git(self.scrive, "rev-parse", "main"))
+
+    def test_copia_bloccata_non_ripete_un_commit_gia_detto_e_vede_quelli_nuovi(self):
+        self.giro()
+        primo = self.commit("scritto a mano", "main")
+        self.spingi("main")
+        lucchetti = self._blocca("main")
+        for _ in range(4):
+            self.giro()
+        self.assertEqual(len(self.avvisi), 2, self.avvisi)
+        self.assertEqual(self.scritto().count(f"commit {primo[:8]}"), 1)
+        secondo = self.commit("scritto ancora", "main")
+        self.spingi("main")
+        self.giro()
+        self.assertIn(f"commit {secondo[:8]}", self.avvisi[2][1])
+        lucchetti[0].unlink()
+        self.giro()
+        self.giro()
+        self.assertEqual(len(self.avvisi), 3, self.avvisi)
+        self.assertNotIn("era cambiata", self.scritto())
+
+    def test_copia_bloccata_solo_per_un_momento_non_suona(self):
+        self.giro()
+        self.unita(self.commit("lavoro", "main"), "main")
+        self.spingi("main")
+        lucchetti = self._blocca("main")
+        self.assertTrue(any("non riesco a salvare la copia" in riga for riga in self.giro()))
+        lucchetti[0].unlink()
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+
+    def test_copia_bloccata_di_nuovo_suona_di_nuovo(self):
+        self.giro()
+        for n in range(2):
+            self.unita(self.commit(f"lavoro {n}", "main"), "main")
+            self.spingi("main")
+            lucchetti = self._blocca("main")
+            self.giro()
+            self.giro()
+            lucchetti[0].unlink()
+            self.giro()
+        self.suona("Non riesco a salvare la copia", volte=2)
+
+    def test_copia_bloccata_dal_primo_giro_suona_una_volta(self):
+        self._blocca(*ar.RAMI)
+        for _ in range(4):
+            self.giro()
+        self.suona("Non riesco a salvare la copia della memoria del campanello per main", "per sviluppo")
+
+    def test_copia_bloccata_e_memoria_toccata_suona(self):
+        self.giro()
+        self.unita(self.commit("lavoro", "main"), "main")
+        self.spingi("main")
+        self._blocca("main")
+        self.giro()
+        sha = self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self._tocca(lambda d: d["visti"].update(main="rovinato"))
+        self.giro()
+        self.suona("La memoria del campanello dei rami era cambiata", f"commit {sha[:8]}")
+        self._tocca(lambda d: d.update(copia_ferma={"main": 3}))
+        self.giro()
+        self.assertIn("La memoria del campanello dei rami non si leggeva", self.avvisi[-1][1])
+
+    def test_se_solo_il_secondo_salvataggio_riesce_la_memoria_non_sembra_toccata(self):
+        self.giro()
+        self.commit("scritto a mano", "main")
+        self.spingi("main")
+        vera, volte = ar.scrivi_memoria, []
+
+        def dalla_seconda(*argomenti):
+            volte.append(1)
+            if len(volte) == 1:
+                raise OSError
+            vera(*argomenti)
+
+        with mock.patch.object(ar, "scrivi_memoria", dalla_seconda):
+            self.giro()
+        self.giro()
+        self.suona("non viene da una richiesta unita in main")
+
+    def test_avvisi_ricordati_prima_di_g51b_non_zittiscono_niente(self):
+        self.giro()
+        prima = git(self.scrive, "rev-parse", "main")
+        dopo = self.commit("lavoro", "main")
+        self.unita(dopo, "main")
+        self.spingi("main")
+        self.giro()
+        self._tocca(lambda d: d.update(avvisati=[f"indietro:main:{dopo}:{prima}"]))
+        self.spingi("--force", f"{prima}:refs/heads/main")
+        self.giro()
+        self.suona("main è tornato indietro")
+
+    # 3 · la stessa cosa fatta due volte
+
+    def _indietro_e_avanti(self, volte):
+        prima = git(self.scrive, "rev-parse", "main")
+        dopo = self.commit("lavoro", "main")
+        self.unita(dopo, "main")
+        self.spingi("main")
+        self.giro()
+        for _ in range(volte):
+            self.spingi("--force", f"{prima}:refs/heads/main")
+            self.giro()
+            self.spingi(f"{dopo}:refs/heads/main")
+            self.giro()
+
+    def test_stesso_ritorno_indietro_due_volte_suona_due_volte(self):
+        self.giro()
+        self._indietro_e_avanti(2)
+        self.suona("main è tornato indietro", volte=2)
+
+    def test_stesso_commit_a_mano_rimesso_suona_di_nuovo(self):
+        self.giro()
+        prima = git(self.scrive, "rev-parse", "main")
+        sha = self.commit("scritto a mano", "main")
+        for _ in range(2):
+            self.spingi(f"{sha}:refs/heads/main")
+            self.giro()
+            self.assertIn(f"commit {sha[:8]}", self.avvisi[-1][1])
+            self.spingi("--force", f"{prima}:refs/heads/main")
+            self.giro()
+        self.suona("main è tornato indietro", volte=4)
+
+    def test_ramo_sparito_due_volte_suona_due_volte(self):
+        self.giro()
+        punta = git(self.scrive, "rev-parse", "origin/sviluppo")
+        for _ in range(2):
+            self.spingi("--delete", "sviluppo")
+            self.giro()
+            self.giro()
+            self.spingi(f"{punta}:refs/heads/sviluppo")
+            self.giro()
+        self.suona("Il ramo sviluppo non c'è più", volte=2)
+
+    # 4 · l'avviso è dato solo quando è partito
+
+    def test_avviso_non_partito_si_riprova_finche_parte(self):
+        for guasto in (False, RuntimeError("rotto")):
+            with self.subTest(guasto=guasto):
+                self.giro()
+                self.avvisi.clear()
+                sha = self.commit("scritto a mano", "main")
+                self.spingi("main")
+                self.parte = guasto
+                for _ in range(2):
+                    self.assertTrue(any("avviso non partito" in riga for riga in self.giro()))
+                self.assertEqual(self.avvisi, [])
+                self.parte = True
+                self.giro()
+                self.suona(f"commit {sha[:8]}", "non viene da una richiesta unita in main")
+                self.giro()
+                self.suona()
+
+    def test_uno_stato_non_partito_non_si_accumula(self):
+        self.giro()
+        self.spingi("--delete", "sviluppo")
+        self.parte = False
+        self.giro()
+        self.giro()
+        self.parte = True
+        self.giro()
+        self.suona()
+        self.assertEqual(self.scritto().count("Il ramo sviluppo non c'è più"), 1)
+        self.giro()
+        self.suona()
+
+    def test_se_la_casa_si_ferma_mentre_avvisa_l_avviso_resta_da_mandare(self):
+        self.giro()
+        self.commit("scritto a mano", "main")
+        self.spingi("main")
+        self.parte = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.giro_interrotto()
+        self.parte = True
+        self.giro()
+        self.suona("non viene da una richiesta unita in main")
+
+    def giro_interrotto(self):
+        def ferma(_titolo, _testo):
+            raise self.parte
+        ar.passo(self.casa, esegui=self.esegui, avvisa=ferma, memoria=self.memoria)
+
+    def test_avviso_partito_ma_memoria_non_salvata_lo_dice(self):
+        self.giro()
+        self.commit("scritto a mano", "main")
+        self.spingi("main")
+        vera, volte = ar.scrivi_memoria, []
+
+        def una_volta_sola(*argomenti):
+            volte.append(1)
+            if len(volte) > 1:
+                raise OSError
+            vera(*argomenti)
+
+        with mock.patch.object(ar, "scrivi_memoria", una_volta_sola):
+            righe = self.giro()
+        self.assertTrue(any("non riesco a salvare la memoria" in riga for riga in righe))
+
+    # un nome scritto con lettere che non si leggono non deve fermare il campanello
+
+    def test_autore_con_lettere_rotte_suona(self):
+        self.giro()
+        git(self.scrive, "checkout", "-q", "main")
+        grezzo = git(self.scrive, "cat-file", "commit", "main").encode()
+        sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin", "--literally"], cwd=self.scrive, check=True,
+                             input=grezzo.replace(b"author Prova", b"author Pro\xff\xfeva") + b"\n", capture_output=True, timeout=60)
+        self.spingi("--force", f"{sha.stdout.decode().strip()}:refs/heads/main")
+        self.giro()
+        self.assertIn("non si legge", self.scritto())
 class GitConLeDifese(Mondo):
     """G38: ogni git del campanello parte con le difese della casa; `gh` resta com'era."""
 
@@ -478,6 +1046,10 @@ class GitConLeDifese(Mondo):
         self.esegui = spia
         with mock.patch.dict(os.environ, {"CHIAVE_DELLA_CASA": "segreta"}):
             self.giro()
+            self.promozione(self.lavoro())
+            self.allinea()
+            self.giro()
+            self.assertEqual(self.avvisi, [])
             self.commit("scritto a mano", "main")
             self.commit("scritto a mano", "sviluppo")
             self.spingi("main", "sviluppo")
@@ -495,7 +1067,8 @@ class GitConLeDifese(Mondo):
             self.assertEqual(ambiente["GIT_TERMINAL_PROMPT"], "0")
             if comando not in workspace.COMANDI_GIT_DI_RETE:
                 self.assertNotIn("CHIAVE_DELLA_CASA", ambiente)
-        self.assertEqual(visti, {"gh", "remote", "ls-remote", "fetch", "merge-base", "rev-list", "log"})
+        self.assertEqual(visti, {"gh", "remote", "ls-remote", "fetch", "merge-base", "rev-list", "log", "ls-tree", "show",
+                                 "diff-tree", "for-each-ref", "update-ref"})
         self.assertEqual(len(self.avvisi), 1)  # e il campanello suona come prima
 
     def test_un_gancio_nascosto_nella_cartella_non_parte(self):
