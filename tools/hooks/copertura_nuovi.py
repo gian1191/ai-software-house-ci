@@ -50,8 +50,29 @@ def _python_della_casa() -> str:
     return str(venv) if venv.exists() else sys.executable
 
 
+def ferma(nome: str) -> None:
+    """Il progetto può averlo scritto un altro: se una cosa può portare fuori le scritture non si scrive e lo si dice."""
+    sys.exit(f"Errore: nel progetto c'è una cosa che non mi torna: {nome!r}. Può farmi scrivere in un altro posto del "
+             "computer, e io scrivo solo dentro la cartella del progetto. Mi fermo senza scrivere niente. "
+             "Se il progetto è tuo, metti lì un file o una cartella normale e rilancia.")
+
+
+def _appeso(posto: Path) -> bool:
+    """Un pezzo del percorso è un collegamento verso una cosa che non c'è: la copia nascerebbe là, sotto un altro nome."""
+    return any(pezzo.is_symlink() and not pezzo.exists() for pezzo in (posto, *posto.parents))
+
+
+def copia_fuori(progetto: Path) -> str | None:
+    """La prima copia che non nascerebbe al suo posto: fuori dal progetto, oppure dentro ma sotto un altro nome."""
+    radice = progetto.resolve()
+    return next((nome for _, nome in COPIE if not (radice / nome).resolve().is_relative_to(radice)
+                 or _appeso(radice / nome)), None)
+
+
 def applica(progetto: Path, config: dict) -> list[str]:
-    """Attiva la regola: modifica `config` e copia i file nel progetto (mai sopra uno esistente)."""
+    """Attiva la regola: modifica `config` e copia i file nel progetto (mai sopra uno esistente, mai fuori)."""
+    if fuori := copia_fuori(progetto):
+        ferma(fuori)
     comando = f"{shlex.quote(_python_della_casa())} {shlex.quote(str(CASA / 'tools' / 'hooks' / CONTROLLO))}"
     config.setdefault("tests", {})["command"] = comando
     protetti = config.setdefault("workflow", {}).setdefault("protected_paths", [])
