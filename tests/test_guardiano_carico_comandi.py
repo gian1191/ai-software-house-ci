@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tools
 from tools import load_guard
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -114,7 +115,7 @@ class IlMessaggio(unittest.TestCase):
         with mock.patch.object(load_guard, "busy_reason", return_value=motivo):
             return performance.da_evento({"tool_input": {"command": comando}})
 
-    CODA = f"env PYTHONPATH={shlex.quote(str(RADICE))} python3 -m tools.load_guard run "
+    CODA = f"python3 {shlex.quote(str(RADICE / 'tools' / 'load_guard.py'))} run "
 
     def pronto(self, messaggio):
         return messaggio.split("Comando pronto, dalla stessa cartella:\n", 1)[1]
@@ -123,17 +124,62 @@ class IlMessaggio(unittest.TestCase):
         suite, pesante = self.CODA + "suite -- ", self.CODA + "pesante -- "
         for comando, atteso in (
             ("cd /altra-copia && python -m unittest", f"cd /altra-copia && {suite}python -m unittest"),
-            ("OMP_NUM_THREADS=2 nice -n 5 whisper a.mp3 < f", f"OMP_NUM_THREADS=2 nice -n 5 {pesante}whisper a.mp3 < f"),
-            ("cd v && ffmpeg -i 'il video.mp4' o.mp4 2>&1", f"cd v && {pesante}ffmpeg -i 'il video.mp4' o.mp4 2>&1"),
-            ("ffmpeg -i a b && ffmpeg -i b c", f"{pesante}ffmpeg -i a b && {pesante}ffmpeg -i b c"),
-            ('echo "$(ffmpeg -i a b)"', f'echo "$({pesante}ffmpeg -i a b)"'),
-            (f"{pesante}ffmpeg -i a b; ffmpeg -i b c", f"{pesante}ffmpeg -i a b; {pesante}ffmpeg -i b c"),
+            ("cd 'i video' && ffmpeg -i 'il video.mp4' \"o 1.mp4\" 2>&1", f"cd 'i video' && {pesante}ffmpeg -i 'il video.mp4' \"o 1.mp4\" 2>&1"),
+            (".venv/bin/python -m unittest discover -s tests 2>&1 | tail -n 5", f"{suite}.venv/bin/python -m unittest discover -s tests 2>&1 | tail -n 5"),
+            (" pytest -q | tail -3\n", f"{suite}pytest -q | tail -3"),
+            ("whisper a.mp3 --model large", f"{pesante}whisper a.mp3 --model large"),
         ):
             with self.subTest(comando=comando):
                 azione, messaggio = self.esito(comando, "carico alto (9.0 su 6)")
                 self.assertEqual(azione, "blocca")
                 self.assertEqual(self.pronto(messaggio), atteso)
                 self.assertEqual(performance._lavori(atteso), {"coda"})  # il comando suggerito passa dal guardiano
+
+    def test_nel_dubbio_niente_comando_pronto(self):
+        for comando in (
+            "ffmpeg -i a -f wav - | whisper -", "whisper <(cat a)", "ffmpeg -i <(ffmpeg -i a -f wav -) b",  # si bloccano
+            f"{self.CODA}pesante -- ffmpeg -i a -f wav - | whisper -", "cat a | whisper -", "ffmpeg -i a b | tee log",
+            "ffmpeg -i a -f wav - > b", "whisper a >> b", "ffmpeg -i a b &> log", "whisper - < a",
+            "X=$(whisper a)", 'echo "$(ffmpeg -i a b)"', "echo `whisper a`", 'ffmpeg -i a b >"$(whisper x)"',
+            "ffmpeg -i a b && ffmpeg -i b c", "ffmpeg -i a b; pytest", "ffmpeg -i a b &", "whisper a\nwhisper b",
+            "sudo ffmpeg -i a b", "A=1 whisper a", "PYTHONPATH=src pytest", "nohup ffmpeg -i a b", "cd v; ffmpeg -i a b",
+            "ffmpeg -i $VIDEO out.mp4", "ffmpeg -i *.mp4 b", "ffmpeg -i ~/a b", "ffmpeg -i '$a' b", "ffmpeg -i {a,b} c",
+            "ffmpeg -i a\\ b c", "ffmpeg -i 'x", "bash -c 'ffmpeg -i a b'", "eval 'ffmpeg -i a b'",
+            "bash <<E\nffmpeg -i a b\nE", "ffmpeg -i a b # nota", "ffmpeg -i " + "a" * 4001,
+        ):
+            with self.subTest(comando=comando):
+                azione, messaggio = self.esito(comando, "carico alto")
+                self.assertEqual(azione, "blocca")
+                self.assertIn("un solo programma pesante alla volta", messaggio)
+                self.assertNotIn("load_guard", messaggio)
+
+    def test_la_casa_dice_solo_di_aspettare(self):
+        with mock.patch.object(performance.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")):
+            messaggio = self.esito("python start_house.py --sviluppo", "carico alto")[1]
+        self.assertEqual(messaggio, "Il Mac è troppo occupato (carico alto): aspetta e riprova più tardi.")
+
+    def test_dice_quanto_tempo_c_e_e_di_lanciare_poche_prove(self):
+        with mock.patch.dict(os.environ, {"LOAD_GUARD_LIMITE_SECONDI": ""}):
+            video, prove = (self.esito(comando, "carico alto")[1] for comando in ("ffmpeg -i a b", "pytest"))
+        self.assertIn("al massimo 30 minuti", video)
+        self.assertNotIn("copia pubblica", video)
+        self.assertIn("al massimo 90 minuti", prove)
+        self.assertIn("lancia solo quelle", prove)
+
+    def test_se_la_stima_non_si_carica_la_coda_aspetta_e_finisce_bene(self):
+        """Con Python 3.9 `stima_coda` non si carica: il lavoro riusciva ma la coda diceva «non riuscito»."""
+        detti = []
+        with tempfile.TemporaryDirectory() as fuori, \
+                mock.patch.dict(os.environ, {"LOAD_GUARD_DIR": fuori, "LOAD_GUARD_OFF": "0"}), \
+                mock.patch.object(tools, "stima_coda", None, create=True), \
+                mock.patch.object(load_guard, "busy_reason", return_value=None):
+            occupato = load_guard.acquire("pesante", lower=False)
+            with mock.patch.object(load_guard.time, "sleep", side_effect=lambda _: occupato.release()):
+                load_guard.acquire("pesante", detti.append, lower=False).release()
+            load_guard.acquire("pesante", detti.append, lower=False).release()  # il posto è di nuovo libero
+        self.assertEqual(len(detti), 1)
+        self.assertIn("1 alla volta", detti[0])
+        self.assertNotIn("parte tra circa", detti[0])
 
     def test_il_comando_pronto_parte_davvero_da_unaltra_cartella(self):
         with tempfile.TemporaryDirectory() as altra:
@@ -142,18 +188,20 @@ class IlMessaggio(unittest.TestCase):
                                       env={**os.environ, "LOAD_GUARD_OFF": "1"}, check=False)
             self.assertEqual(risposta.stdout.strip(), str(Path(altra).resolve()), risposta.stderr)
 
-    def test_la_casa_va_in_coda_come_sviluppo(self):
-        with mock.patch.object(performance.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")):
-            messaggio = self.esito("python start_house.py --sviluppo", "carico alto")[1]
-        self.assertEqual(self.pronto(messaggio), self.CODA + "sviluppo -- python start_house.py --sviluppo")
+    def test_in_coda_il_programma_tiene_il_suo_pythonpath_e_non_riceve_quello_della_casa(self):
+        with tempfile.TemporaryDirectory() as altra:
+            (Path(altra) / "tools").mkdir()  # un progetto con un suo pacchetto «tools»
+            (Path(altra) / "tools" / "__init__.py").write_text("", encoding="utf-8")
+            pronto = "PYTHONPATH=src " + load_guard.prefisso_coda("pesante", str(RADICE)) + "printenv PYTHONPATH"
+            ambiente = {chiave: valore for chiave, valore in os.environ.items() if chiave != "PYTHONPATH"}
+            risposta = subprocess.run(["sh", "-c", pronto], cwd=altra, capture_output=True, text=True, timeout=60,
+                                      env={**ambiente, "LOAD_GUARD_OFF": "1"}, check=False)
+            self.assertEqual(risposta.stdout.strip(), "src", risposta.stderr)
 
-    def test_se_non_puo_scriverlo_dice_cosa_aggiungere(self):
-        for comando in ("ffmpeg -i $VIDEO out.mp4", "bash -c 'ffmpeg -i a b'", "bash <<E\nffmpeg -i a b\nE",
-                        "ffmpeg -i 'x"):
-            with self.subTest(comando=comando):
-                messaggio = self.esito(comando, "carico alto")[1]
-                self.assertIn(f"«{self.CODA}pesante -- »", messaggio)
-                self.assertNotIn("Comando pronto", messaggio)
+    def test_lanciato_per_percorso_trova_i_pezzi_della_casa(self):
+        with mock.patch.object(sys, "path", [p for p in sys.path if p != str(RADICE)]):
+            runpy.run_path(str(RADICE / "tools" / "load_guard.py"), run_name="caricato")
+            self.assertEqual(sys.path[0], str(RADICE))
 
     def test_disco_pieno_dice_di_liberare_spazio(self):
         azione, messaggio = self.esito("ffmpeg -i a b", f"{load_guard.DISCO_PIENO} (2.0 GB liberi)")
@@ -161,7 +209,7 @@ class IlMessaggio(unittest.TestCase):
         self.assertIn("libera spazio", messaggio)
         self.assertIn("2.0 GB", messaggio)
         self.assertNotIn("riprova più tardi", messaggio)
-        self.assertNotIn("tools.load_guard", messaggio)
+        self.assertNotIn("load_guard", messaggio)
 
     def test_a_computer_tranquillo_non_si_ferma_niente(self):
         for comando, _ in PESANTI:

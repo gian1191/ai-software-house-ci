@@ -27,9 +27,12 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Callable, Iterator, Optional
+
+if not __package__:  # lanciato per percorso: la cima della casa serve a «from tools import …»
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools import limite_tempo, sistema, spazio_disco
 
@@ -110,8 +113,8 @@ def coda_accetta(parole: list[str]) -> bool:
 def prefisso_coda(kind: str, radice: str) -> str:
     """Quello che si scrive davanti a un comando per metterlo in coda, da qualunque cartella.
 
-    Comincia con `env` perché funzioni anche dopo `nice`, `nohup` e simili."""
-    return f"env PYTHONPATH={shlex.quote(radice)} python3 -m tools.load_guard run {kind} -- "
+    Lancia il foglio per percorso: non tocca PYTHONPATH, che resta quello del comando, e vale anche dopo `nice`."""
+    return f"python3 {shlex.quote(os.path.join(radice, 'tools', 'load_guard.py'))} run {kind} -- "
 
 
 def lower_priority(kind: str) -> None:
@@ -149,8 +152,9 @@ class Slot:
 
     def release(self) -> None:
         if self._fd is not None:
-            from tools import stima_coda
-            stima_coda.registra(self.kind, time.monotonic() - self._preso)
+            with suppress(Exception):  # serve solo alle stime: un lavoro riuscito non diventa rosso per questo
+                from tools import stima_coda
+                stima_coda.registra(self.kind, time.monotonic() - self._preso)
             try:
                 fcntl.flock(self._fd, fcntl.LOCK_UN)
                 os.close(self._fd)
@@ -170,6 +174,15 @@ def _try_take(kind: str) -> Optional[Slot]:
         os.write(fd, f"{os.getpid()}\n".encode())
         return Slot(kind, fd, i)
     return None
+
+
+def _stima_minuti(kind: str) -> Optional[int]:
+    """Tra quanti minuti si libera un posto, o None: senza la stima (Python 3.9 non la carica) si aspetta lo stesso."""
+    try:
+        from tools import stima_coda
+        return stima_coda.stima_minuti(kind)
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _avvisa_coda(kind: str, what: str, ore: float, notifica: Optional[Callable[[str], None]] = None) -> None:
@@ -219,8 +232,7 @@ def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str =
         if time.monotonic() - last_say >= SAY_EVERY or last_say <= 0.0:
             last_say = time.monotonic()
             if slot is None:
-                from tools import stima_coda
-                minuti = stima_coda.stima_minuti(kind)
+                minuti = _stima_minuti(kind)
                 extra = f", parte tra circa {minuti} min" if minuti else ""
                 say(f"⏳ In attesa: il Mac è occupato con altri lavori {kind} ({LIMITS[kind]} alla volta). «{what}» è in coda{extra}")
             else:

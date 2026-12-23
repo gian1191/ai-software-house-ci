@@ -28,21 +28,14 @@ PYTEST_CON_VALORE = ("-k", "-m", "-n", "-o", "-p", "-c", "--rootdir", "--ignore"
                      "--junitxml", "--junit-xml", "--cov", "--cov-report", "--basetemp")
 UNITTEST_CON_VALORE = ("-k", "-s", "-p", "-t")
 TUTTE = ("tests", ".")
-CODA = {"ffmpeg": "pesante", "whisper": "pesante", "test": "suite", "casa": "sviluppo"}
+CODA = {"ffmpeg": "pesante", "whisper": "pesante", "test": "suite"}  # la casa no: si mette in coda da sola
 
-
-class Parola(str):
-    """Una parola del comando, con il posto dove comincia nel testo."""
-
-    def __new__(cls, testo, posto):
-        parola = super().__new__(cls, testo)
-        parola.posto = posto
-        return parola
-
-
-def _senza_posto(comandi):
-    """Parole lette da un testo dentro il comando: il loro posto non vale nel comando intero."""
-    return [[str(parola) for parola in parole] for parole in comandi]
+# L'unica forma di comando a cui si scrive la coda davanti: un «cd», un programma con argomenti semplici, «| tail».
+# Tutto il resto resta senza comando pronto. Due programmi in coda uniti da «|» si aspettano a vicenda, «<( )» non arriva
+# al programma, con «>» o «$( )» la riga «In attesa» finisce nei risultati, «sudo» lascia posti che poi non si aprono.
+_PAROLA = r"""(?:[\w./:=@,+%-]+|'[\w ./:=@,+%-]+'|"[\w ./:=@,+%-]+")"""
+SEMPLICE = re.compile(rf"(?P<prima>(?:cd +{_PAROLA} +&& +)?)(?P<programma>{_PAROLA}(?: +{_PAROLA})*)"
+                      r"(?P<dopo>(?: +2>&1)?(?: +\| +tail +-(?:n *)?[0-9]+)?)")
 
 
 class Lettore:
@@ -56,7 +49,6 @@ class Lettore:
         self.i, self.comandi, self.parole, self.parola = 0, [], [], None
         self.salta = False  # la prossima parola è il file di una ridirezione
         self.incollati, self.riga = [], 0  # heredoc in attesa e primo comando della riga
-        self.qui, self.inizio = 0, 0  # il segno che si sta leggendo e dove comincia la parola
 
     def leggi(self, fine=""):
         """I comandi fino in fondo, oppure fino al carattere `fine` che chiude $( ) o gli apici rovesci."""
@@ -74,7 +66,6 @@ class Lettore:
         return self.comandi
 
     def passo(self, c):
-        self.qui = self.i
         self.i += 1
         if c == "'":
             self.apici()
@@ -96,21 +87,24 @@ class Lettore:
         elif c in ";|&()":
             self.chiudi()
         elif c == "#" and self.parola is None:
-            fine = self.testo.find("\n", self.i)
-            self.i = len(self.testo) if fine < 0 else fine
+            self.commento()
         else:
             self.aggiungi(c)
+
+    def commento(self):
+        fine = self.testo.find("\n", self.i)
+        self.i = len(self.testo) if fine < 0 else fine
 
     def aggiungi(self, testo):
         """La parola si tiene a pezzi: incollarli uno per uno diventa lentissimo sui testi lunghi."""
         if self.parola is None:
-            self.parola, self.inizio = [], self.qui
+            self.parola = []
         self.parola.append(testo)
 
     def chiudi_parola(self):
         if self.parola is not None:
             if not self.salta:
-                self.parole.append(Parola("".join(self.parola), self.inizio))
+                self.parole.append("".join(self.parola))
             self.parola, self.salta = None, False
 
     def chiudi(self):
@@ -188,10 +182,10 @@ class Lettore:
         corpo = self.testo[self.i:chiusura.start()]
         self.i = chiusura.end() + 1
         if any(_legge_codice(parole) for parole in della_riga):
-            self.comandi += _senza_posto(_comandi(corpo, self.profondita + 1))
+            self.comandi += _comandi(corpo, self.profondita + 1)
         elif not fermo:
             for pezzo in re.findall(r"\$\(([^()]*)\)|`([^`]*)`", corpo):
-                self.comandi += _senza_posto(_comandi("".join(pezzo), self.profondita + 1))
+                self.comandi += _comandi("".join(pezzo), self.profondita + 1)
 
 
 def _comandi(testo, profondita=0):
@@ -308,8 +302,8 @@ def _lavoro(primo, resto):
 
 
 def _lanci(comando, profondita=0):
-    """(tipo di lavoro, parole del comando) per ogni programma pesante, o in coda, che parte davvero."""
-    trovati = []
+    """Il tipo di lavoro di ogni programma pesante, o in coda, che parte davvero."""
+    trovati = set()
     for parole in _comandi(comando or "", profondita):
         parole = _spoglia(parole)
         if not parole:
@@ -317,12 +311,11 @@ def _lanci(comando, profondita=0):
         primo, resto = os.path.basename(parole[0]), parole[1:]
         codice = _codice_della_shell(primo, resto)
         if codice and profondita < 3:
-            dentro = _lanci(codice, profondita + 1)
-            trovati += [(lavoro, [str(p) for p in sue]) for lavoro, sue in dentro]
+            trovati |= _lanci(codice, profondita + 1)
             continue
         lavoro = _lavoro(primo, resto)
         if lavoro:
-            trovati.append((lavoro, parole))
+            trovati.add(lavoro)
     return trovati
 
 
@@ -330,7 +323,7 @@ def _lavori(comando):
     """Cosa il comando lancia davvero: 'casa', 'whisper', 'ffmpeg', 'test', 'coda'. Citare un nome non basta.
 
     «coda» resta solo se non parte niente di pesante fuori dalla coda."""
-    trovati = {lavoro for lavoro, _ in _lanci(comando)}
+    trovati = _lanci(comando)
     return trovati - {"coda"} if len(trovati) > 1 else trovati
 
 
@@ -384,34 +377,37 @@ def _misura():
 
 
 def _in_coda(comando):
-    """Lo stesso comando con la coda scritta davanti a ogni programma pesante, o "" se non si può scrivere da soli.
+    """(tipo di coda, lo stesso comando con la coda davanti al programma pesante), o None se la forma non è `SEMPLICE`.
 
-    Si aggiunge nel testo di partenza: così restano il `cd`, le variabili, le ridirezioni e la cartella di lancio."""
+    Un comando suggerito viene copiato e lanciato: nel dubbio non si suggerisce niente."""
     from tools import load_guard  # già caricato dalla misura
-    pronto = comando
-    for lavoro, parole in reversed(_lanci(comando)):
-        if lavoro == "coda":
-            continue
-        if not (isinstance(parole[0], Parola) and load_guard.coda_accetta(parole)):
-            return ""
-        posto = parole[0].posto
-        pronto = pronto[:posto] + load_guard.prefisso_coda(CODA[lavoro], RADICE) + pronto[posto:]
-    return pronto
+    forma = SEMPLICE.fullmatch(comando.strip())
+    if not forma:
+        return None
+    parole = shlex.split(forma["programma"])
+    tipo = CODA.get(_lavoro(os.path.basename(parole[0]), parole[1:]))
+    if tipo is None or not load_guard.coda_accetta(parole):
+        return None
+    return tipo, forma["prima"] + load_guard.prefisso_coda(tipo, RADICE) + forma["programma"] + forma["dopo"]
 
 
 def _cosa_fare(comando, motivo):
-    """La frase per chi è stato fermato: liberare spazio, oppure il comando pronto per la coda."""
+    """La frase per chi è stato fermato: liberare spazio, aspettare, oppure il comando pronto per la coda."""
     from tools import load_guard  # già caricato dalla misura
     if motivo.startswith(load_guard.DISCO_PIENO):
         return f"Il disco è troppo pieno ({motivo}): libera spazio, poi rilancia il comando. Aspettare o mettersi in coda non basta."
-    pronto = _in_coda(comando)
-    if pronto:
-        come = f"Oppure mettilo in coda, parte da solo quando si libera. Comando pronto, dalla stessa cartella:\n{pronto}"
-    else:
-        tipo = next(CODA[lavoro] for lavoro, _ in _lanci(comando) if lavoro != "coda")
-        come = (f"Oppure mettilo in coda: subito prima del programma pesante scrivi «{load_guard.prefisso_coda(tipo, RADICE)}». "
-                "La coda non accetta simboli come $ * ( ) e virgolette dentro gli argomenti.")
-    return f"Il Mac è troppo occupato ({motivo}): aspetta e riprova più tardi. {come}"
+    fermo = f"Il Mac è troppo occupato ({motivo}): aspetta e riprova più tardi."
+    if "casa" in _lavori(comando):
+        return fermo
+    in_coda = _in_coda(comando)
+    if in_coda is None:
+        return (f"{fermo} Per avere il comando pronto per la coda, lancia un solo programma pesante alla volta, "
+                "con un comando semplice e i nomi dei file scritti per intero.")
+    tipo, pronto = in_coda
+    consiglio = " Se ti bastano poche prove, lancia solo quelle: tutte insieme le fa la copia pubblica." if tipo == "suite" else ""
+    return (f"{fermo}{consiglio} Oppure mettilo in coda: parte da solo quando il Mac si libera. "
+            f"Ha al massimo {load_guard.secondi_massimi(tipo) // 60} minuti per finire: se ne servono di più, aspetta. "
+            f"Comando pronto, dalla stessa cartella:\n{pronto}")
 
 
 def da_evento(evento):
