@@ -55,7 +55,7 @@ class RoleRenderTest(unittest.TestCase):
 
     def test_render_vuoto_e_troncato(self):
         self.assertEqual(skills.render([]), "")
-        grandi = [{"name": "uno", "body": "riga\n" * 50}, {"name": "due", "body": "x"}]
+        grandi = [{"name": "uno", "body": "riga\n" * 50, "casa": True}, {"name": "due", "body": "x", "casa": True}]
         testo = skills.render(grandi, max_chars=60)
         self.assertTrue(testo.startswith("Skill da seguire:"))
         self.assertLessEqual(len(testo), 60)

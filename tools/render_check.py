@@ -1,9 +1,30 @@
 """Verifica la pagina renderizzata in Chrome: difetti che il QA gratuito non vede leggendo il codice.
 
 Usa il Chrome installato sul Mac. Se non c'è, o se Playwright manca, non controlla niente (lista vuota).
+
+Il «clicca a caso» (O16) tocca i comandi di una pagina e scrive cose assurde nei campi:
+    python -m tools.render_check clic <pagina.html> [--seme 1]
+    python -m tools.render_check clic --ufficio          (ufficio con dati finti, anche la pagina /git)
+La pagina si apre da un piccolo server usa e getta (solo 127.0.0.1, porta a caso), così funzionano anche
+le pagine fatte di più file. Il server dà solo i file della cartella della pagina, mai quelli nascosti.
+Gira anche con il browser di Playwright (Linux); CLIC_CHROME indica un altro programma Chrome.
+Esce con 0 (verde), 1 (rosso) o 3 (non provato).
 """
+import argparse
+import contextlib
+import functools
+import json
 import logging
+import os
+import random
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 log = logging.getLogger(__name__)
 
@@ -394,3 +415,375 @@ def render_problems(worktree: Path | str, page_name: str = "index.html", cards_n
         log.warning("controllo della pagina renderizzata non riuscito: %s", err)
         return []
     return problems
+
+
+# =======================================================================================
+# Il «clicca a caso» (O16)
+# =======================================================================================
+
+COMANDI = ("button, a[href], input:not([type=hidden]):not([type=file]), textarea, select, summary, "
+           "[role=button], [role=tab], [onclick]")
+
+# per ogni comando che si può toccare adesso: la sua posizione fra tutti, il tipo e un nome leggibile
+ELENCO_SCRIPT = """() => [...document.querySelectorAll('__COMANDI__')].map((e, posto) => {
+  const r = e.getBoundingClientRect();
+  if (!r.width || !r.height || e.disabled || getComputedStyle(e).visibility === 'hidden') return null;
+  const nome = (e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.id || e.name || '')
+    .trim().replace(/\\s+/g, ' ').slice(0, 40);
+  const tipo = e.tagName === 'INPUT' ? e.type : e.tagName.toLowerCase();
+  return {posto, tipo, nome};
+}).filter(Boolean)""".replace("__COMANDI__", COMANDI)
+
+NASCOSTA = "la pagina è tutta nascosta"
+PAGINA_CRUSCOTTO = "/git"  # la seconda pagina dell'ufficio
+
+# pagina bianca o tutta nascosta, oppure testo tagliato dal bordo destro (non conta quello dentro un riquadro che scorre)
+GUASTI_SCRIPT = """() => {
+  const out = [], w = document.documentElement.clientWidth, body = document.body;
+  if (!body || (!body.innerText.trim() && !body.querySelector('img,canvas,svg,video,input,button'))) return ['la pagina è bianca'];
+  const inVista = (e, r) => r.width > 1 && r.height > 1 && e.checkVisibility({opacityProperty: true, visibilityProperty: true});
+  const testoInVista = () => {
+    const nodi = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    for (let t = nodi.nextNode(); t; t = nodi.nextNode()) {
+      const pezzo = document.createRange(); pezzo.selectNodeContents(t);
+      if (t.textContent.trim() && inVista(t.parentElement, pezzo.getBoundingClientRect())) return true;
+    }
+    return false;
+  };
+  if (![...body.querySelectorAll('img,canvas,svg,video,iframe,input,button,select,textarea')]
+      .some(e => inVista(e, e.getBoundingClientRect())) && !testoInVista()) return ['__NASCOSTA__'];
+  if (document.documentElement.scrollWidth > w + 2) out.push('la pagina scorre di lato: qualcosa esce dallo schermo');
+  const riparato = e => { for (let n = e; n && n !== body; n = n.parentElement) {
+    if (/auto|scroll|hidden|clip/.test(getComputedStyle(n).overflowX) && n.getBoundingClientRect().right <= w + 2) return true; }
+    return false; };
+  const giro = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  for (let t = giro.nextNode(); t; t = giro.nextNode()) {
+    const e = t.parentElement, testo = t.textContent.trim();
+    if (!testo || !e.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+    const pezzo = document.createRange(); pezzo.selectNodeContents(t);
+    const r = pezzo.getBoundingClientRect();
+    if (r.width > 1 && r.left < w && r.right > w + 2 && !riparato(e)) {
+      out.push(`un testo esce dallo schermo: "${testo.slice(0, 40)}"`); break; }
+  }
+  return out;
+}""".replace("__NASCOSTA__", NASCOSTA)
+
+NUMERI = ("-1", "0", "-999999999", "999999999999", "0.0000001", "1e308")
+TESTI = ("", "   ", "x" * 3000, "<img src=x onerror=alert(1)>", "'\";--{}[]%s\\", "😀🔥 مرحبا", "-1", "null")
+SCRITTURA = ("text", "search", "textarea", "email", "password", "tel", "url", "number", "range", "date")
+
+
+def apri_browser(p, casa: str = ""):
+    """Chrome del Mac se c'è, altrimenti il browser di Playwright: stessi comandi su Mac e Linux.
+
+    `casa` (nome:porta) è l'unico indirizzo che il browser può raggiungere.
+    """
+    programma = os.getenv("CLIC_CHROME") or (CHROME if Path(CHROME).exists() else None)
+    # Un messaggio mandato mentre la pagina si chiude salta i controlli sulle richieste: per questo è il browser
+    # intero a passare da un proxy che non esiste (porta 9), anche per questo computer. Si salta solo `casa`.
+    eccezioni = "<-loopback>" + (f";{casa}" if casa else "")
+    opzioni: dict = {"args": ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                        "--proxy-server=http://127.0.0.1:9", f"--proxy-bypass-list={eccezioni}",
+                        # senza aggiornamenti: il browser, di suo, chiamava i server di Google
+                        "--disable-background-networking", "--disable-component-update"]}
+    if programma:
+        opzioni["executable_path"] = programma
+    return p.chromium.launch(**opzioni)
+
+
+class _Guardiano:
+    """Raccoglie i guasti (ognuno con il gesto che lo ha fatto uscire) e tiene le richieste in casa."""
+
+    def __init__(self, indirizzo: str):
+        parti = urllib.parse.urlsplit(indirizzo)
+        self.casa = (parti.scheme, parti.netloc)
+        self.gesto = "apertura della pagina"
+        self.errori: dict = {}
+        self.fermate = 0
+        self.finte = 0
+        self.rilanci = 0
+
+    def mio(self, url: str) -> bool:
+        parti = urllib.parse.urlsplit(url)
+        return parti.scheme in ("data", "blob", "about") or (parti.scheme, parti.netloc) == self.casa
+
+    def guasto(self, testo: str) -> None:
+        self.errori.setdefault(testo[:300], self.gesto)
+
+    def rotta(self, rotta) -> None:
+        richiesta = rotta.request
+        if not self.mio(richiesta.url):
+            self.fermate += 1
+            # un cambio di pagina verso fuori riceve «niente di nuovo»: si resta dove si era
+            return rotta.fulfill(status=204) if richiesta.is_navigation_request() else rotta.abort()
+        if richiesta.method not in ("GET", "HEAD"):
+            self.finte += 1  # rilanci, pubblicazioni, «Ferma tutto»: mai al programma vero
+            self.rilanci += urllib.parse.urlsplit(richiesta.url).path == "/api/rilancia"
+            return rotta.fulfill(status=200, content_type="application/json",
+                                 body=json.dumps({"ok": True, "testo": "Prova: non ho fatto niente."}))
+        return rotta.continue_()
+
+    def console(self, messaggio) -> None:
+        dove = (messaggio.location or {}).get("url") or ""
+        if messaggio.type == "error" and (not dove or self.mio(dove)):
+            self.guasto(f"errore nella console: {messaggio.text}")
+
+    def risposta(self, risposta) -> None:
+        if risposta.status >= 400 and self.mio(risposta.url):
+            self.guasto(f"risposta di errore {risposta.status} da {urllib.parse.urlsplit(risposta.url).path}")
+
+    def collega(self, contesto, pagina) -> None:
+        contesto.route("**/*", self.rotta)
+        contesto.route_web_socket("**/*", lambda presa: presa.close())
+        pagina.on("console", self.console)
+        pagina.on("pageerror", lambda errore: self.guasto(f"errore nel programma della pagina: {errore}"))
+        pagina.on("response", self.risposta)
+        pagina.on("dialog", lambda finestra: finestra.accept())
+        pagina.on("popup", lambda nuova: nuova.close())
+
+    def guarda(self, pagina) -> None:
+        trovati = pagina.evaluate(GUASTI_SCRIPT)
+        if NASCOSTA in trovati:
+            pagina.wait_for_timeout(800)  # una dissolvenza fra due schermate non è un guasto: si riguarda
+            trovati = pagina.evaluate(GUASTI_SCRIPT)
+        for testo in trovati:
+            self.guasto(testo)
+
+
+def _gesto(pagina, caso: random.Random, comandi: list, toccati: set) -> tuple:
+    """Sceglie un gesto: la sua descrizione e la funzione che lo fa. Il caso viene tutto dal seme."""
+    if caso.random() < 0.08:
+        return "tasto Esc", lambda: pagina.keyboard.press("Escape")
+    # tre volte su quattro un comando mai toccato, se ce n'è: così il robot arriva anche a quelli rari
+    nuovi = [c for c in comandi if (c["tipo"], c["nome"]) not in toccati]
+    scelto = caso.choice(nuovi if nuovi and caso.random() < 0.75 else comandi)
+    toccati.add((scelto["tipo"], scelto["nome"]))
+    tipo, nome = scelto["tipo"], scelto["nome"]
+
+    def elemento():
+        return pagina.locator(COMANDI).nth(scelto.get("posto", 0))
+
+    if tipo in SCRITTURA:
+        valore = caso.choice(NUMERI if tipo in ("number", "range") else TESTI)
+        corto = valore if len(valore) <= 30 else f"{valore[:10]}… ({len(valore)} segni)"
+        return f"scrivo «{corto}» in {tipo} «{nome}»", lambda: elemento().fill(valore, timeout=500)
+    if tipo == "select":
+        voce = caso.randrange(4)
+        return f"scelgo la voce {voce + 1} di «{nome}»", lambda: elemento().select_option(index=voce, timeout=500)
+    return f"tocco {tipo} «{nome}»", lambda: elemento().click(timeout=500)
+
+
+def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, gesti: int, finito,
+           storia: list, toccati: set) -> None:
+    """Aggiunge gesti a `storia` finché ne contiene `gesti`."""
+    while len(storia) < gesti and not finito():
+        comandi = pagina.evaluate(ELENCO_SCRIPT)
+        if not comandi:
+            pagina.goto(indirizzo, wait_until="load")  # pagina senza comandi: si torna all'inizio
+            comandi = pagina.evaluate(ELENCO_SCRIPT)
+        if not comandi:
+            break
+        nome, azione = _gesto(pagina, caso, comandi, toccati)
+        guardiano.gesto = f"gesto {len(storia) + 1}: {nome}"
+        try:
+            azione()
+        except Exception:  # noqa: BLE001 - coperto, sparito o non scrivibile: non è un guasto della pagina
+            nome += " (non riuscito)"
+        storia.append(nome)
+        pagina.wait_for_timeout(120)
+        guardiano.guarda(pagina)
+
+
+def _apri(pagina, guardiano: _Guardiano, indirizzo: str) -> None:
+    pagina.goto(indirizzo, wait_until="load")
+    pagina.wait_for_timeout(1500)
+    guardiano.guarda(pagina)
+
+
+def _non_provato(seme: int, motivo: str) -> dict:
+    return {"ok": None, "seme": seme, "gesti": 0, "errori": [], "storia": [],
+            "riga": f"Clic a caso: NON PROVATO ({motivo})"}
+
+
+def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float = 60.0,
+                orologio=time.monotonic, altre: tuple = ()) -> dict:
+    """Apre `indirizzo` su uno schermo da telefono e fa fino a `gesti` gesti a caso, per al massimo `secondi`.
+
+    `altre` sono pagine in più dello stesso sito (percorsi), ognuna con un quinto dei gesti in aggiunta.
+    `ok` è True (nessun guasto), False (guasti, ognuno con il gesto e il seme) o None (non provato).
+    """
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return _non_provato(seme, "manca Playwright")
+    guardiano = _Guardiano(indirizzo)
+    try:
+        with sync_playwright() as p:
+            browser = apri_browser(p, guardiano.casa[1])
+            try:
+                contesto = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True,
+                                               service_workers="block", accept_downloads=False)
+                pagina = contesto.new_page()
+                guardiano.collega(contesto, pagina)
+                _apri(pagina, guardiano, indirizzo)
+                limite = orologio() + secondi
+                # caso con il seme, apposta: deve ridare gli stessi gesti e non protegge nessun segreto
+                caso = random.Random(seme)  # noqa: S311
+                storia: list = []
+                toccati: set = set()
+
+                def finito() -> bool:
+                    return orologio() >= limite
+
+                _tocca(pagina, guardiano, indirizzo, caso, gesti, finito, storia, toccati)
+                for altra in altre:
+                    dove = urllib.parse.urljoin(indirizzo, altra)
+                    guardiano.gesto = f"apertura di {altra}"
+                    _apri(pagina, guardiano, dove)
+                    _tocca(pagina, guardiano, dove, caso, len(storia) + max(1, gesti // 5), finito, storia, toccati)
+            finally:
+                browser.close()
+    except Exception as err:  # noqa: BLE001 - senza un browser funzionante non si dice mai «verde»
+        log.warning("clic a caso non riuscito: %s", err)
+        return _non_provato(seme, "il browser non è partito o si è chiuso")
+    errori = [f"{testo} [{gesto}, seme {seme}]" for testo, gesto in guardiano.errori.items()]
+    diversi = len({gesto.removesuffix(" (non riuscito)") for gesto in storia})
+    return {"ok": not errori, "seme": seme, "gesti": len(storia), "diversi": diversi, "errori": errori,
+            "storia": storia, "comandi_finti": guardiano.finte, "rilanci_finti": guardiano.rilanci,
+            "richieste_fermate": guardiano.fermate,
+            "riga": f"Clic a caso: {len(storia)} gesti, {len(errori)} errori (seme {seme}), "
+                    f"gesti diversi {diversi} su {len(storia)}"}
+
+
+def _nella_cartella(percorso: Path, radice: Path) -> bool:
+    """Vero se il file sta davvero nella cartella (i collegamenti si seguono) e non è nascosto (.env, .git)."""
+    vero = percorso.resolve()
+    return vero.is_relative_to(radice) and not any(p.startswith(".") for p in vero.relative_to(radice).parts)
+
+
+class _Cartella(SimpleHTTPRequestHandler):
+    """Dà al browser i soli file della cartella della pagina."""
+
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript",
+                      ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm"}
+
+    def send_head(self):
+        # il nome chiesto deve essere il nostro: un sito aperto altrove non può farsi passare per questo
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_address[1]}":
+            return self.send_error(403)
+        radice = Path(self.directory).resolve()
+        chiesto = Path(self.translate_path(self.path))
+        candidati = [chiesto]
+        if chiesto.is_dir():
+            candidati += [chiesto / "index.html", chiesto / "index.htm"]
+        if not all(_nella_cartella(c, radice) for c in candidati):
+            return self.send_error(404)
+        if self.path == "/favicon.ico" and not chiesto.exists():
+            self.send_response(204)  # la chiede il browser, non la pagina: se manca non è un guasto
+            return self.end_headers()
+        return super().send_head()
+
+    def list_directory(self, _path):
+        return self.send_error(404)  # mai l'elenco dei file
+
+    def do_POST(self) -> None:
+        """Un comando scappato mentre la pagina si chiude non fa niente."""
+        self.close_connection = True
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_a) -> None:
+        """Il server usa e getta non scrive niente."""
+
+
+@contextlib.contextmanager
+def pagina_servita(pagina: Path):
+    """Accende un server locale sulla cartella della pagina e dà l'indirizzo con cui aprirla."""
+    pagina = pagina.resolve()
+    gestore = functools.partial(_Cartella, directory=str(pagina.parent))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), gestore)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/{urllib.parse.quote(pagina.name)}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextlib.contextmanager
+def ufficio_finto():
+    """L'ufficio vero, acceso su dati inventati: niente GitHub, niente sessioni di Claude, niente casa vera."""
+    from tools import claude_al_lavoro, git_cruscotto_gh, pr_aperte_elenco, visual_office
+    with tempfile.TemporaryDirectory() as cartella:
+        casa = Path(cartella)
+        runs = casa / "runs"
+        runs.mkdir()
+        lungo = "Aggiungere il riepilogo settimanale " + "con_un_nome_lunghissimo_senza_spazi_" * 4
+        passi = [(nodo, "end", testo) for nodo, testo in visual_office.DEMO]
+        adesso = time.time()
+        # con le ultime due compare «Rilancia»: una tace da venti minuti (ferma), una è finita in errore
+        for sessione, eventi, quando in (
+                ("Demo-20261222-100000", passi, adesso),
+                ("Demo-20261222-110000", [("Product_Manager", "start", lungo), ("QA_Agent", "errore", lungo)], adesso),
+                ("Demo-20261222-120000", [("Developer_Agent", "start", lungo)], adesso - 20 * 60),
+                ("Demo-20261222-130000", [("Developer_Agent", "error", "Il modello non risponde.")], adesso)):
+            for nodo, fase, testo in eventi:
+                visual_office.append_event(runs, {"session": sessione, "project": "Demo", "node": nodo,
+                                                  "phase": fase, "text": testo, "task": f"{sessione}: {lungo}", "ts": quando,
+                                                  "avatar": visual_office.AVATAR_OF.get(nodo, "house")})
+        indirizzo_finto = "https://example.invalid/pr/"
+        cruscotto = {"repo": "prova/finta", "aggiornato": 0,
+                     "aperte": [{"numero": 2, "titolo": "Aggiungere il riepilogo settimanale dei pasti con il totale", "bozza": True, "ci": "rosso", "sonar": "verde",
+                                 "url": indirizzo_finto + "2"}],
+                     "chiuse": [{"numero": 1, "titolo": "Prima prova", "unita": True, "url": indirizzo_finto + "1"}],
+                     "esecuzioni": [{"nome": "prove", "ramo": "ai/prova", "esito": "success",
+                                     "url": indirizzo_finto + "3"}]}
+        pubblicazione = {"lock": None, "coda": [], "commit": [], "pr_aperte": []}
+        with mock.patch.object(visual_office, "HOUSE_DIR", casa), \
+                mock.patch.object(pr_aperte_elenco, "elenco", return_value=[]), \
+                mock.patch.object(git_cruscotto_gh, "cruscotto", return_value=cruscotto), \
+                mock.patch.object(claude_al_lavoro, "sessions", return_value=[]), \
+                mock.patch.object(claude_al_lavoro, "publishing", return_value=pubblicazione):
+            server = visual_office.serve(port=0, runs_dir=runs, watch=False)
+            server.RequestHandlerClass.do_POST = _comando_finto
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                yield f"http://127.0.0.1:{server.server_address[1]}/"
+            finally:
+                server.shutdown()
+                server.server_close()
+
+
+def _comando_finto(richiesta) -> None:
+    """La casa finta non esegue comandi, nemmeno quelli che scappano al browser mentre la pagina si chiude."""
+    richiesta.close_connection = True  # il corpo del comando resta non letto
+    richiesta.send_json({"ok": True, "testo": "Prova: non ho fatto niente."})
+
+
+def main(argv: list | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Controlli sulla pagina nel browser")
+    parser.add_argument("cosa", choices=["clic"])
+    parser.add_argument("pagina", nargs="?", default="index.html")
+    parser.add_argument("--ufficio", action="store_true", help="prova l'ufficio, acceso con dati finti")
+    parser.add_argument("--seme", type=int, default=1)
+    parser.add_argument("--gesti", type=int, default=100)
+    parser.add_argument("--secondi", type=float, default=60.0)
+    args = parser.parse_args(argv)
+    altre: tuple = ()
+    if args.ufficio:
+        dove, altre = ufficio_finto(), (PAGINA_CRUSCOTTO,)
+    else:
+        dove = pagina_servita(Path(args.pagina))
+    if not args.ufficio and not Path(args.pagina).is_file():
+        esito = _non_provato(args.seme, "la pagina non c'è")
+    else:
+        with dove as indirizzo:
+            esito = clic_a_caso(indirizzo, seme=args.seme, gesti=args.gesti, secondi=args.secondi, altre=altre)
+    print(esito["riga"])
+    for errore in esito["errori"]:
+        print(f"  - {errore}")
+    return {True: 0, False: 1, None: 3}[esito["ok"]]
+
+
+if __name__ == "__main__":
+    sys.exit(main())
