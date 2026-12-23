@@ -216,7 +216,9 @@ class TestIlSottocomandoDopoUnNomeDaUnTesto(Base):
         self.assertEqual(mp.decidi("G=git; $G $X", "ai/x"), ("blocca", mp.MOTIVO_NOME_DA_TESTO))
 
     def test_senza_il_rimedio_sono_libere(self):
-        with mock.patch.object(mp, "_sotto_da_un_testo", lambda parole: False):
+        # (G91c: il giudizio sulle strade più lunghe ferma da solo chi scrive anche `origin`: qui si spegne anche lui)
+        with (mock.patch.object(mp, "_sotto_da_un_testo", lambda parole: False),
+              mock.patch.object(mp, "_giudica_le_strade", lambda *_: None)):
             liberi = [c for c in self.forme() if mp.decidi(c, "ai/x") is None]
         self.assertIn("G=git; $G $X", liberi)
         self.assertIn(f"G=git; $G $X {INVIO}", liberi)

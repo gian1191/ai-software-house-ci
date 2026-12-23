@@ -77,7 +77,9 @@ class TestLeFormeDellaNota(Base):
 
     def test_senza_il_rimedio_sono_libere(self):
         # la prova è rossa togliendo il rimedio: senza la lettura nuova le forme della nota passano tutte
-        with mock.patch.object(mp, "_valore_riletto", lambda comando: False):
+        # (G91c: il giudizio sulle strade più lunghe ne ferma da solo quasi tutte: qui si spegne anche lui)
+        with (mock.patch.object(mp, "_valore_riletto", lambda comando: False),
+              mock.patch.object(mp, "_giudica_le_strade", lambda *_: None)):
             for forma in FORME_DELLA_NOTA:
                 with self.subTest(forma=forma):
                     self.assertIsNone(mp.decidi(forma, "ai/x"), forma)
@@ -94,7 +96,8 @@ class TestOgniPuntoOgniEsecutore(Base):
 
     def test_senza_il_rimedio_molte_sono_libere(self):
         forme = tutte_le_forme()
-        with mock.patch.object(mp, "_valore_riletto", lambda comando: False):
+        with (mock.patch.object(mp, "_valore_riletto", lambda comando: False),
+              mock.patch.object(mp, "_giudica_le_strade", lambda *_: None)):  # G91c, come sopra
             liberi = [c for c in forme if mp.decidi(c, "ai/x") is None]
         self.assertGreater(len(liberi), len(forme) // 2)
         self.assertIn("bash -c \"git log '$X'\"", liberi)
