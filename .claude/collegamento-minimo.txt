@@ -644,3 +644,5 @@ tools/limite_tempo.py
 orchestrator.py
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L380, ordine G92c)
+tools/limite_tempo.py
