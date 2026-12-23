@@ -80,7 +80,7 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
     recinto revisioni_web ricrea_cartella_lavoro riferimento_git riscrittura_sicura risposta_file_intero
     safe_shell scarico_pacchetti sistema sonar_dopo_land sonar_duplicazione sonar_gate_condizioni sonar_main
     sonar_segnalazioni sovrascrivibile
-    spazio_disco stima_coda telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
+    spazio_disco stima_coda telegram_notifica telegram_testi tetto_pr titoli_pubblici unione_giudizio usi_simboli
     verde_pubblico_prova
 """.split())
 # Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
@@ -221,9 +221,63 @@ ESTENSIONI_BINARIE = (
     ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".whl", ".jar", ".docx", ".xlsx", ".pptx",  # archivi
     ".mp3", ".m4a", ".wav", ".ogg", ".mp4", ".mov", ".webm",  # suoni e filmati
     ".pdf", ".pyc", ".so", ".dylib", ".dll", ".exe", ".wasm")  # documenti chiusi e programmi già tradotti
+# G39b: .psd, .npy, .bin e .sqlite non sono in elenco per scelta. Chi è in elenco non viene più letto da chi cerca le
+# chiavi, e lì dentro una chiave può stare scritta in chiaro. Se sono troppo grandi il messaggio dice cosa fare.
 MASSIMO_COME_TESTO = 5_000_000  # byte: un file più grande non si legge, e i controlli lo dicono (rosso)
+# G39b: file di dati che al collaudatore si raccontano in una riga sola: il loro contenuto è illeggibile.
+# Serve solo per il testo da rileggere: chi cerca le chiavi li legge lo stesso.
+ESTENSIONI_DATI = (".db", ".db3", ".sqlite", ".sqlite3", ".dat", ".bin", ".npy", ".psd", ".ds_store", ".coverage")
+DATI_POCHI = 1000  # caratteri di diff: fin qui un file di dati si mostra com'è, non dà fastidio
 FILE_TOLTO = "deleted file mode "
+ESEGUIBILE_RE = re.compile(r"(?m)^(?:new file mode|new mode|index \S+) 100755$")  # nel diff: il file si può eseguire
 INDICE_RE = re.compile(r"(?m)^index [0-9a-f]+\.\.([0-9a-f]+)")  # nel diff di un file: com'era e com'è il contenuto
+
+
+def _nome_dal_titolo(titolo: str) -> str | None:
+    """Il nome del file dalla riga «diff --git a/x b/x»; None se i due nomi sono diversi (un file rinominato).
+
+    I due nomi sono uguali, quindi le due metà della riga sono lunghe uguali: funziona con qualunque nome."""
+    nomi = titolo.removeprefix("diff --git ")
+    meta = len(nomi) // 2
+    primo, secondo = nomi[:meta], nomi[meta + 1:]
+    return _nome_in_patch(secondo) if primo and primo.replace("a/", "b/", 1) == secondo else None
+
+
+def _file_nascosto(nomi: str, titolo: str, tolto: bool) -> tuple[str, bool] | None:
+    """Il file di una riga «Binary files a/x and b/x differ» (nomi: la parte in mezzo) e se quel nome è sicuro.
+
+    None se è davvero binario. G39b: se un nome contiene « and » non si capisce dove finisce il primo e comincia il
+    secondo: si potrebbe leggere un altro file al posto di quello vero. In quel caso il nome non è sicuro, le righe
+    non si cercano e il controllo resta rosso."""
+    vecchio, _, nuovo = nomi.rpartition(" and ")
+    nome = _nome_in_patch(vecchio if nuovo == "/dev/null" else nuovo)
+    # Un file può chiamarsi «x.png and /dev/null»: sembra un'immagine tolta. Vale solo se git dice che è tolta.
+    if nome.lower().endswith(ESTENSIONI_BINARIE) and (tolto or nuovo != "/dev/null"):
+        return None
+    if nomi.count(" and ") == 1:
+        return nome, True
+    vero = _nome_dal_titolo(titolo)
+    # In una rinomina i due nomi sono diversi e il titolo può ingannare: è certo solo il nome di un file tolto.
+    return vero or nomi, tolto and nome == vero
+
+
+def _file_nascosti(diff: str) -> list[tuple[str, bool]]:
+    """Come codice_nascosto, ma per ogni file dice anche se il nome è sicuro (vedi _file_nascosto)."""
+    nascosti: dict[str, bool] = {}
+    tolto, titolo = False, ""
+    for riga in diff.split("\n"):
+        riga = riga.removesuffix("\r")  # a capo di Windows
+        if riga.startswith("diff --git "):
+            tolto, titolo = False, riga
+        elif riga.startswith(FILE_TOLTO):
+            tolto = True
+        elif riga.startswith("rename to "):
+            titolo = ""  # due nomi diversi: dal titolo non se ne ricava uno, si mostra la riga di git com'è
+        elif riga.startswith(BINARIO_INIZIO) and riga.endswith(BINARIO_FINE):
+            trovato = _file_nascosto(riga[len(BINARIO_INIZIO):-len(BINARIO_FINE)], titolo, tolto)
+            if trovato:
+                nascosti.setdefault(*trovato)
+    return list(nascosti.items())
 
 
 def codice_nascosto(diff: str) -> list[str]:
@@ -235,21 +289,15 @@ def codice_nascosto(diff: str) -> list[str]:
     riga del file («\\x0c», «\\r», «\\x85»…) poteva far nascere un finto «Binary files» con il nome di un altro
     file, e _diff_leggibile metteva al posto del file cattivo il diff dell'altro: il file cattivo spariva.
     """
-    nascosti: list[str] = []
-    tolto = False
-    for riga in diff.split("\n"):
-        riga = riga.removesuffix("\r")  # a capo di Windows
-        if riga.startswith(("diff --git ", FILE_TOLTO)):
-            tolto = riga.startswith(FILE_TOLTO)
-        if not (riga.startswith(BINARIO_INIZIO) and riga.endswith(BINARIO_FINE)):
-            continue
-        vecchio, _, nuovo = riga[len(BINARIO_INIZIO):-len(BINARIO_FINE)].rpartition(" and ")
-        nome = _nome_in_patch(vecchio if nuovo == "/dev/null" else nuovo)
-        # Un file può chiamarsi «x.png and /dev/null»: sembra un'immagine tolta. Vale solo se git dice che è tolta.
-        binario = nome.lower().endswith(ESTENSIONI_BINARIE) and (tolto or nuovo != "/dev/null")
-        if not binario and nome not in nascosti:
-            nascosti.append(nome)
-    return nascosti
+    return [nome for nome, _ in _file_nascosti(diff)]
+
+
+def _cosa_fare(sicuro: bool) -> str:
+    """Per un file di cui non si vedono le righe: il motivo probabile e che cosa fare, in parole semplici."""
+    if sicuro:
+        return (f"se supera {MASSIMO_COME_TESTO} byte, toglilo dal lavoro: un file così grande lo aggiunge a mano una "
+                "persona; se è piccolo, guarda .gitattributes")
+    return "nel nome c'è « and », la parola con cui git separa due nomi: rinomina il file senza quella parola"
 
 
 def _righe_come_testo(cwd: Path, args: tuple[str, ...], nome: str) -> str | None:
@@ -278,9 +326,9 @@ def _diff_leggibile(cwd: Path, args: tuple[str, ...], diff: str) -> str:
     """
     pezzi = re.split(r"(?m)^(?=diff --git )", diff)
     for posto, pezzo in enumerate(pezzi):
-        nascosti = codice_nascosto(pezzo)
-        if len(nascosti) == 1 and not _troppo_grande(cwd, pezzo):
-            pezzi[posto] = _righe_come_testo(cwd, args, nascosti[0]) or pezzo
+        nascosti = _file_nascosti(pezzo)
+        if len(nascosti) == 1 and nascosti[0][1] and not _troppo_grande(cwd, pezzo):
+            pezzi[posto] = _righe_come_testo(cwd, args, nascosti[0][0]) or pezzo
     return "".join(pezzi)
 
 
@@ -1267,7 +1315,8 @@ def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int
     except subprocess.TimeoutExpired:
         return {"passed": False, "command": command, "exit_code": None,
                 "output": f"Test interrotti dopo {timeout} secondi."}
-    output = (res.stdout + ("\n" + res.stderr if res.stderr.strip() else "")).strip()
+    # G39b: senza i byte zero che le prove hanno stampato: questo testo va nell'archivio, che li rifiuta (vedi reset_to).
+    output = (res.stdout + ("\n" + res.stderr if res.stderr.strip() else "")).replace("\0", "").strip()
     report = {"passed": res.returncode == 0, "command": command, "exit_code": res.returncode,
               "output": output[-tail:]}
     if res.returncode != 0:
@@ -1308,27 +1357,73 @@ def extract_test_failures(output: str, limit: int = 4000) -> str:
     return text if len(text) <= limit else text[:limit // 2] + "\n[...]\n" + text[-limit // 2:]
 
 
+def _nomi_cambiati(worktree: Path, since: str) -> list[str] | None:
+    """I nomi veri dei file cambiati. Con -z git non li traduce in codici fra virgolette («"perch\\303\\251.py"»).
+
+    None se git non riesce a dare l'elenco: non vuol dire «nessun file cambiato», e chi chiede lo deve dire."""
+    res = lancia_git(worktree, "diff", "--name-only", "-z", since, "HEAD")
+    if res.returncode:
+        return None
+    return [nome for nome in res.stdout.decode("utf-8", "surrogateescape").split("\0") if nome]
+
+
+def _nome_da_mostrare(nome: str) -> str:
+    """Il nome com'è, se si legge bene; se ha un a capo o segni che non si vedono, fra apici e con i loro codici."""
+    return nome if nome.isprintable() else ascii(nome)
+
+
+def _riga_per_i_dati(worktree: Path, nome: str, pezzo: str) -> str | None:
+    """Una riga sola al posto del diff illeggibile di un file di dati; None se le righe si devono mostrare (G39b).
+
+    Nel dubbio si mostrano. Servono un'estensione da file di dati e un byte zero già nella prima riga: così un testo o
+    un programma normale con l'estensione cambiata si vede ancora. Non basta contro chi lo fa apposta: dopo una prima
+    riga con un byte zero possono esserci comandi. Per questo la riga avvisa, e dice se il file si può eseguire."""
+    if len(pezzo) <= DATI_POCHI or "\0" not in pezzo or not nome.lower().endswith(ESTENSIONI_DATI):
+        return None
+    if pezzo.split("\n", 2)[1].startswith(FILE_TOLTO):
+        return f"{_nome_da_mostrare(nome)}: file di dati, tolto\n"
+    indice = INDICE_RE.search(pezzo)
+    dati = lancia_git(worktree, "cat-file", "blob", indice[1]).stdout if indice else b""
+    if b"\0" not in dati.partition(b"\n")[0]:
+        return None
+    return (f"{_nome_da_mostrare(nome)}: file di dati, {len(dati)} byte. Il contenuto non si legge e qui non è "
+            "mostrato: se il codice lo esegue, è un problema da segnalare"
+            + (". ATTENZIONE: ha il permesso di essere eseguito\n" if ESEGUIBILE_RE.search(pezzo) else "\n"))
+
+
 def review_diff(worktree: Path, since: str, budget: int = 20000) -> str:
     """Diff per il QA: prima l'elenco di tutti i file cambiati, poi i diff file per file finché
     c'è spazio. Mai un file tagliato a metà: un diff troncato faceva credere al QA che
-    mancassero file che invece c'erano."""
+    mancassero file che invece c'erano.
+
+    G39b: ogni nome si chiede a git com'è scritto davvero (accenti, spazi, «:» o «*» compresi). Un file di cui non
+    arrivano le righe non sparisce mai in silenzio: il testo lo dice."""
     ferma_git_annidati(worktree)
     stat = git(worktree, "diff", "--stat", since, "HEAD", check=False).rstrip()
     parts, skipped, used = [], [], 0
-    for path in git(worktree, "diff", "--name-only", since, "HEAD", check=False).splitlines():
-        piece = git(worktree, "diff", since, "HEAD", "--", path, check=False).replace("\0", "")  # G39: vedi reset_to
+    nomi = _nomi_cambiati(worktree, since)
+    muti = ["tutti (git non dà nemmeno l'elenco)"] if nomi is None else []
+    for path in nomi or []:
+        piece = git(worktree, "diff", since, "HEAD", "--", f":(top,literal){path}", check=False)
+        if not piece:
+            muti.append(_nome_da_mostrare(path))
+            continue
+        piece = _riga_per_i_dati(worktree, path, piece) or piece.replace("\0", "")  # G39: vedi reset_to
         if used + len(piece) > budget:
-            skipped.append(path)
+            skipped.append(_nome_da_mostrare(path))
             continue
         parts.append(piece)
         used += len(piece)
-    if nascosti := codice_nascosto("".join(parts)):
-        raise WorkspaceError("git non mostra le righe di " + ", ".join(nascosti) + ": il QA non può giudicare un "
-                             "file che non vede (guarda .gitattributes, o se il file è troppo grande)")
+    if nascosti := _file_nascosti("".join(parts)):
+        raise WorkspaceError("il QA non può giudicare un file che non vede. Git non mostra le righe di: "
+                             + "; ".join(f"{_nome_da_mostrare(nome)} ({_cosa_fare(sicuro)})" for nome, sicuro in nascosti))
     text = f"File cambiati (tutti):\n{stat}\n\n```diff\n{''.join(parts)}```"
     if skipped:
         text += ("\n\nEsistono e sono cambiati, ma il diff non entra nello spazio: "
                  + ", ".join(skipped) + ". Non considerarli mancanti.")
+    if muti:
+        text += ("\n\nATTENZIONE: questi file sono cambiati, ma git non riesce a mostrare le loro righe: "
+                 + ", ".join(muti) + ". Nessuno le ha rilette: segnalalo come problema, non darle per buone.")
     return text
 
 
@@ -1700,8 +1795,9 @@ SECRET_PATTERNS = [
     ("indirizzo con dentro un segreto", re.compile(
         r"\b[A-Za-z][A-Za-z0-9+.-]{1,20}://[^\s:/@\"'`]{1,100}:([^\s/@\"'`]{3,200})@")),
     ("intestazione Bearer", re.compile(r"\bBearer\s{1,5}([A-Za-z0-9_.=+/-]{16,400})")),
+    # G39b: si parte dalla parola, non dalle lettere che ha davanti: trova le stesse chiavi e non rilegge 60 volte la riga.
     ("valore assegnato a un nome da segreto", re.compile(
-        r"(?i)[\w.-]{0,60}(?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20}[\"']([^\"'\s]{16,200})[\"']")),
+        r"(?i)(?:api[_-]?key|secret|password|passwd|token)[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20}[\"']([^\"'\s]{16,200})[\"']")),
     # Righe di .env e di shell senza virgolette: nome in maiuscolo, valore con almeno una cifra fino a fine riga.
     ("valore senza virgolette dato a un nome da segreto", re.compile(
         r"(?<![\w.])(?:export\s{1,5})?[A-Z][A-Z0-9_]{0,60}(?:API_?KEY|SECRET|PASSWORD|PASSWD|TOKEN)[A-Z0-9_]{0,60}"
@@ -1712,12 +1808,20 @@ SECRET_PATTERNS = [
 PLACEHOLDER_RE = re.compile(r"(?i)x{4,}|\*{4,}|\.{3}|<|\$\{|\{[^{}]{1,60}\}|your|example|esempio|changeme|placeholder")
 
 
+# G39b: una riga più lunga di così (caratteri) non si esamina e il controllo è rosso: non può tenere ferma la casa.
+MASSIMO_RIGA = 1_000_000
+RIGA_TROPPO_LUNGA = (f"riga con più di {MASSIMO_RIGA} caratteri: non si può controllare, può nascondere una chiave. "
+                     "Va divisa in righe più corte, o il file va tolto dal lavoro")
+
+
 def _tipo_segreto(riga: str) -> str | None:
     """Il tipo della prima chiave vera nella riga, o None (i valori finti da esempio non contano).
 
     G39: i byte zero non si vedono e si saltano: messi in mezzo a una chiave (o fra tutte le lettere, come nei testi
     a due byte di Windows) la spezzerebbero."""
     riga = riga.replace("\0", "")
+    if len(riga) > MASSIMO_RIGA:
+        return RIGA_TROPPO_LUNGA
     for kind, pattern in SECRET_PATTERNS:
         match = pattern.search(riga)
         if match and not PLACEHOLDER_RE.search(match.group(match.lastindex or 0)):
@@ -1759,9 +1863,9 @@ def find_secrets(diff: str, words: list[str] | None = None) -> list[dict]:
                Default None -> comportamento invariato (solo rilevamento secrets/chiavi).
     """
     found, path, line_no = [], None, 0
-    for nascosto in codice_nascosto(diff):  # B87: righe che non si vedono non si possono dire pulite
-        found.append({"file": nascosto, "line": 0,
-                      "kind": "file che git non mostra: le righe nuove non si possono leggere"})
+    for nascosto, sicuro in _file_nascosti(diff):  # B87: righe che non si vedono non si possono dire pulite
+        found.append({"file": nascosto, "line": 0, "kind": "file che git non mostra: le righe nuove non si possono "
+                      f"leggere. Che cosa fare: {_cosa_fare(sicuro)}"})
     words_lower = [w.lower() for w in words] if words else []
     for path, line_no, line in _righe_aggiunte(diff):
         if line is None:

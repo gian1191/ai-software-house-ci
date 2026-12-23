@@ -234,6 +234,27 @@ class TestoTest(unittest.TestCase):
                 self.assertIn(("parola-vietata", 4, parola), casi)
                 self.assertEqual({c for c, _, _ in casi}, {"parola-vietata"})
 
+    def test_indirizzo_di_casa_seguito_da_un_segno_e_da_altre_cifre(self):
+        """K89c: si segnala anche il numero che finisce al segno: se quello lungo è fra gli ammessi, il file si ferma."""
+        def casa(numero):
+            return ".".join(("192", "168", "1", numero))
+
+        def spezzato(numero, segno="\u200b"):
+            return casa(numero).replace(".", f".{segno}", 1)
+
+        casi = {f"{spezzato('7')}\0003": ("7", "73"), f"{spezzato('7', chr(0))}\0003": ("7", "73"),
+                f"{spezzato('7')}\u200b7\0008": ("7", "77", "778"),
+                f"{spezzato('7')}\U000e01007\0008": ("7", "77", "778"),  # un selettore spezza, non separa
+                f"{spezzato('7')}\0{spezzato('8')}": ("7", "7192", "8")}
+        for forma, numeri in casi.items():
+            with self.subTest(forma=ascii(forma)):
+                trovati = scansiona({"n.md": f"uno\n{forma}\n".encode()})
+                self.assertEqual(sorted((t[0], t[2], t[3]) for t in trovati),
+                                 [("parola-vietata", 2, casa(n)) for n in numeri])
+                lungo = scanner.impronta("parola-vietata", "n.md", casa(max(numeri, key=len)))
+                rimasti = scansiona({"n.md": f"uno\n{forma}\n".encode()}, ammessi=[lungo])
+                self.assertIn(casa("7"), [t[3] for t in rimasti])
+
     def test_selettore_di_forma_in_mezzo_e_segno_di_controllo_dopo(self):
         """K89c: i selettori da U+E0100 a U+E01EF spezzano la parola, e non per questo la nascondono."""
         rete = "tail" + "0a1b2c"

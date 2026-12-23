@@ -6,6 +6,8 @@ prove `osascript` nel PATH è quello finto di tools/senza_notifiche (lo ereditan
 C95: con il vero subprocess.run la notifica ha un tempo massimo (TEMPO_NOTIFICA, come Telegram): se il programma non
 torna si va avanti e lo si scrive nel registro (stderr), così chi chiama non resta fermo per minuti.
 G51: dove il programma delle notifiche del Mac non c'è (Oracle, cloud) l'avviso va lo stesso a Telegram.
+G51b: lì, se manca lo script di Telegram del Mac, lo manda tools/telegram_notifica.py (chiave solo nell'ambiente); e
+`manda` risponde la verità: vero solo se l'avviso è partito da almeno una delle due strade.
 """
 from __future__ import annotations
 
@@ -33,6 +35,8 @@ def zittisci(ambiente=os.environ) -> None:
 _NOTIFICA = "display notification "
 _CON_TITOLO = ' with title "'
 TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"
+CHIAVI_TELEGRAM = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")  # come tools/telegram_notifica.CHIAVI
+RADICE = Path(__file__).resolve().parent.parent
 TEMPO_NOTIFICA = 10  # secondi
 
 
@@ -57,37 +61,61 @@ def _da_script(script: str) -> tuple[str, str] | None:
     return titolo, testo
 
 
-def verso_telegram(comando: list[str], esegui=subprocess.run) -> None:
-    """Gira la stessa notifica allo script Telegram (che filtra e raggruppa). Mai un errore verso chi chiama."""
+def _programma_telegram() -> list[str] | None:
+    """Chi manda su Telegram: lo script del Mac (che filtra e raggruppa) o, dove non c'è, quello del progetto se nell'ambiente
+    ci sono le chiavi. None se qui non c'è né l'uno né l'altro."""
+    if TELEGRAM.exists():
+        return [str(TELEGRAM)]
+    if all(os.environ.get(nome) for nome in CHIAVI_TELEGRAM):
+        return [sys.executable, "-m", "tools.telegram_notifica"]
+    return None
+
+
+def verso_telegram(comando: list[str], esegui=subprocess.run) -> bool | None:
+    """Gira la stessa notifica a Telegram: vero se è partita, falso se no, None se qui Telegram non c'è (o non è una
+    notifica, o siamo dentro le prove). Mai un errore verso chi chiama."""
     from tools import notifica_cliccabile
 
     voce = notifica_cliccabile.voce(comando) or titolo_e_testo(comando)
-    if not voce or not TELEGRAM.exists() or sotto_prova():
-        return
+    programma = _programma_telegram()
+    if not voce or not programma or sotto_prova():
+        return None
     try:
-        esegui([str(TELEGRAM), "invia", *voce], check=False, timeout=10, capture_output=True)
+        esito = esegui([*programma, "invia", *voce], check=False, timeout=TEMPO_NOTIFICA, capture_output=True, cwd=str(RADICE))
     except (OSError, subprocess.SubprocessError):
-        pass
+        return False
+    return notifica_cliccabile.riuscito(esito)
 
 
-def manda(comando: list[str], esegui=None, **opzioni) -> None:
-    """Esegue il comando di notifica; con il vero subprocess dentro le prove non fa niente."""
+_DOVE = {True: "l'avviso va solo a Telegram", False: "e Telegram non l'ha preso: avviso non mandato",
+         None: "e manca anche Telegram: avviso non mandato"}
+
+
+def manda(comando: list[str], esegui=None, **opzioni) -> bool:
+    """Esegue il comando di notifica e dice se l'avviso è partito (sul Mac o su Telegram); con il vero subprocess
+    dentro le prove non fa niente, e risponde di no."""
+    from tools import notifica_cliccabile
+
     esegui = esegui or subprocess.run
-    if esegui in _VERI and sotto_prova():
-        return
-    if esegui in _VERI:
-        try:
-            _manda_cliccabile(comando, esegui, **opzioni)
-        except OSError:  # niente notifiche del Mac su questo computer: l'avviso non deve perdersi per questo
-            dove = "l'avviso va solo a Telegram" if TELEGRAM.exists() else "e manca anche Telegram: avviso non mandato"
-            print(f"notifica: {Path(comando[0]).name} qui non parte, {dove}", file=sys.stderr)
-        verso_telegram(comando)
-    else:
-        esegui(comando, **opzioni)
+    if esegui not in _VERI:
+        return notifica_cliccabile.riuscito(esegui(comando, **opzioni))
+    if sotto_prova():
+        return False
+    try:
+        sul_mac = _manda_cliccabile(comando, esegui, **opzioni)
+    except OSError:  # niente notifiche del Mac su questo computer: l'avviso non deve perdersi per questo
+        sul_mac = False
+    su_telegram = verso_telegram(comando)
+    if not sul_mac:
+        print(f"notifica: {Path(comando[0]).name} qui non parte, {_DOVE[su_telegram]}", file=sys.stderr)
+    elif su_telegram is False:
+        print("notifica: arrivata sul Mac, ma Telegram non l'ha presa", file=sys.stderr)
+    return bool(sul_mac or su_telegram)
 
 
-def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> None:
-    """Con terminal-notifier il clic apre il testo completo in Visual Studio Code; senza, il vecchio osascript."""
+def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> bool:
+    """Con terminal-notifier il clic apre il testo completo in Visual Studio Code; senza, il vecchio osascript.
+    Vero se il programma è finito bene."""
     from tools import notifica_cliccabile
 
     if esegui is subprocess.run:  # Popen non aspetta: il tempo massimo vale solo per run
@@ -96,11 +124,11 @@ def _manda_cliccabile(comando: list[str], esegui, **opzioni) -> None:
     try:
         if nuovo:
             try:
-                esegui(nuovo, **opzioni)
-                return
+                return notifica_cliccabile.riuscito(esegui(nuovo, **opzioni))
             except OSError:
                 pass
-        esegui(comando, **opzioni)
+        return notifica_cliccabile.riuscito(esegui(comando, **opzioni))
     except subprocess.TimeoutExpired as scaduto:
         print(f"notifica: {Path(scaduto.cmd[0]).name} non è tornato entro {scaduto.timeout:g} secondi, vado avanti",
               file=sys.stderr)
+        return False

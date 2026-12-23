@@ -72,13 +72,13 @@ NOMI_VIETATI = (r"(?i)(^|/)(\.env(\.(?!example|sample|template|esempio)[^/]*)?|\
                 r"|credentials(\.json)?|cookies\.txt|[^/]+\.(pem|p12|pfx|key|keychain|mobileprovision|ovpn))$")
 OPACHI = r"(?i)\.(db|sqlite3?|7z|rar|dmg|iso|pages|numbers|keynote|doc|xls|ppt|pkl|bin|wallet|kdbx)$"
 # Segni che non si vedono ma che Unicode non mette fra quelli «di formato» (Cf): riempitivi e selettori di forma.
-INVISIBILI = frozenset("\u115f\u1160\u3164\uffa0\u034f\u17b4\u17b5\u180b\u180c\u180d\u180f") | frozenset(
-    map(chr, range(0xFE00, 0xFE10)))
+INVISIBILI = frozenset("\u115f\u1160\u3164\uffa0\u034f\u17b4\u17b5\u180b\u180c\u180d\u180f") | {
+    chr(c) for c in (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0))}
 # K89b: segni che non si vedono ma che per una regola separano due parole: quelli di controllo (Cc), quelli che
-# circondano una lettera (Me), il braille vuoto e i gruppi che Unicode tiene riservati ai segni senza disegno
-# (nell'ultimo ci sono anche gli altri selettori di forma, da U+E0100 a U+E01EF).
+# circondano una lettera (Me), il braille vuoto e i posti che Unicode tiene riservati (Cn).
 CATEGORIE_CHE_SEPARANO = frozenset(("Cc", "Me"))
-CHE_SEPARANO = frozenset(map(chr, (0x2800, 0x2065, *range(0xFFF0, 0xFFF9), *range(0xE0000, 0xE1000))))
+CHE_SEPARANO = frozenset("\u2800") | {
+    c for c in map(chr, (0x2065, *range(0xFFF0, 0xFFF9), *range(0xE0000, 0xE1000))) if unicodedata.category(c) == "Cn"}
 A_CAPO_E_TAB = frozenset("\n\t")  # sono segni di controllo, ma separano le parole e contano le righe: restano
 MINIMO_PAROLA = 3  # come in pubblico_giro: sotto le tre lettere una parola privata non si cerca
 MINIMO_SENZA_ACCENTI = 4  # una parola più corta, senza accenti, somiglia a troppe parole comuni
@@ -259,24 +259,28 @@ def cerca_parola(forma, parola):
     return m.start() if m else -1
 
 
-def riletture(testo):
-    """K89c: un segno che non si vede può spezzare una parola, stare fra due parole, o fare tutte e due le cose.
+def riletture(testo, quali, al_posto):
+    """K89b: un segno che non si vede può spezzare una parola (e allora si toglie) oppure stare fra due parole.
 
-    Il testo si rilegge con SEGNO al suo posto, e chi cerca decide posto per posto se saltarlo o contarlo come spazio.
-    Dà la coppia (testo con SEGNO, lo stesso senza accenti), o niente se di quei segni non ce ne sono.
+    Il testo si rilegge con `al_posto` dove ci sono i segni per cui `quali` è vero. Con uno spazio, quei segni separano
+    e basta. K89c: con SEGNO, chi cerca decide posto per posto se saltarlo o contarlo come spazio.
+    Dà la coppia (testo riletto, lo stesso senza accenti), o niente se di quei segni non ce ne sono.
     """
-    segni = {ord(c): SEGNO for c in set(testo) if non_si_vede(c)}
+    segni = {ord(c): al_posto for c in set(testo) if quali(c)}
     if segni:
         letto = come_si_legge(testo.translate(segni))
         yield letto, senza_accenti(letto)
 
 
 def regola_con_segni(regola):
-    """K89c: la stessa regola, che però accetta SEGNO dopo ogni carattere. Capisce solo quello che c'è in PAROLE."""
+    """K89c: la stessa regola, che però accetta SEGNO dopo ogni carattere. Capisce solo quello che c'è in PAROLE.
+
+    Una fila di cifre senza misura (`+`) invece si ferma al primo SEGNO: quella più lunga la dà il testo ripulito.
+    """
     inizio = "(?i)"
 
     def pezzo_con_segni(m):
-        return m[0] if m[0] in (r"\b", "|") else f"(?:{m[1]}{SEGNO}*){m[2] or ''}"
+        return m[0] if m[0] in (r"\b", "|") or m[2] == "+" else f"(?:{m[1]}{SEGNO}*){m[2] or ''}"
 
     return inizio + re.sub(r"(\[[^\]]+\]|\\?.)(\{\d+\}|\+)?", pezzo_con_segni, regola.removeprefix(inizio))
 
@@ -357,9 +361,10 @@ def casi_nel_testo(testo, percorso, personali):
         if luhn(m.group()) and re.sub(r"\D", "", m.group()) not in CARTE_DI_PROVA:
             yield "carta", m.start(), m.group()
     letto = come_si_legge(testo)
-    ripulito, con_segni = (letto, senza_accenti(letto)), list(riletture(testo))
+    ripulito, con_segni = (letto, senza_accenti(letto)), list(riletture(testo, non_si_vede, SEGNO))
     gia_visti = set()
-    for regola, coppia in [(PAROLE, ripulito), *((PAROLE_CON_SEGNI, coppia) for coppia in con_segni)]:
+    for regola, coppia in [*((PAROLE, coppia) for coppia in (ripulito, *riletture(testo, separa, " "))),
+                           *((PAROLE_CON_SEGNI, coppia) for coppia in con_segni)]:
         trovati = [caso for forma in coppia for caso in parole_fisse(testo, forma, regola)]
         yield from (("parola-vietata", *caso) for caso in trovati if caso not in gia_visti)
         gia_visti.update(trovati)
