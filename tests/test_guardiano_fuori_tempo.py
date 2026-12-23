@@ -20,8 +20,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import warnings
 from pathlib import Path
 from unittest import mock
 
@@ -36,6 +38,10 @@ FOGLI = (".claude/settings.json", "tools/hooks/settings.esempio.json")
 TEMPO_MASSIMO = 30  # secondi: più di così, nel foglio, non è «corto»
 EVENTO = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "timeout": 999, "SECONDI": 999,
                      "tool_input": {"command": "echo ciao", "timeout": 999}})
+
+# Con un altro filo acceso (le prove lanciate tutte insieme) Python 3.12+ avvisa che `os.fork` è rischioso: non è il
+# guardiano che scrive. Si spegne solo quell'avviso: qualunque altra lettera su stderr resta e fa rossa la prova.
+AVVISO_FORK = r".*multi-threaded, use of fork\(\)"
 
 # Quattro modi di non finire mai. «conto» sta dentro una sola istruzione scritta in C: Python non riprende mai la mano.
 SENZA_FINE = {
@@ -253,9 +259,20 @@ class DentroIlProcesso(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "stdin", io.StringIO(EVENTO)), mock.patch.object(sys, "stdout", out), \
                 mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "argv", ["finto.py"]), \
-                self.assertRaises(SystemExit) as uscita:
+                warnings.catch_warnings(), self.assertRaises(SystemExit) as uscita:
+            warnings.filterwarnings("ignore", message=AVVISO_FORK, category=DeprecationWarning)
             comune.esegui(da_evento, nel_dubbio=nel_dubbio)
         return uscita.exception.code, out.getvalue(), err.getvalue()
+
+    def test_l_avviso_di_python_sul_fork_non_conta(self):
+        basta = threading.Event()
+        filo = threading.Thread(target=basta.wait)
+        filo.start()
+        self.addCleanup(filo.join)
+        self.addCleanup(basta.set)
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")  # acceso come quando gira sotto unittest, con qualunque lanciatore
+            self.assertEqual(self.esegui(lambda _e: None), (0, "", ""))
 
     def test_fuori_tempo(self):
         with mock.patch.object(comune, "SECONDI", 0.2):
