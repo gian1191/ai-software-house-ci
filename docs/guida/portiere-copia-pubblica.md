@@ -100,3 +100,8 @@ Sul Mac girano ancora i programmi vecchi: lo scambio con un richiamo di una riga
 tuo sì. Prima dello scambio, e prima di lanciare `installa` della sentinella, va scritto sul Mac il file
 `parole-private.txt` con le parole che il vecchio programma aveva scritte dentro il codice. Se ce ne dimentichiamo
 non esce niente: il portiere resta fermo e lo dice.
+
+## Aggiornamento del 23/12: giro della copia pubblica
+- L'avviso «controlli rossi» non conta i controlli saltati (975, `tools/pubblico_giro.py`). Esempio: uno verde e uno saltato vuol dire verde.
+- Nei controlli automatici c'è un passo che cerca i difetti di sicurezza conosciuti nei programmi di altri che la casa usa (1005, `tools/pacchetti_difetti.py`). Esempio: un difetto nuovo fa diventare rosso il controllo.
+- Il portiere riconosce più modi di scrivere una parola privata (1061, `tools/pubblico_scanner.py`). Esempio: se la trova, non fa uscire niente.

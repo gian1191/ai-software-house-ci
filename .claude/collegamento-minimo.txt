@@ -688,3 +688,23 @@ docs/guida/recinto.md
 docs/architettura/05-qualita-e-rilascio.md
 docs/architettura/08-elenco-moduli.md
 docs/architettura/non-peggiorare.md
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L404, ordine S24)
+.github/workflows/ci.yml
+docs/GUIDA_SEMPLICE.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/architettura/08-elenco-moduli.md
+docs/architettura/controlli-pubblici.md
+docs/architettura/hook-doc-messaggi.md
+docs/guida/03-cosa-contiene.md
+docs/guida/controlli-pubblici.md
+docs/guida/hook-di-controllo.md
+tools/controlli_pubblici.py
+tools/doc_giro_settimanale.py
+tools/doc_obbligatoria.py
+tools/hooks/documentazione.py
+tools/pubblico_giro.py
+tools/pulizia_tutta.py
+tools/session_sync.sh
+tools/unione_pr.py

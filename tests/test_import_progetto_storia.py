@@ -67,6 +67,10 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         nel_recinto.salta_con_una_chiave(*(file.name for file in self.progetto.rglob("*")))
         return self.a.lancia(self.script, *opzioni, str(self.progetto), extra=FIRMA)
 
+    def lasciati(self, temporanea: Path) -> list[str]:
+        """I file rimasti nella cartella. Non conta xcrun_db: nel recinto lo scrive il git di Apple, non lo script."""
+        return [file.name for file in temporanea.iterdir() if file.name != "xcrun_db"]
+
     def fermato(self, esito: subprocess.CompletedProcess, *nomi: str) -> None:
         self.assertNotEqual(esito.returncode, 0, esito.stdout)
         self.assertIn(FRASE, esito.stderr)
@@ -160,7 +164,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "TMPDIR": str(temporanea)})
         self.assertNotEqual(esito.returncode, 0, esito.stdout)
         self.assertNotIn("repo create", self.a.registro())
-        self.assertEqual(list(temporanea.iterdir()), [])
+        self.assertEqual(self.lasciati(temporanea), [])
 
     def test_storia_pulita_spinge_come_oggi(self):
         self.salva(".env.example", "chiavi.md", "credentials.txt")
@@ -452,7 +456,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
             esito = self.a.lancia(self.script, *opzioni, str(self.progetto), extra=extra)
             self.assertEqual(esito.returncode, codice, esito.stderr)
             self.assertIn(".env", esito.stdout + esito.stderr)
-            self.assertEqual(list(temporanea.iterdir()), [])
+            self.assertEqual(self.lasciati(temporanea), [])
 
     def test_non_posso_spingere_elenca_i_file(self):
         self.salva(".env", "conf/server.pem")

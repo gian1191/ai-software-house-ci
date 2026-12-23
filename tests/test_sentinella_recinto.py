@@ -101,6 +101,13 @@ class NelRecinto(Base):
         self.metti(recinto, "chiuso", mock.Mock(side_effect=recinto.ProgrammaRimastoAcceso("numero 12")))
         self.assertEqual(sentinella.prova_nel_recinto("tests/test_a.py", self.copia), "ProgrammaRimastoAcceso: numero 12")
 
+    def test_due_prove_dello_stesso_foglio_in_giorni_diversi_sono_due_avvisi(self):
+        rotta = CADE.replace("raise PermissionError('/bin/ps')", "self.fail('rotta')")
+        for giorno, prova in (("20261223", "test_a"), ("20261224", "test_seconda")):
+            self.foglio("test_cade.py", rotta.replace("test_a", prova))
+            sentinella.passo(self.casa, giorno, applica=True)
+        self.assertEqual(len(self.partiti), 2)
+
     def test_l_ambiente_e_quello_pulito(self):
         visto = {}
 
@@ -144,6 +151,12 @@ class UnPocoPerVolta(Base):
         self.assertEqual(self.passo(), [])
         self.assertTrue(self.stato()["finito"])
         self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py"])
+
+    def test_una_copia_senza_fogli_non_e_un_giro_finito(self):
+        for foglio in (self.copia / "tests").glob("test_*.py"):
+            foglio.unlink()
+        self.assertEqual(self.passo(), [])
+        self.assertFalse((self.casa / "runs" / sentinella.STATO).exists())
 
     def test_col_posto_occupato_o_il_computer_carico_non_aspetta(self):
         with load_guard.slot("suite", lower=False):

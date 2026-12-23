@@ -44,7 +44,8 @@ class TestRevisioneFirmaBase(unittest.TestCase):
 
     def test_percorso_chiave_senza_variabile_usa_default(self):
         """percorso_chiave() senza REVISORE_CHIAVE termina con revisore.key."""
-        with patch.dict(os.environ, {}, clear=True):
+        # HOME resta: nel recinto del Mac il sistema non dice qual è la cartella personale di chi lavora
+        with patch.dict(os.environ, {"HOME": "/casa-finta"}, clear=True):
             # Rimuove REVISORE_CHIAVE se presente
             if "REVISORE_CHIAVE" in os.environ:
                 del os.environ["REVISORE_CHIAVE"]
@@ -52,6 +53,7 @@ class TestRevisioneFirmaBase(unittest.TestCase):
             self.assertTrue(str(percorso).endswith("revisore.key"))
             self.assertIn(".config", str(percorso))
             self.assertIn("ai-house", str(percorso))
+            self.assertTrue(percorso.is_relative_to("/casa-finta"))
 
     def test_impronta_deterministica_64_caratteri_diversa_per_input_diversi(self):
         """impronta('a') == impronta('a') e != impronta('b') e ha 64 caratteri."""

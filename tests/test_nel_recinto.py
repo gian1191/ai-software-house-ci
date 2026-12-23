@@ -44,6 +44,12 @@ class Riconoscere(unittest.TestCase):
         presa.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 0))
 
 
+    def test_gli_utenti_che_il_sistema_non_dice(self):
+        with mock.patch.object(nel_recinto.pwd, "getpwnam", side_effect=KeyError("root")):
+            self.assertTrue(nel_recinto._vietata(nel_recinto._utenti))
+        with mock.patch.object(nel_recinto.pwd, "getpwnam"):
+            self.assertFalse(nel_recinto._vietata(nel_recinto._utenti))
+
     def test_i_file_delle_chiavi_si_provano_uno_per_uno(self):
         self.assertEqual(nel_recinto._vietata(nel_recinto._chiavi), "chiavi" in nel_recinto.VIETATE)
         letti = []
@@ -78,8 +84,11 @@ class Segno(unittest.TestCase):
         for nome in (".env", "sotto/.env", ".env.locale", "conf/prod.env", "a.PEM", "x/viva.key", "firma.p12"):
             with self.subTest(nome=nome), self.assertRaisesRegex(unittest.SkipTest, "^serve fuori dal recinto: chiavi$"):
                 nel_recinto.salta_con_una_chiave("file.txt", nome, vietate={"chiavi"})
-        nel_recinto.salta_con_una_chiave("file.txt", "prova.env.txt", "chiave-finta", "id_rsa", vietate={"chiavi"})
-        nel_recinto.salta_con_una_chiave(".env", vietate={"ps"})
+        try:
+            nel_recinto.salta_con_una_chiave("file.txt", "prova.env.txt", "chiave-finta", "id_rsa", vietate={"chiavi"})
+            nel_recinto.salta_con_una_chiave(".env", vietate={"ps"})
+        except unittest.SkipTest:  # lasciato passare, salterebbe questa prova invece di farla rossa
+            self.fail("il segno salta anche quando non deve")
 
     def test_una_cosa_sconosciuta_si_vede_subito(self):
         with self.assertRaisesRegex(ValueError, "cosa sconosciuta: psx"):
@@ -105,20 +114,23 @@ class Prepara(unittest.TestCase):
             self.assertNotEqual(ramo.returncode, 0)
 
     def test_git_non_sale_dalla_copia_misurata_alla_casa(self):
-        # La casa qui è un progetto che git non riesce a leggere, come nel recinto vero.
+        # La casa qui è un progetto che git non riesce a leggere, come nel recinto vero. Due posti, due confini diversi.
         with tempfile.TemporaryDirectory() as casa:
             (Path(casa) / ".git").write_text("non si legge\n", encoding="utf-8")
-            copia, ambiente = Path(casa) / "copia", {"PATH": os.environ["PATH"], "TMPDIR": casa}
-            copia.mkdir()
+            copia, provvisoria = Path(casa) / "copie" / "copia", Path(casa) / "provvisoria"
+            ambiente = {"PATH": os.environ["PATH"], "TMPDIR": str(provvisoria)}
+            posti = (copia, provvisoria / "prova")
+            for posto in posti:
+                posto.mkdir(parents=True)
 
-            def impronta():
-                return subprocess.run(["git", "hash-object", "--stdin"], input=b"x", cwd=copia, env=ambiente,
-                                      capture_output=True, check=False).returncode
+            def impronte():
+                return [subprocess.run(["git", "hash-object", "--stdin"], input=b"x", cwd=posto, env=ambiente,
+                                       capture_output=True, check=False).returncode for posto in posti]
 
-            self.assertEqual(impronta(), 128)
+            self.assertEqual(impronte(), [128, 128])
             with contextlib.chdir(copia):
                 nel_recinto.prepara({"chiavi"}, ambiente)
-            self.assertEqual(impronta(), 0)
+            self.assertEqual(impronte(), [0, 0])
 
 
 class _Eco(BaseHTTPRequestHandler):

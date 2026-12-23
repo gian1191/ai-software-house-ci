@@ -1,8 +1,8 @@
 """Come girano le prove quando sono già chiuse nel recinto (ordine S22).
 
 Il recinto vieta alcune cose che certe prove usano: guardare i programmi accesi (`ps`, `lsof`), aprire un piccolo
-server, accendere un altro recinto, leggere un file con un nome da chiave. Fuori dal recinto qui non cambia niente.
-Dentro, e solo per quello che è vietato davvero:
+server, accendere un altro recinto, leggere un file con un nome da chiave, chiedere quali utenti ha il computer.
+Fuori dal recinto qui non cambia niente. Dentro, e solo per quello che è vietato davvero:
 
 - `prepara()` (la chiama tests/__init__.py) mette due sostituti: un `ps` finto che non vede nessun programma (messo
   davanti nel PATH, come l'osascript finto di tools/senza_notifiche) e una rete finta fatta di tubi, che resta in
@@ -21,6 +21,7 @@ import errno
 import io
 import itertools
 import os
+import pwd
 import re
 import select
 import socket
@@ -71,9 +72,18 @@ def _chiavi() -> None:
             (Path(cartella) / nome).read_text(encoding="utf-8")
 
 
+def _utenti() -> None:
+    try:
+        pwd.getpwnam("root")
+    except KeyError as errore:
+        raise PermissionError(errno.EPERM, "il sistema non dice quali utenti ci sono") from errore
+
+
 # Le cose che possono mancare, con la prova che lo scopre: i programmi accesi, un server, un recinto dentro il recinto,
-# una cartella che non stia in runs/ (alcune regole della casa lì non valgono), i file con un nome da chiave.
-COSE = {"ps": _ps, "server": _server, "recinto": _recinto, "cartella": _cartella, "chiavi": _chiavi}
+# una cartella che non stia in runs/ (alcune regole della casa lì non valgono), i file con un nome da chiave, l'elenco
+# degli utenti del computer.
+COSE = {"ps": _ps, "server": _server, "recinto": _recinto, "cartella": _cartella, "chiavi": _chiavi,
+        "utenti": _utenti}
 
 
 def _vietata(prova) -> bool:

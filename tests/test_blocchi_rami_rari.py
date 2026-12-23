@@ -18,8 +18,10 @@ class InvioProtetto(unittest.TestCase):
         with mock.patch.object(copia, "SCRIPT", Path(__file__)), \
                 mock.patch.object(push_unico, "proteggi", return_value=attesa) as p:
             esito = controlli_pubblici.esame("a" * 40, "casa/x", esegui=subprocess.run)
-        p.assert_called_once()
+            controlli_pubblici.esame("a" * 40, "casa/x", esegui=subprocess.run, guide="tecnica")
         self.assertEqual(esito.stato, controlli_pubblici.ATTESA)
+        # S24: con gli stessi file ma un altro segno delle guide è un invio nuovo
+        self.assertEqual([c.args[2] for c in p.call_args_list], ["a" * 40, "a" * 40 + " tecnica"])
 
 
 class PushUnicoRami(unittest.TestCase):

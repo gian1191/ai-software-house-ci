@@ -44,7 +44,9 @@ def interpreti():
 
 
 def lancia(interprete, file, evento, cartella, ambiente_in_piu=None):
-    ambiente = {"PATH": PATH_CORTO, "HOME": cartella, **(ambiente_in_piu or {})}
+    # TMPDIR c'è anche quando lancia Claude Code. Senza, nel recinto il python3 di Apple non può scrivere il suo foglio
+    # di lavoro (xcrun_db) in /tmp e lo dice sull'uscita degli errori, che qui si guarda.
+    ambiente = {"PATH": PATH_CORTO, "HOME": cartella, "TMPDIR": tempfile.gettempdir(), **(ambiente_in_piu or {})}
     return subprocess.run([interprete, str(RADICE / "tools" / "hooks" / file)], input=json.dumps(evento),
                           cwd=cartella, env=ambiente, capture_output=True, text=True, timeout=60, check=False)
 

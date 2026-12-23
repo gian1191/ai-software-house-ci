@@ -1,5 +1,5 @@
 # PR 683 – Cosa cambia per chi usa la casa
 
-Prima di unire un lavoro, la casa legge adesso l'esito del controllo qualità di Sonar. Se il controllo non ha finito, aspetta; se è verde unisce; se è rosso rimanda il lavoro allo sviluppatore.
+Questa pagina descriveva un pezzo che non è mai entrato nel progetto. Per te non cambia niente.
 
-Tu non devi fare niente: la lettura è automatica. Questa nota e il documento tecnico erano l'unica cosa che mancava alla PR 683.
+Oggi il controllo di qualità di Sonar si legge in un altro modo: vedi [la pagina sul verde per unire](verde-per-unire.md).

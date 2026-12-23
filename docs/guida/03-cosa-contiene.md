@@ -55,7 +55,7 @@ L'ufficio mostra la cronaca in parole semplici (con «Mostra originale»), la sc
 
 ## La documentazione si controlla da sola
 
-Dopo ogni lavoro che la casa porta in main, un piccolo controllo guarda se ci sono pezzi di codice che nessun documento nomina e lo dice in un avviso (non ferma nulla). Un solo comando, `python -m tools.doc_allineata --scrivi`, riscrive l'elenco di tutti i pezzi e il blocco dei moduli principali partendo dal codice, così le pagine `docs/architettura/08-elenco-moduli.md` e `03-moduli-tools.md` sono sempre giuste.
+Dopo ogni lavoro che la casa porta in main, un piccolo controllo guarda se ci sono pezzi di codice che nessun documento nomina e lo scrive in una nota (non ferma nulla). Una volta al giorno la casa guarda anche se le pagine nominano file che non esistono più, e in quel caso ti avvisa. Un solo comando, `python -m tools.doc_allineata --scrivi`, riscrive l'elenco di tutti i pezzi e il blocco dei moduli principali partendo dal codice, così le pagine `docs/architettura/08-elenco-moduli.md` e `03-moduli-tools.md` sono sempre giuste.
 
 ## La coda «Pubblicazione in main» mostra solo ciò che è aperto
 
@@ -117,3 +117,14 @@ Nell'ufficio virtuale, in «Claude al lavoro», ogni PR aperta dice anche verso 
 
 Corretto il controllo automatico rosso del 2/12: un file nuovo nominava a mano la cartella degli ordini.
 Corretta anche la segnalazione di sicurezza sullo stesso file: ora scrive solo negli ordini dentro la cartella della casa.
+
+## Aggiornamento del 23/12: importare un progetto
+Quando importi un progetto (`scripts/import_project.sh`):
+- lo script riconosce i file delle chiavi dal nome (per esempio `.env`), li lascia fuori dal salvataggio e te lo dice (lavoro 982);
+- se il progetto non è su un ramo, dà un solo comando per tenere il lavoro al sicuro (1043);
+- nei casi strani si ferma con una frase in italiano che dice che cosa fare (1030);
+- se si accorge che qualcosa è rimasto fuori, non scrive solo «Fatto»: ti dice che cosa (1079).
+
+Poi c'è il foglio del progetto (`house-config.json`). Può averlo scritto un altro, quindi le richieste delicate aspettano il tuo sì (1078).
+
+Esempio: se importi un progetto con un file `.env` sul disco, lo script scrive «l'ho trovata sul disco: non la salvo».

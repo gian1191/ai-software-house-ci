@@ -87,7 +87,7 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
     righe = []
     inizio = orologio()
     da_fare = [f"tests/{f.name}" for f in sorted((copia / "tests").glob("test_*.py")) if f"tests/{f.name}" not in dati["fatti"]]
-    if not da_fare:  # l'ultimo foglio che mancava non c'è più: il giro è finito lo stesso
+    if not da_fare and dati["fatti"]:  # l'ultimo foglio che mancava non c'è più: il giro è finito lo stesso
         dati["finito"] = True
         _scrivi(cwd / "runs" / STATO, dati)
     for foglio in da_fare:
@@ -103,7 +103,8 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
         if uscita is not None:
             errore = misura_rotta.primo_errore(uscita)
             dati["caduti"].append(foglio)
-            misura_rotta.avvisa([foglio], errore, misura_rotta.DILLO, cwd / "runs" / misura_rotta.REGISTRO)
+            misura_rotta.avvisa([foglio], errore, misura_rotta.DILLO, cwd / "runs" / misura_rotta.REGISTRO,
+                                misura_rotta.prima_prova(uscita))
             righe.append(f"Sentinella del recinto: {foglio} cade nel recinto e non ha il segno «{misura_rotta.SERVE_FUORI}»"
                          f" ({errore}).")
         if dati["finito"]:

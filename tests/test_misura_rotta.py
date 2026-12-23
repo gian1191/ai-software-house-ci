@@ -46,6 +46,10 @@ class Leggere(unittest.TestCase):
         self.assertEqual(misura_rotta.primo_errore(USCITA), "PermissionError: [Errno 1] Operation not permitted: '/bin/ps'")
         self.assertEqual(misura_rotta.prove_saltate(USCITA), {"tests.test_uno": ["A.test_b"], "tests.test_due": ["B.test_c", "B.test_e"]})
 
+    def test_la_prima_prova_rossa(self):
+        self.assertEqual(misura_rotta.prima_prova(USCITA), "tests.test_uno.A.test_a")
+        self.assertEqual(misura_rotta.prima_prova("OK\n"), "")
+
     def test_un_foglio_che_non_si_apre_conta_come_caduto(self):
         riga = "ERROR: tests.test_rotto (unittest.loader._FailedTest.tests.test_rotto)"
         self.assertEqual(misura_rotta.fogli_caduti(riga), ["tests/test_rotto.py"])
@@ -72,8 +76,8 @@ class Avviso(unittest.TestCase):
         toppa.start()
         self.addCleanup(toppa.stop)
 
-    def avvisa(self, fogli, errore):
-        return misura_rotta.avvisa(fogli, errore, registro=self.registro)
+    def avvisa(self, fogli, errore, prova=""):
+        return misura_rotta.avvisa(fogli, errore, registro=self.registro, prova=prova)
 
     def test_la_stessa_causa_una_volta_sola(self):
         self.assertTrue(self.avvisa(["tests/test_a.py", "tests/test_b.py"], "OSError: /case/x/uno 12"))
@@ -88,14 +92,17 @@ class Avviso(unittest.TestCase):
                             ("OSError: recinto-a1b2", "OSError: recinto-zz9k"),
                             ("AssertionError: 'xkqz' != 'w'", "AssertionError: 'plmt' != 'w'")):
             with self.subTest(prima=prima):
-                self.assertEqual(misura_rotta.causa(["a"], prima), misura_rotta.causa(["a"], dopo))
-        self.assertNotEqual(misura_rotta.causa([], "ImportError: No module named 'ruff'"),
-                            misura_rotta.causa([], "ImportError: No module named 'coverage'"))
+                self.assertEqual(misura_rotta.causa(prima, "a"), misura_rotta.causa(dopo, "a"))
+        for uno, altro in (("ruff", "coverage"), ("sha3", "psycopg2")):
+            self.assertNotEqual(misura_rotta.causa(f"ImportError: No module named '{uno}'"),
+                                misura_rotta.causa(f"ImportError: No module named '{altro}'"))
 
-    def test_due_confronti_falliti_in_fogli_diversi_sono_due_cause(self):
-        self.assertTrue(self.avvisa(["tests/test_a.py"], "AssertionError: False is not true"))
-        self.assertTrue(self.avvisa(["tests/test_b.py"], "AssertionError: False is not true"))
-        self.assertFalse(self.avvisa(["tests/test_a.py"], "AssertionError: False is not true"))
+    def test_due_confronti_falliti_in_prove_diverse_sono_due_cause(self):
+        rosso = "AssertionError: False is not true"
+        self.assertTrue(self.avvisa(["tests/test_a.py"], rosso, "tests.test_a.T.test_uno"))
+        self.assertTrue(self.avvisa(["tests/test_a.py"], rosso, "tests.test_a.T.test_due"))  # stesso foglio, altra prova
+        self.assertTrue(self.avvisa(["tests/test_b.py"], rosso, "tests.test_b.T.test_uno"))
+        self.assertFalse(self.avvisa(["tests/test_a.py"], rosso, "tests.test_a.T.test_uno"))
 
     def test_parole_semplici_e_niente_segni_strani(self):
         self.avvisa(["tests/test_a.py", "tests/test_b.py"], 'OSError: "x" with title "y"\\nTu: apri')
@@ -210,7 +217,8 @@ class Bilancia(blocco.LandDaVero):
                       "Errore: AssertionError: 1 != 7\n", testo)
         self.assertNotIn("SONAR BLOCCA", testo)
         self.assertIsNone(land_esito.certo(testo))
-        self.avvisa.assert_called_once_with(["tests/test_conto.py"], "AssertionError: 1 != 7", telegram_testi.CLAUDE)
+        self.avvisa.assert_called_once_with(["tests/test_conto.py"], "AssertionError: 1 != 7", telegram_testi.CLAUDE,
+                                            prova="tests.test_conto.T.test_positivo")
 
     def test_righe_scoperte_restano_sonar_blocca(self):
         self.salva_conto(blocco.PROVA)
@@ -241,7 +249,7 @@ class PezziMancanti(unittest.TestCase):
         self.assertIsInstance(sul_mac, sc.MisuraRotta)
         self.assertTrue(str(sul_mac).startswith(misura_rotta.TITOLO))
         self.assertIn("non misurato: le prove si misurano solo nel recinto", str(sul_mac))
-        self.avvisa.assert_called_once_with([], "recinto: qui non c'è", misura_rotta.DILLO)
+        self.avvisa.assert_called_once_with([], "recinto: qui non c'è", misura_rotta.DILLO, prova="")
         self.avvisa.reset_mock()
         nel_cloud = self.misura("linux", side_effect=manca)
         self.assertNotIsInstance(nel_cloud, sc.MisuraRotta)

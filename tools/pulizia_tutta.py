@@ -11,7 +11,7 @@ from pathlib import Path
 from tools import attese_ferme, cartella_neutra, promozione_giro, pulizia_automatica, pulizia_cestino, pulizia_fila, pulizia_rami_inutili, pulizia_rami_locali
 from tools import pulizia_non_pronti, pulizia_runs
 from tools import pulizia_sessioni_inutili, pulizia_sessioni_superate, pulizia_superate, tetto_runs
-from tools import allarme_rami_casa, pulizia_sessioni_archivia, ramo_cervello
+from tools import allarme_rami_casa, doc_giro_settimanale, pulizia_sessioni_archivia, ramo_cervello
 
 
 def _fase_sviluppo_rosso(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
@@ -164,6 +164,15 @@ def _fase_sentinella_recinto(cwd: Path, oggi: str, applica: bool, esegui) -> lis
     return righe
 
 
+def _fase_guide(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """S24: una volta al giorno conta i lavori entrati senza le due guide e, se sono troppi, avvisa (niente rete)."""
+    if not applica:
+        return []
+    righe = doc_giro_settimanale.passo(cwd, oggi)
+    pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
 FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), ("cartella condivisa", _fase_cartella), ("secondo cervello", _fase_cervello),
         ("sviluppo rosso", _fase_sviluppo_rosso), ("PR superate", _fase_pr_superate), ("rami e PR già in main", _fase_rami_e_pr),
         ("rami locali già in main", _fase_rami_locali), ("rami locali inutili", _fase_rami_inutili),
@@ -173,7 +182,7 @@ FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), 
         ("rami su GitHub", _fase_rami_github), ("PR della copia pubblica", _fase_copia_pubblica),
         ("cestino vecchio", _fase_cestino),
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
-        ("sentinella del recinto", _fase_sentinella_recinto),
+        ("guide aggiornate", _fase_guide), ("sentinella del recinto", _fase_sentinella_recinto),
         ("tetto di runs/", _fase_tetto_runs)]
 
 

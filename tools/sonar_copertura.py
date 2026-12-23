@@ -369,9 +369,10 @@ def _nel_recinto(comando: list[str], worktree: Path, aggiunte: dict[str, str], e
         return esegui(dentro.argv, cwd=worktree, env=ambiente, capture_output=True, text=True, check=False)
 
 
-def _rotta(spiegazione: str, errore: str, fogli: list[str] | None = None, fare: str = misura_rotta.DILLO) -> MisuraRotta:
+def _rotta(spiegazione: str, errore: str, fogli: list[str] | None = None, fare: str = misura_rotta.DILLO,
+           prova: str = "") -> MisuraRotta:
     """Suona il campanello (una volta per causa) e prepara l'errore col messaggio suo."""
-    misura_rotta.avvisa(fogli or [], errore, fare)
+    misura_rotta.avvisa(fogli or [], errore, fare, prova=prova)
     return MisuraRotta(f"{misura_rotta.messaggio(fogli or [], errore)}\n{spiegazione}")
 
 
@@ -384,7 +385,7 @@ def _controlla_prove(prove) -> None:
         uscita = prove.stdout + prove.stderr
         coda = "\n".join(uscita.splitlines()[-30:])
         raise _rotta(f"le prove usate per misurare la copertura falliscono:\n{coda}", misura_rotta.primo_errore(uscita),
-                     misura_rotta.fogli_caduti(uscita), telegram_testi.CLAUDE)
+                     misura_rotta.fogli_caduti(uscita), telegram_testi.CLAUDE, misura_rotta.prima_prova(uscita))
 
 
 def _senza_recinto(errore: recinto.RecintoMancante) -> CoperturaNonLetta:

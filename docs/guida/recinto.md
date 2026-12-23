@@ -44,7 +44,7 @@ le prove di regola vanno lanciate fuori da quel recinto.
 
 Dentro il recinto non si possono guardare i programmi accesi (`ps`), né aprire un piccolo server,
 né accendere un altro recinto, né leggere un file con un nome da chiave (`.env`, `.key`, `.pem`, `.p12`),
-nemmeno se la chiave è finta. Per le prove della casa ci pensa `tests/nel_recinto.py`:
+nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le prove della casa ci pensa `tests/nel_recinto.py`:
 
 1. **Di solito non devi fare niente.** Nel recinto le prove trovano da sole due sostituti finti:
    un `ps` che non vede nessun programma e una rete che resta dentro la prova. Fuori usano le cose vere.
@@ -56,7 +56,7 @@ nemmeno se la chiave è finta. Per le prove della casa ci pensa `tests/nel_recin
 from tests.nel_recinto import serve_fuori_dal_recinto
 
 class ProvaDeiProgrammi(unittest.TestCase):
-    @serve_fuori_dal_recinto("ps")   # oppure "server", "recinto", "cartella", "chiavi"
+    @serve_fuori_dal_recinto("ps")   # oppure "server", "recinto", "cartella", "chiavi", "utenti"
     def test_vede_il_programma_acceso(self):
         ...
 ```

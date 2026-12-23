@@ -31,7 +31,7 @@ class Portiere(unittest.TestCase):
         self.lavori = []
         for nome, valore in (("CASA", str(self.casa)), ("PROVA", False),
                              ("giro", lambda: self.lavori.append("giro") or 0),
-                             ("candidata", lambda rev, ramo, titolo: self.lavori.append(ramo) or 0)):
+                             ("candidata", lambda rev, ramo, titolo, guide: self.lavori.append(ramo) or 0)):
             toppa = mock.patch.object(giro, nome, valore)
             toppa.start()
             self.addCleanup(toppa.stop)
@@ -124,7 +124,7 @@ class ErroreTest(Portiere):
     def test_dopo_un_errore_il_blocco_e_libero_prima_della_notifica(self):
         visto = []
 
-        def rotto(rev, ramo, titolo):
+        def rotto(rev, ramo, titolo, guide):
             raise RuntimeError("git clone non riuscito: rete")
 
         def notifica(comando, esegui, **opzioni):

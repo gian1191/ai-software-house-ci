@@ -169,9 +169,10 @@ class AttesaTest(Base):
 
     def test_per_ramo_e_per_base(self):
         self.toppa(cp, "albero", return_value=ALBERO)
+        self.toppa(cp, "guide_mancanti", return_value=[])
         finto = self.toppa(cp, "aspetta", return_value=cp.Esito(cp.VERDE, "ok"))
         self.assertEqual(cp.per_ramo("ai-house/X", "sviluppo").stato, cp.VERDE)
-        finto.assert_called_with(ALBERO, "casa/X", cp.SECONDI_ATTESA, titolo="Verde per: un lavoro della casa")
+        finto.assert_called_with(ALBERO, "casa/X", cp.SECONDI_ATTESA, titolo="Verde per: un lavoro della casa", guide="nessuna")
         cp.per_base("sviluppo")
         finto.assert_called_with(ALBERO, "sviluppo", 0, titolo="Promozione in main (automatica)")
 
