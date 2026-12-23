@@ -75,8 +75,11 @@ solo alla prima creazione del database e va messa in `databases/.env` (non versi
 Tre livelli, dal più generale al più specifico: `DEFAULTS` in `orchestrator.py`,
 `~/Ai-Software-House/house-config.json` (opzionale), `<progetto>/house-config.json`.
 Il foglio del progetto può averlo scritto chiunque, quindi non comanda gli aiutanti: `agents` si aggiunge soltanto,
-come testo da leggere; `skills.dirs` aggiunge solo cartelle dentro il progetto. Le altre voci di `skills`,
-`workflow.qa_checklist`, `memory.url`, `sonar.host_url` e `models.claude_code.command` valgono solo nel foglio della casa.
+come testo da leggere; `skills.dirs` aggiunge solo cartelle dentro il progetto; il nome del progetto e quelli dei rami
+contano solo se sono nomi normali. Pubblicare, usare Claude, spegnere un controllo, il simulatore e il nome del progetto
+aspettano il tuo sì, una volta per progetto: `.venv/bin/python orchestrator.py --project-path <cartella> --approva`
+(se il foglio cambia, il sì va ridetto; un foglio creato dalla casa è già approvato). Le altre voci di `skills`, `workflow.qa_checklist`, `workflow.squad_pm`, `memory.url`,
+`sonar.host_url` e `models.claude_code.command` valgono solo nel foglio della casa.
 Le chiavi più utili:
 
 | Chiave | A cosa serve |

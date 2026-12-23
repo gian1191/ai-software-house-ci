@@ -23,6 +23,11 @@ ancora una versione riparata. Il giro della copia pubblica li cerca a ogni invio
 `tools/pacchetti_difetti_noti.txt` e dopo 60 giorni tornano a far diventare rosso il giro.
 La configurazione `house-config.json` nel progetto viene creata automaticamente al primo avvio
 (da `house-config.example.json`, deducendo nome, repo, branch, comandi test/lint/typecheck, chiave Sonar).
+
+**Il tuo sì al foglio di un progetto.** Quel foglio può averlo scritto un altro. Per questo la casa non segue da sola le
+richieste delicate: pubblicare, usare Claude, spegnere un controllo, usare il simulatore. All'avvio ti dice quali sono e ti dà
+una riga da incollare nel Terminale. La riga ti mostra che cosa chiede il foglio: se ti va bene scrivi «sì». Lo fai una
+volta per progetto. Se il foglio cambia, la casa te lo richiede. Se il foglio l'ha creato la casa, il sì c'è già.
 Per crearla a mano senza lanciare nulla:
 ```bash
 python3 ~/Ai-Software-House/tools/project_config.py <percorso-progetto>
