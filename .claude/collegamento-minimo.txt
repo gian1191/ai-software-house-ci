@@ -602,6 +602,8 @@ tools/load_guard.py
 tools/hooks/main_protetto.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L353, ordine O14
 tools/semaforo_richiesta.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L367, ordine S19)
+tools/hooks/performance.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L372, ordine G87d)
 tools/skills.py
 tools/frontend_controlli.py
@@ -625,6 +627,8 @@ tools/workspace.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L376, ordine G39c)
 tools/workspace.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L370, ordine O12b)
+tools/oracle_posto.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L371, ordine O12c)
 tools/oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L347, ordine K89c)
 tools/pubblico_scanner.py
