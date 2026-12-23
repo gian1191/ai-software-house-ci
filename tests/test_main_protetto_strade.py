@@ -10,11 +10,11 @@ sono quelle del giudizio del controllore della PR 1007 (punti 6, 7 e la riga M32
 guardiano: niente si lancia.
 """
 import sys
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
+from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
 import main_protetto as mp  # noqa: E402
 
 RAMI = ("ai/x", "main", "sviluppo")
@@ -170,12 +170,11 @@ class TestRiparoDellaPR1015(Base):
     def test_b1_una_lunga_fila_di_cifre_si_guarda_in_fretta(self):
         """Avviso S8786 di Sonar sulla PR 1015: su 40.000 cifre di fila la ricerca dei rinvii impiegava secondi, ora
         millesimi. Si misura solo quella ricerca: il giudizio intero ne fa anche altre, con i loro tempi."""
-        comando = f'echo {"1" * 40_000} | bash'
-        inizio = time.perf_counter()
-        ripulito = mp._senza_rinvii_e(comando)
-        durata = time.perf_counter() - inizio
-        self.assertEqual(ripulito, comando)
-        self.assertLess(durata, 0.5)
+        def fila(quante):
+            return f'echo {"1" * quante} | bash'
+
+        self.assertEqual(mp._senza_rinvii_e(fila(40_000)), fila(40_000))
+        controlla_il_tempo(self, mp._senza_rinvii_e, fila, (4000, 40_000))
 
     def test_b1_i_rinvii_tolti_uno_per_uno(self):
         """I risultati sono scritti a mano: ogni rinvio diventa uno spazio, anche due attaccati (`12<&2>&`)."""

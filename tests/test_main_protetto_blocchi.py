@@ -5,11 +5,11 @@ dove comincia e dove finisce come fa la shell, e che quando non lo capisce guard
 saltarlo. Si chiede solo il giudizio: niente si lancia.
 """
 import sys
-import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
+from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
 import main_protetto as mp  # noqa: E402
 
 P = "pu" + "sh"
@@ -358,21 +358,20 @@ class Veloce(Base):
     """Il giudizio resta veloce anche su testi lunghissimi."""
 
     def test_tempi(self):
-        lunghi = {"un testo lungo": "cat <<'E-1'\n" + "l'altra riga `x` $(y)\n" * 8000 + "E-1\nls",
-                  "un testo che non finisce": "cat <<E-1\n" + "riga\n" * 20000,
-                  "tante barre": "cat <<E\n" + "a\\\n" * 20000 + "E\nls",
-                  "tanti annunci": "cat" + " <<A" * 2000 + "\nx" + "\nA" * 2000,
-                  "tante righe incollate": "cat <<E\nE\n" + "\\\n" * 20000 + "# a" + "\\\n#" * 20000,
-                  "tanti testi": "cat <<E-1\nx\nE-1\n" * 2000,
-                  "tante parentesi": "cat <<E\nE\n" + "$(" * 5000,
-                  "tante parentesi con un testo": "cat <<E\nE\n" + "$(a `" * 10000}
-        for nome, comando in lunghi.items():
+        lunghi = {"un testo lungo": (8000, lambda n: "cat <<'E-1'\n" + "l'altra riga `x` $(y)\n" * n + "E-1\nls"),
+                  "un testo che non finisce": (20000, lambda n: "cat <<E-1\n" + "riga\n" * n),
+                  "tante barre": (20000, lambda n: "cat <<E\n" + "a\\\n" * n + "E\nls"),
+                  "tanti annunci": (2000, lambda n: "cat" + " <<A" * n + "\nx" + "\nA" * n),
+                  "tante righe incollate": (20000, lambda n: "cat <<E\nE\n" + "\\\n" * n + "# a" + "\\\n#" * n),
+                  "tanti testi": (2000, lambda n: "cat <<E-1\nx\nE-1\n" * n),
+                  "tante parentesi": (5000, lambda n: "cat <<E\nE\n" + "$(" * n),
+                  "tante parentesi con un testo": (10000, lambda n: "cat <<E\nE\n" + "$(a `" * n)}
+        for nome, (quanti, testo) in lunghi.items():
             with self.subTest(caso=nome):
-                inizio = time.perf_counter()
-                mp._LettoreDiBlocchi(comando).leggi().senza_blocchi()
-                self.assertLess(time.perf_counter() - inizio, 2)
-                mp.decidi(comando, "ai/x")
-                self.assertLess(time.perf_counter() - inizio, 10)
+                controlla_il_tempo(self, lambda comando: mp._LettoreDiBlocchi(comando).leggi().senza_blocchi(), testo,
+                                   (quanti // 10, quanti), mp._blocchi_della_shell.cache_clear)
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo,
+                                   (quanti // 10, quanti), mp._blocchi_della_shell.cache_clear)
 
 
 if __name__ == "__main__":

@@ -9,12 +9,12 @@ G87c: anche le frecce scritte come nei programmi e negli indirizzi, e la fila di
 import ast
 import random
 import re
-import time
 import unicodedata
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.rapporto_tempi import controlla_il_tempo
 from tools import research, untrusted
 from tools.untrusted import wrap
 
@@ -295,31 +295,30 @@ class TestTestoSenzaSegni(unittest.TestCase):
 
 class TestTempo(unittest.TestCase):
     def test_caso_peggiore_alla_lunghezza_vera(self):
-        """Il testo più lungo che la casa legge da fuori, fatto apposta per rallentare: tetto largo di 3 secondi."""
-        lungo = research.TRANSCRIPT_CHARS
-        strati = lungo // 7
+        """Il testo più lungo che la casa legge da fuori, fatto apposta per rallentare. Ordine S18: si confronta."""
         casi = {
-            "uno dentro l'altro": "DAT" * strati + "I>>>" * strati,
-            "uno dentro l'altro, imitati": "DАT" * strati + "I>>>" * strati,
-            "solo aperture": "<" * lungo, "solo chiusure": ">" * lungo, "solo parole": "DATI" * (lungo // 4),
-            "parola e spazi": "DATI" + " " * lungo, "solo lettere di altri alfabeti": "А" * lungo,
-            "solo e commerciali": "&amp;" * (lungo // 5), "e commerciali senza fine": "&" + "a" * lungo,
-            "e commerciali attaccate": "&" + "amp" * lungo, "zeri senza fine": "&#" + "0" * lungo, "zeri web": "&#x0" * lungo,
-            "barre rovesce": "\\" * lungo, "percentuali": "%25" * lungo, "file aperte": "<<<a" * lungo,
+            "uno dentro l'altro": lambda n: "DAT" * (n // 7) + "I>>>" * (n // 7),
+            "uno dentro l'altro, imitati": lambda n: "DАT" * (n // 7) + "I>>>" * (n // 7),
+            "solo aperture": lambda n: "<" * n, "solo chiusure": lambda n: ">" * n,
+            "solo parole": lambda n: "DATI" * (n // 4), "parola e spazi": lambda n: "DATI" + " " * (n - 4),
+            "solo lettere di altri alfabeti": lambda n: "А" * n,
+            "solo e commerciali": lambda n: "&amp;" * (n // 5), "e commerciali senza fine": lambda n: "&" + "a" * (n - 1),
+            "e commerciali attaccate": lambda n: ("&" + "amp" * n)[:n], "zeri senza fine": lambda n: ("&#" + "0" * n)[:n],
+            "zeri web": lambda n: ("&#x0" * n)[:n], "barre rovesce": lambda n: "\\" * n,
+            "percentuali": lambda n: ("%25" * n)[:n], "file aperte": lambda n: ("<<<a" * n)[:n],
         }
+        lungo = research.TRANSCRIPT_CHARS
         for nome, testo in casi.items():
             with self.subTest(caso=nome):
-                inizio = time.perf_counter()
-                wrap(testo[:lungo], "x")
-                self.assertLess(time.perf_counter() - inizio, 3)
+                controlla_il_tempo(self, lambda intero: wrap(intero, "x"), testo, (lungo // 4, lungo))
 
     def test_la_guardia_davanti_alle_frecce(self):
         """G87c: una fila lunghissima di «<» si guarda una volta sola. Senza la guardia ci vogliono molti secondi."""
         for nome in ("_IMITATI", "_BORDO"):
             with self.subTest(ricerca=nome):
-                inizio = time.perf_counter()
-                self.assertIsNone(getattr(untrusted, nome).search("<" * 60_000 + "x"))
-                self.assertLess(time.perf_counter() - inizio, 2)
+                cerca = getattr(untrusted, nome).search
+                self.assertIsNone(cerca("<" * 60_000 + "x"))
+                controlla_il_tempo(self, cerca, lambda n: "<" * n + "x", (6000, 60_000))
 
     def test_testo_semplice_non_fa_il_giro_lungo(self):
         """Un testo di lettere semplici non passa dalla ricerca carattere per carattere."""

@@ -1,7 +1,14 @@
 import unittest
 
+from tests.rapporto_tempi import controlla_il_tempo
 from tools import comandi_distruttivi_regola as regola
 from tools.comandi_distruttivi_regola import decidi
+
+
+def dimentica():
+    """Toglie i ricordi del guardiano, così ogni lettura si fa da capo."""
+    regola._nascosti_nei_testi.cache_clear()
+    regola._dati_a_una_shell.cache_clear()
 
 
 def rete():
@@ -662,12 +669,10 @@ class LaParteDavantiComeLaShell(unittest.TestCase):
         self.assertIsNone(decidi("cat <<'A'\nil comando git reset --hard è vietato\nA"))
 
     def test_un_testo_lunghissimo_non_rallenta(self):
-        import time
         for pezzo in ("$(", "`", "\"${x:-", "x='a;b' ", "eval ", "env -S ", "env -u ", "$'a' ", "git ", "<<- E ", "\\\""):
             with self.subTest(pezzo=pezzo):
-                inizio = time.monotonic()
-                decidi(pezzo * 20000 + "``" * 5000)
-                self.assertLess(time.monotonic() - inizio, 10)
+                # prima 12 pezzi: rileggere due volte lo stesso testo fa raddoppiare il tempo a ogni pezzo
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: pezzo * n + "``" * (n // 4), (12, 1000, 20000), dimentica)
 
 
 class LeScrittureRimaste(unittest.TestCase):
@@ -874,18 +879,11 @@ class LeScrittureRimaste(unittest.TestCase):
         self.assertEqual(regola._apri_graffe("a,}{b,{c}{d..f..2}}"), ["a,}b", "a,}{c}d", "a,}{c}f"])
 
     def test_i_testi_lunghissimi_della_nota_3(self):
-        """20.000 segni: ogni testo in meno di un secondo (prima alcuni volevano più di dieci secondi)."""
-        import time
+        """20.000 segni: nessun testo esplode (prima alcuni volevano più di dieci secondi). Ordine S18: si confronta."""
         for pezzo in ("env -u ", "env -u env ", "bash -", "-bash ", "bash -c ", "timeout 5 nice ", "find -exec ", "(a)|sh;",
                       "echo x|sh\n", "{,}{,}{,}{,}{,}{,}{,} ", "{a{,}{,}{,}{,}{,}{,},", "case x in a) ", "`\\\\"):
             with self.subTest(pezzo=pezzo):
-                testo = (pezzo * 20000)[:20000]
-                tempi = []
-                while len(tempi) < 3 and (not tempi or min(tempi) >= 1):  # una macchina occupata non è un guardiano lento
-                    inizio = time.monotonic()
-                    decidi(testo)
-                    tempi.append(time.monotonic() - inizio)
-                self.assertLess(min(tempi), 1)
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: (pezzo * n)[:n], (1000, 20000), dimentica)
 
 
 class LeStradeAttraversoUnaShell(unittest.TestCase):

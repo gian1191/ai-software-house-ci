@@ -6,12 +6,12 @@ qui se ne usa anche una inventata sul momento. Si chiede solo il giudizio al gua
 """
 import re
 import sys
-import time
 import unittest
 import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
+from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
 import main_protetto as mp  # noqa: E402
 
 RAMI = ("ai/x", "main", "sviluppo")
@@ -265,12 +265,16 @@ class TestRestaLibero(Base):
 
 class TestTempi(Base):
     def test_troppi_nomi_fermo_in_fretta(self):
-        inizio = time.perf_counter()
         self.fermati(("echo " + "git " * 1000,), mp.MOTIVO_CHIARO, rami=("ai/x",))
         self.liberi(("echo " + "git " * 100, "echo " + "$X " * 300), rami=("ai/x",))
         self.fermati(("zz " + "find -exec ls + " * 200,), mp.MOTIVO_CHIARO, rami=("ai/x",))
         self.liberi(("zz " + "find -exec ls + " * 50,), rami=("ai/x",))
-        self.assertLess(time.perf_counter() - inizio, 5)
+        # oltre il tetto delle parole da rileggere il tempo smette di crescere in fretta: si confronta lì
+        for misure, testo in (((2000, 10_000), lambda n: "echo " + "git " * n), ((500, 2000), lambda n: "zz " + "find -exec ls + " * n),
+                              ((1000,), lambda n: "echo " + "$X " * n)):
+            with self.subTest(misure=misure):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, misure,
+                                   mp._blocchi_della_shell.cache_clear)
 
 
 class TestFalsiAllarmiConosciuti(Base):
