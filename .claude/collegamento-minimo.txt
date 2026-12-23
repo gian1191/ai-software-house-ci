@@ -648,6 +648,8 @@ tools/project_config.py
 docs/guida/02-come-si-usa.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L380, ordine G92c)
 tools/limite_tempo.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L383, ordine K95c)
+tools/hooks/revisione_protetta.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L356, ordine G74c)
 scripts/import_project.sh
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L389, ordine O12d)
