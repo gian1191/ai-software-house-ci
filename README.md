@@ -74,6 +74,9 @@ solo alla prima creazione del database e va messa in `databases/.env` (non versi
 
 Tre livelli, dal più generale al più specifico: `DEFAULTS` in `orchestrator.py`,
 `~/Ai-Software-House/house-config.json` (opzionale), `<progetto>/house-config.json`.
+Il foglio del progetto può averlo scritto chiunque, quindi non comanda gli aiutanti: `agents` si aggiunge soltanto,
+come testo da leggere; `skills.dirs` aggiunge solo cartelle dentro il progetto. Le altre voci di `skills`,
+`workflow.qa_checklist`, `memory.url`, `sonar.host_url` e `models.claude_code.command` valgono solo nel foglio della casa.
 Le chiavi più utili:
 
 | Chiave | A cosa serve |
@@ -95,7 +98,7 @@ Le chiavi più utili:
 | `mobile.build_command`, `mobile.build_app_path` | App iOS: build nel worktree e `.app` da installare. |
 | `mobile.setup_js` | Web: JavaScript eseguito dopo il caricamento per aprire la schermata da provare (es. compila un campo e preme un pulsante; dopo `value = ...` serve `dispatchEvent(new Event('input', {bubbles: true}))` perché la pagina se ne accorga). Il valore restituito arriva al QA come `setup_result`, insieme al testo della schermata saltata (`skipped_screen`): se il task riguarda quella, il QA riapre la pagina con `skip_setup`. |
 | `memory.enabled` | Riassunti delle sessioni su ChromaDB (embedding locali, gratis). |
-| `skills.enabled`, `skills.dirs`, `skills.k`, `skills.max_chars` | Regole in Markdown da `skills/` della house e del progetto (quelle del progetto vincono a parità di `name`). Ogni agente riceve al massimo `k` skill del suo ruolo pertinenti al task, entro `max_chars`; se la richiesta è troppo grande le skill spariscono prima del codice. |
+| `skills.enabled`, `skills.dirs`, `skills.k`, `skills.max_chars` | Regole in Markdown da `skills/` della house e del progetto (a parità di `name` vince sempre quella della house; quelle del progetto si aggiungono e arrivano come testo da leggere, non come regole). Ogni agente riceve al massimo `k` skill della house e `k` del progetto, del suo ruolo e pertinenti al task, entro `max_chars`; se la richiesta è troppo grande le skill spariscono prima del codice. |
 | `memory.lessons`, `memory.lessons_k` | Lezioni brevi ricavate dagli errori di ogni sessione e date a Developer e QA (attive di default, frasi di circa 200 caratteri). Una lezione ripetuta sale di confidenza, una smentita scende e sotto 0,3 non si usa più. |
 
 ## Test
