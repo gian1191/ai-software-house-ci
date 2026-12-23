@@ -2,6 +2,7 @@
 import fcntl
 import io
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -18,6 +19,7 @@ SEGRETO = "CHIAVEFINTARICONOSCIBILE"
 CONTO = f"ocid1.tenancy.oc1..{SEGRETO}conto"
 ADESSO = datetime(2027, 1, 20, 12, 0, tzinfo=timezone.utc)
 A1 = "VM.Standard.A1.Flex"
+SOTTO = f"ocid1.compartment.oc1..{SEGRETO}sotto"
 ESAURITI = ("InternalError", "Out of host capacity.", 500)
 
 
@@ -47,7 +49,16 @@ def senza_rete(nome="RequestException"):
 
 def macchina(nome=op.NOME, stato="RUNNING", forma=A1):
     return {"display-name": nome, "lifecycle-state": stato, "shape": forma, "id": f"ocid1.instance.{SEGRETO}",
-            "availability-domain": "Xy:EU-MILAN-1-AD-1"}
+            "availability-domain": "Xy:EU-MILAN-1-AD-1", "compartment-id": CONTO}
+
+
+def dischi(*misure, stato="AVAILABLE"):
+    return esito([{"id": f"ocid1.volume.{SEGRETO}{n}", "size-in-gbs": gb, "lifecycle-state": stato}
+                  for n, gb in enumerate(misure)])
+
+
+def sottocartelle(*stati):
+    return esito([{"id": SOTTO, "name": SEGRETO, "lifecycle-state": stato} for stato in stati])
 
 
 def copia(giorni, stato="AVAILABLE", disco="ocid1.bootvolume.x", nome=None):
@@ -72,6 +83,9 @@ class Finto:
                                           {"id": "ocid1.subnet.x", "prohibit-public-ip-on-vnic": False}]),
             "compute instance list": esito(),
             "compute boot-volume-attachment list": esito([{"boot-volume-id": "ocid1.bootvolume.x"}]),
+            "iam compartment list": esito(),
+            "bv boot-volume list": esito(),
+            "bv volume list": esito(),
             "bv boot-volume-backup list": esito(),
             "bv backup list": esito(),
             "bv boot-volume-backup create": esito({"id": "ocid1.bootvolumebackup.nuova"}),
@@ -87,6 +101,8 @@ class Finto:
             parti = parti[2:]
         nome = " ".join(parti[:3])
         risposta = self.lanci.pop(0) if nome == "compute instance launch" else self.risposte[nome]
+        if isinstance(risposta, dict):  # una risposta per ogni cartella del conto
+            risposta = risposta.get(comando[comando.index("--compartment-id") + 1], esito())
         if isinstance(risposta, list):
             risposta = risposta.pop(0)
         if isinstance(risposta, BaseException):
@@ -142,6 +158,7 @@ class ChiediTest(Base):
         self.assertEqual(coppie["--shape"], A1)
         self.assertEqual(json.loads(coppie["--shape-config"]), {"ocpus": 2, "memoryInGBs": 12})
         self.assertEqual(coppie["--compartment-id"], CONTO)
+        self.assertEqual(coppie["--boot-volume-size-in-gbs"], "50")  # il disco contato è proprio quello chiesto
         self.assertEqual(coppie["--image-id"], "ocid1.image.x")
         self.assertEqual(coppie["--subnet-id"], "ocid1.subnet.x")
         self.assertEqual(coppie["--ssh-authorized-keys-file"], str(self.chiave))
@@ -290,7 +307,8 @@ class ChiediTest(Base):
         # Senza «--all» Oracle dà solo la prima pagina: una macchina in più potrebbe non vedersi.
         finto = Finto(esito(macchina()))
         self.lancia(finto)
-        for elenco in ("compute instance list", "network subnet list"):
+        for elenco in ("compute instance list", "network subnet list", "iam compartment list",
+                       "bv boot-volume list", "bv volume list"):
             self.assertIn("--all", finto.quante(elenco)[0], elenco)
 
     def test_la_macchina_creata_ma_gia_spenta_non_vale(self):
@@ -325,8 +343,74 @@ class ChiediTest(Base):
         self.assertEqual(finto.quante("instance launch"), [])
         self.assertIn("si pagherebbe", self.scritto)
 
+    def test_una_macchina_arm_in_una_sottocartella_ferma_tutto(self):
+        for stato in ("ACTIVE", "INACTIVE", "DELETING"):
+            with self.subTest(stato=stato):
+                finto = Finto(iam_compartment_list=sottocartelle(stato),
+                              compute_instance_list={SOTTO: esito([macchina(nome="altra")])})
+                self.assertEqual(self.lancia(finto), 1)
+                self.assertEqual(finto.quante("instance launch"), [])
+                self.assertIn("si pagherebbe", self.avvisi[-1][1])
+
+    def test_le_sottocartelle_si_chiedono_tutte_anche_quelle_dentro_le_altre(self):
+        finto = Finto(esito(macchina()))
+        self.lancia(finto)
+        (domanda,) = finto.quante("iam compartment list")
+        self.assertIn(f"--compartment-id {CONTO} --compartment-id-in-subtree true --access-level ANY",
+                      " ".join(domanda))
+
+    def test_una_sottocartella_che_non_si_puo_guardare_ferma_tutto(self):
+        vietata = rifiuto("NotAuthorizedOrNotFound", SEGRETO, 404)
+        finto = Finto(iam_compartment_list=sottocartelle("ACTIVE"), compute_instance_list={SOTTO: vietata})
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual(finto.quante("instance launch"), [])
+
+    def test_una_sottocartella_cancellata_non_si_guarda(self):
+        vietata = rifiuto("NotAuthorizedOrNotFound", SEGRETO, 404)
+        finto = Finto(esito(macchina()), iam_compartment_list=sottocartelle("DELETED"),
+                      compute_instance_list={SOTTO: vietata})
+        self.assertEqual(self.lancia(finto), 0)
+
+    def test_oltre_i_dischi_gratuiti_si_ferma_prima_di_chiedere(self):
+        # Il disco della macchina nuova è di 50 GB: con 151 già usati si arriva a 201.
+        casi = {"solo dischi di avvio": {"bv_boot__volume_list": dischi(100, 51)},
+                "un po' e un po'": {"bv_boot__volume_list": dischi(50), "bv_volume_list": dischi(101)},
+                "in una sottocartella": {"iam_compartment_list": sottocartelle("ACTIVE"),
+                                         "bv_boot__volume_list": {CONTO: dischi(50), SOTTO: dischi(50)},
+                                         "bv_volume_list": {SOTTO: dischi(51)}},
+                "rotti o in uscita": {"bv_boot__volume_list": dischi(100, stato="FAULTY"),
+                                      "bv_volume_list": dischi(51, stato="TERMINATING")}}
+        for nome, cambi in casi.items():
+            with self.subTest(nome):
+                self.avvisi.clear()
+                finto = Finto(**cambi)
+                self.assertEqual(self.lancia(finto), 1)
+                self.assertEqual(finto.quante("instance launch"), [])
+                self.assertEqual((self.pause, len(self.avvisi)), ([], 1))
+                self.assertIn("201 GB", self.avvisi[0][1])
+
+    def test_fino_a_duecento_giga_e_gratis(self):
+        cancellati = {CONTO: dischi(500, stato="TERMINATED")}
+        finto = Finto(esito(macchina()), bv_boot__volume_list=dischi(50, 100), bv_volume_list=cancellati)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+
+    def test_i_dischi_si_ricontano_prima_di_ogni_richiesta(self):
+        finto = Finto(rifiuto(*ESAURITI), bv_volume_list=[dischi(100), dischi(200)])
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual((self.pause, len(finto.quante("instance launch"))), ([300], 1))
+
+    def test_un_disco_senza_misura_ferma_tutto(self):
+        for misura in (None, SEGRETO):
+            with self.subTest(misura=misura):
+                finto = Finto(bv_volume_list=dischi(misura))
+                self.assertEqual(self.lancia(finto), 1)
+                self.assertEqual(finto.quante("instance launch"), [])
+                self.assertIn("strana", self.avvisi[-1][1])
+
     def test_macchine_cancellate_o_di_altra_forma_non_contano(self):
-        vecchie = esito([macchina(stato="TERMINATED"), macchina(nome="micro", forma="VM.Standard.E2.1.Micro")])
+        vecchie = esito([macchina(stato="TERMINATED"), macchina(nome="altra", stato="TERMINATING"),
+                         macchina(nome="micro", forma="VM.Standard.E2.1.Micro")])
         finto = Finto(esito(macchina()), compute_instance_list=vecchie)
         self.assertEqual(self.lancia(finto), 0)
         self.assertEqual(len(finto.quante("instance launch")), 1)
@@ -381,8 +465,9 @@ class ChiediTest(Base):
 
 class CopiaTest(Base):
     def copia(self, *copie, blocchi=(), **cambi):
-        self.finto = Finto(compute_instance_list=esito([macchina()]), bv_boot__volume__backup_list=esito(list(copie)),
-                           bv_backup_list=esito(list(blocchi)), **cambi)
+        self.finto = Finto(**{"compute_instance_list": esito([macchina()]),
+                              "bv_boot__volume__backup_list": esito(list(copie)),
+                              "bv_backup_list": esito(list(blocchi)), **cambi})
         codice = self.lancia(self.finto, "copia")
         self.fatte = len(self.finto.quante("boot-volume-backup create"))
         self.tolte = [c[c.index("--boot-volume-backup-id") + 1] for c in self.finto.quante("boot-volume-backup delete")]
@@ -402,7 +487,8 @@ class CopiaTest(Base):
 
     def test_gli_elenchi_delle_copie_guardano_tutto_il_conto(self):
         self.copia()
-        for elenco in ("compute instance list", "bv boot-volume-backup list", "bv backup list"):
+        for elenco in ("compute instance list", "bv boot-volume-backup list", "bv backup list",
+                       "bv boot-volume list", "bv volume list"):
             self.assertIn("--all", self.finto.quante(elenco)[0], elenco)
 
     def test_la_settimana_ha_mezza_giornata_di_margine(self):
@@ -438,18 +524,75 @@ class CopiaTest(Base):
         self.assertEqual((self.fatte, len(self.avvisi)), (0, 1))
 
     def test_le_copie_di_altri_non_si_toccano(self):
-        # Contano nel tetto di cinque, ma il programma cancella solo le sue.
-        altre = [copia(40, nome="a mano"), copia(41, disco="ocid1.bootvolume.altro")]
-        self.assertEqual(self.copia(*altre, copia(7), copia(14), blocchi=[copia(50)]), 0)
-        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.14"]))
+        # Contano nel tetto di cinque, ma il programma cancella solo le sue. Neanche quelle rotte degli altri.
+        altre = [copia(41, disco="ocid1.bootvolume.altro", stato="FAULTY")]
+        self.assertEqual(self.copia(*altre, copia(7), copia(14), copia(21), blocchi=[copia(50)]), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.21"]))
+        self.assertEqual(self.copia(copia(40, nome="a mano", stato="FAULTY"), *altre, copia(7), copia(14),
+                                    blocchi=[copia(50)]), 1)
+        self.assertEqual((self.fatte, self.tolte), (0, []))
 
-    def test_mai_togliere_l_unica_copia_nostra_ne_superare_cinque(self):
-        altre = [copia(g, nome="a mano") for g in (40, 41, 42, 43)]
-        for nostre in ([copia(7)], [copia(7), copia(14)], [copia(7, stato="FAULTY")]):
-            with self.subTest(nostre=len(nostre)):
-                self.assertEqual(self.copia(*altre, *nostre), 1)
-                self.assertEqual((self.fatte, self.tolte), (0, []))
-        self.assertIn("cinque", self.scritto)
+    def test_mai_meno_di_due_copie_buone_ne_piu_di_cinque(self):
+        def altre(quante):
+            return [copia(40 + n, nome="a mano") for n in range(quante)]
+
+        casi = {"una buona": [*altre(4), copia(7)], "due buone": [*altre(3), copia(7), copia(14)],
+                "due buone e una che nasce": [*altre(2), copia(7, stato="CREATING"), copia(14), copia(21)],
+                "già oltre cinque": [*altre(3), copia(7), copia(14), copia(21)],
+                "oltre cinque anche senza la rotta": [*altre(4), copia(1, stato="FAULTY"), copia(7), copia(14)]}
+        for nome, copie in casi.items():
+            with self.subTest(nome):
+                self.avvisi.clear()
+                self.assertEqual(self.copia(*copie), 1)
+                self.assertEqual((self.fatte, self.tolte, len(self.avvisi)), (0, [], 1))
+        self.assertIn("due copie buone", self.scritto)
+
+    def test_per_far_posto_toglie_prima_le_sue_copie_rotte(self):
+        rotte = [copia(g, stato="FAULTY") for g in (1, 2)]
+        self.assertEqual(self.copia(*rotte, copia(7), copia(14), copia(21)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.1", "ocid1.bootvolumebackup.2"]))
+        self.assertIn("copie rotte trovate: 2", self.scritto)
+        # Se tolte le rotte manca ancora il posto, per ultima va la buona più vecchia.
+        self.assertEqual(self.copia(*rotte[:1], copia(7), copia(14), copia(21), copia(28), copia(35)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.1", "ocid1.bootvolumebackup.35"]))
+
+    def test_copie_rotte_per_giorni_non_mandano_via_le_buone(self):
+        # La prova del controllore di O12: prima da quattro buone ne restava una.
+        for buone in (2, 3, 4, 5):
+            with self.subTest(buone=buone):
+                sul_conto = [copia(7 * n) for n in range(1, buone + 1)]
+                for giorno in range(1, 11):
+                    self.assertEqual(self.copia(*sul_conto), 0)
+                    self.assertEqual(self.fatte, 1)
+                    sul_conto = [c for c in sul_conto if c["id"] not in self.tolte]
+                    sul_conto.append({**copia(0, stato="FAULTY"), "id": f"ocid1.bootvolumebackup.rotta{giorno}"})
+                    self.assertLessEqual(len(sul_conto), op.COPIE_GRATUITE)
+                self.assertEqual(len([c for c in sul_conto if c["lifecycle-state"] == "AVAILABLE"]), min(buone, 4))
+
+    def test_le_copie_nelle_sottocartelle_contano_nelle_cinque(self):
+        cambi = {"iam_compartment_list": sottocartelle("ACTIVE"),
+                 "bv_boot__volume__backup_list": {CONTO: esito([copia(7), copia(14)]),
+                                                  SOTTO: esito([copia(40, nome="a mano")])},
+                 "bv_backup_list": {SOTTO: esito([copia(50), copia(51)])}}
+        self.assertEqual(self.copia(**cambi), 1)
+        self.assertEqual((self.fatte, self.tolte), (0, []))
+
+    def test_la_macchina_in_una_sottocartella_si_copia(self):
+        dove = esito([{**macchina(), "compartment-id": SOTTO}])
+        self.assertEqual(self.copia(iam_compartment_list=sottocartelle("ACTIVE"),
+                                    compute_instance_list={SOTTO: dove}), 0)
+        (dischi_suoi,) = self.finto.quante("boot-volume-attachment list")
+        self.assertEqual(dischi_suoi[dischi_suoi.index("--compartment-id") + 1], SOTTO)
+        self.assertEqual(self.fatte, 1)
+
+    def test_oltre_i_dischi_gratuiti_non_copia_e_non_toglie(self):
+        copie = [copia(g) for g in (7, 14, 21, 28, 35)]
+        self.assertEqual(self.copia(*copie, bv_boot__volume_list=dischi(50), bv_volume_list=dischi(151)), 1)
+        self.assertEqual((self.fatte, self.tolte, len(self.avvisi)), (0, [], 1))
+        self.assertIn("201 GB", self.avvisi[0][1])
+        # La copia non aggiunge dischi: a duecento giusti si fa.
+        self.assertEqual(self.copia(bv_boot__volume_list=dischi(50), bv_volume_list=dischi(150)), 0)
+        self.assertEqual(self.fatte, 1)
 
     def test_le_copie_gia_cancellate_non_contano(self):
         self.assertEqual(self.copia(*(copia(g, stato="TERMINATED") for g in range(1, 9))), 0)
@@ -472,6 +615,25 @@ class AvvioTest(Base):
         with redirect_stdout(io.StringIO()) as uscita, self.assertRaises(SystemExit):
             op.main(["--help"])
         self.assertIn("un computer solo", " ".join(uscita.getvalue().split()))
+
+    def test_l_aiuto_da_la_riga_pronta_per_la_copia_a_orario(self):
+        # La riga si prova come la lancia l'orario del computer: quasi senza ambiente, da un'altra cartella.
+        with redirect_stdout(io.StringIO()) as uscita, self.assertRaises(SystemExit):
+            op.main(["--help"])
+        self.assertIn(op.RIGA_ORARIO, uscita.getvalue().splitlines())
+        minuto, ora, *giorni, comando = op.RIGA_ORARIO.split(" ", 5)
+        self.assertEqual((minuto.isdigit(), ora.isdigit(), giorni), (True, True, ["*"] * 3))
+        self.assertNotIn("%", comando)  # in quella riga il segno «%» vuol dire «a capo»
+        finto_python = self.cartella / "Ai-Software-House" / ".venv" / "bin" / "python"
+        finto_python.parent.mkdir(parents=True)
+        finto_python.write_text('#!/bin/sh\necho "$@"\npwd\necho "$PATH"\n', encoding="utf-8")
+        finto_python.chmod(0o755)
+        fatto = subprocess.run(["/bin/sh", "-c", comando], env={"HOME": str(self.cartella), "PATH": os.defpath},
+                               cwd="/", capture_output=True, text=True, timeout=30, check=True)
+        argomenti, cartella, percorso = fatto.stdout.splitlines()
+        self.assertEqual(argomenti, "-m tools.oracle_posto copia")
+        self.assertEqual(Path(cartella).resolve(), (self.cartella / "Ai-Software-House").resolve())
+        self.assertIn(f"{self.cartella}/bin", percorso.split(":"))  # lì l'attrezzo di Oracle si installa da solo
 
     def test_l_avviso_vero_passa_dalla_strada_comune(self):
         with mock.patch.object(op.notifica_esito, "manda") as manda, redirect_stdout(io.StringIO()), \
