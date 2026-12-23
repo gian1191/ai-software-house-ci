@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tests.test_recinto import regole_in_fila
 from tools import recinto
 
@@ -237,6 +238,7 @@ class ProfiloChiaviTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class ChiaviConIlRecintoVeroTest(unittest.TestCase):
     """Sul Mac, con il recinto vero: la lettura fallisce davvero (pezzo solo-Mac, come le prove di K03)."""
 

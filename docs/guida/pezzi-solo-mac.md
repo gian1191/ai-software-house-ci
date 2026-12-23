@@ -12,7 +12,7 @@ Totale: 30 file.
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
 - `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
-- `tools/hooks/performance.py`: righe 14
+- `tools/hooks/performance.py`: righe 18
 - `tools/hooks/script_pubblicazione.py`: righe 8, 25
 - `tools/hooks/unioni_ferme.py`: righe 15
 - `tools/keep-awake/ac-nosleep.sh`: righe 7, 13, 17
@@ -23,7 +23,7 @@ Totale: 30 file.
 - `tools/mutazioni_critici.py`: righe 48, 280, 293, 294
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 165, 166, 187, 199
-- `tools/notifica_esito.py`: righe 21
+- `tools/notifica_esito.py`: righe 26
 - `tools/notifica_mac.py`: righe 4, 30, 44, 117
 - `tools/office_service.sh`: righe 13, 14, 23, 42, 43, 47, 57
 - `tools/percorso_gh.py`: righe 1, 5

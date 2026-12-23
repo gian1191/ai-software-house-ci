@@ -134,7 +134,7 @@ class LaMisuraGiraSenzaChiavi(unittest.TestCase):
         self.assertEqual(sc.misura_locale(self.lavoro, ["tests.x"], esegui=esegui), {})
         self.assertEqual(len(lanci), 2)
         self.assertEqual([lavoro for _, lavoro in self.recinto.chiamate], [self.lavoro, self.lavoro])
-        self.assertEqual(self.recinto.chiamate[0][0][1:], ["-m", "coverage", "run", "-m", "unittest", "tests.x"])
+        self.assertEqual(self.recinto.chiamate[0][0][1:], ["-m", "coverage", "run", "-m", "unittest", "-v", "tests.x"])
         self.assertEqual(self.recinto.chiamate[1][0][1:4], ["-m", "coverage", "xml"])
         for (argv, opzioni), casa in zip(lanci, self.recinto.case_finte):
             self.assertEqual(argv[0], RecintoFinto.SEGNO)  # si lancia il comando che dà il recinto, non quello nudo

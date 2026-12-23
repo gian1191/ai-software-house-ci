@@ -40,32 +40,41 @@ python -m tools.recinto --lavoro work/<tema> -- python -m unittest tests.test_es
 Dentro una sessione di Claude il recinto del Mac non parte (Claude ha già il suo):
 le prove di regola vanno lanciate fuori da quel recinto.
 
-## Se una prova accende un piccolo server
+## Se una prova usa una cosa vietata
 
-Dentro il recinto quella prova fallisce. Hai due scelte.
+Dentro il recinto non si possono guardare i programmi accesi (`ps`), né aprire un piccolo server,
+né accendere un altro recinto. Per le prove della casa ci pensa `tests/nel_recinto.py`:
 
-1. **La migliore: usa un finto.** La prova non chiama un server vero, ma un pezzo di codice che risponde al suo posto.
-2. **Saltala nel recinto.** La prova prova ad accendere un server. Se non può, si salta e dice perché:
+1. **Di solito non devi fare niente.** Nel recinto le prove trovano da sole due sostituti finti:
+   un `ps` che non vede nessun programma e una rete che resta dentro la prova. Fuori usano le cose vere.
+2. **Se la prova ha bisogno proprio della cosa vera, metti il segno.** Nel recinto si salta e dice perché.
+   Fuori gira come sempre:
 
 ```python
-import socket
-import unittest
+from tests.nel_recinto import serve_fuori_dal_recinto
 
-def server_locale_possibile():
-    try:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-        return True
-    except OSError:
-        return False
-
-class ProvaConServer(unittest.TestCase):
-    @unittest.skipUnless(server_locale_possibile(), "qui non si può accendere un server (recinto)")
-    def test_il_server_risponde(self):
+class ProvaDeiProgrammi(unittest.TestCase):
+    @serve_fuori_dal_recinto("ps")   # oppure "server", "recinto", "cartella"
+    def test_vede_il_programma_acceso(self):
         ...
 ```
 
-Una prova saltata **non ha controllato niente**. Va lanciata anche fuori dal recinto, da una persona.
+Una prova saltata **non ha controllato niente**. Per questo la casa non la conta mai come fatta.
+
+## La bilancia delle righe nuove
+
+Prima di far entrare un lavoro, sul Mac la casa pesa le righe nuove: ognuna deve essere provata.
+La bilancia lavora dentro il recinto. Può rispondere tre cose.
+
+- **«SONAR BLOCCA … righe nuove non coperte»**: mancano delle prove. Chi ha fatto il lavoro le aggiunge.
+- **«… non pesate qui»**: le prove che forse provano quelle righe nel recinto si saltano. Il lavoro resta fermo:
+  serve una prova che giri anche nel recinto.
+- **«LA MISURA NON RIESCE A PESARE»**: la bilancia è rotta. Il messaggio dice quale prova è caduta e l'errore.
+  Ti arriva anche un avviso sul Mac e su Telegram, **una volta sola** per lo stesso guasto.
+  L'ultima riga dice se devi fare qualcosa («Tu: niente…» oppure «Tu: dillo a Claude…»).
+
+**La sentinella.** Ogni giorno la casa prova tutti i fogli di prova nel recinto, pochi per volta e solo quando il Mac
+è libero. Se uno cade e non ha il segno, ti avvisa quel giorno stesso.
 
 ## I pacchetti del progetto
 

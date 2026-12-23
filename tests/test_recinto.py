@@ -15,6 +15,7 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import recinto, safe_shell, revisore_controlli, scarico_pacchetti, workspace
 from tools.exit_criteria import run_exit_criteria
 
@@ -286,7 +288,9 @@ class ProfiloTest(unittest.TestCase):
             self.assertIn(riapertura, recinto._profilo_mac(self.lavoro, self.tmp / "provvisoria",
                                                            casa_utente=u, casa=self.casa))
             # `comando` e `chiuso` passano il PATH scelto da chi chiama, se c'è
+            # (qui nessun comando parte: non c'è niente da spegnere, e con questo PATH il programma `ps` non si trova)
             with mock.patch.object(recinto, "_ha_sandbox_exec", return_value=True), \
+                    mock.patch.object(recinto, "spegni_rimasti"), \
                     mock.patch.object(recinto, "_case_utente", return_value=[u]):
                 opzioni = {"provvisoria": self.tmp / "provvisoria"}
                 self.assertIn(riapertura, recinto.comando("true", self.lavoro, "darwin", **opzioni)[2])
@@ -900,6 +904,7 @@ class InstallazioneTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class RecintoVeroSulMacTest(unittest.TestCase):
     """Il criterio di accettazione di K03, provato davvero dentro il recinto."""
 
@@ -1568,12 +1573,14 @@ class ProgrammiRimastiMixin:
     def comando_python(self, *argomenti):
         return " ".join(shlex.quote(a) for a in (sys.executable, "battito.py", *argomenti))
 
+    @serve_fuori_dal_recinto("ps")
     def test_un_programma_lasciato_in_sottofondo_si_spegne(self):
         esito = self.gira(f"{self.comando_python()} >/dev/null 2>&1 & sleep 0.5; echo fatto")
         self.assertEqual(esito.returncode, 0, esito.stderr)
         pid = self.pid_acceso(self.lavoro)
         self.controlla_spento(self.lavoro, pid)
 
+    @serve_fuori_dal_recinto("ps")
     def test_un_programma_scappato_con_setsid_si_spegne(self):
         if sys.platform != "darwin":
             self.skipTest("l'orfano scappato con setsid finisce sotto il programma numero 1 solo sul Mac: "
@@ -1583,12 +1590,14 @@ class ProgrammiRimastiMixin:
         pid = self.pid_acceso(self.lavoro)
         self.controlla_spento(self.lavoro, pid)
 
+    @serve_fuori_dal_recinto("ps")
     def test_con_il_tempo_scaduto_si_spegne_lo_stesso(self):
         with self.assertRaises(subprocess.TimeoutExpired):
             self.gira(f"{self.comando_python()} >/dev/null 2>&1 & sleep 30", timeout=2)
         pid = self.pid_acceso(self.lavoro)
         self.controlla_spento(self.lavoro, pid)
 
+    @serve_fuori_dal_recinto("ps")
     def test_un_programma_che_non_ascolta_il_colpo_gentile_si_spegne_per_forza(self):
         # «Prima SIGTERM, poi SIGKILL»: senza il colpo forte questo programma resterebbe acceso e il passo
         # fallirebbe dopo SECONDI_PER_SPEGNERE. Deve sparire prima, senza errore.
@@ -1641,6 +1650,7 @@ class ProgrammiRimastiTest(ProgrammiRimastiMixin, unittest.TestCase):
             esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60)
         self.assertEqual((esito.returncode, esito.stdout.strip()), (0, "ciao"), esito.stderr)
 
+    @serve_fuori_dal_recinto("ps")
     def test_chi_chiama_con_un_gruppo_suo_va_bene_lo_stesso(self):
         with recinto.chiuso(f"{self.comando_python()} >/dev/null 2>&1 & sleep 0.3", self.lavoro) as dentro:
             esito = subprocess.run(dentro.argv, cwd=self.lavoro, capture_output=True, text=True, timeout=60,
@@ -1656,6 +1666,7 @@ class ProgrammiRimastiTest(ProgrammiRimastiMixin, unittest.TestCase):
                     pass
         spegni.assert_not_called()
 
+    @serve_fuori_dal_recinto("ps")
     def test_un_programma_che_non_si_spegne_fa_fallire_il_passo(self):
         figlio = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
         self.addCleanup(figlio.wait)
@@ -1672,6 +1683,7 @@ class ProgrammiRimastiTest(ProgrammiRimastiMixin, unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class ProgrammiRimastiNelRecintoVeroTest(ProgrammiRimastiMixin, unittest.TestCase):
     """G37 con il recinto vero del Mac: il criterio di accettazione dell'ordine."""
 
@@ -1723,6 +1735,21 @@ class QualiProgrammiSpegnereTest(unittest.TestCase):
         cartelle = {801: self.LAVORO / "sotto", 803: Path("/altrove")}
         self.assertEqual(self.scegli(orfano, figlio, altrove, cartelle=cartelle), [801, 802])
 
+    def test_prima_con_garbo_e_si_smette_appena_e_spento(self):
+        # S22: con un elenco finto gira anche nel recinto, dove i programmi accesi non si possono guardare
+        acceso = processo(601, genitore=1, gruppo=600, comando="python resta.py")
+        elenca = mock.Mock(side_effect=[[acceso], [acceso], []])
+        with mock.patch.object(recinto.os, "kill") as kill, mock.patch.object(recinto.os, "killpg") as killpg:
+            recinto.spegni_rimasti([self.LAVORO], {600}, 50.0, elenca=elenca, cartelle=lambda _pids: {})
+        self.assertEqual({c.args for c in kill.call_args_list}, {(601, signal.SIGTERM)})
+        self.assertEqual({c.args for c in killpg.call_args_list}, {(600, signal.SIGTERM)})
+        self.assertEqual(elenca.call_count, 3)
+
+    def test_chi_non_si_spegne_ferma_il_passo_col_suo_nome(self):
+        acceso = processo(601, genitore=1, gruppo=600, comando="python resta.py")
+        with self.assertRaisesRegex(recinto.ProgrammaRimastoAcceso, "non si spegne: 601 python resta.py"):
+            recinto.spegni_rimasti([self.LAVORO], {600}, 50.0, attesa=0, elenca=lambda: [acceso], cartelle=lambda _pids: {})
+
     def test_mai_chi_chiama_i_suoi_figli_i_vecchi_gli_altri_utenti_e_gli_zombie(self):
         nel_lavoro = f"git -C {self.LAVORO} status"
         figlio_di_chi_chiama = processo(901, genitore=self.IO, comando=nel_lavoro)
@@ -1770,6 +1797,7 @@ class ElencoDeiProgrammiTest(unittest.TestCase):
         self.assertEqual(primo, recinto.Processo(12, 1, 12, 501, 997.0, "S", "python scappa.py --via"))
         self.assertEqual((secondo.pid, secondo.partito, secondo.comando), (13, 940.0, ""))
 
+    @serve_fuori_dal_recinto("ps")
     def test_ps_vero_vede_anche_chi_chiama(self):
         processi = recinto._processi()
         io = next(p for p in processi if p.pid == os.getpid())
@@ -1888,6 +1916,7 @@ class RifinitureDelProfiloTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class RifinitureNelRecintoVeroTest(unittest.TestCase):
     """G41 con il recinto vero del Mac: le quattro finestre con lo spiraglio sono chiuse."""
 
@@ -2161,6 +2190,7 @@ class CaseDellaCasaTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class FessureChiuseNelRecintoVeroTest(unittest.TestCase):
     """K44 e K48 con il recinto vero del Mac (i criteri di accettazione)."""
 
@@ -2232,6 +2262,7 @@ def _ruota_finta(scorta: Path) -> Path:
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class CertificatiDelProgettoNelRecintoVeroTest(unittest.TestCase):
     """Rimedio della PR 999 (K44), con il recinto vero del Mac: un progetto con il suo .venv nel lavoro installa i
     pacchetti dalla scorta con pip (pip legge il certificato pubblico di certifi); le chiavi vere restano chiuse."""

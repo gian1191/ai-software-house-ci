@@ -1,0 +1,125 @@
+"""S22: una prova che nel recinto non può stare in piedi porta il segno «serve fuori dal recinto: …», col motivo.
+
+La misura delle righe nuove gira nel recinto: una prova che lì cade la ferma tutta. Con il segno la prova si salta lì, la
+misura lo dice, e fuori gira come sempre. Qui si guardano i fogli di tests/ senza lanciarli, e si trovano i modi certi di
+cadere: accendere un altro recinto, leggere i programmi accesi veri, usare una presa di rete che il sostituto non sa
+fare. Quello che si vede solo lanciando lo trova ogni giorno tools/sentinella_recinto.py.
+"""
+# prova-di-regola
+import ast
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests import nel_recinto
+from tools import misura_rotta
+
+FOGLI = Path(__file__).resolve().parent
+SEGNO = "serve_fuori_dal_recinto"
+# Chi legge i programmi accesi veri, e i pezzi che una prova può sostituire per non leggerli davvero.
+LEGGE_I_PROGRAMMI = {"limite_tempo._processi", "limite_tempo._elenco_ps", "recinto._processi", "recinto.spegni_rimasti",
+                     "visual_office.process_alive"}
+RECINTO_VERO = ("PROGRAMMA_MAC", "sandbox" + "-exec")
+RETE_SENZA_SOSTITUTO = {"socket.create_server", "socket.socketpair", "asyncio.start_server"}
+
+
+def _segni(nodo) -> set[str]:
+    """Le cose scritte nei segni messi sopra la classe o la prova."""
+    return {str(argomento.value) for d in nodo.decorator_list if isinstance(d, ast.Call) and SEGNO in ast.unparse(d.func)
+            for argomento in d.args if isinstance(argomento, ast.Constant)}
+
+
+def _nomi_del_recinto(albero: ast.Module) -> set[str]:
+    """I nomi del foglio che dicono «qui il recinto vero c'è» (per esempio SUL_MAC)."""
+    return {bersaglio.id for nodo in albero.body if isinstance(nodo, ast.Assign)
+            if any(parola in ast.unparse(nodo.value) for parola in RECINTO_VERO)
+            for bersaglio in nodo.targets if isinstance(bersaglio, ast.Name)}
+
+
+def _solo_col_recinto_vero(nodo, nomi: set[str]) -> bool:
+    condizioni = [ast.unparse(d) for d in nodo.decorator_list if "skipUnless" in ast.unparse(d)]
+    return any(parola in testo for testo in condizioni for parola in (*RECINTO_VERO, *nomi))
+
+
+def _lancia_ps(chiamata: ast.Call) -> bool:
+    primo = chiamata.args[0] if chiamata.args else None
+    return isinstance(primo, ast.List) and bool(primo.elts) and isinstance(primo.elts[0], ast.Constant) \
+        and primo.elts[0].value in ("ps", "/bin/ps")
+
+
+def _cosa_vuole(prova) -> set[str]:
+    """Le cose vietate nel recinto che la prova usa per davvero: chi le sostituisce (mock) o passa un `esegui` o un `elenca` finto no."""
+    testo = ast.unparse(prova)
+    vuole = set()
+    for nodo in ast.walk(prova):
+        if not isinstance(nodo, ast.Call):
+            continue
+        nome = ast.unparse(nodo.func)
+        finto = "mock.patch" in testo or any(k.arg in ("esegui", "elenca") for k in nodo.keywords)
+        if (nome in LEGGE_I_PROGRAMMI and not finto) or (nome.startswith("subprocess.") and _lancia_ps(nodo)):
+            vuole.add("ps")
+        if nome in RETE_SENZA_SOSTITUTO:
+            vuole.add("server")
+    return vuole
+
+
+def senza_segno(foglio: Path) -> list[str]:
+    """Le prove del foglio che nel recinto cadrebbero e non hanno il segno, con la cosa che vogliono."""
+    albero = ast.parse(foglio.read_text(encoding="utf-8"))
+    nomi = _nomi_del_recinto(albero)
+    trovate = []
+    for classe in (n for n in albero.body if isinstance(n, ast.ClassDef) and not _segni(n)):  # basta un segno: si salta
+        if _solo_col_recinto_vero(classe, nomi):
+            trovate.append(f"{foglio.name}: {classe.name} (recinto)")
+        for prova in (n for n in classe.body if isinstance(n, ast.FunctionDef) and not _segni(n)):
+            vuole = _cosa_vuole(prova) | ({"recinto"} if _solo_col_recinto_vero(prova, nomi) else set())
+            trovate += [f"{foglio.name}: {classe.name}.{prova.name} ({cosa})" for cosa in sorted(vuole)]
+    return trovate
+
+
+class SegnoDelRecinto(unittest.TestCase):
+    def test_ogni_prova_che_nel_recinto_cade_ha_il_segno(self):
+        trovate = [voce for foglio in sorted(FOGLI.glob("test_*.py")) for voce in senza_segno(foglio)]
+        self.assertEqual(trovate, [], "queste prove nel recinto cadono e fermano la misura delle righe nuove: fai usare "
+                                      "loro un sostituto finto, o metti sopra @serve_fuori_dal_recinto(…)")
+
+    def test_togliendo_i_segni_la_regola_diventa_rossa(self):
+        con_ps = ("test_limite_tempo.py", "test_recinto.py", "test_visual_office.py")
+        col_recinto = ("test_recinto.py", "test_recinto_chiavi.py", "test_controlli_qui.py", "test_scarico_pacchetti.py")
+        for nomi, cosa in ((con_ps, "(ps)"), (col_recinto, "(recinto)")):
+            for nome in nomi:
+                with self.subTest(foglio=nome, cosa=cosa):
+                    righe = (FOGLI / nome).read_text(encoding="utf-8").splitlines(keepends=True)
+                    nudo = "".join(riga for riga in righe if not riga.lstrip().startswith(f"@{SEGNO}("))
+                    self.assertTrue([v for v in self.trovate_in(nudo) if v.endswith(cosa)])
+
+    def trovate_in(self, testo: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as cartella:
+            foglio = Path(cartella) / "test_x.py"
+            foglio.write_text(testo, encoding="utf-8")
+            return senza_segno(foglio)
+
+    def test_i_modi_di_cadere_uno_per_uno(self):
+        classe = "class T(unittest.TestCase):\n    {}def test_a(self):\n        {}\n"
+        for corpo, cosa in (("subprocess.run(['ps', '-ax'])", "ps"), ("limite_tempo._processi()", "ps"),
+                            ("recinto._processi()", "ps"), ("socket.create_server(('127.0.0.1', 0))", "server")):
+            with self.subTest(corpo=corpo):
+                self.assertEqual(self.trovate_in(classe.format("", corpo)), [f"test_x.py: T.test_a ({cosa})"])
+                self.assertEqual(self.trovate_in(classe.format(f"@{SEGNO}('{cosa}')\n    ", corpo)), [])
+        for innocuo in ("recinto._processi(esegui=finto)", "recinto.spegni_rimasti([], set(), 0, elenca=finto)",
+                        "subprocess.run(['git', 'ps'])", "subprocess.run(comando)",
+                        "with mock.patch.object(limite_tempo, '_elenco_ps'): limite_tempo._processi()"):
+            with self.subTest(innocuo=innocuo):
+                self.assertEqual(self.trovate_in(classe.format("", innocuo)), [])
+
+    def test_il_nome_che_dice_sul_mac_si_segue(self):
+        testo = ("import unittest\nSUL_MAC = Path(recinto.PROGRAMMA_MAC).exists()\n\n\n"
+                 "@unittest.skipUnless(SUL_MAC, 'solo sul Mac')\nclass T(unittest.TestCase):\n    pass\n")
+        self.assertEqual(self.trovate_in(testo), ["test_x.py: T (recinto)"])
+
+    def test_il_segno_e_la_misura_usano_la_stessa_frase(self):
+        self.assertEqual(nel_recinto.SERVE_FUORI, misura_rotta.SERVE_FUORI)
+
+
+if __name__ == "__main__":
+    unittest.main()
