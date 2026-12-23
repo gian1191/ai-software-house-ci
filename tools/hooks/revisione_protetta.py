@@ -20,7 +20,8 @@ LETTURA_SEMPLICE = re.compile(r"(?:ls|cat|head|tail|stat)(?: +-[A-Za-z0-9]+){0,5
 
 MOTIVO = "Le revisioni e la chiave del Revisore non si toccano: le scrive solo python -m tools.revisore <tema>."
 MOTIVO_BASH = (MOTIVO + " Cercare o citare queste parole si può: grep 'revisore.key' cartella, git log -- runs/revisioni, "
-               "il testo di -m, --body o --title, cat runs/revisioni/tema.json | head. Leggere la chiave o scrivere i fogli no.")
+               "il testo di -m, --body o --title, cat runs/revisioni/tema.json | head. Leggere la chiave o scrivere i fogli no. "
+               "Per un messaggio lungo: git commit -F - <<'EOF', con gli apici su EOF.")
 
 # Giudizio 945, nota 2: lavori puliti che nominano le parole protette solo come testo o leggono i fogli.
 TAGLI = ";&|()<>\n"
@@ -52,12 +53,14 @@ def decidi(strumento, percorso, comando):
     if strumento == "Bash":
         if not isinstance(comando, str):
             raise TypeError("il comando non è un testo")  # nel dubbio il guardiano ferma
-        if not any(p in comando for p in PROTETTI) or COMANDO_REVISORE.match(comando):
-            return None
-        if _lettura_dei_fogli(comando) or _solo_come_testo(comando):
-            return None
-        return ("blocca", MOTIVO_BASH)
+        return None if _comando_libero(comando) else ("blocca", MOTIVO_BASH)
     return None
+
+
+def _comando_libero(comando):
+    if not any(p in comando for p in PROTETTI) or COMANDO_REVISORE.match(comando) or _lettura_dei_fogli(comando):
+        return True
+    return _solo_come_testo(comando) and _solo_testo_per_la_shell(comando)  # K95b: due letture, vale la più severa
 
 
 def _semplice(pezzo):
@@ -175,6 +178,194 @@ def _dopo_messaggio(parole, i, resto):
             resto.append(parola)
             i += 1
     return i
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# K95b: la seconda lettura. `_solo_come_testo` resta com'era e questa si aggiunge: il comando passa solo se tutte e due
+# dicono che le parole protette sono testo. Dove cominciano e finiscono i testi incorporati lo dice il lettore di
+# main_protetto (ordini G80a e G80b), lo stesso per i due guardiani. In ogni dubbio la risposta è no.
+# ---------------------------------------------------------------------------------------------------------------
+TETTO = 100_000  # caratteri: un comando più lungo che nomina le parole protette non si legge, si ferma
+SEGNO_DI_BLOCCO = re.compile(r"\.blocco(\d+)\.")
+# un segno che apre un file o un testo (`2>`, `<<`), un segno che separa o una parola con gli apici ancora dentro; quello che non è né l'uno né l'altro è un dubbio
+GETTONE = re.compile(r"(?P<porta>&>>?|(?:\d+|\{\w+\})?(?:[<>]&|>\||<<<|<<|<>|>>|[<>]))|(?P<segno>\|&|\|\||&&|[;&|()\n])|"
+                     r"(?P<parola>(?:\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^ \t\n;&|()<>'\"\\])+)", re.S)
+GIT_CON_BLOCCO = {("git", "commit"), ("git", "tag"), ("gh", "pr"), ("gh", "issue"), ("gh", "release")}
+# `$(cat <<EOF … EOF)` e basta: il testo diventa il valore di un'opzione. `cat` con altro intorno non è solo testo
+SOLO_CAT = re.compile(r"\s*cat(?:[ \t]+-)?[ \t]*<<\.blocco(\d+)\.\s*")
+FRA_VIRGOLETTE = re.compile(r"(?P<opzione>--(?:message|body|title|subject|notes)=|-m)?\"(?:[^\"\\]|\\.)*\"", re.S)
+OPZIONE_CORTA = {"git": re.compile(r"-[aeinqsv]*m"), "gh": re.compile(r"-[btn]")}
+SPARISCE = re.compile(r"\$[^\"'\\]*")  # un valore senza virgolette: se è vuoto, la shell toglie la parola
+SEGNI_SENZA_COMMENTI = re.compile(r"\\.|'[^']*(?:'|$)|\"(?:[^\"\\]|\\.)*(?:\"|$)|`(?:[^`\\]|\\.)*(?:`|$)|[()]", re.S)
+SEGNI_DEL_BASH_VECCHIO = re.compile(r"(?<!\S)#[^\n]*|" + SEGNI_SENZA_COMMENTI.pattern, re.S)
+_NOMI = r"(?:git|gh|cat|rg|[ef]?grep)"
+RIDEFINITO = re.compile(rf"(?<![\w./-]){_NOMI}[ \t]*\([ \t]*\)|\bfunction[ \t]+{_NOMI}\b|\balias\b[^\n;|&]{{0,200}}\b{_NOMI}=")
+
+
+def _nomina(testo):
+    """Il testo nomina una parola protetta, anche spezzata da apici o barre."""
+    pulito = re.sub(r"\\\n|[\"'\\]", "", testo)
+    return any(p in testo or p in pulito for p in PROTETTI)
+
+
+def _solo_testo_per_la_shell(comando):
+    """K95b: vero se, letto come lo legge la shell, il comando usa le parole protette solo come testo."""
+    if len(comando) > TETTO:
+        return False
+    from tools.hooks import main_protetto  # solo qui: serve ai pochi comandi che nominano le parole protette
+    lettore = main_protetto._blocchi_della_shell(comando)
+    if lettore.dubbio is not None or len(lettore.pila) > 1 or _fine_spezzata(comando, lettore):
+        return False
+    aperture = [taglio for taglio in lettore.tagli if taglio[2]]  # una per ogni testo, nello stesso ordine
+    segnati = [(inizio, fine, f"<<.blocco{n}.") for n, (inizio, fine, _) in enumerate(aperture)]
+    pezzi, da = [], 0
+    for inizio, fine, al_posto in sorted([*segnati, *(t for t in lettore.tagli if not t[2]), *lettore.commenti]):
+        pezzi += [comando[da:inizio], al_posto]
+        da = fine
+    testo = re.sub(r"(\\\\)|\\\n", lambda trovato: trovato.group(1) or "", "".join([*pezzi, comando[da:]]))
+    if RIDEFINITO.search(testo) or ("$'" in testo and "\\'" in testo):
+        return False  # `git() { sh; }`: il testo non lo legge più git; `$'\''`: l'apice si chiude o no secondo la shell
+    pericolosi = {n for n, (_, _, corpo) in enumerate(lettore.blocchi) if _nomina(corpo)}
+    if any(_la_shell_ci_guarda(*lettore.blocchi[n][1:]) for n in pericolosi):
+        return False
+    return not _annidati_incerti(testo, lettore.blocchi, main_protetto) and _solo_testo(testo, pericolosi, main_protetto)
+
+
+def _fine_spezzata(comando, lettore):
+    """Una riga di fine scritta su due righe (`EO\\` e a capo `F`): per bash e zsh il testo finisce lì, per dash e ksh no."""
+    testi = "".join(comando[inizio:fine] for inizio, fine, al_posto in lettore.tagli if not al_posto)
+    com_e, unite = ([riga.strip("\t") for riga in t.split("\n")] for t in (testi, testi.replace("\\\n", "")))
+    return any(com_e.count(parola) != unite.count(parola) for _, parola, _ in lettore.blocchi)
+
+
+def _la_shell_ci_guarda(parola, corpo):
+    """Con la parola di fine senza apici la shell esegue `$(…)` e gli apici rovesci: basta un `$` per non fidarsi."""
+    return not re.search(r"[\"'\\]", parola) and ("$" in corpo or "`" in corpo)
+
+
+def _annidati_incerti(testo, blocchi, lettura):
+    """Vero se un testo incorporato dentro `$(…)` può finire prima per una delle shell: allora qualcosa parte."""
+    fuori, dentro = lettura._annidati(testo, lettura._chiusura_della_shell)
+    fra_virgolette = [g for grezze, _, _ in _comandi_della_shell(fuori) or [] for g in grezze if FRA_VIRGOLETTE.fullmatch(g)]
+    for n, interno in enumerate(dentro):
+        valore = SOLO_CAT.fullmatch(interno) and any(lettura._SEGNAPOSTO.format(n) in g for g in fra_virgolette)
+        if any(_finisce_prima(*blocchi[int(b)][1:], valore) for b in SEGNO_DI_BLOCCO.findall(interno)):
+            return True
+    return False
+
+
+def _finisce_prima(parola, corpo, valore):
+    """Dentro `$(…)` non tutte le shell finiscono un testo incorporato nello stesso punto. Al bash nuovo basta una riga che
+    comincia con la parola di fine. Il bash 3.2 (quello del Mac) lì dentro i testi non li riconosce: incolla le righe che
+    finiscono con una barra, e la prima parentesi spaiata chiude il `$(`. Con `valore` (`"$(cat <<…)"`) quello che segue è
+    fra virgolette: partono solo i `$`, gli apici rovesci e quello che viene dopo altre virgolette."""
+    fine = re.sub(r"[\"'\\]", "", parola)
+    righe = (corpo + "\n" + corpo.replace("\\\n", "")).split("\n")
+    if any(riga.lstrip().startswith(fine) for riga in righe):
+        return True
+    resti = [corpo[da:] for da in map(_parentesi_spaiata, (SEGNI_DEL_BASH_VECCHIO, SEGNI_SENZA_COMMENTI), (corpo, corpo)) if da]
+    return any(not valore or re.search(r"[$\"]", resto) or resto.count("`") % 2 or ("`" in resto and _nomina(resto))
+               for resto in resti)
+
+
+def _parentesi_spaiata(segni, corpo):
+    """Dove finisce la prima parentesi chiusa che nessuno ha aperto; 0 se non c'è."""
+    aperte = 0
+    for segno in segni.finditer(corpo):
+        aperte += {"(": 1, ")": -1}.get(segno.group(), 0)
+        if aperte < 0:
+            return segno.end()
+    return 0
+
+
+def _solo_testo(testo, pericolosi, lettura):
+    """Il giudizio di un testo senza blocchi né commenti, e dei comandi che ha dentro (`$(…)`, `<(…)`, apici rovesci).
+
+    `pericolosi` sono i numeri dei blocchi che nominano le parole protette."""
+    if not _nomina(testo) and not _blocchi_in(testo, pericolosi):
+        return True
+    fuori, dentro = lettura._annidati(testo, lettura._chiusura_della_shell)
+    messaggi = set()
+    for n, interno in enumerate(dentro):
+        if SOLO_CAT.fullmatch(interno):
+            messaggi |= {lettura._SEGNAPOSTO.format(n)} if _blocchi_in(interno, pericolosi) else set()
+        elif not _solo_testo(interno, pericolosi, lettura):
+            return False
+    comandi = _comandi_della_shell(fuori)
+    return comandi is not None and all(_comando_di_solo_testo(c, pericolosi, messaggi, lettura) for c in comandi)
+
+
+def _blocchi_in(testo, pericolosi):
+    return any(int(n) in pericolosi for n in SEGNO_DI_BLOCCO.findall(testo))
+
+
+def _comandi_della_shell(testo):
+    """Il testo diviso in comandi: terne (parole, terne di ogni `>` `<` `<<`: segno, file e quante
+    parole ha davanti, separatore che viene dopo). None se un pezzo non si capisce."""
+    comandi, parole, porte, i = [], [], [], 0
+    while i < len(testo):
+        if testo[i] in " \t":
+            i += 1
+            continue
+        trovato = GETTONE.match(testo, i)
+        if not trovato:
+            return None  # un apice che non si chiude
+        i = trovato.end()
+        if trovato["segno"]:
+            comandi.append((parole, porte, trovato["segno"]))
+            parole, porte = [], []
+        elif trovato["porta"]:
+            porte.append((trovato["porta"], "", len(parole)))
+        elif porte and not porte[-1][1]:
+            porte[-1] = (porte[-1][0], trovato["parola"], len(parole))
+        else:
+            parole.append(trovato["parola"])
+    return [*comandi, (parole, porte, "")]
+
+
+def _comando_di_solo_testo(comando, pericolosi, messaggi, lettura):
+    """Un comando solo: i testi incorporati vanno a git o a gh come messaggio, e fuori da lì niente parole protette."""
+    grezze, porte, dopo = comando
+    parole = [lettura._parola_senza_apici(grezza) for grezza in grezze]
+    con_messaggio = tuple(parole[:2]) in GIT_CON_BLOCCO and dopo not in ("|", "|&")
+    if not all(_porta_sicura(n, porte, len(grezze), con_messaggio, pericolosi, messaggi) for n in range(len(porte))):
+        return False
+    valori = [i for i, grezza in enumerate(grezze) if any(m in grezza for m in messaggi)]
+    if not all(con_messaggio and _valore_di_un_messaggio(grezze, parole, i) for i in valori):
+        return False
+    sparite = [i for i in range(1, len(grezze) - 1) if SPARISCE.fullmatch(grezze[i]) and parole[i - 1][:1] == "-"]
+    if any(map(_nomina, parole)) and any(parole[i + 1][:1] == "-" for i in sparite):
+        return False  # `--body $X --title testo`: con X vuota il valore di --body è `--title`, e il testo resta da solo
+    return not any(map(_nomina, _senza_i_testi(parole)))
+
+
+def _porta_sicura(n, porte, quante, con_messaggio, pericolosi, messaggi):
+    """La `n`-esima porta (`>`, `<`, `<<`) non tocca le parole protette e non dà un testo che le nomina a chi lo esegue."""
+    segno, file, davanti = porte[n]
+    if segno[0] == "{" or (segno[0] == "&" and (davanti, n + 1) != (quante, len(porte))):
+        return False  # per dash `a &> b c` sono due comandi, e `{x}>` è una parola
+    if segno.endswith("<<") and not SEGNO_DI_BLOCCO.fullmatch(file):
+        return False  # un `<<` che il lettore non ha visto
+    return not (_nomina(file) or any(m in file for m in messaggi) or (_blocchi_in(file, pericolosi) and not con_messaggio))
+
+
+def _senza_i_testi(parole):
+    """Le parole del comando senza il testo cercato da grep e senza il testo di -m, --body e simili."""
+    resto, i = [], 0
+    if parole[:1] and (parole[0] in GREP or parole[:2] == ["git", "grep"]):
+        i = _dopo_grep(parole, 2 if parole[0] == "git" else 1, resto)
+    elif parole[:1] == ["gh"] or (parole[:1] == ["git"] and parole[1:2] and parole[1] in GIT_CON_MESSAGGIO):
+        i = _dopo_messaggio(parole, 0, resto)
+    return [*resto, *parole[i:]]
+
+
+def _valore_di_un_messaggio(grezze, parole, i):
+    """La parola è tutta fra virgolette (senza, la shell la spezza in più parole) ed è il testo di -m, --body o simili."""
+    trovato = FRA_VIRGOLETTE.fullmatch(grezze[i])
+    if not trovato:
+        return False
+    prima = parole[i - 1]
+    return bool(trovato["opzione"] or prima in TESTO_MESSAGGIO or OPZIONE_CORTA[parole[0]].fullmatch(prima))
 
 
 def da_evento(evento):
