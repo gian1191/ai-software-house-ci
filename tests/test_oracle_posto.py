@@ -32,6 +32,19 @@ def rifiuto(codice, messaggio, stato):
     return esito(codice=1, errore=f"Warning: {SEGRETO}\nServiceError:\n{json.dumps(corpo, indent=4)}\n")
 
 
+def troppe():
+    # Così risponde l'attrezzo vero (3.99.1) a un 429: «TransientServiceError».
+    corpo = {"code": "TooManyRequests", "message": SEGRETO, "status": 429}
+    return esito(codice=1, errore=f"Warning: {SEGRETO}\nTransientServiceError:\n{json.dumps(corpo, indent=4)}\n")
+
+
+def senza_rete(nome="RequestException"):
+    # Così risponde l'attrezzo vero a porta chiusa, nome che non si trova, linea che cade o Oracle muto
+    # («RequestException») e quando la chiamata non riceve proprio risposta («ConnectTimeout»).
+    corpo = {"message": f"The request timed out. {SEGRETO} {CONTO}", "target_service": "CLI"}
+    return esito(codice=1, errore=f"Warning: {SEGRETO}\n{nome}:\n{json.dumps(corpo, indent=4)}\n")
+
+
 def macchina(nome=op.NOME, stato="RUNNING", forma=A1):
     return {"display-name": nome, "lifecycle-state": stato, "shape": forma, "id": f"ocid1.instance.{SEGRETO}",
             "availability-domain": "Xy:EU-MILAN-1-AD-1"}
@@ -159,8 +172,7 @@ class ChiediTest(Base):
         self.assertIn("AD-2", finto.chiamate[-1])
 
     def test_un_altro_errore_si_ferma_e_lo_dice(self):
-        casi = {"NotAuthenticated": 401, "LimitExceeded": 400, "TooManyRequests": 429, SEGRETO: 500,
-                "InternalError": 500}
+        casi = {"NotAuthenticated": 401, "LimitExceeded": 400, SEGRETO: 500, "InternalError": 500}
         for codice, stato in casi.items():
             with self.subTest(codice=codice):
                 self.avvisi.clear()
@@ -190,6 +202,96 @@ class ChiediTest(Base):
         finto = Finto(esito(codice=1, errore=f"Out of host capacity.\nServiceError:\n{json.dumps(corpo)}"))
         self.assertEqual(self.lancia(finto), 1)
         self.assertEqual(self.pause, [])
+
+    def test_troppe_richieste_aspetta_mezz_ora_e_riprova(self):
+        finto = Finto(troppe(), troppe(), esito(macchina()))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [1800, 1800])
+        self.assertEqual(len(finto.quante("instance launch")), 3)
+        self.assertEqual(len(self.avvisi), 1)  # solo «riuscito»
+        self.assertTrue(self.avvisi[0][0].startswith("Riuscito"))
+        self.assertIn("troppe richieste", self.scritto)
+        self.assertIn("(2 di 48)", self.scritto)
+
+    def test_troppe_richieste_si_riconosce_anche_solo_dal_numero(self):
+        senza_codice = rifiuto(None, "<html>", 429)
+        self.assertEqual(self.lancia(Finto(senza_codice, esito(macchina()))), 0)
+        self.assertEqual(self.pause, [1800])
+
+    def test_la_rete_manca_un_attimo_e_non_avvisa(self):
+        # Anche durante i preparativi: la zona di casa si aggiunge una volta sola.
+        zone = [senza_rete(), esito([{"compartment-id": CONTO, "name": "AD-1"}])]
+        finto = Finto(esito(macchina()), iam_availability__domain_list=zone)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [1800])
+        self.assertEqual(finto.chiamate[-1].count("--region"), 1)
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertIn("manca la rete", self.scritto)
+
+    def test_la_chiamata_senza_risposta_e_rete_che_manca(self):
+        finto = Finto(senza_rete("ConnectTimeout"), esito(macchina()))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual((self.pause, len(self.avvisi)), ([1800], 1))
+        self.assertIn("manca la rete", self.scritto)
+
+    def test_un_certificato_che_non_va_ferma_subito(self):
+        self.assertEqual(self.lancia(Finto(senza_rete("SSLException"))), 1)
+        self.assertEqual((self.pause, len(self.avvisi)), ([], 1))
+
+    def test_risposta_persa_dopo_il_si_non_chiede_una_seconda_macchina(self):
+        elenchi = [esito(), esito([macchina(stato="PROVISIONING")])]
+        finto = Finto(senza_rete(), compute_instance_list=elenchi)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+        self.assertEqual(self.pause, [1800])
+
+    def test_al_tetto_si_ferma_con_un_avviso_solo(self):
+        finto = Finto(*(troppe() for _ in range(op.RIPROVE + 1)))
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual((op.RIPROVE, self.pause), (48, [1800] * 48))
+        self.assertEqual(len(finto.quante("instance launch")), 49)
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertTrue(self.avvisi[0][0].startswith("Serve te"))
+        self.assertIn("48 volte di fila", self.avvisi[0][1])
+
+    def test_il_tetto_conta_solo_gli_intoppi_di_fila(self):
+        intoppi = [senza_rete() for _ in range(op.RIPROVE)]
+        finto = Finto(*intoppi, rifiuto(*ESAURITI), troppe(), esito(macchina()))
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(self.pause, [1800] * 48 + [300, 1800])
+
+    def test_dopo_un_intoppo_un_errore_vero_ferma_subito(self):
+        pagina = rifiuto(None, "<html>", 503)
+        self.assertEqual(self.lancia(Finto(troppe(), pagina)), 1)
+        self.assertEqual((self.pause, len(self.avvisi)), ([1800], 1))
+
+    def test_l_avviso_dice_da_quale_computer(self):
+        with mock.patch.object(op.platform, "node", return_value="mac-di-casa"):
+            self.lancia(Finto(esito(macchina())))
+            self.lancia(Finto(FileNotFoundError(SEGRETO)))
+        self.assertEqual(len(self.avvisi), 2)
+        for _titolo, testo in self.avvisi:
+            self.assertIn("computer «mac-di-casa»", testo)
+            self.assertIn("\nTu: ", testo)
+
+    def test_la_frase_finale_resta_nel_registro(self):
+        self.lancia(Finto(esito(macchina())))
+        registro = (self.cartella / op.REGISTRO).read_text(encoding="utf-8")
+        self.assertIn("la macchina Oracle c'è: mi fermo", registro)
+
+    def test_il_comando_chiede_il_sistema_piu_nuovo_e_un_indirizzo_pubblico(self):
+        finto = Finto(esito(macchina()))
+        self.lancia(finto)
+        (sistemi,) = finto.quante("compute image list")
+        self.assertIn("--sort-by TIMECREATED --sort-order DESC --limit 1", " ".join(sistemi))
+        self.assertIn("--assign-public-ip true", " ".join(finto.chiamate[-1]))
+
+    def test_gli_elenchi_guardano_tutto_il_conto(self):
+        # Senza «--all» Oracle dà solo la prima pagina: una macchina in più potrebbe non vedersi.
+        finto = Finto(esito(macchina()))
+        self.lancia(finto)
+        for elenco in ("compute instance list", "network subnet list"):
+            self.assertIn("--all", finto.quante(elenco)[0], elenco)
 
     def test_la_macchina_creata_ma_gia_spenta_non_vale(self):
         self.assertEqual(self.lancia(Finto(esito(macchina(stato="TERMINATED")))), 1)
@@ -293,6 +395,27 @@ class CopiaTest(Base):
         self.assertIn("ocid1.bootvolume.x", nuova)
         self.assertIn(f"{op.NOME_COPIA}2027-01-20", nuova)
 
+    def test_la_copia_lavora_nella_zona_di_casa(self):
+        self.assertEqual(self.copia(), 0)
+        for comando in self.finto.chiamate[1:]:
+            self.assertEqual(comando[4:6], ["--region", "eu-milan-1"], comando)
+
+    def test_gli_elenchi_delle_copie_guardano_tutto_il_conto(self):
+        self.copia()
+        for elenco in ("compute instance list", "bv boot-volume-backup list", "bv backup list"):
+            self.assertIn("--all", self.finto.quante(elenco)[0], elenco)
+
+    def test_la_settimana_ha_mezza_giornata_di_margine(self):
+        for giorni, fatte in ((6.4, 0), (6.6, 1)):
+            with self.subTest(giorni=giorni):
+                self.assertEqual(self.copia(copia(giorni)), 0)
+                self.assertEqual(self.fatte, fatte)
+
+    def test_la_copia_con_la_rete_che_manca_si_ferma_e_lo_dice(self):
+        # Si lancia ogni giorno: non resta accesa ad aspettare.
+        self.assertEqual(self.lancia(Finto(senza_rete()), "copia"), 1)
+        self.assertEqual((self.pause, len(self.avvisi)), ([], 1))
+
     def test_meno_di_una_settimana_non_fa_niente(self):
         self.assertEqual(self.copia(copia(3), copia(10)), 0)
         self.assertEqual((self.fatte, self.tolte), (0, []))
@@ -345,6 +468,11 @@ class CopiaTest(Base):
 
 
 class AvvioTest(Base):
+    def test_l_aiuto_dice_di_accenderlo_su_un_computer_solo(self):
+        with redirect_stdout(io.StringIO()) as uscita, self.assertRaises(SystemExit):
+            op.main(["--help"])
+        self.assertIn("un computer solo", " ".join(uscita.getvalue().split()))
+
     def test_l_avviso_vero_passa_dalla_strada_comune(self):
         with mock.patch.object(op.notifica_esito, "manda") as manda, redirect_stdout(io.StringIO()), \
                 mock.patch.object(op.sistema, "cartella_registri", return_value=self.cartella):

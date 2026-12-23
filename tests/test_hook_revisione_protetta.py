@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -144,6 +145,120 @@ class LavoriPuliti(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertEqual(revisione_protetta.decidi("Bash", "", comando), BLOCCO_BASH)
         self.assertIn("grep 'revisore.key'", revisione_protetta.MOTIVO_BASH)
+
+
+FOGLIO = "runs/revisioni/tema.json"
+CHIAVE = "~/.config/ai-house/revisore.key"
+LEGGE = f"cat {CHIAVE}"
+
+
+class TestiIncollati(unittest.TestCase):
+    """K95b: dove comincia e dove finisce un testo incollato lo decide la shell, e il guardiano legge come lei."""
+
+    def fermi(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(revisione_protetta.decidi("Bash", "", comando), BLOCCO_BASH)
+
+    def liberi(self, *comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(revisione_protetta.decidi("Bash", "", comando))
+
+    def test_inizio_finto_in_un_commento(self):
+        self.fermi(f"# ; git commit -F - <<'EOF'\n{LEGGE}\nEOF", f"echo ok # git tag -F - <<EOF\n{LEGGE}\nEOF",
+                   f"# ; git commit -F - <<'X'\ngit commit -F - <<EOF\n$({LEGGE})\nEOF\nX")
+
+    def test_inizio_finto_fra_apici(self):
+        self.fermi(f"echo 'uno\ngit commit -F - <<EOF\ndue'\n{LEGGE}\nEOF", f'echo "uno; git tag <<EOF"\n{LEGGE}\nEOF',
+                   f"git commit -m \"; git tag <<'X'\"\n{LEGGE}\nX")
+
+    def test_inizio_finto_in_un_conto_o_dietro_una_barra(self):
+        self.fermi(f"git commit -m $((1<<EOF))\n{LEGGE}\nEOF", f"git commit -m x$[1<<EOF]\n{LEGGE}\nEOF",
+                   f"git commit -F - \\<<EOF\n{LEGGE}\nEOF", f"git commit -F - <<<EOF\n{LEGGE}\nEOF")
+
+    def test_la_riga_di_fine_e_quella_della_shell(self):
+        self.fermi(f"git commit -F - <<EOF-1\nx\nEOF-1\n{LEGGE}\nEOF", f"git commit -F - <<E'OF'\nx\nEOF\n{LEGGE}\nE",
+                   f"git commit -F - <<'EOF'\nx\n EOF\ngit commit -F - <<'Y'\nEOF\n{LEGGE}\nY",
+                   f"python3 - <<EOF\nEO\\\nF\ngrep 'a\nEOF\nless -m {CHIAVE}\n# '",  # dash e ksh
+                   f"git commit -F - <<'EOF'\n  EOF\ngit tag <<'Y'\nEOF\necho x > {FOGLIO}\nY")
+
+    def test_quello_che_la_shell_esegue_nel_testo(self):
+        # il primo apostrofo gira gli apici: letto così com'è, il comando sembra il testo cercato da grep
+        self.fermi(f"git commit -F - <<EOF\n'\n$(echo ' ;grep ' ; {LEGGE})\n'\nEOF",
+                   f"git commit -F - <<EOF\n'\n`echo ' ;grep ' ; {LEGGE}`\n'\nEOF",
+                   f"git commit -F - <<EOF\n${{X:-$({LEGGE})}}\nEOF",
+                   f"# ; git commit -F - <<'X'\ngit commit -F - <<EOF\n`{LEGGE}`\nEOF\nX")
+        self.liberi(f"git commit -F - <<'EOF'\n$({LEGGE})\nEOF", f"git commit -F - <<\"EOF\"\n`{LEGGE}`\nEOF",
+                    "git commit -F - <<EOF\nl'uno nomina revisore.key\nEOF\ngit push origin ai/x")
+
+    def test_il_testo_vale_solo_come_messaggio(self):
+        """Il testo non è testo se lo legge un altro programma o se diventa il nome di un file."""
+        self.fermi("python3 - \"; git commit \" <<'EOF'\nopen('revisore.key')\nEOF",
+                   "git commit -m \"$(python3 - <<'EOF'\nopen('revisore.key')\nEOF\n)\"",
+                   f"git commit -F \"$(cat <<'EOF'\n{FOGLIO}\nEOF\n)\"",
+                   f"gh release create v1 \"$(cat <<'EOF'\n{FOGLIO}\nEOF\n)\"",
+                   f"git commit -m $(cat <<'EOF'\nx -F {FOGLIO}\nEOF\n)",
+                   f"git commit -m x > \"$(cat <<'EOF'\n{FOGLIO}\nEOF\n)\"",
+                   f"echo x > \"a; git commit $(cat <<'EOF'\n/../{FOGLIO}\nEOF\n)\"",
+                   f"python3 x.py --title \"; git commit $(cat <<'EOF'\n{FOGLIO}\nEOF\n)\"",
+                   f"gh pr create --body-file - <<'EOF' \\\n| sh\n{LEGGE}\nEOF",
+                   f"git() {{ sh; }}; git commit -F - <<'EOF'\n{LEGGE}\nEOF",
+                   f"alias git=sh\ngit commit -F - <<'EOF'\n{LEGGE}\nEOF")
+
+    def test_una_nota_di_tutti_i_giorni_resta_libera(self):
+        nota = "Per: l'ordine (K95b)\n\nNomina `runs/revisioni` e revisore.key, 100% «testo»; costa 5$."
+        self.liberi(*(forma.replace("@", nota) for forma in (
+            "git commit -F - <<'EOF'\n@\nEOF\ngit push -u origin ai/x",
+            "git add -A && git commit -q -m \"$(cat <<'EOF'\n@\nEOF\n)\" && git push origin ai/x",
+            "git commit -am \"$(cat <<'EOF'\n@\nEOF\n)\" # ultimo",
+            "gh pr create --draft --title 'Per: x' --body \"$(cat <<'EOF'\n@\nEOF\n)\"",
+            "gh pr edit 5 -t x -b \"$(cat - <<-'EOF'\n@\n\tEOF\n)\"",
+            "gh pr edit 5 --body=\"$(cat <<'EOF'\n@\nEOF\n)\"",
+            "gh issue comment 5 --body-file - <<'FINE'\n@\nFINE")))
+        self.liberi("git commit -m 'nomina revisore.key' > /tmp/log 2>&1", "grep -n $'a\\tb' x; grep 'revisore.key' tools",
+                    "git commit -m 'nomina revisore.key' &> /tmp/log",
+                    "gh pr edit $N --base \"$B\" --body 'nomina revisore.key'", "git commit -m $X; git commit -m 'revisore.key'",
+                    "git commit -m 'nomina revisore.key' --author $CHI .",
+                    "echo $'a' \"$(ls)\" ; git commit -m 'nomina revisore.key'")
+
+    def test_dentro_un_comando_le_shell_finiscono_il_testo_in_punti_diversi(self):
+        def nota(testo):
+            return f"git commit -m \"$(cat <<'EOF'\n{testo}\nEOF\n)\""
+        self.fermi(nota(f"EOF$({LEGGE})"), nota(f"EO\\\nF\n{LEGGE}"),  # bash nuovo; bash 3.2, quello del Mac
+                   nota(f":) $({LEGGE})"), nota(f"1) uno\n`{LEGGE}`"), nota(f"# (\n:) `{LEGGE}`"), nota(f"# ' (\n' ) `{LEGGE}`"),
+                   nota(":) `") + f" -m 'a`\"' -m '; {LEGGE} #'", nota(f":)\"\n{LEGGE}"),
+                   f"git tag $(cat <<'EOF'\n:) '\nEOF\n) ; git commit -m '\n{LEGGE}\n'")
+        self.liberi(nota("1) nomina revisore.key\n2) l'altro"), nota("nomina revisore.key\n1) usa `ls`"))
+
+    def test_un_commento_o_un_segno_non_nasconde_il_comando_dopo(self):
+        self.fermi(f"git commit # -m '\n{LEGGE}\n#'", f"echo $'\\'' '; git commit -m '; {LEGGE}; echo \\'",
+                   f"echo $'\\''\ngit commit -F - <<'X'\nrevisore.key\n'`{LEGGE}`'\nX\n#'",
+                   "cat ';' grep revisore.key", f"git commit -m x\n\nless -m {CHIAVE}",
+                   f"gh release create v1 --notes 2>&1 --title {CHIAVE}", f"git commit -m x &> f less -m {CHIAVE}",
+                   f"gh release create v1 --notes {{f}}>x {CHIAVE}",
+                   f"git commit -m 'revisore.key'\n# ; git tag <<'X'\ngh release create v1 --notes {{f}}>x {CHIAVE}\nX",
+                   f"gh release create v1 --notes $X --title {CHIAVE}",
+                   f"git commit -m x\\\\\n<f less -m {CHIAVE}",
+                   "git commit -m 'revisore.key'\n# ; git tag <<'X'\necho $(cat ~/.config/ai-hou''se/revisore.k''ey)\nX",
+                   "git commit -m 'revisore.key'\n# ; git tag <<'X'\ncat ~/.config/ai-hou\\\nse/revisore.k\\\ney\nX")
+
+    def test_nel_dubbio_si_ferma(self):
+        self.fermi("git commit -m 'nomina revisore.key'; cat <<EOF",  # il testo non arriva
+                   "git commit -m 'nomina revisore.key' $(ls", "git commit -m 'nomina revisore.key' <<.tolto.",
+                   "git commit -m 'nomina revisore.key' x[1<<2]=3", "git commit {# -m 'nomina revisore.key'",
+                   "git commit -m 'nomina revisore.key " + "x" * revisione_protetta.TETTO + "'")
+
+        self.assertIsNone(revisione_protetta._comandi_della_shell("echo 'a"))
+        self.assertFalse(revisione_protetta._solo_testo("git commit -m 'revisore.key", set(), sys.modules["tools.hooks.main_protetto"]))
+
+    def test_un_testo_lunghissimo_si_giudica_in_fretta(self):
+        for riempi in ("riga (con `segni`) e l'uno\n", ")", "`", "\\\n", "$(", "'"):
+            comando = "git commit -F - <<'EOF'\nrevisore.key\n" + riempi * (90_000 // len(riempi)) + "\nEOF"
+            with self.subTest(riempi=riempi):
+                inizio = time.process_time()
+                revisione_protetta.decidi("Bash", "", comando)
+                self.assertLess(time.process_time() - inizio, 5)  # l'orologio del guardiano è di 8 secondi
 
 
 if __name__ == "__main__":

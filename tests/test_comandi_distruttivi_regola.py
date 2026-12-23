@@ -1,7 +1,14 @@
 import unittest
 
+from tests.rapporto_tempi import controlla_il_tempo
 from tools import comandi_distruttivi_regola as regola
 from tools.comandi_distruttivi_regola import decidi
+
+
+def dimentica():
+    """Toglie i ricordi del guardiano, così ogni lettura si fa da capo."""
+    regola._nascosti_nei_testi.cache_clear()
+    regola._dati_a_una_shell.cache_clear()
 
 
 def rete():
@@ -662,12 +669,10 @@ class LaParteDavantiComeLaShell(unittest.TestCase):
         self.assertIsNone(decidi("cat <<'A'\nil comando git reset --hard è vietato\nA"))
 
     def test_un_testo_lunghissimo_non_rallenta(self):
-        import time
         for pezzo in ("$(", "`", "\"${x:-", "x='a;b' ", "eval ", "env -S ", "env -u ", "$'a' ", "git ", "<<- E ", "\\\""):
             with self.subTest(pezzo=pezzo):
-                inizio = time.monotonic()
-                decidi(pezzo * 20000 + "``" * 5000)
-                self.assertLess(time.monotonic() - inizio, 10)
+                # prima 12 pezzi: rileggere due volte lo stesso testo fa raddoppiare il tempo a ogni pezzo
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: pezzo * n + "``" * (n // 4), (12, 1000, 20000), dimentica)
 
 
 class LeScrittureRimaste(unittest.TestCase):
@@ -874,18 +879,230 @@ class LeScrittureRimaste(unittest.TestCase):
         self.assertEqual(regola._apri_graffe("a,}{b,{c}{d..f..2}}"), ["a,}b", "a,}{c}d", "a,}{c}f"])
 
     def test_i_testi_lunghissimi_della_nota_3(self):
-        """20.000 segni: ogni testo in meno di un secondo (prima alcuni volevano più di dieci secondi)."""
-        import time
+        """20.000 segni: nessun testo esplode (prima alcuni volevano più di dieci secondi). Ordine S18: si confronta."""
         for pezzo in ("env -u ", "env -u env ", "bash -", "-bash ", "bash -c ", "timeout 5 nice ", "find -exec ", "(a)|sh;",
                       "echo x|sh\n", "{,}{,}{,}{,}{,}{,}{,} ", "{a{,}{,}{,}{,}{,}{,},", "case x in a) ", "`\\\\"):
             with self.subTest(pezzo=pezzo):
-                testo = (pezzo * 20000)[:20000]
-                tempi = []
-                while len(tempi) < 3 and (not tempi or min(tempi) >= 1):  # una macchina occupata non è un guardiano lento
-                    inizio = time.monotonic()
-                    decidi(testo)
-                    tempi.append(time.monotonic() - inizio)
-                self.assertLess(min(tempi), 1)
+                controlla_il_tempo(self, decidi, lambda n, pezzo=pezzo: (pezzo * n)[:n], (1000, 20000), dimentica)
+
+
+class LeStradeAttraversoUnaShell(unittest.TestCase):
+    """Ordine G49c: il comando arriva a una shell per una strada laterale. Ogni forma vale per i due guardiani.
+
+    `@P@` è il comando. Le forme con delle shell accanto partono davvero (con un git finto); il bash del Mac (3.2) non
+    legge `. /dev/stdin` da un `|`, quindi quelle girano nelle altre.
+    """
+
+    TUTTE, NO_DASH, SENZA_BASH = ("bash", "zsh", "sh", "dash"), ("bash", "zsh"), ("zsh", "dash")
+    FORME = {
+        "1 un testo dentro il testo dato a una shell": (
+            ("bash <<E\ncat <<'F'\n$(@P@)\nF\nE", TUTTE), ("sh <<E\ncat <<'F'\n`@P@`\nF\nE", TUTTE),
+            ("bash -s <<-E\n\tcat <<'F' > n.txt\nl'uso: $(@P@)\nF\n\tE", TUTTE),
+            ("bash <<E\necho \\$(@P@)\nE", TUTTE), ("bash <<E\necho '$(true; @P@)'\nE", TUTTE),
+            ("bash <<E\necho '$(echo $(@P@))'\nE", TUTTE), ("bash <<E\n# l'uso \"${x:-'}\" $(@P@)\nE", SENZA_BASH),
+            ("bash <<E\nbash <<G\ncat <<'F'\n\\$(@P@)\nF\nG\nE", TUTTE), ("bash <<E\nE x\ncat <<'F'\n$(@P@)\nF\nE", TUTTE),
+            ("bash <<'E'\nbash <<G\ncat <<'F'\n$(@P@)\nF\nG\nE", TUTTE), ("bash <<E\n E\ncat <<'F'\n$(@P@)\nF\nE", TUTTE),
+            ("bash <<E\ncat <<'F'\n$(case x in x) @P@;; esac)\nF\nE", ("zsh", "dash")),
+            ("cat <<E | bash\necho \\`y='a;b' @P@\\`\nE", TUTTE), ("bash <<E\necho \\`y='a;b' @P@\\`\nE", TUTTE),
+            ("bash <<E\ncat <<'F'\n$(@P@; echo $(ls))\nF\nE", TUTTE),
+            ("bash <<E\necho x\\\nE\ncat <<'F'\n$(@P@)\nF\nE", TUTTE), ("bash <<E\ncat <<'F'\n${x:-'} $(@P@)\nF\nE", SENZA_BASH),
+            ("cat <<'A' > n.txt\nx\nA\nbash <<E\ncat <<'F'\n$(@P@)\nF\nE", TUTTE),
+            ("cat <<'A' > n.txt\nx \\\nA\nbash <<E\ncat <<'F'\n$(@P@)\nF\nE", TUTTE),
+        ),
+        "1b il testo arriva alla shell più in là": (
+            ("cat <<'E' | bash\n@P@\nE", TUTTE), ("cat <<'E' |\n@P@\nE\nbash", TUTTE), ("cat <<E | bash -s uno\n@P@\nE", TUTTE),
+            ("cat <<E | bash\necho \\$(@P@)\nE", TUTTE), ("bash -o pipefail <<'E'\n@P@\nE", TUTTE),
+            ("bash /dev/stdin <<'E'\nl=\"it's\"\n@P@\nE", TUTTE), ("{ true; bash; } <<'E'\n@P@\nE", TUTTE),
+            ("cat <<'E' | bash\ncat <<'F' | bash\n@P@\nF\nE", TUTTE), ("bash -c 'cat <<E | sh\n@P@\nE'", TUTTE),
+        ),
+        "2 opzioni unite": (
+            ("bash -co errexit '@P@'", TUTTE), ("bash -oc errexit '@P@'", TUTTE), ("bash -c -o errexit '@P@'", TUTTE),
+            ("bash -c +x '@P@'", TUTTE), ("bash -c -- '@P@'", ("bash", "zsh")), ("timeout 5 bash -xco errexit '@P@'", ()),
+            ("bash --norc -co errexit '@P@'", TUTTE), ("bash --rcfile f -co errexit '@P@'", TUTTE),
+            ("echo '@P@' | bash -oe errexit", TUTTE), ("zsh -oerrexit -c '@P@'", ()), ("echo '@P@' | zsh -oerrexit -s x", ()),
+        ),
+        "3 la shell legge da un'altra strada": (
+            ("bash <(echo '@P@')", NO_DASH), ("bash < <(echo '@P@')", NO_DASH), ("< <(echo '@P@') bash -x", NO_DASH),
+            ("bash < <(echo '@P@') 3< <(ls)", NO_DASH),
+            ("bash <(cat <(echo '@P@'))", NO_DASH), ("bash <(echo '@P@'; cat <(ls))", NO_DASH),
+            ("bash <(printf 'true\\n@P@')", NO_DASH), ("cat <(echo '@P@') <(ls) | bash", NO_DASH), ("zsh =(echo '@P@')", ("zsh",)),
+            ("echo '@P@' > >(bash)", ("bash",)), ("echo '@P@' | tee >(sh)", ("bash",)), ("source <(echo '@P@')", ("zsh",)),
+            ("echo '@P@' | . /dev/stdin", SENZA_BASH), ("echo '@P@' | source /dev/stdin", ("zsh",)),
+            (". /dev/stdin <<'E'\n@P@\nE", SENZA_BASH), (". -- /dev/stdin <<< '@P@'", ()),
+        ),
+        "4 altre shell": tuple((forma, ()) for forma in (
+            "mksh -c '@P@'", "ksh93 <<'E'\n@P@\nE", "echo '@P@' | ash", "tcsh -c '@P@'", "fish -c '@P@'", "pdksh -c '@P@'",
+            "lksh -c '@P@'", "oksh -c '@P@'", "rksh -c '@P@'", "yash -c '@P@'", "posh -c '@P@'", "rbash -c '@P@'",
+            "rzsh -c '@P@'", "csh -c '@P@'", "ksh -c '@P@'", "$SHELL -c '@P@'", "\"$SHELL\" <<< '@P@'",
+            "echo '@P@' | busybox sh", "echo '@P@' | toybox sh", "busybox ash -c '@P@'")),
+        "5 la shell non è il primo comando": (
+            ("echo '@P@' | while true; do bash; break; done", TUTTE), ("echo '@P@' | until false; do sh; break; done", TUTTE),
+            ("echo '@P@' | { true; bash; }", TUTTE), ("echo '@P@' | (true; bash)", TUTTE),
+            ("echo '@P@' | if true; then true; bash; fi", TUTTE), ("echo '@P@' | for i in 1; do bash; done", TUTTE),
+            ("echo '@P@' | case x in x) bash;; esac", TUTTE), ("echo '@P@' | select x in 1; do bash; done", ()),
+            ("echo '@P@' | { if true; then true; fi; (true; bash); }", TUTTE),
+            ("echo '@P@' | while true; do if true; then true; fi; bash; break; done", TUTTE),
+            ("echo '@P@' | { { true; }; bash; }", TUTTE), ("(bash) <<< '@P@'", NO_DASH),
+            ("while true; do bash; break; done <<< '@P@'", NO_DASH), ("if true; then bash; fi < <(printf '@P@\\n')", NO_DASH),
+        ),
+        "6 una variabile vuota": (
+            ("$vuota @P@", TUTTE), ("${vuota} @P@", TUTTE), ("$vuota $altra @P@", TUTTE), ("x='a;b' $vuota @P@", TUTTE),
+            ("$vuota command @P@", TUTTE), ("$vuota bash -c '@P@'", TUTTE), ("echo '@P@' | $vuota bash", TUTTE),
+            ("$vuota eval '@P@'", TUTTE), ("$vuota command $altra @P@", TUTTE), ("${vuota} timeout 5 @P@", ()),
+        ),
+    }
+    # Il guardiano della cartella condivisa toglie da sé una variabile sola, e non guarda `trap`: là `rm "$file"` è normale.
+    SOLO_LA_REGOLA = (("$vuota$altra @P@", TUTTE), ("$@ @P@", TUTTE), ("${vuota}${altra:-} @P@", TUTTE),
+                      ("$vuota trap '@P@' EXIT", TUTTE), ("${SHELL} <<< '@P@'", ()), ("trap '@P@' EXIT", TUTTE))
+    # Qui il testo non va a nessuna shell, o la shell ha già il suo programma: resta un dato.
+    RESTANO_DATI = (
+        "bash <<'E'\ncat <<'F'\n$(@P@)\nF\nE", "cat <<'E' > f\n@P@\nE\nls | bash x.sh", "bash x.sh <<'E'\n@P@\nE",
+        "bash -c 'cat' <<'E'\n@P@\nE", "bash <<E\ncat <<'F'\n\\$(@P@)\nF\nE", "bash x.sh <(echo '@P@')",
+        "diff <(echo '@P@') <(ls)", "echo '@P@' | while read -r x; do echo \"$x\"; done", "echo '@P@' | { cat; }",
+        "echo '@P@' | while read -r x; do bash x.sh; done", "bash -co pipefail 'ls' '@P@'", "echo '@P@' | cat; bash",
+        "ls | { cat; }; echo '@P@'; bash", "ls | while true; do ls; done; echo '@P@'; bash", ". ./x.sh <<< '@P@'",
+        "echo '@P@' | bash -co pipefail 'cat'", "bash; cat <<< '@P@'", "echo '@P@' =(ls)", "x=(ls) echo '@P@'",
+        "$X grep '@P@' x", "while read -r x; do echo \"$x\"; done <<< '@P@'",
+        "bash <<-E\nls\n\tE\ncat <<'F'\n$(@P@)\nF", "echo '@P@'; while true; do bash; break; done",
+        "x=(echo '@P@') bash", "cat <(ls); echo '@P@'; bash <(ls)", "echo '@P@'; (true; bash)", "echo '@P@'; bash <(ls)",
+    )
+    CASA = "/casa/Ai-Software-House"
+
+    def _condivisa(self, comando, cwd="/work/tema"):
+        from tools.hooks import cartella_condivisa
+        return cartella_condivisa.decidi_comando(comando, self.CASA + cwd, self.CASA, {"HOME": "/casa"})
+
+    def _forme(self):
+        return [(nome, forma, shell) for nome, forme in self.FORME.items() for forma, shell in forme]
+
+    def test_ogni_strada_e_fermata(self):
+        for nome, forma, _ in self._forme() + [("solo la regola", *caso) for caso in self.SOLO_LA_REGOLA]:
+            for comando in ("kill 3", "pkill -f casa"):
+                with self.subTest(strada=nome, forma=forma, comando=comando):
+                    self.assertEqual(decidi(forma.replace("@P@", comando)), ("chiedi", regola.MOTIVO_FERMA))
+            for comando in ("git reset --hard", "git clean -fd"):
+                with self.subTest(strada=nome, forma=forma, comando=comando):
+                    self.assertIsNotNone(decidi(forma.replace("@P@", comando)))
+
+    def test_ogni_strada_e_fermata_anche_sulla_cartella_condivisa(self):
+        for nome, forma, _ in self._forme():
+            for comando in (f"rm -rf {self.CASA}/tools", f"rm -rf \"{self.CASA}/tools\""):
+                with self.subTest(strada=nome, forma=forma, comando=comando):
+                    self.assertIsNotNone(self._condivisa(forma.replace("@P@", comando)))
+            with self.subTest(strada=nome, forma=forma):
+                self.assertIsNone(self._condivisa(forma.replace("@P@", "ls /casa")))
+
+    def test_le_strade_partono_davvero(self):
+        partono_nelle_shell(self, [(forma.replace("@P@", "git reset --hard"), shell)
+                                   for forma, shell in [caso[1:] for caso in self._forme()] + list(self.SOLO_LA_REGOLA)])
+
+    def test_un_testo_che_nessuna_shell_legge_resta_un_dato(self):
+        for forma in self.RESTANO_DATI:
+            with self.subTest(forma=forma):
+                self.assertIsNone(decidi(forma.replace("@P@", "kill 3")))
+                self.assertIsNone(self._condivisa(forma.replace("@P@", f"rm -rf {self.CASA}/tools")))
+        for comando in ("$ADB kill-server", "$TMUX_BIN kill-session -t x", "$PY -m pytest", "$X", "$@", "echo $X kill",
+                        "source <(kubectl completion zsh)", "bash -co", "bash -o", "bash <(", "cat <<E | bash"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando))
+        self.assertIsNone(self._condivisa("t=$(mktemp); trap 'rm -f \"$t\"' EXIT", cwd=""))
+
+    def test_una_lettura_in_piu_non_ne_toglie_una_vecchia(self):
+        """Comandi inventati a caso che una prima stesura del rimedio liberava."""
+        self.assertEqual(decidi("bash<<F\n$(fish -c \"ksh -c \"git clean -fd; ls | bash\"\")\nF"),
+                         ("chiedi", regola.MOTIVO_PULIZIA))
+        self.assertIsNotNone(decidi("cat <<'A'\nl'uso di fish -c \"ksh -c \"git clean -fd; ls\"\"\nA"))
+        self.assertEqual(decidi("cat <<'A'\nl'uso di mksh -c \"git reset --hard\"\nA"), rete())
+        for comando in ("$(fish -c \"ksh -c \"kill 3; ls\"\")", "$(echo l'a\nmksh -c \"kill 3\")"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("chiedi", regola.MOTIVO_FERMA))
+        self.assertEqual(decidi("bash <<E\ncat <<'F'\n$(kill 3\nF\nE"), ("chiedi", regola.MOTIVO_FERMA))  # `$(` aperto
+        self.assertIsNotNone(decidi("trap x su -c 'kill 3'"))
+        self.assertIsNotNone(decidi("eval $v trap '$v kill 3' EXIT"))  # come prima: nel dubbio si ferma
+        for comando in ("echo 'git reset --hard' | bash -- -s", "echo 'git reset --hard' | > f <<< x\nbash",
+                        "echo 'git reset --hard' | bash -s -c x"):
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando), ("blocca", regola.MOTIVO_RESET))
+        for forma in ("echo '@P@' | bash", "cat <<'E' | bash\n@P@\nE"):  # le variabili del testo valgono nel testo
+            for comando in (f"X={self.CASA}/tools; rm -rf $X", f"dd if=a of={self.CASA}/a"):
+                with self.subTest(forma=forma, comando=comando):
+                    self.assertIsNotNone(self._condivisa(forma.replace("@P@", comando)))
+        # la cartella condivisa: una variabile di una shell lanciata non cambia quella dei comandi letti dopo
+        tools = self.CASA + "/tools"
+        for comando in (f"ls {tools}; echo 'X=/tmp' | bash; echo $(rm -rf $X)",
+                        f"ls {tools}; bash <<E\ncat <<'F'\n$(X=/tmp)\nF\nE\necho $(ls $(rm -rf $X))",
+                        f"echo 'X=/tmp' | bash; echo $(rm -rf ${{X:-{tools}}})"):
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(self._condivisa(comando))
+
+    def test_i_testi_nascosti_in_fondo(self):
+        """La cartella condivisa riceve i testi nascosti in righe a parte, e il resto non cambia."""
+        casi = {
+            "cat <<'E'\nx\nE\nls": "cat <<'E'\nls",
+            "cat <<'E' | bash\nls `pwd` x\nE": "cat <<'E' | bash\n: `ls $(pwd) x`",
+            "echo ` <<'E' bash\nls (`pwd`)\nE": "echo ` <<'E' bash\n: $(ls \n\npwd\n\n)",
+            "echo 'x\nbash -s x <<E\nE": "echo 'x\nbash -s x <<E\nE",
+            "cat <<'E' | bash; echo 'a\nls \"b\"\nE": "cat <<'E' | bash; echo 'a\n: `ls b`",
+            "cat <<'E' | bash # l'x\nls \"b\"\nE": "cat <<'E' | bash # l'x\n: `ls \"b\"`",
+            "cat <<'E' | bash\nX=1\nE": "cat <<'E' | bash\n: `X__fuori=$X`\n: `X__fuori=1`",
+            "cat <<'E' | bash\nX=1; rm $X ${X} $XY of=a -X=2\nE":
+                "cat <<'E' | bash\n: `X__fuori=$X`\n: `X__fuori=1; rm $X__fuori ${X__fuori} $XY of=a -X=2`",
+        }
+        for comando, atteso in casi.items():
+            with self.subTest(comando=comando):
+                self.assertEqual(regola._senza_testi_incorporati(comando), atteso)
+
+    def test_le_due_prove_del_terzo_giudizio_1036(self):
+        """`ksh` attaccato al segno, e un comando dentro cinque shell."""
+        from shlex import quote
+        for comando, risposta in (("git reset --hard", ("blocca", regola.MOTIVO_RESET)),
+                                  ("pkill x", ("chiedi", regola.MOTIVO_FERMA))):
+            self.assertEqual(decidi(f"ksh<<E\ncat <<'F'\n$({comando})\nF\nE"), risposta)
+            for _ in range(5):
+                comando = "'bash' -c " + quote(comando)
+                with self.subTest(comando=comando):
+                    self.assertEqual(decidi(comando), risposta)
+
+    def secondi_per_leggere(self, guarda, testo, volte):
+        """Il tempo di processore per leggere `volte` volte lo stesso testo, ogni volta senza ricordi."""
+        import time
+        spesi = 0
+        for _ in range(volte):
+            regola._nascosti_nei_testi.cache_clear()
+            regola._dati_a_una_shell.cache_clear()
+            inizio = time.process_time()
+            guarda(testo)
+            spesi += time.process_time() - inizio
+        return spesi
+
+    def test_i_testi_lunghissimi(self):
+        """20.000 segni pieni delle forme nuove, sui due guardiani.
+
+        Ordine S18: niente limite stretto in secondi, perché dipende da quanto è veloce o occupato il computer. Lo stesso
+        testo si legge in due modi, uno subito dopo l'altro: dieci pezzi lunghi un decimo e il testo intero. Un guardiano
+        sano ci mette da 1 a poco più di 3 volte tanto sull'intero; uno che esplode sui testi lunghi, decine di volte. Vale
+        il tempo migliore di più giri, e appena basta ci si ferma. Si prova prima su un testo corto, perché un guardiano
+        rotto su quello intero non finirebbe più. Il tetto in secondi serve solo per un blocco vero.
+        """
+        volte_in_piu, tetto, giri = 6, 60, 3
+        for pezzo in ("<(", "<(a b ", "bash <<E\n$(a)\nE\n", "bash <<E\ncat <<'F'\n$(ls)\nF\nE\n", "cat <<'E' | bash\nx\nE\n",
+                      "cat <<'E' | bash\n", "$x ", "$x sudo ", "bash -co ", "bash -c bash ", "x | while a; do bash; ",
+                      "bash; } <<< 'a\\b' ", "echo a\\b | while x; do bash; done; ", "echo 'x' | . /dev/stdin; ",
+                      "eval $x ", "eval $(ls) "):
+            for nome, guarda in (("regola", decidi), ("condivisa", self._condivisa)):
+                with self.subTest(pezzo=pezzo, guardiano=nome):
+                    for lungo in (1000, 20000):
+                        testo = (pezzo * lungo)[:lungo]
+                        a_pezzi = intero = float("inf")
+                        for _ in range(giri):
+                            a_pezzi = min(a_pezzi, self.secondi_per_leggere(guarda, testo[:lungo // 10], volte=10))
+                            intero = min(intero, self.secondi_per_leggere(guarda, testo, volte=1))
+                            if intero < a_pezzi * volte_in_piu:
+                                break
+                        misura = (f"{lungo} segni: tutto insieme {intero:.2f} secondi, dieci pezzi {a_pezzi:.2f}: "
+                                  f"{intero / a_pezzi:.1f} volte")
+                        self.assertLess(intero, a_pezzi * volte_in_piu, misura)
+                        self.assertLess(intero, tetto, misura)
 
 
 class FileSenzaAvvisi(unittest.TestCase):
