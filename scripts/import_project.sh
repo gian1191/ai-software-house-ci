@@ -32,6 +32,16 @@ case "$PROJECT" in
   "$HOUSE"|"$HOUSE"/*) echo "Errore: il progetto non può essere la Ai-Software-House stessa." >&2; exit 1 ;;
 esac
 
+# Il progetto può averlo scritto un altro: se un file che stiamo per scrivere è un collegamento (una «freccia»), la
+# scrittura finirebbe in un altro posto del computer. Si guarda prima di toccare qualsiasi cosa.
+PY="$HOUSE/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+if [[ -L "$PROJECT/.gitignore" ]]; then
+  echo "Errore: nel progetto c'è una cosa che non mi torna: '.gitignore'. Può farmi scrivere in un altro posto del computer, e io scrivo solo dentro la cartella del progetto." >&2
+  echo "Mi fermo senza scrivere niente. Se il progetto è tuo, metti lì un file normale e rilancia." >&2
+  exit 1
+fi
+"$PY" "$HOUSE/tools/project_config.py" --controlla "$PROJECT" >/dev/null || exit 1
+
 command -v git >/dev/null || { echo "Errore: git non trovato." >&2; exit 1; }
 if [[ $NO_GITHUB -eq 0 ]]; then
   command -v gh >/dev/null || { echo "Errore: gh (GitHub CLI) non trovato." >&2; exit 1; }
@@ -49,12 +59,36 @@ tar -czf "$BACKUP" \
 cd "$PROJECT"
 
 # 2. Git
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-toplevel)" == "$PROJECT" ]]; then
+if git --git-dir="$PROJECT/.git" rev-parse --git-dir >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-toplevel)" == "$PROJECT" ]]; then
   echo "2/5 Il progetto è già un repository git: salto git init"
 else
   echo "2/5 git init"
   git init -q -b main
 fi
+# Una regola sola per tutto quello che viene dopo: git deve usare il deposito in «.git», già controllato, e questa cartella.
+# Se «.git» è rovinato («git init» non lo aggiusta) git ne userebbe un altro, trovato in cima al progetto o più in alto.
+SUO="$(git --git-dir="$PROJECT/.git" rev-parse --absolute-git-dir || true)"
+USATO="$(git rev-parse --absolute-git-dir || true)"
+CIMA="$(git rev-parse --show-toplevel || true)"
+if [[ -z "$SUO" || -z "$CIMA" || ! "$USATO" -ef "$SUO" || ! "$CIMA" -ef "$PROJECT" ]]; then
+  echo "Errore: git non usa la cartella '.git' di questo progetto, o lavora su un'altra cartella. Non ho salvato niente." >&2
+  echo "Di solito '.git' è rovinata: rimettila a posto o toglila (dentro c'è la storia dei salvataggi), poi rilancia." >&2
+  exit 1
+fi
+# Da qui in poi git non cerca più: se «.git» si rovina a metà strada si ferma, invece di usarne un altro.
+export GIT_DIR="$SUO" GIT_WORK_TREE="$PROJECT"
+come_da_solo() {  # per i passi che possono far partire gli agganci del progetto (preparare, salvare, spingere) e per gh
+  # Con il deposito fissato, una prova lanciata da un aggancio che usa git in un'altra cartella scriverebbe in questo
+  # progetto, e gh non riconoscerebbe la cartella. Qui il fissaggio si toglie, ma solo dopo aver richiesto a git, da
+  # solo, quale deposito e quale cartella usa: se non sono più quelli controllati ci si ferma.
+  local libero=(env -u GIT_DIR -u GIT_WORK_TREE)
+  if [[ ! "$("${libero[@]}" git rev-parse --absolute-git-dir)" -ef "$SUO" || ! "$("${libero[@]}" git rev-parse --show-toplevel)" -ef "$PROJECT" ]]; then
+    echo "Errore: a metà strada git ha smesso di usare la cartella '.git' di questo progetto, o lavora su un'altra cartella." >&2
+    echo "Mi fermo qui, senza andare avanti. Guarda la cartella '.git' del progetto, poi rilancia." >&2
+    exit 1
+  fi
+  "${libero[@]}" "$@"
+}
 # Più avanti serve «worktree list -z», che git conosce dalla versione 2.36 (2022): uno più vecchio risponde con
 # l'errore d'uso (129). Meglio saperlo adesso, prima di toccare i file del progetto e di salvare.
 vecchio=0
@@ -78,7 +112,6 @@ done
 
 # 3. house-config.json dall'esempio, con nome, repo, branch e comandi dedotti dal progetto
 #    (un file già presente non si tocca)
-PY="$HOUSE/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
 REPO_ARGS=()
 if [[ $NO_GITHUB -eq 0 ]] && ! git remote get-url origin >/dev/null 2>&1; then
   OWNER="$(gh api user -q .login 2>/dev/null || true)"
@@ -107,7 +140,7 @@ fi
 for pat in '.env' '.env.*' '*.sqlite' '*.sqlite3' '*.db'; do
   git ls-files -z -- "$pat" ':(glob)**/'"$pat" 2>/dev/null | grep -qz . && {
     echo "   Attenzione: file '$pat' già tracciati, li tolgo da git (restano sul disco)"
-    git rm -r -q --cached --ignore-unmatch -- "$pat" ':(glob)**/'"$pat" || true
+    come_da_solo git rm -r -q --cached --ignore-unmatch -- "$pat" ':(glob)**/'"$pat" || true
   }
 done
 
@@ -142,7 +175,7 @@ trap 'rm -f "$ELENCO" "$ELENCO.tipi" "$ELENCO.indice" "$ELENCO.salta"' EXIT  # g
 echo "4/5 Commit"
 # Git si rifiuta, per esempio, se un file nuovo sta fuori dalla parte del progetto scaricata: lo diciamo in italiano,
 # senza i suoi suggerimenti in inglese (consiglia di aggiungere quel file per forza, e può essere una chiave).
-if ! motivo="$(git -c advice.updateSparsePath=false add -A 2>&1)"; then
+if ! motivo="$(come_da_solo git -c advice.updateSparsePath=false add -A 2>&1)"; then
   echo "Errore: non riesco a preparare il salvataggio: git si rifiuta (il motivo è qui sotto)." >&2
   echo "Non ho salvato niente e non ho spinto niente su GitHub." >&2
   # «Sposta il file» si dice solo se il file è nuovo e sta fuori dalla parte scaricata: spostarne uno già salvato lo
@@ -162,7 +195,7 @@ fi
 git_vero diff --cached --name-only --diff-filter=A --no-renames -z > "$ELENCO"
 leggi_chiavi
 for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
-  if ! motivo="$(git --literal-pathspecs rm -q --cached -- "$file" 2>&1)"; then
+  if ! motivo="$(come_da_solo git --literal-pathspecs rm -q --cached -- "$file" 2>&1)"; then
     echo "Errore: non riesco a togliere dal salvataggio questa chiave: $file" >&2
     echo "Di solito succede perché il file è segnato da saltare (skip-worktree) o sta fuori dalla parte del progetto scaricata (sparse-checkout)." >&2
     echo "Non ho salvato niente e non ho spinto niente su GitHub. Toglila tu, il file resta sul disco: git rm --cached --sparse -- <file>. Poi rilancia." >&2
@@ -177,7 +210,7 @@ fi
 if git diff --cached --quiet; then
   echo "   Niente da committare"
 else
-  git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo Ai-Software-House)}" \
+  come_da_solo git -c user.name="${GIT_AUTHOR_NAME:-$(git config user.name || echo Ai-Software-House)}" \
       -c user.email="${GIT_AUTHOR_EMAIL:-$(git config user.email || echo noreply@localhost)}" \
       commit -q -m "Import in Ai-Software-House"
 fi
@@ -196,8 +229,8 @@ cerca_fuori() {  # mette in FUORI i nomi di quei file
   exec 3<&-
   [[ -s "$ELENCO.salta" || "$(git config --bool core.sparseCheckout)" == true ]] || return 0
   cp -p "$(git rev-parse --git-path index)" "$ELENCO.indice" || return 1  # -p: la stessa data, o git si fida troppo
-  GIT_INDEX_FILE="$ELENCO.indice" git update-index -z --no-skip-worktree --stdin < "$ELENCO.salta" || return 1
-  GIT_INDEX_FILE="$ELENCO.indice" git update-index -q --refresh >/dev/null 2>&1 || true  # dice 1 se trova modifiche
+  come_da_solo env GIT_INDEX_FILE="$ELENCO.indice" git update-index -z --no-skip-worktree --stdin < "$ELENCO.salta" || return 1
+  come_da_solo env GIT_INDEX_FILE="$ELENCO.indice" git update-index -q --refresh >/dev/null 2>&1 || true  # dice 1 se trova modifiche
   GIT_INDEX_FILE="$ELENCO.indice" git -c sparse.expectFilesOutsideOfPatterns=true \
     diff-files -z --name-only --ignore-submodules=dirty > "$ELENCO" || return 1
   exec 3< "$ELENCO"
@@ -377,10 +410,10 @@ if [[ $NO_GITHUB -eq 1 ]]; then
 elif git remote get-url origin >/dev/null 2>&1; then
   RAMO_SOLO=""
   echo "5/5 Esiste già il remote origin ($(git remote get-url origin)): faccio solo push"
-  git push -u origin HEAD
+  come_da_solo git push -u origin HEAD
 else
   echo "5/5 Creo il repository privato '$REPO_NAME' e faccio push"
-  gh repo create "$REPO_NAME" --private --source=. --remote=origin --push
+  come_da_solo gh repo create "$REPO_NAME" --private --source=. --remote=origin --push
 fi
 
 echo
