@@ -529,11 +529,15 @@ class ArrivoSuGitHubTest(ConLaCasa):
                     self.assertFalse(altrove.exists())
                     self.assertEqual(self.git("config", "user.name").strip(), "Io")
 
+    @nel_recinto.serve_fuori_dal_recinto("server")  # il gh vero è un altro programma: la rete finta non gli basta
     @unittest.skipUnless(shutil.which("gh"), "qui non c'è il programma gh vero")
     def test_con_il_gh_vero_e_un_github_finto_sul_disco(self):
         """Il gh vero parla con un GitHub finto su questo computer (mai con quello vero) e spinge in una cartella."""
         GitHubFinto.depositi = self.github
-        server = ThreadingHTTPServer(("127.0.0.1", 0), GitHubFinto)
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), GitHubFinto)
+        except PermissionError:  # S22c: la stanza di sicurezza di Claude, che il segno qui sopra non riconosce
+            self.skipTest(f"{nel_recinto.SERVE_FUORI}: server")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

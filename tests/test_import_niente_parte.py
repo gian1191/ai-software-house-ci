@@ -93,7 +93,10 @@ class ConUnProgrammaDentro(ConLaCasa):
         self.git("config", "-f", ".git/config", "--add", nome, valore)
 
     def importa(self, *opzioni: str, **ambiente: str) -> subprocess.CompletedProcess:
-        return self.a.lancia(self.script, *(opzioni or ("--no-github",)), str(self.progetto), extra={**FIRMA, **ambiente})
+        # S22c: nelle stanze chiuse il git e il python3 di Apple hanno bisogno di una provvisoria dove scrivere (xcrun_db),
+        # se no si lamentano in cima al messaggio che qui si confronta. HOME la dà già `lancia`.
+        extra = {**FIRMA, "TMPDIR": str(self.a.dir), **ambiente}
+        return self.a.lancia(self.script, *(opzioni or ("--no-github",)), str(self.progetto), extra=extra)
 
     def github_sul_disco(self) -> dict[str, str]:
         """git manda in una cartella quello che crede di spingere su GitHub."""

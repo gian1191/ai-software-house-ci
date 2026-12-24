@@ -65,7 +65,8 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
 
     def importa(self, *opzioni: str) -> subprocess.CompletedProcess:
         nel_recinto.salta_con_una_chiave(*(file.name for file in self.progetto.rglob("*")))
-        return self.a.lancia(self.script, *opzioni, str(self.progetto), extra=FIRMA)
+        # S22c: una provvisoria dove il git e il python3 di Apple possono scrivere xcrun_db, anche nelle stanze chiuse.
+        return self.a.lancia(self.script, *opzioni, str(self.progetto), extra={**FIRMA, "TMPDIR": str(self.a.dir)})
 
     def lasciati(self, temporanea: Path) -> list[str]:
         """I file rimasti nella cartella. Non conta xcrun_db: nel recinto lo scrive il git di Apple, non lo script."""
