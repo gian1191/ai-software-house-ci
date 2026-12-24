@@ -22,6 +22,8 @@ from test_hook_come_processo import RADICE, interpreti, lancia  # noqa: E402
 from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 from tools.hooks import cartella_condivisa as guardiano  # noqa: E402
 
+GUARDIANO = str(RADICE / "tools" / "hooks" / "cartella_condivisa.py")
+
 FERMATI = (
     "rm -rf ~/Ai-Software-House",
     "mv $HOME/Ai-Software-House /tmp/x",
@@ -42,10 +44,13 @@ def _git(cartella, *argomenti):
 
 
 class CasaFinta:
-    """Una casa provvisoria: (cartella HOME, cartella condivisa, worktree work/tema)."""
+    """Una casa provvisoria: (cartella HOME, cartella condivisa, worktree work/tema). Nasce in `dove`, se è detto."""
+
+    def __init__(self, dove=None):
+        self._dove = dove
 
     def __enter__(self):
-        self._tmp = tempfile.TemporaryDirectory()
+        self._tmp = tempfile.TemporaryDirectory(dir=self._dove)
         casa = Path(os.path.realpath(self._tmp.name))
         condivisa = casa / "Ai-Software-House"
         (condivisa / "tools").mkdir(parents=True)
@@ -474,16 +479,55 @@ class CartelleDiLavoroDellaCasa(unittest.TestCase):
             with self.subTest(comando=comando, cartella=cartella):
                 self.assertEqual(decidi(comando, cwd=cartella), ("blocca", guardiano.MOTIVO_COMANDO))
 
-    def test_come_processo_in_una_cartella_della_casa(self):
-        with CasaFinta() as (casa, condivisa, _tema):
+    COMANDI = (("git commit --allow-empty -m x", 0), ("git stash", 0), ("git -C ~/Ai-Software-House checkout .", 2))
+
+    def nella_cartella_della_casa(self, programma=GUARDIANO, dove=None, solo_la_casa_finta=True):
+        """Le uscite del guardiano `programma`, lanciato in `runs/L1/worktree` di una casa finta nata in `dove`.
+
+        Il guardiano protegge anche la casa in cui sta il suo file. Qui si prova quella finta: con
+        `solo_la_casa_finta` git non risale sopra la cartella tools/ del guardiano e la sua casa non la trova.
+        Senza, il foglio cadeva nel recinto: lì la provvisoria nasce in `runs/` della casa che fa le prove, dove
+        per il guardiano git è fermo (ed è giusto così)."""
+        tetto = {"GIT_CEILING_DIRECTORIES": str(Path(programma).parents[1])} if solo_la_casa_finta else {}
+        uscite = {}
+        with CasaFinta(dove) as (casa, condivisa, _tema):
             cartella = condivisa / "runs" / "L1" / "worktree"
             _git(condivisa, "worktree", "add", "-q", "-b", "casa-l1", str(cartella))
-            for comando, uscita in (("git commit --allow-empty -m x", 0), ("git stash", 0),
-                                    ("git -C ~/Ai-Software-House checkout .", 2)):
+            for comando, _uscita in self.COMANDI:
+                esito = lancia(sys.executable, programma, evento_bash(comando, cartella), str(cartella),
+                               {"HOME": str(casa), **tetto})
+                uscite[comando] = (esito.returncode, esito.stderr)
+        return uscite
+
+    def test_come_processo_in_una_cartella_della_casa(self):
+        uscite = self.nella_cartella_della_casa()
+        for comando, uscita in self.COMANDI:
+            with self.subTest(comando=comando):
+                self.assertEqual(uscite[comando][0], uscita, uscite[comando][1])
+
+    def test_come_processo_con_la_provvisoria_nella_casa_del_guardiano(self):
+        """Come nel recinto (S22): il guardiano sta in una casa vera e la casa finta nasce nella sua `runs/`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            vera = Path(os.path.realpath(tmp)) / "Ai-Software-House"
+            (vera / "tools" / "hooks").mkdir(parents=True)
+            for nome in ("comandi_distruttivi_regola.py", "hooks/cartella_condivisa.py", "hooks/comune.py"):
+                shutil.copy(RADICE / "tools" / nome, vera / "tools" / nome)
+            (vera / "tools" / "__init__.py").write_text("", encoding="utf-8")
+            (vera / "tools" / "session_sync.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            _git(vera, "init", "-q")
+            provvisoria = vera / "runs" / ".provvisorie" / "recinto-prova"
+            provvisoria.mkdir(parents=True)
+            programma = str(vera / "tools" / "hooks" / "cartella_condivisa.py")
+            uscite = self.nella_cartella_della_casa(programma, provvisoria)
+            for comando, uscita in self.COMANDI:
                 with self.subTest(comando=comando):
-                    esito = lancia(sys.executable, "cartella_condivisa.py", evento_bash(comando, cartella),
-                                   str(cartella), {"HOME": str(casa)})
-                    self.assertEqual(esito.returncode, uscita, esito.stderr)
+                    self.assertEqual(uscite[comando][0], uscita, uscite[comando][1])
+            # Senza il tetto il guardiano trova anche la sua casa, e lì `runs/.provvisorie` per git non è una
+            # cartella di lavoro: tutto fermo. È il rosso che la sentinella del recinto ha visto il 24/12/2026.
+            for comando, (uscita, errore) in self.nella_cartella_della_casa(programma, provvisoria, False).items():
+                with self.subTest(comando=comando, tetto="no"):
+                    self.assertEqual(uscita, 2, errore)
+                    self.assertIn("La cartella condivisa non si tocca", errore)
 
 
 class FalsiAllarmi(unittest.TestCase):
