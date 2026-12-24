@@ -26,6 +26,7 @@ PROTETTI = [
     "tools/sync_skills_globali.py",
     "tools/produzione_manifesto.txt",
     ".sonarcloud.properties",
+    "tools/project_config.py",
 ]
 
 

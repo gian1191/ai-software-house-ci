@@ -496,11 +496,19 @@ def _rimetti(nuovo: dict, config: dict, percorso: tuple, va_bene: Callable[[Any]
 
 def _senza_claude(dove: dict) -> dict:
     """Le catene senza i modelli di Claude, che costano o consumano l'abbonamento. Conta solo un elenco di nomi: il resto
-    della casa scorrerebbe anche un dizionario. Una catena rimasta vuota non conta."""
+    della casa scorrerebbe anche un dizionario. Una catena vuota, scritta così o rimasta così, non conta: al suo posto
+    varrebbe la catena comune, e la casa può averci messo Claude."""
     gratuite = {voce: [m for m in (dove[voce] if isinstance(dove[voce], list) else [])
                        if isinstance(m, str) and not (model_gateway.is_claude(m) or model_gateway.is_claude_code(m))]
-                for voce in CATENE if dove.get(voce)}
+                for voce in CATENE if voce in dove}
     return {voce: gratuite.get(voce, valore) for voce, valore in dove.items() if gratuite.get(voce, True)}
+
+
+def _per_un_altro(config: dict, cartella: Path) -> dict:
+    """La configurazione della casa come la riceve un altro progetto. Il foglio della casa parla anche di lei: il suo nome,
+    il suo deposito, la sua chiave di Sonar e il suo permesso di pubblicare non passano, nemmeno con il sì."""
+    return deep_merge(config, {"project": {"name": cartella.name}, "github": {"enabled": False, "repo": None},
+                               "workflow": {"apply_patches": False}, "sonar": {"project_key": None}})
 
 
 def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: bool = False) -> tuple[dict, list[tuple]]:
@@ -510,6 +518,7 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     abilità della casa restano tutte. Le voci di COL_SI contano solo se `approvato`: lo decide la casa con il suo
     ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque.
     """
+    config = _per_un_altro(config, cartella)
     modelli = foglio.get("models")
     if isinstance(modelli, dict):
         ruoli = _solo_limiti(modelli["roles"]) if isinstance(modelli.get("roles"), dict) else {}
@@ -525,19 +534,15 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     regole = [(percorso, lambda _: False) for percorso in SOLO_DELLA_CASA] + [*VALORI_NORMALI]
     mai = [percorso for percorso, va_bene in regole if _rimetti(nuovo, config, percorso, va_bene)]
     if not approvato:
-        _togli_le_delicate(nuovo, config, cartella)
+        for percorso in COL_SI.keys() - set(CON_CLAUDE):
+            _rimetti(nuovo, config, percorso)
     return nuovo, mai
 
 
-def _togli_le_delicate(nuovo: dict, config: dict, cartella: Path) -> None:
-    """Senza il sì vale la casa. Ma il foglio della casa parla anche di lei: il suo nome, il suo deposito e il suo
-    permesso di pubblicare non passano a un altro progetto."""
-    for percorso in COL_SI:
-        if percorso not in CON_CLAUDE:
-            _rimetti(nuovo, config, percorso)
-    nuovo["github"] = {**nuovo["github"], "enabled": False, "repo": None}
-    nuovo["workflow"] = {**nuovo["workflow"], "apply_patches": False}
-    nuovo["project"] = {**nuovo["project"], "name": cartella.name}
+def _e_la_casa(cartella: Path) -> bool:
+    """La casa che lavora su sé stessa. Si confrontano le cartelle, non i fogli: un progetto può avere al posto del suo
+    foglio una scorciatoia verso quello della casa."""
+    return HOUSE_DIR.exists() and cartella.samefile(HOUSE_DIR)
 
 
 def foglio_approvato(cartella: Path, contenuto: bytes) -> bool:
@@ -571,7 +576,7 @@ def _avviso_foglio(cartella: Path, col_si: list[tuple], mai: list[tuple]) -> str
         frasi.append(f"Non ho seguito queste richieste scritte nel foglio del progetto: {nomi}. Se le vuoi, incolla nel Terminale: {riga}")
     if mai:
         nomi = ", ".join(".".join(percorso) for percorso in mai)
-        frasi.append(f"Queste voci del progetto non contano mai, vale il foglio della casa: {nomi}.")
+        frasi.append(f"Queste voci del progetto non contano mai, decide la casa: {nomi}.")
     return "\n".join(frasi)
 
 
@@ -586,9 +591,9 @@ def _config_della_casa(project_path: Path) -> dict:
 
 def load_config(project_path: Path) -> dict:
     config = _config_della_casa(project_path)
-    casa, progetto = HOUSE_DIR / "house-config.json", project_path / "house-config.json"
-    if progetto.exists() and not (casa.exists() and progetto.samefile(casa)):  # la casa che lavora su sé stessa
-        contenuto = progetto.read_bytes()
+    if not _e_la_casa(project_path):
+        progetto = project_path / "house-config.json"
+        contenuto = progetto.read_bytes() if progetto.exists() else b"{}"  # senza foglio vale come un foglio vuoto
         foglio = json.loads(contenuto)
         con, mai = foglio_del_progetto(config, foglio, project_path, approvato=True)
         senza, _ = foglio_del_progetto(config, foglio, project_path)
@@ -615,6 +620,9 @@ def _differenze(percorso: tuple, prima: Any, dopo: Any) -> list[str]:
 
 def approva_foglio(project_path: Path) -> None:
     """Mostra a Titolare che cosa chiede il foglio del progetto e, con il suo sì, ne ricorda l'impronta nella casa."""
+    if _e_la_casa(project_path):
+        print("✅ È il foglio della casa: non aspetta nessun sì.")
+        return
     percorso = project_path / "house-config.json"
     try:
         contenuto = percorso.read_bytes()

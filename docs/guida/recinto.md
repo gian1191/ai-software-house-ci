@@ -51,6 +51,8 @@ nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le 
 2. **Se la prova ha bisogno proprio della cosa vera, metti il segno.** Nel recinto si salta e dice perché.
    Fuori gira come sempre. Se le serve solo un file qualunque, dalle un nome che non sembra una chiave
    (`chiave-finta`, `prova.env.txt`): così gira anche nel recinto.
+   Ogni segno va scritto anche nell'elenco `SEGNATE` di `tests/test_segno_recinto_regola.py`: così, se qualcuno
+   ne toglie uno per sbaglio, la casa se ne accorge subito.
 3. **Non contare sul posto in cui gira la prova.** La cartella provvisoria può stare dentro una cartella `work/`,
    e `/tmp` è chiusa anche per la shell zsh.
 
@@ -74,7 +76,8 @@ La bilancia lavora dentro il recinto. Può rispondere tre cose.
 - **«… non pesate qui»**: le prove che forse provano quelle righe nel recinto si saltano. Il lavoro resta fermo:
   serve una prova che giri anche nel recinto.
 - **«LA MISURA NON RIESCE A PESARE»**: la bilancia è rotta. Il messaggio dice quale prova è caduta e l'errore.
-  Ti arriva anche un avviso sul Mac e su Telegram, **una volta sola** per lo stesso guasto.
+  Ti arriva anche un avviso sul Mac e su Telegram, **una volta sola** per lo stesso guasto, anche se nel testo
+  dell'errore c'è un numero che il computer cambia ogni volta.
   L'ultima riga dice se devi fare qualcosa («Tu: niente…» oppure «Tu: dillo a Claude…»).
 
 **La sentinella.** Ogni giorno la casa prova tutti i fogli di prova nel recinto, pochi per volta e solo quando il Mac

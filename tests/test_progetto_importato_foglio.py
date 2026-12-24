@@ -198,7 +198,7 @@ class ChiaviEProgrammiTest(FoglioFinto):
     def test_il_programma_di_claude_lo_sceglie_la_casa(self):
         config = self.approvata({"models": {"claude_code": {"enabled": True, "command": "./finto.sh"}}})
         self.assertEqual(config.pop("avviso_foglio"), "Queste voci del progetto non contano mai, "
-                                                     "vale il foglio della casa: models.claude_code.command.")
+                                                     "decide la casa: models.claude_code.command.")
         self.assertEqual(config["models"]["claude_code"], {**orch.DEFAULTS["models"]["claude_code"], "enabled": True})
         self.foglio_casa(models={"claude_code": {"command": "/opt/claude"}})
         config = self.config({"models": {"claude_code": {"command": "./finto.sh"}}})
@@ -394,9 +394,24 @@ class ColSiDiTitolareTest(FoglioFinto):
                 self.assertEqual(any(m.startswith("claude-") for m in catena), approvato)
 
     def test_le_catene_gratuite_del_progetto_valgono_senza_il_si(self):
-        modelli = self.config({"models": {"chain": ["a", "claude-opus-5-6", "b"], "vision_chain": [],
+        modelli = self.config({"models": {"chain": ["a", "claude-opus-5-6", "b"], "vision_chain": ["d"],
                                           "roles": {orch.QA: {"chain": ["claude-code/opus", "c"]}}}})["models"]
-        self.assertEqual((modelli["chain"], modelli["vision_chain"], modelli["roles"][orch.QA]["chain"]), (["a", "b"], [], ["c"]))
+        self.assertEqual((modelli["chain"], modelli["vision_chain"], modelli["roles"][orch.QA]["chain"]), (["a", "b"], ["d"], ["c"]))
+
+    def test_una_catena_vuota_non_toglie_quella_gratuita_della_casa(self):
+        """La casa ha Claude nella catena di tutti e a un aiutante ne dà una solo gratuita: resta quella."""
+        self.foglio_casa(models={"chain": ["claude-code/opus", "m1"], "vision_chain": ["m2"],
+                                 "claude_code": {"enabled": True, "roles": []},
+                                 "router": {"chain": ["m3"], "cheap_chain": ["m4"]},
+                                 "roles": {orch.QA: {"chain": ["m1"]}}})
+        vera = self.config()
+        for vuota in ([], None, {}, "", 0, False):
+            for percorso in (p for p in DELICATE if p[-1].endswith("chain")):
+                with self.subTest(voce=".".join(percorso), catena=vuota):
+                    config = self.config(foglio_con(percorso, vuota))
+                    self.assertIn("Claude fra i modelli", config.pop("avviso_foglio"))
+                    self.assertEqual(orch.HouseNodes(config).roles[orch.QA]["chain"], ["m1"])
+                    self.assertEqual(config, vera)
 
     def test_una_catena_che_non_e_un_elenco_di_nomi_non_conta(self):
         """Con Claude acceso nella casa per un solo aiutante, il foglio non lo dà agli altri."""
@@ -409,22 +424,84 @@ class ColSiDiTitolareTest(FoglioFinto):
                     self.assertIn("Claude fra i modelli", config.pop("avviso_foglio"))
                     self.assertEqual(config, vera)
 
-    def test_la_casa_che_pubblica_se_stessa_non_presta_nome_e_deposito(self):
+    def casa_che_pubblica(self) -> None:
+        """La casa lavora anche su sé stessa: nel suo foglio ci sono il suo nome, il suo deposito e la sua chiave di Sonar."""
         self.foglio_casa(project={"name": "Casa"}, github={"enabled": True, "repo": "tizio/casa"},
-                         workflow={"apply_patches": True})
+                         workflow={"apply_patches": True}, sonar={"project_key": "chiave-casa"})
+
+    def niente_della_casa(self, config: dict) -> None:
+        self.assertFalse(orch.HouseNodes(config).publish)
+        self.assertEqual((config["project"]["name"], config["github"]["enabled"], config["github"]["repo"],
+                          config["workflow"]["apply_patches"], config["sonar"]["project_key"]),
+                         ("progetto", False, None, False, None))
+
+    def test_la_casa_che_pubblica_se_stessa_non_presta_nome_e_deposito(self):
+        self.casa_che_pubblica()
         for foglio in ({}, {"project": {"name": "Pianificatore"}}, {"github": {"enabled": True, "repo": "altri/x"}}):
             with self.subTest(foglio=foglio):
-                config = self.config(foglio)
-                self.assertFalse(orch.HouseNodes(config).publish)
-                self.assertFalse(config["workflow"]["apply_patches"])
-                self.assertEqual((config["project"]["name"], config["github"]["repo"]), ("progetto", None))
-                self.assertIn("pubblicare su GitHub (github.enabled)", config["avviso_foglio"])
-        suo = self.approvata({"project": {"name": "Pianificatore"}, "github": {"repo": "tizio/piano"}})
+                self.niente_della_casa(self.config(foglio))
+        suo = self.approvata({"project": {"name": "Pianificatore"}, "github": {"enabled": True, "repo": "tizio/piano"},
+                              "workflow": {"apply_patches": True}, "sonar": {"project_key": "piano"}})
         self.assertTrue(orch.HouseNodes(suo).publish)
-        self.assertEqual((suo["project"]["name"], suo["github"]["repo"]), ("Pianificatore", "tizio/piano"))
+        self.assertEqual((suo["project"]["name"], suo["github"]["repo"], suo["sonar"]["project_key"]),
+                         ("Pianificatore", "tizio/piano", "piano"))
         casa = orch.load_config(self.casa)
-        self.assertEqual((casa["project"]["name"], casa["github"]["repo"]), ("Casa", "tizio/casa"))
+        self.assertEqual((casa["project"]["name"], casa["github"]["repo"], casa["sonar"]["project_key"]),
+                         ("Casa", "tizio/casa", "chiave-casa"))
         self.assertTrue(orch.HouseNodes(casa).publish)
+
+    def test_con_il_si_quello_che_il_foglio_non_scrive_non_arriva_dalla_casa(self):
+        self.casa_che_pubblica()
+        for foglio in ({}, {"tests": {"command": "npm test"}}, {"checks": {"secrets": False}}, {"github": {"base_branch": "main"}}):
+            with self.subTest(foglio=foglio):
+                self.niente_della_casa(self.approvata(foglio))
+        suo = self.approvata({"github": {"enabled": True}, "workflow": {"apply_patches": True}})
+        self.assertTrue(orch.HouseNodes(suo).publish)  # nel deposito del progetto, che si legge da git
+        self.assertEqual((suo["project"]["name"], suo["github"]["repo"]), ("progetto", None))
+        strano = self.approvata({"project": {"name": "../preso"}})
+        self.assertEqual(strano["project"]["name"], "progetto")
+        self.assertIn("decide la casa: project.name.", strano["avviso_foglio"])
+
+    def test_la_frase_prima_del_si_nomina_solo_voci_scritte_nel_foglio(self):
+        self.casa_che_pubblica()
+        self.assertNotIn("avviso_foglio", self.config({"tests": {"command": "npm test"}}))
+        self.assertIn("niente che aspetti il tuo sì", self.comando(None))
+        avviso = self.config({"checks": {"secrets": False}})["avviso_foglio"]
+        self.assertIn("nel foglio del progetto: la ricerca delle chiavi (checks.secrets). Se le vuoi", avviso)
+        detto = self.comando("no")
+        self.assertIn("chiede 1 cose", detto)
+        self.assertIn("     checks.secrets: false\n", detto)
+        for voce in ("github.", "workflow.", "project.", "sonar.", "come pubblica"):
+            self.assertNotIn(voce, detto)
+
+    def test_un_foglio_che_porta_a_quello_della_casa_vale_come_quello_di_un_altro(self):
+        self.casa_che_pubblica()
+        percorso, casa = self.progetto / "house-config.json", self.casa / "house-config.json"
+        for collega in (lambda: percorso.symlink_to(casa), lambda: percorso.symlink_to("../casa/house-config.json"),
+                        lambda: percorso.hardlink_to(casa)):
+            percorso.unlink(missing_ok=True)
+            collega()
+            config = orch.load_config(self.progetto)
+            self.assertIn("pubblicare su GitHub (github.enabled)", config["avviso_foglio"])
+            config["sonar"]["project_key"] = None  # questa voce è libera, e qui il foglio la scrive
+            self.niente_della_casa(config)
+
+    def test_senza_foglio_vale_come_non_approvato(self):
+        self.casa_che_pubblica()
+        self.niente_della_casa(self.config())
+        (self.progetto / "house-config.json").symlink_to(self.casa / "non-c-e.json")
+        self.niente_della_casa(orch.load_config(self.progetto))
+
+    def test_la_casa_si_riconosce_anche_da_una_scorciatoia(self):
+        self.casa_che_pubblica()
+        strada = self.casa.parent / "scorciatoia"
+        strada.symlink_to(self.casa)
+        vera = orch.load_config(self.casa)
+        self.assertEqual(vera["project"], {**orch.DEFAULTS["project"], "name": "Casa", "path": str(self.casa)})
+        config = orch.load_config(strada)
+        self.assertEqual({**config, "project": vera["project"]}, vera)
+        self.progetto = strada
+        self.assertIn("È il foglio della casa", self.comando(None))
 
     def test_il_progetto_non_parla_con_la_voce_della_casa(self):
         for foglio in ({"avviso_foglio": ORDINE}, {"avviso_foglio": {"x": ORDINE}, "github": {"enabled": True}}):

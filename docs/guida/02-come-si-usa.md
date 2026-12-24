@@ -28,6 +28,12 @@ La configurazione `house-config.json` nel progetto viene creata automaticamente 
 richieste delicate: pubblicare, usare Claude, spegnere un controllo, usare il simulatore. All'avvio ti dice quali sono e ti dà
 una riga da incollare nel Terminale. La riga ti mostra che cosa chiede il foglio: se ti va bene scrivi «sì». Lo fai una
 volta per progetto. Se il foglio cambia, la casa te lo richiede. Se il foglio l'ha creato la casa, il sì c'è già.
+La casa ti chiede il sì solo per cose scritte in quel foglio. Il suo nome, il suo posto su GitHub e la sua chiave di Sonar
+non li presta a un altro progetto. Per pubblicare un progetto, scrivilo nel foglio di quel
+progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio non pubblica.
+Esempio: se nel foglio di «Pianificatore» non c'è scritto di pubblicare, la casa ci lavora ma non manda niente su GitHub,
+anche se per sé stessa pubblica.
+
 Per crearla a mano senza lanciare nulla:
 ```bash
 python3 ~/Ai-Software-House/tools/project_config.py <percorso-progetto>
@@ -79,7 +85,7 @@ Tutto atterra nella cartella **`runs/`** della house:
 
 ## 7. Rilascio su GitHub e squadra Product Manager
 Nel `house-config.json` del progetto (o in `~/Ai-Software-House/house-config.json`):
-- **GitHub**: attiva `workflow.apply_patches: true` + `github.enabled: true` → pubblica i commit,
+- **GitHub** (solo nel foglio del progetto): attiva `workflow.apply_patches: true` + `github.enabled: true` → pubblica i commit,
   apre **draft PR**, aspetta SonarCloud sul codice nuovo.
 - **Product Manager**: le skill si configurano nel foglio della casa: `skills.enabled: true`, `skills.dirs` (cartelle),
   `skills.k` (quante skill per agente), `skills.max_chars`. Il foglio del progetto può solo aggiungere cartelle sue. A parità di `name` vince
