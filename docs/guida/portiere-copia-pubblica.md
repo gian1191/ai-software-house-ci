@@ -105,3 +105,4 @@ non esce niente: il portiere resta fermo e lo dice.
 - L'avviso «controlli rossi» non conta i controlli saltati (975, `tools/pubblico_giro.py`). Esempio: uno verde e uno saltato vuol dire verde.
 - Nei controlli automatici c'è un passo che cerca i difetti di sicurezza conosciuti nei programmi di altri che la casa usa (1005, `tools/pacchetti_difetti.py`). Esempio: un difetto nuovo fa diventare rosso il controllo.
 - Il portiere riconosce più modi di scrivere una parola privata (1061, `tools/pubblico_scanner.py`). Esempio: se la trova, non fa uscire niente.
+- Il giro dei controlli ha un tempo massimo: 45 minuti (S26, `.github/workflows/ci.yml`). Serve a non lasciare un giro bloccato per ore. Prima erano 20 minuti, ma le prove sono cresciute e un giro sano ci arrivava quasi: veniva fermato poco prima della fine. Esempio: un giro di 22 minuti ora finisce e dà il suo risultato.
