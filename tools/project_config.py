@@ -20,9 +20,12 @@ import argparse
 import configparser
 import copy
 import hashlib
+import ipaddress
+import itertools
 import json
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -463,6 +466,38 @@ def _cartella_del_computer(indirizzo: str, project: Path) -> Path | None:
     return (project / (urllib.parse.unquote(resto) if segno else indirizzo)).resolve()
 
 
+def _e_questo_computer(nome: str) -> bool:
+    """Il nome, o il numero, di un computer è quello di questo (G74h)."""
+    nome, mio = nome.lower().rstrip("."), socket.gethostname().lower().removesuffix(".local")
+    if nome in ("localhost", "ip6-localhost", "ip6-loopback") or nome.endswith(".localhost") or nome.removesuffix(".local") == mio:
+        return True
+    try:
+        numero = ipaddress.ip_address(nome)
+    except ValueError:
+        try:
+            return socket.inet_aton(nome)[0] in (0, 127)  # «127.1» e gli altri modi corti di scriverlo
+        except (OSError, UnicodeError):
+            return False
+    return numero.is_loopback or numero.is_unspecified
+
+
+def _torna_qui(indirizzo: str) -> bool:
+    """Un indirizzo di rete che esce dal computer e ci rientra: chi lo riceve è un deposito di qui, agganci compresi."""
+    schema, segno, resto = indirizzo.partition("://")
+    if schema == "file" or not segno and ":" not in indirizzo.partition("/")[0]:
+        return False
+    # Chi lo legge può sciogliere i «%6c» prima o dopo aver diviso l'indirizzo, e fermare il nome a «/» o anche a «?» e «#»:
+    # basta che uno solo di questi modi porti qui.
+    testo = resto if segno else indirizzo
+    for uno, fine in itertools.product((testo, urllib.parse.unquote(testo)), ("/", "[/?#]")):
+        posto = re.split(fine, uno)[0].rpartition("@")[2]
+        fra_quadre = re.match(r"\[([^\]]*)\]", posto)  # «[::1]:22», e per ssh anche «[nome:22]:cartella»
+        nome = urllib.parse.unquote(fra_quadre[1] if fra_quadre else posto)
+        if _e_questo_computer(nome if fra_quadre and nome.count(":") > 1 else nome.partition(":")[0]):
+            return True
+    return False
+
+
 def _porta_nel_progetto(indirizzo: str, project: Path) -> bool:
     """L'indirizzo fa partire un programma («nome::…») o è un deposito arrivato con il progetto, agganci compresi."""
     if re.match(r"[\w+.-]*::", indirizzo):
@@ -478,7 +513,10 @@ def _perche_no(nome: str, valore: str | None, project: Path, pubblica: bool) -> 
     if re.fullmatch(r"remote\..+\.(url|pushurl)", nome, re.DOTALL) and _porta_nel_progetto(valore or "", project):
         return ("Manda i salvataggi a un programma o a un deposito arrivato con il progetto. Se il progetto è tuo, "
                 "scrivi lì l'indirizzo di GitHub.")
-    if pubblica and nome in ("remote.origin.url", "remote.origin.pushurl") and (dove := _cartella_del_computer(valore or "", project)):
+    if not pubblica or nome not in ("remote.origin.url", "remote.origin.pushurl"):
+        return None
+    dove = valore if _torna_qui(valore or "") else _cartella_del_computer(valore or "", project)
+    if dove:
         # scelta di Titolare (24/12/2026): mai, nemmeno chiedendo
         return (f"Dice di pubblicare in una cartella di questo computer ({str(dove)!r}), e io lì non scrivo mai. Se il progetto è "
                 "tuo, scrivi lì l'indirizzo di GitHub; oppure rilancia con --no-github, e la copia in quella cartella la fai tu a mano.")

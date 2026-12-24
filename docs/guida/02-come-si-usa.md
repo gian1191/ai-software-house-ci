@@ -66,6 +66,14 @@ lo chiede. Se vuoi una copia su un disco, importalo con `--no-github` e poi fai 
 
 Se il progetto usa i file grandi (git-lfs), importalo con `--no-github` e poi mandalo tu su GitHub.
 
+**E dopo, quando la casa ci lavora?** Vale la stessa regola: i programmi scritti nelle impostazioni di git del progetto non
+partono. La casa non cambia quelle impostazioni, semplicemente non le usa. Le tue, quelle del tuo computer, valgono come sempre.
+
+In un caso la casa si ferma e te lo dice: quando i file del progetto devono passare da un programma suo.
+- Se sono i file grandi (git-lfs): scrivi `git lfs install` nel Terminale, poi togli le voci «filter» dal file `.git/config`
+  del progetto. Da lì in poi la casa lavora su tutto il resto, e dei file grandi vede solo il segnaposto.
+- Se sono file cifrati: su quel progetto la casa non può lavorare.
+
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:
 ```bash

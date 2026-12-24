@@ -146,7 +146,7 @@ class NienteParteTest(ConUnProgrammaDentro):
     def test_nessun_programma_della_configurazione_parte(self):
         """Prima quelli che git userebbe di sicuro, uno per volta; poi tutti insieme."""
         firma = {"commit.gpgSign": "true", "user.signingKey": "x"}
-        ssh = {"remote.origin.url": "ssh://github.localhost/io/progetto.git"}
+        ssh = {"remote.origin.url": "ssh://github.invalid/io/progetto.git"}
         self.a.finto("ssh", "exit 1")  # quello del computer: niente rete nelle prove
         tutte = [nome for nome in VOCI_PERICOLOSE if nome != "include.path"]
         for nomi, altre in ((["core.fsmonitor"], {}), (["gpg.program"], firma), (["core.sshCommand"], ssh), (tutte, {}),
