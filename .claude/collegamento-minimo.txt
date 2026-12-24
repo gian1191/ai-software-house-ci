@@ -738,6 +738,10 @@ docs/guida/hook-di-controllo.md
 tools/workspace.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L416, ordine S22b)
 tools/misura_rotta.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L412, ordine G57c)
+tools/hooks/main_protetto.py
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L415, ordine O12e)
 tools/oracle_posto.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L413, ordine K95f)
