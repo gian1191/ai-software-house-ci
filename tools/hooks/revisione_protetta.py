@@ -1660,7 +1660,7 @@ LEGGONO = {"ls", "cat", "head", "tail", "wc", "stat", "du", "diff", "cmp", "jq",
            "echo", "shasum", "sha256sum", "md5", "md5sum", "find", *GREP}
 # le opzioni con cui un programma che legge scrive, o ne lancia un altro
 FANNO_ALTRO = {"find": re.compile(r"-(?:exec|ok|delete|fprint|fls)"), "sort": re.compile(r"--?[A-Za-z]*o"),
-               "uniq": re.compile(r"[^-]|-\Z"), "rg": re.compile(r"--(?:pre|hostname-bin)\b")}
+               "uniq": re.compile(r"[^-]|(?:-\Z)"), "rg": re.compile(r"--(?:pre|hostname-bin)\b")}
 # lo stesso per chi legge un nome scritto a pezzi: `git show --output=…`, `git grep -O…`, `less -o …`, `file -C`, `rg --pre …`
 SCRIVE_CON_OPZIONE = {nome: re.compile(rf"(?<![\w-])(?:{opzioni})") for nome, opzioni in (
     ("git", r"--o(?:u|p|\W)|--ext-|-O"), ("less", r"-\w*[oOk]|--[lL]|\+"), ("file", r"-\w*C|--comp"), ("rg", r"--(?:pre|hostname-bin)\b"))}

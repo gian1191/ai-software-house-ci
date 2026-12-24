@@ -2,6 +2,7 @@
 
 Qui si chiede solo il giudizio del guardiano: nessuno di questi comandi parte davvero."""
 
+import itertools
 import os
 import tempfile
 import unittest
@@ -473,6 +474,16 @@ class LeggereRestaLibero(_Ricordo):
 
     def test_un_comando_lungo_che_legge(self):
         self.assertIsNone(guardiano.decidi("Bash", "", f"cat {'x' * 300}.txt runs/fogli-appr*", CASA))
+
+    def test_uniq_legge_solo_se_riceve_soltanto_opzioni(self):
+        """La seconda parola di `uniq` è il file dove scrive: passa solo con le opzioni. `-` da solo è un file, non un'opzione."""
+        for parola in ("".join(segni) for quanti in range(5) for segni in itertools.product("-c1 \n", repeat=quanti)):
+            con_un_file = parola == "-" or parola[:1] not in ("", "-")
+            with self.subTest(parola=parola):
+                self.assertEqual(bool(guardiano.FANNO_ALTRO["uniq"].match(parola)), con_un_file)
+        for parole, passa in (("", True), ("-c", True), ("-c -d", True), ("--count", True), ("- /tmp/x", False), ("/tmp/x", False)):
+            with self.subTest(parole=parole):
+                self.assertEqual(guardiano.decidi("Bash", "", f"cat {RICORDO} | uniq {parole}", CASA), None if passa else NO)
 
     def test_una_nota_scritta_e_riletta(self):
         nota = "cat > nota.md <<'EOF'\nPython: `segna_approvato`, runs/fogli-approvati.json\nEOF\n"
