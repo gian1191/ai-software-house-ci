@@ -2,9 +2,10 @@
 
 Oracle regala una macchina sempre accesa ma spesso risponde «posti esauriti». Questo programma la richiede al posto di
 Titolare: con i posti esauriti riprova ogni 5 minuti, sempre. Quando la macchina c'è manda un avviso e si ferma. Mentre
-chiede la macchina, due intoppi innocui non lo fermano: «troppe richieste» e la rete che manca. Aspetta 30 minuti e
-riprova, al massimo 48 volte di fila (un giorno), poi si ferma e avvisa. Con ogni altro errore si ferma subito. La copia
-di scorta non aspetta: si ferma e basta, la prossima volta che la lanci riparte. Uguale su Mac e Linux.
+chiede la macchina, tre intoppi che passano da soli non lo fermano: «troppe richieste», la rete che manca e un guasto
+breve di Oracle (risposta 500, 502, 503 o 504). Aspetta 30 minuti e riprova, al massimo 48 volte di fila (un giorno),
+poi si ferma e avvisa. Con ogni altro errore si ferma subito. La copia di scorta non aspetta: si ferma e basta, la
+prossima volta che la lanci riparte. Uguale su Mac e Linux.
 
 Accendilo su un computer solo: due computer non si vedono fra loro e chiederebbero la macchina tutti e due.
 
@@ -78,6 +79,7 @@ Per spegnerla: di nuovo crontab -e, e togli la riga."""
 
 _PROFILO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 _ESAURITI = ("out of host capacity", "out of capacity")
+_GUASTI = (500, 502, 503, 504)  # risposte che anche l'attrezzo di Oracle chiama passeggere; il 501 non passa
 _ERRORI = {
     "NotAuthenticated": "Oracle non riconosce la chiave del profilo",
     "NotAuthorizedOrNotFound": "il profilo non ha il permesso, oppure la cosa cercata non c'è",
@@ -85,7 +87,6 @@ _ERRORI = {
     "QuotaExceeded": "il conto è già al massimo di quello che può avere",
     "TooManyRequests": "Oracle dice che sono arrivate troppe richieste",
     "InvalidParameter": "Oracle non accetta uno dei dati mandati",
-    "InternalError": "guasto dentro Oracle, ma non è «posti esauriti»",
 }
 
 
@@ -98,7 +99,7 @@ class PostiEsauriti(Fermo):
 
 
 class Passeggero(Fermo):
-    """«Troppe richieste» o la rete che manca: fra mezz'ora può andare bene."""
+    """«Troppe richieste», la rete che manca o un guasto breve di Oracle: fra mezz'ora può andare bene."""
 
 
 def _errore(uscita: str) -> Fermo:
@@ -115,8 +116,10 @@ def _errore(uscita: str) -> Fermo:
     codice = str(dati.get("code"))
     if codice == "TooManyRequests" or dati.get("status") == 429:
         return Passeggero(f"{_ERRORI['TooManyRequests']} (TooManyRequests)")
-    if codice in _ERRORI:
+    if codice in _ERRORI:  # prima dei guasti: un motivo che conosciamo ferma, qualunque sia il numero
         return Fermo(f"{_ERRORI[codice]} ({codice})")
+    if dati.get("status") in _GUASTI:  # il numero nella frase è uno dei quattro scritti qui, non testo di Oracle
+        return Passeggero(f"guasto di Oracle, di solito passa (errore {dati['status']})")
     return Fermo("errore non previsto: può mancare la rete, o il profilo non è a posto")
 
 
@@ -421,7 +424,8 @@ def main(argv: list[str], esegui=subprocess.run, dormi=time.sleep, avvisa=None,
     leggi = argparse.ArgumentParser(
         prog="python -m tools.oracle_posto", epilog=GUIDA_ORARIO, formatter_class=argparse.RawDescriptionHelpFormatter,
         description="La macchina gratuita di Oracle. Accendilo su un computer solo: due computer non si vedono fra loro.\n"
-                    f"Con i posti esauriti riprova ogni {PAUSA // 60} minuti; dopo «troppe richieste» o senza rete aspetta "
+                    f"Con i posti esauriti riprova ogni {PAUSA // 60} minuti.\n"
+                    "Dopo «troppe richieste», senza rete o con un guasto di Oracle aspetta "
                     f"{PAUSA_INTOPPO // 60} minuti.")
     leggi.add_argument("cosa", nargs="?", choices=("chiedi", "copia"), default="chiedi")
     leggi.add_argument("--profilo", default="DEFAULT")
