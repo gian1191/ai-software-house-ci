@@ -93,7 +93,10 @@ class ConUnProgrammaDentro(ConLaCasa):
         self.git("config", "-f", ".git/config", "--add", nome, valore)
 
     def importa(self, *opzioni: str, **ambiente: str) -> subprocess.CompletedProcess:
-        return self.a.lancia(self.script, *(opzioni or ("--no-github",)), str(self.progetto), extra={**FIRMA, **ambiente})
+        # S22c: nelle stanze chiuse il git e il python3 di Apple hanno bisogno di una provvisoria dove scrivere (xcrun_db),
+        # se no si lamentano in cima al messaggio che qui si confronta. HOME la dà già `lancia`.
+        extra = {**FIRMA, "TMPDIR": str(self.a.dir), **ambiente}
+        return self.a.lancia(self.script, *(opzioni or ("--no-github",)), str(self.progetto), extra=extra)
 
     def github_sul_disco(self) -> dict[str, str]:
         """git manda in una cartella quello che crede di spingere su GitHub."""
@@ -355,8 +358,9 @@ class NienteParteTest(ConUnProgrammaDentro):
             with self.subTest(quando=quando):
                 self.rifai()
                 (self.progetto / "sotto").mkdir()
-                (self.progetto / "sotto/.gitignore").write_text("!.env\n", encoding="utf-8")
-                (self.progetto / "sotto/.env").write_text("CHIAVE=1\n", encoding="utf-8")
+                # Un nome da chiave che il recinto della casa lascia leggere: con «.env» lì si ferma già la copia di scorta.
+                (self.progetto / "sotto/.gitignore").write_text("!id_rsa\n", encoding="utf-8")
+                (self.progetto / "sotto/id_rsa").write_text("CHIAVE=1\n", encoding="utf-8")
                 self.a.finto("git", f'case " $* " in *"{quando}"*) "{vero}" config -f "{self.progetto}/.git/config" core.worktree '
                                     f'"{self.fuori}";; esac\nexec "{vero}" "$@"')
                 esito = self.importa()

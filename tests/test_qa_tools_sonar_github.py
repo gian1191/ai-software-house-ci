@@ -124,6 +124,7 @@ class TokenERepoTest(unittest.TestCase):
 
     def test_repo_dal_nome_o_dal_remoto(self):
         with mock.patch.object(qa, "github_token", return_value="t"), mock.patch("github.Github") as gh:
+            gh.return_value.get_repo.side_effect = lambda nome: R(full_name=nome)
             qa._github_repo(qa.ToolContext(project_path=Path("/p"), github={"repo": "me/x"}))
             gh.return_value.get_repo.assert_called_with("me/x")
             url = subprocess.CompletedProcess([], 0, "git@github.com:me/y.git\n", "")

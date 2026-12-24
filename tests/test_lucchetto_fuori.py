@@ -256,6 +256,23 @@ class TestMetterla(Progetto):
         self.assertEqual((self.qui / ".git" / "config").read_bytes(), prima)
         self.assertEqual((self.fuori / "pre-push").read_text(encoding="utf-8"), "di prima")
 
+    def test_l_ultimo_controllo_vede_una_copia_rovinata_nello_scambio(self):
+        """La copia nuova era buona, ma arriva al suo posto cambiata: mai «acceso», e torna quella di prima."""
+        finti = self.base / "finti"
+        finti.mkdir()
+        (finti / "mv").write_text(f'#!/bin/sh\n"{shutil.which("mv")}" "$@" || exit 1\n'
+                                  'case "$3" in */hooks/casa/pre-push) echo "exit 0" > "$3" ;; esac\n', encoding="utf-8")
+        (finti / "mv").chmod(0o755)
+        guasto = {"PATH": f"{finti}{os.pathsep}{os.environ['PATH']}"}
+        self.non_cambia_niente("ho rimesso tutto com'era", "fuori", **guasto)
+        self.metti_fuori()
+        prima = (self.fuori / "pre-push").read_bytes()
+        esito = self.installa("fuori", **guasto)
+        self.assertEqual((esito.returncode, esito.stdout), (1, ""))
+        self.assertEqual((self.fuori / "pre-push").read_bytes(), prima)
+        self.assertIsNone(self.guasto())
+        self.assertFalse(self.invio_arrivato())
+
     def non_cambia_niente(self, frase, *argomenti, **altro):
         prima = (self.qui / ".git" / "config").read_bytes()
         esito = self.installa(*argomenti, **altro)
@@ -419,14 +436,38 @@ class TestQuandoNonVa(Progetto):
             with self.subTest(comando):
                 self.assertEqual(self.evento(comando), ("blocca", mp.MOTIVO_COPIA_FUORI))
 
+    def test_le_forme_rare_di_cancellazione(self):
+        """G57c: quello che `find` accetta prima dei posti, dove va il testo attaccato alla parola, il posto scelto per nome."""
+        for comando in ("find -O3 .git/hooks -delete", "find -D exec .git/hooks -delete", "find -- .git/hooks -delete",
+                        "find -x .git/hooks -delete", "find -f .git/hooks -delete", "find -f.git/hooks -delete",
+                        "find .git/hooks -delete>/dev/null", "find .git/hooks -delete</dev/null",
+                        "find -O3 .git/hooks/casa .git/config -delete", "find . -path './.git/hooks/*' -delete",
+                        "find . -not -name x -path '*/hooks/casa/*' -delete", "find . -samefile .git/config -delete",
+                        "find .GIT -delete",
+                        "find . -path './.GIT/hooks/*' -delete", "echo 'x > find .git -delete' | sh"):
+            with self.subTest(comando):
+                self.assertEqual(self.evento(comando), ("blocca", mp.MOTIVO_COPIA_FUORI))
+
+    def test_il_programma_della_copia_scritto_in_un_altro_modo(self):
+        for comando in ("sh tools/install_git_hooks.sh dentro>/dev/null", "sh tools/install_git_hooks.sh 2>&1 dentro",
+                        "sh tools/install_git_hooks.sh </dev/ptmx dentro", "sh tools/install_git_h*.sh dentro </dev/ptmx",
+                        "script -qc 'sh tools/install_git_h*.sh dentro' /dev/null", "sh tools/?nstall*HOOKS.sh FUORI da-sola",
+                        "sh tools/INSTALL_git_hooks.sh dentro"):
+            with self.subTest(comando):
+                self.assertEqual(self.evento(comando), ("blocca", mp.MOTIVO_COPIA_FUORI))
+
     def test_un_testo_lunghissimo_si_legge_in_fretta(self):
         inizio = time.perf_counter()
         self.assertIsNone(mp._cambia_la_copia_fuori("find " * 8000 + "-delete"))
+        self.assertIsNotNone(mp._cambia_la_copia_fuori("[i" * 20000 + " dentro"))
         self.assertLess(time.perf_counter() - inizio, 2)  # leggendolo da capo a ogni parola ci volevano molti secondi
 
     def test_il_lavoro_di_tutti_i_giorni_resta_libero(self):
         self.metti_fuori()
-        for comando in ("git checkout abc123", "git reset --hard HEAD~1", "git revert --no-edit HEAD", "git status",
+        for comando in ("find . -not -path './.git/hooks/*' -name '*.orig' -delete", "find -O3 docs -name x -delete>/dev/null",
+                        "find . ! -path './.git/config' -name '*.orig' -delete", "find . -name .git -prune -o -name x -delete",
+                        "cat > a.md <<'F'\n* fuori piove\n* * *\nF", "bash tools/prova.sh dentro", "ls tools/*.sh dentro",
+                        "python3 tools/*.py fuori", "echo -path .git/config -delete", "sh tools/install_git_hooks.sh > /tmp/dentro", "git checkout abc123", "git reset --hard HEAD~1", "git revert --no-edit HEAD", "git status",
                         "git push origin ai/x", "git push -u origin ai/x", "cat .git/hooks/casa/pre-push",
                         "sh tools/install_git_hooks.sh", "cat tools/install_git_hooks.sh docs/a.md", "find . -name '*.pyc' -delete",
                         "find .github -name x -delete", "find . -name '*.pyc' -not -path './.git/*' -delete",
