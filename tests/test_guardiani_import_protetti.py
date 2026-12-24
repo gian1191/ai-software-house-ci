@@ -43,8 +43,6 @@ ECCEZIONI: dict[tuple[str, str], str] = {
     ("tools/load_guard.py", "tools/rimetti_non_pronti.py"):
         "DA RIVEDERE: serve solo per l'avviso «in coda da ore», ma si porta dietro tutta la fila della casa; "
         "si chiude mandando l'avviso senza passare da lì",
-    ("tools/ramo_base.py", "tools/project_config.py"):
-        "serve solo a scegliere il ramo negli altri progetti: il land e i guardiani non passano da lì",
     ("tools/revisore.py", "model_gateway.py"):
         "DA RIVEDERE: è la strada verso Claude di tutta la casa e carica mezzo progetto; il land guarda comunque la firma",
     ("tools/session_sync.sh", "tools/install_git_hooks.sh"): "è nominato in un messaggio, non viene lanciato",
