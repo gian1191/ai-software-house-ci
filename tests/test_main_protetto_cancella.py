@@ -44,7 +44,7 @@ class TestCancellaProtetti(unittest.TestCase):
 RADICE_VERA = Path(mp.__file__).resolve().parent.parent.parent
 # i file del progetto che servono al gancio per girare da solo in una copia (tools/__init__.py e notifica_mac.py
 # servivano a chi importava i due elenchi: restano nella copia, così la prova vale anche per quel modo)
-FILE_DELLA_COPIA = ("tools/hooks/main_protetto.py", "tools/hooks/comune.py", "tools/__init__.py",
+FILE_DELLA_COPIA = ("tools/hooks/main_protetto.py", "tools/hooks/comune.py", "tools/hooks/lucchetto_fuori.py", "tools/__init__.py",
                     "tools/notifica_mac.py", "tools/ramo_base.py", "tools/rami_protetti.py")
 
 

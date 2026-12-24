@@ -726,6 +726,16 @@ tools/workspace.py
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L411, ordine G57b)
+tools/install_git_hooks.sh
+tools/hooks/lucchetto_fuori.py
+tools/hooks/main_protetto.py
+tools/cartella_neutra.py
+tools/pulizia_tutta.py
+tools/session_sync.sh
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+tools/workspace.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L416, ordine S22b)
 tools/misura_rotta.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L415, ordine O12e)
@@ -735,3 +745,7 @@ orchestrator.py
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L417, ordine O12f)
+tools/oracle_posto.py
+docs/GUIDA_SEMPLICE.md
+docs/architettura/07-novita-reverse-e-controlli.md

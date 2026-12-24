@@ -40,6 +40,12 @@ def troppe():
     return esito(codice=1, errore=f"Warning: {SEGRETO}\nTransientServiceError:\n{json.dumps(corpo, indent=4)}\n")
 
 
+def guasto(codice, stato, messaggio="Internal error occurred"):
+    # Un guasto di Oracle come lo può scrivere l'attrezzo vero: «TransientServiceError», con il numero della risposta.
+    corpo = {"code": codice, "message": f"{messaggio} {SEGRETO} {CONTO}", "status": stato}
+    return esito(codice=1, errore=f"Warning: {SEGRETO}\nTransientServiceError:\n{json.dumps(corpo, indent=4)}\n")
+
+
 def senza_rete(nome="RequestException"):
     # Così risponde l'attrezzo vero a porta chiusa, nome che non si trova, linea che cade o Oracle muto
     # («RequestException») e quando la chiamata non riceve proprio risposta («ConnectTimeout»).
@@ -191,9 +197,12 @@ class ChiediTest(Base):
         self.assertIn("AD-2", finto.chiamate[-1])
 
     def test_un_altro_errore_si_ferma_e_lo_dice(self):
-        casi = {"NotAuthenticated": 401, "LimitExceeded": 400, SEGRETO: 500, "InternalError": 500}
-        for codice, stato in casi.items():
-            with self.subTest(codice=codice):
+        # Non passano da soli. Un motivo conosciuto ferma anche se arriva con il numero di un guasto (QuotaExceeded).
+        casi = (("NotAuthenticated", 401), ("NotAllowed", 403), ("NotAuthorizedOrNotFound", 404),
+                ("InvalidParameter", 400), ("LimitExceeded", 400), ("QuotaExceeded", 500),
+                ("MethodNotImplemented", 501), (SEGRETO, 409), ("InternalError", None))
+        for codice, stato in casi:
+            with self.subTest(codice=codice, stato=stato):
                 self.avvisi.clear()
                 finto = Finto(rifiuto(codice, f"guasto {SEGRETO}", stato))
                 self.assertEqual(self.lancia(finto), 1)
@@ -202,6 +211,46 @@ class ChiediTest(Base):
                 self.assertEqual(len(self.avvisi), 1)
                 self.assertTrue(self.avvisi[0][0].startswith("Serve te"))
         self.assertIn("LimitExceeded", self.scritto)
+
+    def test_un_guasto_breve_di_oracle_aspetta_mezz_ora_e_riprova(self):
+        casi = (("ServiceUnavailable", 503), ("InternalError", 500), ("BadGateway", 502),
+                (None, 500), (None, 502), (None, 503), (None, 504))  # senza codice: una pagina al posto della risposta
+        for codice, stato in casi:
+            with self.subTest(codice=codice, stato=stato):
+                self.pause.clear()
+                self.avvisi.clear()
+                finto = Finto(guasto(codice, stato), esito(macchina()))
+                self.assertEqual(self.lancia(finto), 0)
+                self.assertEqual(self.pause, [1800])
+                self.assertEqual(len(finto.quante("instance launch")), 2)
+                self.assertEqual(len(self.avvisi), 1)  # solo «riuscito»
+                self.assertTrue(self.avvisi[0][0].startswith("Riuscito"))
+                self.assertIn(f"guasto di Oracle, di solito passa (errore {stato}): riprovo", self.scritto)
+
+    def test_dopo_un_intoppo_il_registro_dice_i_minuti_giusti(self):
+        casi = {"troppe richieste": troppe(), "rete": senza_rete(), "guasto": guasto("ServiceUnavailable", 503)}
+        for nome, intoppo in casi.items():
+            with self.subTest(intoppo=nome):
+                (self.cartella / op.REGISTRO).unlink(missing_ok=True)
+                self.assertEqual(self.lancia(Finto(intoppo, esito(macchina()))), 0)
+                registro = (self.cartella / op.REGISTRO).read_text(encoding="utf-8")
+                self.assertIn(": riprovo fra 30 minuti (1 di 48)", registro)
+                self.assertNotIn("fra 5 minuti", registro)
+
+    def test_un_guasto_dopo_il_si_non_chiede_una_seconda_macchina(self):
+        elenchi = [esito(), esito([macchina(stato="PROVISIONING")])]
+        finto = Finto(guasto("InternalError", 500), compute_instance_list=elenchi)
+        self.assertEqual(self.lancia(finto), 0)
+        self.assertEqual(len(finto.quante("instance launch")), 1)
+        self.assertEqual(self.pause, [1800])
+
+    def test_i_guasti_stanno_nello_stesso_tetto_degli_altri_intoppi(self):
+        guasti = [guasto("ServiceUnavailable", 503) for _ in range(op.RIPROVE)]
+        finto = Finto(troppe(), *guasti)  # il primo è di un altro tipo, l'ultimo (il 49°) è un guasto
+        self.assertEqual(self.lancia(finto), 1)
+        self.assertEqual(self.pause, [1800] * 48)
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertIn("48 volte di fila", self.avvisi[0][1])
 
     def test_errori_che_non_sono_di_oracle(self):
         casi = (esito(codice=2, errore=f"Usage: oci {SEGRETO}"), esito(codice=1, errore="ServiceError:\n{rotto"),
@@ -280,8 +329,8 @@ class ChiediTest(Base):
         self.assertEqual(self.pause, [1800] * 48 + [300, 1800])
 
     def test_dopo_un_intoppo_un_errore_vero_ferma_subito(self):
-        pagina = rifiuto(None, "<html>", 503)
-        self.assertEqual(self.lancia(Finto(troppe(), pagina)), 1)
+        chiave_sbagliata = rifiuto("NotAuthenticated", "no", 401)
+        self.assertEqual(self.lancia(Finto(troppe(), chiave_sbagliata)), 1)
         self.assertEqual((self.pause, len(self.avvisi)), ([1800], 1))
 
     def test_l_avviso_dice_da_quale_computer(self):
@@ -718,7 +767,7 @@ class AvvioTest(Base):
             op.main(["--help"])
         aiuto = " ".join(uscita.getvalue().split())
         self.assertIn("Con i posti esauriti riprova ogni 5 minuti", aiuto)
-        self.assertIn("dopo «troppe richieste» o senza rete aspetta 30 minuti", aiuto)
+        self.assertIn("Dopo «troppe richieste», senza rete o con un guasto di Oracle aspetta 30 minuti", aiuto)
 
     def test_l_aiuto_da_la_riga_pronta_per_la_copia_a_orario(self):
         # La riga si prova come la lancia l'orario del computer: quasi senza ambiente, da un'altra cartella.
