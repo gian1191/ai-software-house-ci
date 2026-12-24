@@ -433,8 +433,10 @@ class TestImportProject(unittest.TestCase):
         remoto = b.dir / "remoto.git"
         subprocess.run(["git", "init", "-q", "--bare", str(remoto)], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=progetto, check=True)
-        subprocess.run(["git", "remote", "add", "origin", str(remoto)], cwd=progetto, check=True)
-        esito = self._lancia(b, script, str(progetto))
+        subprocess.run(["git", "remote", "add", "origin", "https://github.com/io/remoto.git"], cwd=progetto, check=True)
+        globale = b.dir / "gitconfig"  # git manda in una cartella quello che crede di spingere su GitHub
+        globale.write_text(f'[url "{remoto}"]\n\tinsteadOf = https://github.com/io/remoto.git\n', encoding="utf-8")
+        esito = self._lancia(b, script, str(progetto), extra={"GIT_CONFIG_GLOBAL": str(globale)})
         self.assertIn("faccio solo push", esito.stdout, esito.stderr)
         self.assertEqual(esito.returncode, 0, esito.stderr)
 

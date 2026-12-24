@@ -25,7 +25,7 @@ Questa pagina elenca le cartelle di primo livello e i file principali. Per l'ele
 | `orchestrator.py` | Coordina la squadra di agenti (Product Manager, Context Builder, Developer, Controlli, Pentest, QA, Publisher, più Rilascio, Sonar e Ricercatore) e gestisce il flusso di un ordine dall'inizio alla fine. |
 | `model_gateway.py` | Chiama i modelli (catena gratuita, poi Claude solo se acceso) tramite il router locale FreeLLMAPI. |
 | `start_house.py` | Punto di ingresso: controlla i servizi, carica la configurazione e lancia un ordine. |
-| `scripts/import_project.sh` | Importa un progetto esistente (backup, git, segreti nel `.gitignore`, `house-config.json`). |
+| `scripts/import_project.sh` | Importa un progetto esistente (backup, git, segreti nel `.gitignore`, `house-config.json`) senza far partire i programmi che ha con sé. |
 | `house-config.example.json` | Esempio di configurazione. |
 | `.github/` | Il controllo automatico su GitHub: stile (ruff), tipi (mypy), test con misura della copertura e, se c'è il segreto `SONAR_TOKEN`, l'invio del rapporto a SonarCloud su main, su sviluppo (come richiesta verso main) e sulle PR (la casa poi mostra la percentuale di copertura e sa dire quali righe nuove non sono provate). |
 | `CLAUDE.md`, `AGENTS.md` | Le regole per chi lavora sul repo in parallelo (un worktree per tema, `land` per pubblicare). |
@@ -124,6 +124,7 @@ Quando importi un progetto (`scripts/import_project.sh`):
 - se il progetto non è su un ramo, dà un solo comando per tenere il lavoro al sicuro (1043);
 - nei casi strani si ferma con una frase in italiano che dice che cosa fare (1030);
 - se si accorge che qualcosa è rimasto fuori, non scrive solo «Fatto»: ti dice che cosa (1079).
+- se dentro il progetto c'è un altro progetto, in una sottocartella, non ci entra: salva solo a che punto è (1099).
 
 Poi c'è il foglio del progetto (`house-config.json`). Può averlo scritto un altro, quindi le richieste delicate aspettano il tuo sì (1078).
 
