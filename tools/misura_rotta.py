@@ -25,6 +25,8 @@ _SALTATA = re.compile(r"\(tests\.(\w+)\.([\w.]+)\)(?: \([^\n]*\))?(?:\n[^\n]*)? 
 _ERRORE = re.compile(r"[A-Za-z_][\w.]*(?:: .*)?")
 # Percorsi, insiemi (Python li scrive ogni volta in un altro ordine), nomi provvisori, numeri e sigle dei salvataggi.
 _CAMBIA_OGNI_VOLTA = re.compile(r"\{[^{}]*\}|(?:/[^\s/'\"]+){2,}|\btmp\w+|\b[0-9a-f]{7,}\b|-(?=[a-z_]*\d)\w+|\d+", re.IGNORECASE)
+# Dove sta un oggetto in memoria (`<Foo object at 0x7f3a…>`): si toglie per primo, o le sue lettere restano (S22b).
+_INDIRIZZO = re.compile(r"\b0x[0-9a-f]{6,}\b", re.IGNORECASE)
 _RESOCONTO = re.compile(r"^(?:FAIL|ERROR): ", re.MULTILINE)
 
 
@@ -71,13 +73,14 @@ def messaggio(fogli: list[str], errore: str) -> str:
 
 
 def causa(errore: str, prova: str = "") -> str:
-    """Cosa fa dire «è sempre la stessa»: l'errore senza quello che cambia a ogni giro (numeri, percorsi, sigle).
+    """Cosa fa dire «è sempre la stessa»: l'errore senza quello che cambia a ogni giro (numeri, percorsi, sigle,
+    indirizzi di memoria).
 
     Un confronto fallito (AssertionError) scrive i due valori, che possono cambiare sempre, e si somiglia in prove che
     non c'entrano fra loro: lì conta il nome della prova."""
     if prova and errore.startswith("AssertionError"):
         return f"{prova} AssertionError"
-    return _CAMBIA_OGNI_VOLTA.sub("…", errore)
+    return _CAMBIA_OGNI_VOLTA.sub("…", _INDIRIZZO.sub("…", errore))
 
 
 def _casa() -> Path:

@@ -4,6 +4,10 @@ La misura delle righe nuove gira nel recinto: una prova che lì cade la ferma tu
 misura lo dice, e fuori gira come sempre. Qui si guardano i fogli di tests/ senza lanciarli, e si trovano i modi certi di
 cadere: accendere un altro recinto, leggere i programmi accesi veri, usare una presa di rete che il sostituto non sa
 fare, leggere un file con un nome da chiave (`.env`, `.key`…). Quello che si vede solo lanciando lo trova ogni giorno tools/sentinella_recinto.py.
+
+Leggendo il codice però non si vede tutto: la cosa vera può stare in una funzione d'appoggio, o la legge il programma
+provato (S22b). Per questo i segni che ci sono stanno anche scritti qui sotto, in SEGNATE: toglierne uno solo, o
+aggiungerne uno senza scriverlo, fa la prova rossa.
 """
 # prova-di-regola
 import ast
@@ -22,6 +26,50 @@ LEGGE_I_PROGRAMMI = {"limite_tempo._processi", "limite_tempo._elenco_ps", "recin
 RECINTO_VERO = ("PROGRAMMA_MAC", "sandbox" + "-exec")
 RETE_SENZA_SOSTITUTO = {"socket.create_server", "socket.socketpair", "asyncio.start_server"}
 LEGGE_UN_FILE = {"read_text", "read_bytes", "stat"}
+# Chi porta il segno oggi, riga per riga come in `senza_segno`: «foglio: Classe[.prova] (cosa)».
+SEGNATE = """\
+test_avvio_servizi.py: AvvioServiziTest.test_con_i_file_delle_password_crea_i_mancanti (chiavi)
+test_controlli_qui.py: RecintoVeroTest (recinto)
+test_hook_cartella_condivisa.py: ScrittureStrane.test_tilde_di_un_utente_vero (utenti)
+test_hook_usa_la_casa.py: TestPercorsiPerComponenti.test_file_fuori_dal_progetto_non_conta (cartella)
+test_hook_usa_la_casa.py: TestEstensioniECasaDaFuori.test_file_della_casa_con_percorso_intero_da_un_altra_cartella (cartella)
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.git (chiavi)
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.importa (chiavi)
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_nella_stash_dice_dove (chiavi)
+test_import_solo_dentro.py: ImportazioneVeraTest.chiave_gia_preparata (chiavi)
+test_import_solo_dentro.py: ImportazioneVeraTest.chiave_riaccesa_da_una_sottocartella (chiavi)
+test_land_revisione_dentro.py: LandConRevisione (chiavi)
+test_limite_tempo.py: FiglioStaccatoTest (ps)
+test_limite_tempo.py: ElenchiProcessiTest.test_elenco_vero_ha_il_gruppo_di_ogni_processo (ps)
+test_limite_tempo.py: NipoteStaccatoTest (ps)
+test_limite_tempo.py: FinitoInTempoTest.test_pezzo_staccato_dopo_prove_finite_in_tempo_viene_fermato (ps)
+test_limite_tempo.py: LavoroVeroTest (ps)
+test_limite_tempo.py: NomeTest.test_nome_di_un_processo_vero_senza_argomenti (ps)
+test_promozione_giro.py: PromozioneGiroTest.test_token_letto_da_dotenv_se_manca_nell_ambiente (chiavi)
+test_pubblico_scanner.py: ValoriDelMacTest.test_valori_sensibili_dei_file_env (chiavi)
+test_recinto.py: RecintoVeroSulMacTest (recinto)
+test_recinto.py: ProgrammiRimastiMixin.test_un_programma_lasciato_in_sottofondo_si_spegne (ps)
+test_recinto.py: ProgrammiRimastiMixin.test_un_programma_scappato_con_setsid_si_spegne (ps)
+test_recinto.py: ProgrammiRimastiMixin.test_con_il_tempo_scaduto_si_spegne_lo_stesso (ps)
+test_recinto.py: ProgrammiRimastiMixin.test_un_programma_che_non_ascolta_il_colpo_gentile_si_spegne_per_forza (ps)
+test_recinto.py: ProgrammiRimastiTest.test_chi_chiama_con_un_gruppo_suo_va_bene_lo_stesso (ps)
+test_recinto.py: ProgrammiRimastiTest.test_un_programma_che_non_si_spegne_fa_fallire_il_passo (ps)
+test_recinto.py: ProgrammiRimastiNelRecintoVeroTest (recinto)
+test_recinto.py: ElencoDeiProgrammiTest.test_ps_vero_vede_anche_chi_chiama (ps)
+test_recinto.py: ElencoDeiProgrammiTest.test_lsof_vero_trova_la_cartella_di_un_programma (ps)
+test_recinto.py: RifinitureNelRecintoVeroTest (recinto)
+test_recinto.py: FessureChiuseNelRecintoVeroTest (recinto)
+test_recinto.py: CertificatiDelProgettoNelRecintoVeroTest (recinto)
+test_recinto_chiavi.py: ChiaviConIlRecintoVeroTest (recinto)
+test_recinto_chiavi.py: LeStradeSonoVereTest.test_fuori_dal_recinto_ogni_strada_apre_una_chiave_finta (chiavi)
+test_revisione_percorsi_casa.py: RamiLocaliConControlloAcceso (chiavi)
+test_revisore_revisiona.py: TestRevisiona.test_k97_firma_ancora_con_la_chiave_della_casa (chiavi)
+test_scarico_pacchetti.py: InstallazioneVeraSulMacTest (recinto)
+test_scarico_pacchetti.py: InstallazioneNpmVeraSulMacTest (recinto)
+test_scarico_pacchetti.py: InstallazionePyprojectVeraSulMacTest (recinto)
+test_sonar_copertura_ambiente.py: SoloIlTokenDiSonar.foglio_leggibile (chiavi)
+test_visual_office.py: OfficeSessionsTest.test_process_alive_rejects_reused_pid (ps)
+""".splitlines()
 
 
 def _segni(nodo) -> set[str]:
@@ -73,6 +121,20 @@ def _cosa_vuole(prova) -> set[str]:
     return vuole
 
 
+def segnate(foglio: Path) -> list[str]:
+    """Le classi e le prove del foglio che hanno il segno, o che si saltano da sole con un nome da chiave."""
+    trovate = []
+    for classe in (n for n in ast.parse(foglio.read_text(encoding="utf-8")).body if isinstance(n, ast.ClassDef)):
+        trovate += [f"{foglio.name}: {classe.name} ({cosa})" for cosa in _segni(classe)]
+        for prova in (n for n in classe.body if isinstance(n, ast.FunctionDef)):
+            cose = _segni(prova)
+            if any(isinstance(nodo, ast.Call) and ast.unparse(nodo.func).endswith("salta_con_una_chiave")
+                   and not any(k.arg == "vietate" for k in nodo.keywords) for nodo in ast.walk(prova)):
+                cose |= {"chiavi"}  # con `vietate=` è la prova del segno stesso, non un segno
+            trovate += [f"{foglio.name}: {classe.name}.{prova.name} ({cosa})" for cosa in cose]
+    return trovate
+
+
 def senza_segno(foglio: Path) -> list[str]:
     """Le prove del foglio che nel recinto cadrebbero e non hanno il segno, con la cosa che vogliono."""
     albero = ast.parse(foglio.read_text(encoding="utf-8"))
@@ -93,6 +155,21 @@ class SegnoDelRecinto(unittest.TestCase):
         self.assertEqual(trovate, [], "queste prove nel recinto cadono e fermano la misura delle righe nuove: fai usare "
                                       "loro un sostituto finto, o metti sopra @serve_fuori_dal_recinto(…)")
 
+    def test_i_segni_sono_quelli_dichiarati(self):
+        trovate = sorted(voce for foglio in FOGLI.glob("test_*.py") for voce in segnate(foglio))
+        self.assertEqual(trovate, sorted(SEGNATE), "i segni «serve fuori dal recinto» non sono quelli scritti in SEGNATE "
+                                                  "(tests/test_segno_recinto_regola.py). Un segno tolto per sbaglio va "
+                                                  "rimesso: senza, la prova cade nel recinto. Un segno nuovo, o una "
+                                                  "prova che cambia nome, va scritto anche in SEGNATE")
+
+    def test_un_segno_tolto_non_passa(self):
+        testo = ("class T(unittest.TestCase):\n    @serve_fuori_dal_recinto('ps')\n    def test_a(self):\n        aiuto()\n\n"
+                 "    def test_b(self):\n        salta_con_una_chiave('.env')\n\n"
+                 "    def test_c(self):\n        salta_con_una_chiave('.env', vietate=set())\n")
+        self.assertEqual(self.segnate_in(testo), ["test_x.py: T.test_a (ps)", "test_x.py: T.test_b (chiavi)"])
+        self.assertEqual(self.segnate_in(testo.replace("    @serve_fuori_dal_recinto('ps')\n", "")),
+                         ["test_x.py: T.test_b (chiavi)"])
+
     def test_togliendo_i_segni_la_regola_diventa_rossa(self):
         con_ps = ("test_limite_tempo.py", "test_recinto.py", "test_visual_office.py")
         col_recinto = ("test_recinto.py", "test_recinto_chiavi.py", "test_controlli_qui.py", "test_scarico_pacchetti.py")
@@ -103,11 +180,14 @@ class SegnoDelRecinto(unittest.TestCase):
                     nudo = "".join(riga for riga in righe if not riga.lstrip().startswith(f"@{SEGNO}("))
                     self.assertTrue([v for v in self.trovate_in(nudo) if v.endswith(cosa)])
 
-    def trovate_in(self, testo: str) -> list[str]:
+    def trovate_in(self, testo: str, cerca=senza_segno) -> list[str]:
         with tempfile.TemporaryDirectory() as cartella:
             foglio = Path(cartella) / "test_x.py"
             foglio.write_text(testo, encoding="utf-8")
-            return senza_segno(foglio)
+            return cerca(foglio)
+
+    def segnate_in(self, testo: str) -> list[str]:
+        return self.trovate_in(testo, segnate)
 
     def test_i_modi_di_cadere_uno_per_uno(self):
         classe = "class T(unittest.TestCase):\n    {}def test_a(self):\n        {}\n"

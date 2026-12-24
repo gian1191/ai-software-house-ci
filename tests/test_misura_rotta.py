@@ -97,6 +97,18 @@ class Avviso(unittest.TestCase):
             self.assertNotEqual(misura_rotta.causa(f"ImportError: No module named '{uno}'"),
                                 misura_rotta.causa(f"ImportError: No module named '{altro}'"))
 
+    def test_un_indirizzo_di_memoria_nuovo_ogni_giorno_fa_un_avviso_solo(self):
+        def giorno(numero: int, cosa: str) -> bool:
+            indirizzo = hex(0x7f3a1bcdef10 + numero * 0xabcdef1)  # cambiano anche le lettere, come negli indirizzi veri
+            errore = f"TypeError: <x.{cosa} object at {indirizzo}> non va"
+            return notifica_esito.manda_una_volta(misura_rotta.causa(errore), "t", "x", self.registro, numero * 86400.0,
+                                                  lambda *_a: True)
+
+        self.assertEqual([giorno(numero, "Foo") for numero in range(10)], [True] + [False] * 9)
+        self.assertTrue(giorno(10, "Bar"), "un guasto diverso avvisa ancora")
+        # Un numero corto in base sedici non è un indirizzo: è un codice, e due codici sono due guasti.
+        self.assertNotEqual(misura_rotta.causa("ValueError: codice 0x1f"), misura_rotta.causa("ValueError: codice 0x2a"))
+
     def test_due_confronti_falliti_in_prove_diverse_sono_due_cause(self):
         rosso = "AssertionError: False is not true"
         self.assertTrue(self.avvisa(["tests/test_a.py"], rosso, "tests.test_a.T.test_uno"))
