@@ -35,7 +35,16 @@ SERVE_FUORI = "serve fuori dal recinto"  # la stessa frase di tools/sonar_copert
 PROVVISORIA = re.compile(r"/.*/runs/\.provvisorie/recinto-[^/]+")
 PS_FINTO = Path(__file__).resolve().parent / "senza_ps"
 NOME_DA_CHIAVE = re.compile(r"(?:^|/)\.env(?:\.[^/]*)?$|\.(?:env|pem|key|p12)$", re.IGNORECASE)
+# Il git di Apple, con una HOME diversa dal solito, rifà un suo appunto nella cartella provvisoria di macOS (quella di
+# `getconf DARWIN_USER_TEMP_DIR`: TMPDIR non la sposta). La stanza di Claude lo vieta: git lo dice con questa riga e va avanti.
+APPUNTO_DI_APPLE = re.compile(
+    r"^git: error: couldn't create cache file '/[^'\n]*/xcrun_db-\w+' \(errno=Operation not permitted\)\n", re.MULTILINE)
 _socket_vero = socket.socket
+
+
+def senza_appunto_di_apple(errori: str) -> str:
+    """Gli errori di un programma senza quella sola riga del git di Apple, per chi li confronta parola per parola (S22d)."""
+    return APPUNTO_DI_APPLE.sub("", errori)
 
 
 def dentro_il_recinto(ambiente=None) -> bool:
