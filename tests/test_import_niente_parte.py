@@ -358,8 +358,9 @@ class NienteParteTest(ConUnProgrammaDentro):
             with self.subTest(quando=quando):
                 self.rifai()
                 (self.progetto / "sotto").mkdir()
-                (self.progetto / "sotto/.gitignore").write_text("!.env\n", encoding="utf-8")
-                (self.progetto / "sotto/.env").write_text("CHIAVE=1\n", encoding="utf-8")
+                # Un nome da chiave che il recinto della casa lascia leggere: con «.env» lì si ferma già la copia di scorta.
+                (self.progetto / "sotto/.gitignore").write_text("!id_rsa\n", encoding="utf-8")
+                (self.progetto / "sotto/id_rsa").write_text("CHIAVE=1\n", encoding="utf-8")
                 self.a.finto("git", f'case " $* " in *"{quando}"*) "{vero}" config -f "{self.progetto}/.git/config" core.worktree '
                                     f'"{self.fuori}";; esac\nexec "{vero}" "$@"')
                 esito = self.importa()
