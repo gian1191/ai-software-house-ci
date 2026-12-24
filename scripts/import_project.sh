@@ -32,6 +32,23 @@ case "$PROJECT" in
   "$HOUSE"|"$HOUSE"/*) echo "Errore: il progetto non può essere la Ai-Software-House stessa." >&2; exit 1 ;;
 esac
 
+# Git, mentre lavora in una cartella, può far partire programmi scelti da quella cartella. Queste sono le difese della casa,
+# le stesse di OPZIONI_GIT_SICURE in tools/workspace.py (una prova confronta i due elenchi). Passano dall'ambiente, così
+# valgono per ogni git che parte da qui, anche quelli di gh e del foglio, e vincono sulla configurazione del progetto.
+DIFESE=("core.fsmonitor=" "core.hooksPath=/dev/null" "core.pager=cat" "core.attributesFile=/dev/null" "diff.ignoreSubmodules=all")
+# Solo per importare: un sottomodulo andato avanti va salvato come sempre (senza entrarci), git non fa partire da solo le sue
+# pulizie dentro un altro comando, e non spinge anche i sottomoduli.
+DIFESE+=("diff.ignoreSubmodules=dirty" "maintenance.auto=false" "push.recurseSubmodules=no")
+quante="${GIT_CONFIG_COUNT:-0}"
+for voce in "${DIFESE[@]}"; do
+  export "GIT_CONFIG_KEY_$quante=${voce%%=*}" "GIT_CONFIG_VALUE_$quante=${voce#*=}"
+  quante=$((quante + 1))
+done
+export GIT_CONFIG_COUNT="$quante" GIT_ALLOW_PROTOCOL="${GIT_ALLOW_PROTOCOL:-file:git:http:https:ssh}"
+# Più sotto a git si dice «tutto meno questi nomi». Con una di queste variabili accesa nel tuo Terminale git leggerebbe
+# quelle parole in un altro modo.
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+
 # Il progetto può averlo scritto un altro: se un file che stiamo per scrivere è un collegamento (una «freccia»), la
 # scrittura finirebbe in un altro posto del computer. Si guarda prima di toccare qualsiasi cosa.
 PY="$HOUSE/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
@@ -40,9 +57,18 @@ if [[ -L "$PROJECT/.gitignore" ]]; then
   echo "Mi fermo senza scrivere niente. Se il progetto è tuo, metti lì un file normale e rilancia." >&2
   exit 1
 fi
-"$PY" "$HOUSE/tools/project_config.py" --controlla "$PROJECT" >/dev/null || exit 1
+command -v git >/dev/null || { echo "Errore: git non trovato." >&2; exit 1; }  # il controllo qui sotto gli fa delle domande
+GUARDA=(--controlla)
+[[ $NO_GITHUB -eq 1 ]] || GUARDA+=(--pubblica)  # se poi si spinge, conta anche dove
+"$PY" "$HOUSE/tools/project_config.py" "${GUARDA[@]}" "$PROJECT" >/dev/null || exit 1
+# I file grandi di git (git-lfs) arrivano su GitHub solo con un aggancio del progetto, e quelli qui sono spenti: ci
+# andrebbero dei segnaposto al loro posto.
+if [[ $NO_GITHUB -eq 0 && -n "$(find "$PROJECT" -name node_modules -prune -o \( -name .gitattributes -o -path '*/.git/info/attributes' \) -type f -exec grep -lE 'filter=lfs' {} +)" ]]; then
+  echo "Errore: questo progetto usa i file grandi di git (git-lfs), e io da solo non riesco a portarli su GitHub." >&2
+  echo "Non ho salvato niente. Rilancia con --no-github: lo salvo qui sul computer. Poi, se il progetto è tuo, mandalo tu su GitHub a mano." >&2
+  exit 1
+fi
 
-command -v git >/dev/null || { echo "Errore: git non trovato." >&2; exit 1; }
 if [[ $NO_GITHUB -eq 0 ]]; then
   command -v gh >/dev/null || { echo "Errore: gh (GitHub CLI) non trovato." >&2; exit 1; }
   gh auth status >/dev/null 2>&1 || { echo "Errore: gh non è loggato. Esegui: gh auth login" >&2; exit 1; }
@@ -57,6 +83,8 @@ tar -czf "$BACKUP" \
   -C "$(dirname "$PROJECT")" "$NAME"
 
 cd "$PROJECT"
+# Prima di ogni git: agganci e impostazioni che non conosco escono dalla strada di git. La copia qui sopra li ha ancora.
+"$PY" "$HOUSE/tools/project_config.py" --metti-da-parte "$PROJECT" | sed 's/^/   /'
 
 # 2. Git
 if git --git-dir="$PROJECT/.git" rev-parse --git-dir >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ "$(git rev-parse --show-toplevel)" == "$PROJECT" ]]; then
@@ -88,6 +116,9 @@ come_da_solo() {  # per i passi che possono far partire gli agganci del progetto
     exit 1
   fi
   "${libero[@]}" "$@"
+}
+fermato_a_meta() {  # se a fermarsi è stato il controllo qui sopra, il suo messaggio basta: gli altri consigli non c'entrano
+  if [[ "$1" == *"Errore: a metà strada git ha smesso"* ]]; then printf '%s\n' "$1" >&2; exit 1; fi
 }
 # Più avanti serve «worktree list -z», che git conosce dalla versione 2.36 (2022): uno più vecchio risponde con
 # l'errore d'uso (129). Meglio saperlo adesso, prima di toccare i file del progetto e di salvare.
@@ -136,11 +167,114 @@ if [[ $NO_GITHUB -eq 0 ]] && ! git remote get-url origin >/dev/null 2>&1; then
   if [[ -n "$PRINCIPALE" && -n "$lavoro" && "$lavoro" != main && "$lavoro" != master ]]; then RAMO_SOLO="$lavoro"; fi
 fi
 
+ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
+trap 'rm -f "$ELENCO" "$ELENCO".*' EXIT  # gli elenchi spariscono alla fine, anche se lo script si ferma a metà
+
+# La regola, una sola: durante l'importazione git lavora in UN deposito, quello del progetto, già ripulito qui sopra.
+# Un deposito dentro il progetto (un sottomodulo, un clone in una sottocartella) per git è una riga del suo elenco dei file:
+# «quel deposito, a quel punto della sua storia». «git add» e «git rm», per vedere se lì dentro c'è qualcosa di non salvato,
+# ci entrano con un altro git, che segue la configurazione di QUEL deposito: filtri, agganci, un'altra cartella di lavoro.
+# Per salvare il progetto non serve entrarci: il punto della storia git lo legge da fuori. Quindi quei due comandi i
+# depositi dentro li saltano, e il punto lo segna più sotto «git update-index», che dentro non lancia niente.
+depositi_dentro() {  # mette in DENTRO i depositi dentro che git ha nel suo elenco e che sul disco sono una cartella
+  local riga nome
+  DENTRO=()
+  git ls-files -s -z > "$ELENCO.dentro" || return 1
+  # Al giro qui sotto, che in bash è lento, arrivano solo le righe dei depositi (160000). Gli a capo dentro i nomi
+  # diventano il carattere 1 e poi tornano, perché grep legge una riga alla volta.
+  LC_ALL=C tr '\0\n' '\n\001' < "$ELENCO.dentro" | { LC_ALL=C grep '^160000 ' || true; } | LC_ALL=C tr '\n\001' '\0\n' > "$ELENCO.righe"
+  exec 3< "$ELENCO.righe"
+  while IFS= read -r -d '' riga <&3; do
+    nome="${riga#*$'\t'}"
+    if [[ -d "$nome" && ! -L "$nome" ]]; then DENTRO+=("$nome"); fi  # dove non c'è una cartella git non ha dove entrare
+  done
+  exec 3<&-
+  # Git un deposito non lo segna mai dentro una cartella «.git», né fuori dal progetto: un elenco così è scritto a mano,
+  # e porta in un posto che il controllo di prima non ha guardato.
+  shopt -s nocasematch
+  for nome in ${DENTRO[@]+"${DENTRO[@]}"}; do
+    if [[ "/$nome/" == */.git/* || "/$nome/" == */../* || "$nome" == /* ]]; then
+      shopt -u nocasematch
+      echo "Errore: nell'elenco dei file di git c'è un deposito in un posto dove git non lo segna mai: '$nome'. Quell'elenco è stato scritto a mano." >&2
+      echo "Non ho salvato niente e non ho spinto niente su GitHub. Se il progetto è tuo, toglilo dall'elenco (git update-index --force-remove -- <nome>) e rilancia." >&2
+      exit 1
+    fi
+  done
+  shopt -u nocasematch
+}
+e_dentro() {  # vero se questo nome è uno dei depositi dentro
+  local nome
+  for nome in ${DENTRO[@]+"${DENTRO[@]}"}; do
+    if [[ "$nome" == "$1" ]]; then return 0; fi
+  done
+  return 1
+}
+dietro_un_collegamento() {  # vero se una delle cartelle sopra questo nome è un collegamento
+  local resto="$1" fatto=""
+  while [[ "$resto" == */* ]]; do
+    fatto="$fatto${resto%%/*}"
+    resto="${resto#*/}"
+    if [[ -L "$fatto" ]]; then return 0; fi
+    fatto="$fatto/"
+  done
+  return 1
+}
+senza_entrare() {  # mette in RICHIESTE i file chiesti a git (nessuno = tutti) meno i depositi dentro. $1: add o rm
+  local nome comando="$1"
+  shift
+  RICHIESTE=()
+  if [[ ${#DENTRO[@]} -eq 0 ]]; then
+    if [[ $# -gt 0 ]]; then RICHIESTE=(-- "$@"); fi
+    return 0
+  fi
+  : > "$ELENCO.senza"
+  if [[ $# -gt 0 ]]; then printf '%s\0' "$@" >> "$ELENCO.senza"; fi
+  for nome in "${DENTRO[@]}"; do
+    # Un deposito dietro un collegamento per «git add» non c'è più: lo toglie dall'elenco senza entrarci, e rifiuta
+    # di sentirlo nominare. «git rm» invece il collegamento lo segue.
+    if [[ "$comando" == add ]] && dietro_un_collegamento "$nome"; then continue; fi
+    # Il nome va scritto con una barra rovescia davanti al primo carattere e a ogni segno speciale. Vuol dire lo stesso
+    # nome, ma scritto «alla lettera» git lo scambia per una richiesta di salvare la cartella che lo contiene: se il
+    # progetto quella cartella dice di non salvarla (node_modules, vendor), «git add» si rifiuta.
+    nome="${nome//\\/\\\\}"; nome="${nome//\*/\\*}"; nome="${nome//\?/\\?}"; nome="${nome//\[/\\[}"
+    if [[ "$nome" != \\* ]]; then nome="\\$nome"; fi
+    printf ':(exclude,glob)%s\0' "$nome" >> "$ELENCO.senza"
+  done
+  if [[ -s "$ELENCO.senza" ]]; then RICHIESTE=(--pathspec-from-file="$ELENCO.senza" --pathspec-file-nul); fi
+}
+segna_i_depositi() {  # i depositi dentro andati avanti: il punto nuovo si segna leggendolo da fuori, uno per uno
+  local dati nome
+  if [[ ${#DENTRO[@]} -eq 0 ]]; then return 0; fi
+  git diff-files --raw -z --ignore-submodules=dirty > "$ELENCO.dentro" || return 1
+  exec 3< "$ELENCO.dentro"
+  while IFS= read -r -d '' dati <&3 && IFS= read -r -d '' nome <&3; do
+    if [[ "$dati" != ":160000 "* && "$dati" != *" U" ]] || ! e_dentro "$nome" || dietro_un_collegamento "$nome"; then continue; fi
+    come_da_solo git update-index --add --remove -- "$nome" || return 1
+  done
+  exec 3<&-
+}
+non_riesco_a_leggere() {
+  echo "Errore: non riesco a leggere l'elenco dei file di git di questo progetto. Non ho salvato niente e non ho spinto niente su GitHub." >&2
+  exit 1
+}
+
 # Se .env o file di database erano già tracciati, li togliamo dall'indice (restano sul disco)
+depositi_dentro || non_riesco_a_leggere
+gia_tracciato() {  # vero se git ha nel suo elenco un file con quel nome. Un deposito dentro non è un file: resta dov'è
+  local file
+  git ls-files -z -- "$1" ':(glob)**/'"$1" > "$ELENCO.dentro" 2>/dev/null || return 1
+  exec 3< "$ELENCO.dentro"
+  while IFS= read -r -d '' file <&3; do
+    if ! e_dentro "$file"; then exec 3<&-; return 0; fi
+  done
+  exec 3<&-
+  return 1
+}
 for pat in '.env' '.env.*' '*.sqlite' '*.sqlite3' '*.db'; do
-  git ls-files -z -- "$pat" ':(glob)**/'"$pat" 2>/dev/null | grep -qz . && {
+  gia_tracciato "$pat" && {
     echo "   Attenzione: file '$pat' già tracciati, li tolgo da git (restano sul disco)"
-    come_da_solo git rm -r -q --cached --ignore-unmatch -- "$pat" ':(glob)**/'"$pat" || true
+    senza_entrare rm "$pat" ':(glob)**/'"$pat"
+    come_da_solo git rm -r -q --cached --ignore-unmatch "${RICHIESTE[@]}" || true
   }
 done
 
@@ -168,15 +302,16 @@ leggi_chiavi() {  # mette in TROVATE i file delle chiavi elencati in $ELENCO (no
   done
   exec 3<&-
 }
-ELENCO="$(mktemp "${TMPDIR:-/tmp}/import.XXXXXX")"
-trap 'rm -f "$ELENCO" "$ELENCO.tipi" "$ELENCO.indice" "$ELENCO.salta"' EXIT  # gli elenchi spariscono alla fine, anche se lo script si ferma a metà
 
 # 4. Commit
 echo "4/5 Commit"
 # Git si rifiuta, per esempio, se un file nuovo sta fuori dalla parte del progetto scaricata: lo diciamo in italiano,
 # senza i suoi suggerimenti in inglese (consiglia di aggiungere quel file per forza, e può essere una chiave).
-if ! motivo="$(come_da_solo git -c advice.updateSparsePath=false add -A 2>&1)"; then
-  echo "Errore: non riesco a preparare il salvataggio: git si rifiuta (il motivo è qui sotto)." >&2
+depositi_dentro || non_riesco_a_leggere
+senza_entrare add
+if ! motivo="$(come_da_solo git -c advice.updateSparsePath=false add -A ${RICHIESTE[@]+"${RICHIESTE[@]}"} 2>&1 && segna_i_depositi 2>&1)"; then
+  fermato_a_meta "$motivo"
+  printf 'Errore: non riesco a preparare il salvataggio: git si rifiuta. Il messaggio di git: %s\n' "$motivo" >&2
   echo "Non ho salvato niente e non ho spinto niente su GitHub." >&2
   # «Sposta il file» si dice solo se il file è nuovo e sta fuori dalla parte scaricata: spostarne uno già salvato lo
   # toglierebbe anche da GitHub al lancio dopo. Conta la frase intera di git, perché i nomi dei file li sceglie chiunque.
@@ -186,7 +321,6 @@ if ! motivo="$(come_da_solo git -c advice.updateSparsePath=false add -A 2>&1)"; 
   else
     echo "Non spostare e non cancellare file: sistema quello che dice git, poi rilancia." >&2
   fi
-  printf 'Il messaggio di git: %s\n' "$motivo" >&2
   exit 1
 fi
 [[ -z "$motivo" ]] || printf '%s\n' "$motivo" >&2  # gli avvisi di git si vedono come prima
@@ -194,8 +328,14 @@ fi
 # riaccende nel suo .gitignore o se era già messa da parte con «git add»: esce dall'indice e resta sul disco.
 git_vero diff --cached --name-only --diff-filter=A --no-renames -z > "$ELENCO"
 leggi_chiavi
+depositi_dentro || non_riesco_a_leggere  # «git add» può averne segnati di nuovi
+CHIAVI_SUL_DISCO=()
 for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
+  e_dentro "$file" || CHIAVI_SUL_DISCO+=("$file")  # un deposito dentro con il nome di una chiave non è un file: di suo si salva solo il punto
+done
+for file in ${CHIAVI_SUL_DISCO[@]+"${CHIAVI_SUL_DISCO[@]}"}; do
   if ! motivo="$(come_da_solo git --literal-pathspecs rm -q --cached -- "$file" 2>&1)"; then
+    fermato_a_meta "$motivo"
     echo "Errore: non riesco a togliere dal salvataggio questa chiave: $file" >&2
     echo "Di solito succede perché il file è segnato da saltare (skip-worktree) o sta fuori dalla parte del progetto scaricata (sparse-checkout)." >&2
     echo "Non ho salvato niente e non ho spinto niente su GitHub. Toglila tu, il file resta sul disco: git rm --cached --sparse -- <file>. Poi rilancia." >&2
@@ -204,7 +344,7 @@ for file in ${TROVATE[@]+"${TROVATE[@]}"}; do
   fi
   echo "   l'ho trovata sul disco: non la salvo: $file"
 done
-if [[ ${#TROVATE[@]} -gt 0 ]]; then
+if [[ ${#CHIAVI_SUL_DISCO[@]} -gt 0 ]]; then
   echo "   Consiglio: mettila fra i file ignorati (nel .gitignore della sua cartella), altrimenti un salvataggio fatto a mano la riprende."
 fi
 if git diff --cached --quiet; then
