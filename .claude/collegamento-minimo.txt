@@ -740,8 +740,21 @@ tools/workspace.py
 tools/misura_rotta.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L415, ordine O12e)
 tools/oracle_posto.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L413, ordine K95f)
+tools/hooks/revisione_protetta.py
+docs/architettura/03-moduli-tools.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L414, ordine G74a)
 orchestrator.py
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 24/12/2026: Titolare ha scelto nella scheda del thread «Sì, scrivi la riga e cambia i 3 file» (sessione L409, ordine G74h)
+scripts/import_project.sh
+tools/project_config.py
+tools/workspace.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L417, ordine O12f)
+tools/oracle_posto.py
+docs/GUIDA_SEMPLICE.md
+docs/architettura/07-novita-reverse-e-controlli.md
