@@ -73,7 +73,7 @@ class TestDaUnaCartella(Base):
                       "GIT_WORK_TREE=tools/git-hooks git checkout HEAD~1 -- pre-push"), mp.MOTIVO_GANCI_VECCHI)
 
     def test_cartella_che_non_si_sa(self):
-        self.fermati(('cd "$D" && git restore pre-push', 'git -C "$D" checkout HEAD~1 -- pre-push'), mp.MOTIVO_GANCI_VECCHI)
+        self.fermati(('cd "$D" && git restore pre-push', 'cd "$D" && git restore PRE-PUSH', 'git -C "$D" checkout HEAD~1 -- pre-push'), mp.MOTIVO_GANCI_VECCHI)
 
     def test_fuori_dalla_cartella(self):
         self.liberi(("cd tools/git-hooks && git -C ../../docs checkout HEAD~1 -- a.md", "cd tools/git-hooks && git log -3",
@@ -94,6 +94,16 @@ class TestPercorsoCheLoContiene(Base):
         self.fermati(("git checkout HEAD~1 -- $F", "git restore -s HEAD~1 'tools/*'", "git checkout HEAD~1 -- '*PRE-PUSH'",
                       "git checkout HEAD~1 --pathspec-from-file=/tmp/l", "git restore -s HEAD~1 --pathspec-from-file /tmp/l",
                       "ls | xargs git checkout HEAD~1 --", "ls | xargs git checkout", "ls | xargs git restore -s HEAD~1"), mp.MOTIVO_CHIARO)
+
+    def test_cartella_scritta_a_meta(self):
+        """G57c: il nome della cartella ha un segno jolly, o ci si arriva da un'altra cartella."""
+        self.fermati(("git checkout HEAD~1 -- tool?", "git checkout HEAD~1 -- [t]ools", "git checkout HEAD~1 -- */", "git restore -s HEAD~1 'TOOL?'",
+                      "cd tools && git checkout HEAD~1 -- g*", "git -C tools checkout HEAD~1 -- 'g*'", "git -C tools restore -s HEAD~1 'g*'",
+                      "cd docs && git checkout HEAD~1 -- ../t*", "git checkout HEAD~1 -- docs/../t*", "git checkout HEAD~1 -- '*/g*/'",
+                      'git checkout HEAD~1 -- "$D/../tools"', f"git checkout HEAD~1 -- '{PROGETTO}/t*'", f"git checkout HEAD~1 -- '{PROGETTO}/tools/g*'"),
+                     mp.MOTIVO_GANCI_VECCHI, mp.MOTIVO_CHIARO)
+        self.liberi(("git checkout HEAD~1 -- 'd*'", "git checkout HEAD~1 -- '*.md'", "git checkout HEAD~1 -- tools/h*", "git checkout HEAD~1 -- 'docs/t*'",
+                     "git checkout HEAD~1 -- docs/*/", f"git checkout HEAD~1 -- '{PROGETTO}/docs/t*'", 'git checkout HEAD~1 -- "$D/x.py"'))
 
     def test_da_oggi_o_da_un_altra_parte_libero(self):
         self.liberi(("git checkout .", "git checkout HEAD -- .", "git checkout @ -- tools", "git restore --staged tools", 'git checkout -- "$f"',
