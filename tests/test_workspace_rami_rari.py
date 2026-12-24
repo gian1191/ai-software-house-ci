@@ -46,7 +46,7 @@ class WorktreeTest(unittest.TestCase):
             wt = Path(t) / "wt"
             wt.mkdir()
             (wt / ".git").write_text("gitdir: /non/esiste\n")
-            def ricrea_davvero(progetto, cartella, ramo):
+            def ricrea_davvero(progetto, cartella, ramo, _lancia):
                 (cartella / ".git").unlink()
                 cartella.rmdir()
                 g(progetto, "worktree", "add", "-q", "-B", ramo, str(cartella))
@@ -54,7 +54,7 @@ class WorktreeTest(unittest.TestCase):
             with mock.patch.object(ws.ricrea_cartella_lavoro, "sana", return_value=False), \
                     mock.patch.object(ws.ricrea_cartella_lavoro, "ricrea", side_effect=ricrea_davvero) as ricrea:
                 risultato = ws.prepare_worktree(repo, wt, "ai/x", "main")
-            ricrea.assert_called_once_with(repo, wt, "ai/x")
+            ricrea.assert_called_once_with(repo, wt, "ai/x", ws._come_lancia_git)
             self.assertTrue(risultato["reused"])
 
 

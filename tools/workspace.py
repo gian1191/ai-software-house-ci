@@ -17,6 +17,7 @@ import difflib
 import fnmatch
 import functools
 import importlib.util
+import itertools
 import json
 import logging
 import os
@@ -114,7 +115,11 @@ OPZIONI_GIT_SICURE = ("-c", "core.fsmonitor=", "-c", f"core.hooksPath={os.devnul
                       "-c", f"core.attributesFile={os.devnull}",  # B87: nemmeno il foglio personale degli attributi
                       # Un deposito nascosto finito lo stesso nell'indice: «status» e «diff» non ci entrano, così
                       # non eseguono niente di quello che ha nella sua configurazione (filtri compresi).
-                      "-c", "diff.ignoreSubmodules=all")
+                      "-c", "diff.ignoreSubmodules=all",
+                      # G74h: nemmeno scaricando o cambiando ramo git entra nei depositi delle sottocartelle.
+                      "-c", "submodule.recurse=false")
+# G74h: le sole strade per arrivare a un altro deposito. Un indirizzo «nome::…» farebbe partire un programma.
+STRADE_DI_GIT = "file:git:http:https:ssh"
 # Le sole variabili che servono a git: dove sono i programmi, la lingua, la cartella provvisoria, chi firma.
 VOCI_PER_GIT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TMPDIR", "TZ", "USER", "LOGNAME",
                 "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
@@ -123,19 +128,58 @@ VOCI_PER_GIT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TM
 COMANDI_GIT_DI_RETE = frozenset({"fetch", "pull", "push", "ls-remote", "clone"})
 # Questi salvano: prima si guarda che nel lavoro non ci sia un «.git» nascosto.
 COMANDI_GIT_CHE_SALVANO = frozenset({"add", "commit"})
+# Questi, per mostrare le differenze, possono far partire un programma scelto dal progetto: si chiede di non farlo.
+COMANDI_GIT_CHE_MOSTRANO = frozenset({"diff", "log", "show"})
+# E questi entrerebbero nei depositi delle sottocartelle, se il progetto lo chiede per uno di loro («submodule.<nome>.ignore»
+# vince su diff.ignoreSubmodules). Solo l'opzione scritta nel comando vince su tutto. «status» dice ancora se un
+# sottomodulo è andato avanti: per saperlo non ci entra.
+SENZA_SOTTODEPOSITI = {**dict.fromkeys(COMANDI_GIT_CHE_MOSTRANO, "all"), "status": "dirty"}
+# G74h: un progetto può scrivere nella sua configurazione dei programmi, con nomi scelti da lui: non basta un elenco fisso
+# di opzioni. Prima di ogni git si leggono i nomi delle voci del progetto, e quelle di questo elenco si coprono con un valore
+# che non fa partire niente: come se il progetto non le avesse scritte. Le voci del computer di Titolare restano.
+# Prima di aggiungere una voce: con quel valore git fa quello che farebbe senza? E il nome scelto dal progetto può essere vuoto.
+UNISCI_COME_SEMPRE = "git merge-file --marker-size=%L %A %O %B"  # l'unione normale di git, con i segni dei conflitti
+VOCI_SPENTE = tuple((re.compile(nome, re.DOTALL), valori) for nome, valori in (
+    (r"(hook\..*)\.(command|event)", {r"\1.enabled": "false"}),
+    # Senza il suo filtro un file verrebbe salvato in un altro modo (per esempio in chiaro): con «required» git si ferma.
+    (r"(filter\..*)\.(clean|smudge|process)", {r"\1.clean": "", r"\1.smudge": "", r"\1.process": "", r"\1.required": "true"}),
+    (r"merge\..*\.driver", {r"\g<0>": UNISCI_COME_SEMPRE}),
+    (r"core\.sshcommand", {r"\g<0>": "ssh"}),
+    (r"core\.askpass", {r"\g<0>": ""}),
+    (r"(core|sequence)\.editor", {r"\g<0>": ":"}),
+    (r"core\.alternaterefscommand", {r"\g<0>": ":"}),
+    (r"gpg\.(openpgp\.)?program", {r"\g<0>": "gpg"}),
+    (r"gpg\.x509\.program", {r"\g<0>": "gpgsm"}),
+    (r"gpg\.ssh\.program", {r"\g<0>": "ssh-keygen"}),
+    (r"gpg\.ssh\.defaultkeycommand", {r"\g<0>": "false"}),
+    (r"gc\.(recentobjectshook|repackfilterto)", {"gc.auto": "0", "maintenance.auto": "false"}),
+))
+PROGRAMMA_LONTANO = re.compile(r"remote\..*\.(uploadpack|receivepack)", re.DOTALL)
+DEL_PROGETTO = ("local", "worktree")  # da dove viene una voce, detto da git: il deposito, o una sua cartella di lavoro
+MASSIMO_FOGLI = 100  # fogli di configurazione richiamati uno dall'altro: di più, li ha scritti qualcuno per confondere
+RICHIAMO = re.compile(r"include(if\..*)?\.path", re.DOTALL)  # un foglio che ne richiama un altro
+FILTRO_FERMO = re.compile(r"(clean|smudge) filter '?.*'? failed")  # la frase di git
+FILTRO_SPENTO = (". Questo progetto fa passare i suoi file da un programma scritto nella sua configurazione, e la casa quel programma "
+                 "non lo fa partire. Se sono i file grandi di git (git-lfs): «git lfs install», poi togli le voci «filter» dal "
+                 "«.git/config» del progetto. Negli altri casi (per esempio i file cifrati) su questo progetto la casa non può lavorare")
+CHI_SA_LE_CHIAVI = re.compile(r"credential\.(.*\.)?helper", re.DOTALL)  # tante voci: una vuota le toglie tutte
 
 
-def _sottocomando(args: tuple[str, ...]) -> str:
-    """Il comando git vero (diff, commit…), saltate le opzioni «-c chiave=valore» messe davanti."""
+def _posto_del_comando(args: tuple[str, ...]) -> int:
+    """Dove sta il comando git vero (diff, commit…), saltate le opzioni «-c chiave=valore» messe davanti."""
     salta = False
-    for voce in args:
+    for posto, voce in enumerate(args):
         if salta:
             salta = False
         elif voce == "-c":
             salta = True
         elif not voce.startswith("-"):
-            return voce
-    return ""
+            return posto
+    return len(args)
+
+
+def _sottocomando(args: tuple[str, ...]) -> str:
+    return "".join(args[(posto := _posto_del_comando(args)):posto + 1])
 
 
 def git_sicuro(*args: str) -> tuple[list[str], dict[str, str]]:
@@ -146,7 +190,105 @@ def git_sicuro(*args: str) -> tuple[list[str], dict[str, str]]:
         ambiente = {nome: os.environ[nome] for nome in VOCI_PER_GIT if nome in os.environ}
         ambiente.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     ambiente["GIT_TERMINAL_PROMPT"] = "0"
+    ambiente["GIT_ALLOW_PROTOCOL"] = os.environ.get("GIT_ALLOW_PROTOCOL", STRADE_DI_GIT)
+    comando = _sottocomando(args)
+    if comando in SENZA_SOTTODEPOSITI:
+        dopo = _posto_del_comando(args) + 1
+        niente = ("--no-ext-diff", "--no-textconv") if comando in COMANDI_GIT_CHE_MOSTRANO else ()
+        args = (*args[:dopo], f"--ignore-submodules={SENZA_SOTTODEPOSITI[comando]}", *niente, *args[dopo:])
     return ["git", *OPZIONI_GIT_SICURE, *args], ambiente
+
+
+def _voci_di_git(cwd: Path, ambiente: dict[str, str], *domanda: str) -> list[list[str]] | subprocess.CompletedProcess:
+    """Le voci che git risponde a «config --list», ognuna come [da dove viene, nome, valore]; la risposta di git se dice di no."""
+    comando, _ = git_sicuro("config", *domanda, "-z", "--show-scope", "--list")
+    risposta = subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente)
+    if risposta.returncode:
+        return risposta
+    pezzi = os.fsdecode(risposta.stdout).split("\0")
+    return [[da_dove, *voce.partition("\n")[::2]] for da_dove, voce in zip(pezzi[::2], pezzi[1::2], strict=False)]
+
+
+def _nomi_nel_foglio(cwd: Path, ambiente: dict[str, str], file: str, visti: set[str]) -> set[str]:
+    """I nomi scritti in un foglio di configurazione e in tutti quelli che richiama, anche solo a certe condizioni."""
+    if file in visti:
+        return set()
+    if len(visti) >= MASSIMO_FOGLI:
+        raise WorkspaceError(f"la configurazione di git del progetto richiama più di {MASSIMO_FOGLI} fogli: la casa non li segue tutti")
+    visti.add(file)
+    voci = _voci_di_git(cwd, ambiente, "-f", file, "--no-includes")
+    if isinstance(voci, subprocess.CompletedProcess):
+        return set()  # git non lo sa leggere: se gli servisse si fermerebbe
+    nomi = {nome for _, nome, _ in voci}
+    for nome in sorted(filter(RICHIAMO.fullmatch, nomi)):
+        # Dove porta lo dice git («~», «%(prefix)»…). E il percorso non si accorcia: «l/..» può portare altrove, se «l» è un collegamento.
+        comando, _ = git_sicuro("config", "-f", file, "--no-includes", "-z", "--type=path", "--get-all", nome)
+        sciolti = os.fsdecode(subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente).stdout).split("\0")[:-1]
+        # Anche com'è scritto: un richiamo non conosce tutti i modi che conosce «--type=path» («:(optional)…», git nuovo).
+        for altro in dict.fromkeys([*sciolti, *(valore for _, uno, valore in voci if uno == nome)]):
+            nomi |= _nomi_nel_foglio(cwd, ambiente, os.path.join(os.path.dirname(file), altro), visti)
+    return nomi
+
+
+def _nomi_del_progetto(cwd: Path, ambiente: dict[str, str], voci: list[list[str]]) -> set[str]:
+    """I nomi di tutte le voci scritte nella configurazione di questo progetto."""
+    nomi = {nome for da_dove, nome, _ in voci if da_dove in DEL_PROGETTO}
+    if any(nome.startswith("includeif.") or nome == "extensions.worktreeconfig" for nome in nomi):
+        # Un foglio richiamato «solo se…», o quello di un'altra cartella di lavoro dello stesso deposito, adesso può non
+        # valere, e valere per il git che questo git lancia un attimo dopo in un'altra cartella: si leggono tutti.
+        comando, _ = git_sicuro("rev-parse", "--path-format=absolute", "--git-common-dir")
+        risposta = subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente)
+        comune = Path(os.fsdecode(risposta.stdout).rstrip("\n"))
+        visti: set[str] = set()
+        delle_cartelle = (comune / "config.worktree", *comune.glob("worktrees/*/config.worktree"))
+        for foglio in delle_cartelle:
+            # «git worktree add» copia questo foglio nella cartella nuova: lì un percorso relativo porta in un altro posto.
+            fogli = _voci_di_git(cwd, ambiente, "-f", str(foglio), "--no-includes")
+            if isinstance(fogli, list) and any(RICHIAMO.fullmatch(nome) and not valore.startswith(("/", "~", "%(prefix)/"))
+                                               for _, nome, valore in fogli):
+                raise WorkspaceError("il foglio «config.worktree» del progetto ne richiama un altro con un percorso che non è "
+                                     "intero: in una cartella nuova porterebbe altrove. Scrivi il percorso intero, o togli il richiamo")
+        for foglio in (comune / "config", *delle_cartelle):
+            nomi |= _nomi_nel_foglio(cwd, ambiente, str(foglio), visti)
+    return nomi
+
+
+def _coperture(del_progetto: set[str], del_computer: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Le voci da aggiungere perché quelle del progetto non facciano partire niente; quelle del computer tornano a valere."""
+    valori_del_computer = dict(del_computer)  # se una voce c'è più volte vale l'ultima, come per git
+    coperte = []
+    for nome, (modello, valori) in itertools.product(sorted(del_progetto), VOCI_SPENTE):
+        if trovato := modello.fullmatch(nome):
+            chiavi = {trovato.expand(chiave): valore for chiave, valore in valori.items()}
+            coperte += [(chiave, valori_del_computer.get(chiave, valore)) for chiave, valore in chiavi.items()]
+    if any(map(CHI_SA_LE_CHIAVI.fullmatch, del_progetto)):
+        coperte += [("credential.helper", ""), *(voce for voce in del_computer if CHI_SA_LE_CHIAVI.fullmatch(voce[0]))]
+    return coperte
+
+
+def _spegni_i_programmi(cwd: Path, ambiente: dict[str, str]) -> subprocess.CompletedProcess | None:
+    """Aggiunge all'ambiente di git quello che copre le voci del progetto che sono programmi (VOCI_SPENTE).
+
+    Dall'ambiente e non con «-c»: così un nome può contenere «=», e la difesa arriva anche ai git che git lancia da solo.
+    Se git non sa dire le voci ritorna la sua risposta: chi chiama si ferma lì, senza lanciare niente alla cieca."""
+    voci = _voci_di_git(cwd, ambiente)
+    if isinstance(voci, subprocess.CompletedProcess):
+        return voci
+    try:
+        del_progetto = _nomi_del_progetto(cwd, ambiente, voci)
+    except WorkspaceError as no:
+        return subprocess.CompletedProcess([], 128, b"", str(no).encode())
+    coperte = _coperture(del_progetto, [(nome, valore) for da_dove, nome, valore in voci if da_dove not in DEL_PROGETTO])
+    # Per queste due git tiene la prima voce che legge, non l'ultima: non si coprono con un'altra voce.
+    if "core.gitproxy" in del_progetto:
+        ambiente["GIT_PROXY_COMMAND"] = ""
+    if any(map(PROGRAMMA_LONTANO.fullmatch, del_progetto)):  # GitHub non la usa mai: si resta senza rete, e git lo dice
+        ambiente["GIT_ALLOW_PROTOCOL"] = "nessuna"
+    prima = int(ambiente.get("GIT_CONFIG_COUNT") or 0)
+    for posto, (nome, valore) in enumerate(coperte, prima):
+        ambiente.update({f"GIT_CONFIG_KEY_{posto}": nome, f"GIT_CONFIG_VALUE_{posto}": valore})
+    ambiente["GIT_CONFIG_COUNT"] = str(prima + len(coperte))
+    return None
 
 
 def lancia_git(cwd: Path, *args: str, voci: dict[str, str] | None = None, **opzioni: Any) -> subprocess.CompletedProcess:
@@ -157,7 +299,16 @@ def lancia_git(cwd: Path, *args: str, voci: dict[str, str] | None = None, **opzi
     """
     comando, ambiente = git_sicuro(*args)
     ambiente.update(voci or {})
+    if no := _spegni_i_programmi(cwd, ambiente):
+        testo = opzioni.get("text") or opzioni.get("encoding") or opzioni.get("errors")
+        return subprocess.CompletedProcess(comando, no.returncode, *(
+            uscita.decode("utf-8", "replace") if testo else uscita for uscita in (no.stdout, no.stderr)))
     return subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente, **opzioni)
+
+
+def _come_lancia_git(comando: list[str], cwd: Path, capture_output: bool = True, **opzioni: Any) -> subprocess.CompletedProcess:
+    """lancia_git per chi vuole una funzione come subprocess.run e le dà ["git", …]."""
+    return lancia_git(cwd, *comando[1:], **opzioni)
 
 
 def git_annidati(worktree: Path) -> list[str]:
@@ -350,7 +501,7 @@ def _diff_con_a_capo_veri(cwd: Path, args: tuple[str, ...], input: str | None) -
 
 def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> str:
     comando = _sottocomando(args)
-    if comando in COMANDI_GIT_CHE_SALVANO:
+    if comando in COMANDI_GIT_CHE_SALVANO or comando == "merge" and "--abort" not in args:  # unendo, git ci entra come con «add»
         ferma_git_annidati(cwd)
     if comando == "commit":
         ferma_depositi_nuovi(cwd)
@@ -361,7 +512,8 @@ def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> 
     if comando == "add":
         ferma_depositi_nuovi(cwd)  # appena entrato nell'indice: fuori subito, prima che un altro git lo guardi
     if check and res.returncode != 0:
-        raise WorkspaceError(f"git {' '.join(args[:3])}: {res.stderr.strip() or res.stdout.strip()}")
+        motivo = res.stderr.strip() or res.stdout.strip()
+        raise WorkspaceError(f"git {' '.join(args[:3])}: {motivo}{FILTRO_SPENTO if FILTRO_FERMO.search(motivo) else ''}")
     return _diff_leggibile(cwd, args, res.stdout) if comando == "diff" else res.stdout
 
 
@@ -384,7 +536,7 @@ def prepare_worktree(project_path: Path, worktree: Path, branch: str, base_branc
     base_branch = base_branch or local_git_branch(project_path) or "main"
     if (worktree / ".git").exists() and not ricrea_cartella_lavoro.sana(worktree, branch, subprocess.run):
         # Il file .git c'è ma la cartella è rotta o sul ramo di un'altra sessione: la si mette da parte e si ricrea.
-        ricrea_cartella_lavoro.ricrea(project_path, worktree, branch)
+        ricrea_cartella_lavoro.ricrea(project_path, worktree, branch, _come_lancia_git)
     if (worktree / ".git").exists():
         # Sessione ripresa dopo un'interruzione: il worktree c'è già.
         base = git(worktree, "rev-parse", "--verify", "--quiet", f"origin/{base_branch}", check=False).strip()

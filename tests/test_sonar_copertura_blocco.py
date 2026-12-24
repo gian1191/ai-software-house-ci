@@ -234,9 +234,12 @@ class Principale(unittest.TestCase):
         prova.assert_called_once_with(Path.cwd(), main="origin/sviluppo")
 
     def test_promozione(self):
-        with mock.patch.object(sc, "motivo_promozione", return_value="più bassa"), \
-                mock.patch.object(sc.subprocess, "run", return_value=mock.Mock(stdout="a" * 40 + "\n")):
+        # Git qui è finto, e si finge nel punto dove la misura lo chiama: prima di lanciarlo la casa gli fa altre domande (G74h).
+        with mock.patch.object(sc, "motivo_promozione", return_value="più bassa") as motivo, \
+                mock.patch.object(sc.workspace, "lancia_git", return_value=mock.Mock(stdout="a" * 40 + "\n")) as git:
             self.assertEqual(sc.main(["promozione"]), 1)
+        git.assert_called_once_with(Path.cwd(), "rev-parse", "origin/sviluppo", text=True)
+        motivo.assert_called_once_with("a" * 40)
 
 
 if __name__ == "__main__":
