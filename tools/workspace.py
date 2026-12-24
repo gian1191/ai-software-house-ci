@@ -60,6 +60,8 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/ramo_in_main.py", "tools/unioni_automatiche.sh", "tools/sonar_copertura.py",
                      # K30: Python li carica prima del land automatico: un lavoro non deve poterli cambiare.
                      "tools/__init__.py", "tools/notifica_mac.py",
+                     # G74f: tiene il ricordo dei sì di Titolare ai fogli dei progetti.
+                     "tools/project_config.py",
                      # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
                      # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
                      *(modello for nome in sorted(sys.stdlib_module_names)
@@ -85,8 +87,8 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
 """.split())
 # Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
 # verrebbe caricato al posto di quello vero (che sta in tools/hooks o fra i pacchetti installati).
-NOMI_RISERVATI_IN_CIMA = ("comune", "copertura_mutazioni", "copertura_shell", "copertura_totale", "documentazione",
-                          "dotenv", "requests", "tetto_pr_aperte")
+NOMI_RISERVATI_IN_CIMA = ("certifi", "comune", "copertura_mutazioni", "copertura_notte", "copertura_nuovi", "copertura_shell",
+                          "copertura_totale", "documentazione", "dotenv", "requests", "tetto_pr_aperte")
 DEFAULT_PROTECTED += [*PROGRAMMI_DEI_GUARDIANI, *(f"{nome}.py" for nome in NOMI_RISERVATI_IN_CIMA)]
 # Accanto a «x.py» Python preferisce «x/__init__.py» o la libreria «x.so»: per ogni programma protetto lo sono anche loro.
 DEFAULT_PROTECTED += [modello.removesuffix(".py") + finale for modello in DEFAULT_PROTECTED
