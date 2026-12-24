@@ -19,7 +19,8 @@ fi
 
 case "$1 ${2:-}" in "fuori "|"fuori da-sola"|"fuori chiedi"|"dentro ") ;; *) fermo "non conosco «$*». Si usa: fuori, fuori da-sola, fuori chiedi, dentro." ;; esac
 [ -z "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ] || fermo "questa copia la cambia Titolare dal Terminale, o la casa: mai una sessione di Claude."
-# Il terminale vero lo ha solo una persona: un comando partito da una sessione, comunque sia scritto, qui si ferma.
+# Una sessione di solito non ha un terminale, e qui si ferma. È un inciampo, non un muro: chi lancia programmi con lo stesso
+# utente può farsi un terminale finto. Le forme scritte in chiaro le ferma prima il guardiano (tools/hooks/main_protetto.py).
 [ "$1" = fuori ] || [ -t 0 ] || fermo "la copia si toglie solo scrivendo il comando in un Terminale. Non ho cambiato niente."
 # Con le impostazioni della copia rovinate git non risponde a niente: allora vale la cartella .git che si vede qui.
 comune="$(git rev-parse --git-common-dir 2>/dev/null)" || comune=.git
