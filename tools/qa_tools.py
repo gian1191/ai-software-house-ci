@@ -477,7 +477,13 @@ def _github_repo(ctx: ToolContext):
         if not match:
             raise RuntimeError("Repository GitHub non trovato: imposta github.repo in house-config.json")
         name = match.group(1)
-    return Github(auth=Auth.Token(token)).get_repo(name)
+    repo = Github(auth=Auth.Token(token)).get_repo(name)
+    # GitHub porta il vecchio nome di un deposito a quello nuovo: si lavora solo nel deposito chiesto, mai in un altro.
+    if repo.full_name.lower() != name.lower():
+        raise RuntimeError(f"Mi fermo e non scrivo niente: ho chiesto a GitHub il deposito {name}, ma si è aperto {repo.full_name}. "
+                           "Forse ha cambiato nome. Se è ancora quello del progetto, "
+                           f"scrivi {repo.full_name} in github.repo, nel foglio house-config.json")
+    return repo
 
 
 def _create_branch(repo, ctx: ToolContext, branch: str | None, base_sha: str | None) -> dict:

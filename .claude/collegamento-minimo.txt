@@ -763,3 +763,7 @@ tests/test_import_niente_parte.py
 tests/test_import_progetto_storia.py
 tests/test_import_solo_dentro.py
 tests/test_segno_recinto_regola.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L420, ordine K95g)
+tools/qa_tools.py
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
