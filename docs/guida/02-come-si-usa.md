@@ -34,6 +34,9 @@ progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio n
 Se il foglio chiede di pubblicare, la domanda ti dice sempre anche dove, cioè in quale deposito di GitHub. Il tuo sì vale
 per quel posto: se il posto cambia, la casa te lo richiede. Se il posto è un deposito della casa, o se non si trova, la casa
 non te lo chiede nemmeno: si ferma e ti dice che cosa scrivere nel foglio.
+Un deposito può anche cambiare nome su GitHub. Quando la casa bussa, controlla che si sia aperto proprio il deposito
+chiesto. Se se ne apre un altro, non scrive niente e ti dice i due nomi. Se è ancora quello del tuo progetto, scrivi il
+nome nuovo nel foglio, alla voce `github.repo`, e ridai il sì. Se non lo riconosci, non scriverlo.
 Esempio: se nel foglio di «Pianificatore» non c'è scritto di pubblicare, la casa ci lavora ma non manda niente su GitHub,
 anche se per sé stessa pubblica.
 
@@ -62,6 +65,14 @@ La casa pubblica solo in rete, per esempio su GitHub: mai in un'altra cartella d
 lo chiede. Se vuoi una copia su un disco, importalo con `--no-github` e poi fai tu la copia a mano.
 
 Se il progetto usa i file grandi (git-lfs), importalo con `--no-github` e poi mandalo tu su GitHub.
+
+**E dopo, quando la casa ci lavora?** Vale la stessa regola: i programmi scritti nelle impostazioni di git del progetto non
+partono. La casa non cambia quelle impostazioni, semplicemente non le usa. Le tue, quelle del tuo computer, valgono come sempre.
+
+In un caso la casa si ferma e te lo dice: quando i file del progetto devono passare da un programma suo.
+- Se sono i file grandi (git-lfs): scrivi `git lfs install` nel Terminale, poi togli le voci «filter» dal file `.git/config`
+  del progetto. Da lì in poi la casa lavora su tutto il resto, e dei file grandi vede solo il segnaposto.
+- Se sono file cifrati: su quel progetto la casa non può lavorare.
 
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:
