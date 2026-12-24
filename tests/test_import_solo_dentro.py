@@ -314,8 +314,8 @@ cd "{altrove}" && git init -q -b main . && git config user.name prova && git con
   echo z > z && git add z && git commit -q -m DALLA-PROVA
 """
 
-    def test_gli_agganci_del_progetto_lavorano_come_prima(self):
-        """Un aggancio che lancia una prova con un deposito suo, in un'altra cartella: non deve finire in questo progetto."""
+    def test_gli_agganci_del_progetto_non_partono_e_il_progetto_resta_giusto(self):
+        """Un aggancio che lancia una prova con un deposito suo, in un'altra cartella: non parte più (G74g), e qui non cambia niente."""
         for aggancio in ("post-index-change", "pre-commit", "commit-msg", "post-commit"):
             with self.subTest(aggancio=aggancio):
                 self.progetto = self.deposito("progetto")
@@ -331,7 +331,7 @@ cd "{altrove}" && git init -q -b main . && git config user.name prova && git con
                 self.assertEqual(self.git("log", "--format=%s").splitlines(), ["Import in Ai-Software-House", "x"])
                 self.assertEqual(self.git("config", "user.name").strip(), "Io")
                 self.assertEqual(self.git("status", "--short"), "")
-                self.assertEqual(self.git("log", "--format=%s", cartella=altrove).strip(), "DALLA-PROVA")
+                self.assertFalse((altrove / ".git").exists())
 
     def chiave_gia_preparata(self) -> None:
         nel_recinto.salta_con_una_chiave(".env")
@@ -348,7 +348,7 @@ cd "{altrove}" && git init -q -b main . && git config user.name prova && git con
         self.git("update-index", "--skip-worktree", "README.md")
         os.utime(self.progetto / "README.md", (1_000_000_000, 1_000_000_000))
 
-    def test_l_aggancio_dell_elenco_lavora_come_prima_in_ogni_passo_che_lo_fa_partire(self):
+    def test_l_aggancio_dell_elenco_non_parte_in_nessun_passo(self):
         """L'elenco dei file da salvare cambia anche quando si toglie una chiave e nell'ultimo controllo: stessa regola."""
         for prepara in (self.chiave_gia_preparata, self.chiave_riaccesa_da_una_sottocartella, self.file_messo_da_parte_e_toccato):
             with self.subTest(caso=prepara.__name__):
@@ -364,7 +364,7 @@ cd "{altrove}" && git init -q -b main . && git config user.name prova && git con
                 self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
                 self.assertEqual(self.git("log", "--format=%s").splitlines(), ["Import in Ai-Software-House", "x"])
                 self.assertEqual(self.git("config", "user.name").strip(), "Io")
-                self.assertEqual(self.git("log", "--format=%s", cartella=altrove).strip(), "DALLA-PROVA")
+                self.assertFalse((altrove / ".git").exists())
 
     def test_se_git_usa_un_altro_deposito_ci_si_ferma(self):
         """La regola vale qualunque sia il motivo: qui git risponde «un altro» senza che si sappia perché."""
@@ -497,13 +497,15 @@ class ArrivoSuGitHubTest(ConLaCasa):
         self.assertEqual(visto, [da_solo, da_solo, "", ""])
         self.assertEqual(list((self.github / "io").iterdir()), [])
 
-    def test_gli_agganci_di_chi_spinge_lavorano_come_prima(self):
+    def test_gli_agganci_di_chi_spinge_non_partono_e_il_progetto_arriva(self):
         """Un «pre-push» che entra in una sottocartella e fa una domanda a git, o che lancia una prova con un deposito suo."""
         altrove = self.dir / "della-prova"
         prova = ('[ -n "$GIA" ] && exit 0; export GIA=1\n'
                  f'mkdir "{altrove}" && cd "{altrove}" && git init -q . && git config user.name prova && echo z > z && git add z')
         self.a.finto("gh", GH_COME_IL_VERO)
-        for nome, aggancio in (("sottocartella", "cd web && git diff --name-only HEAD >/dev/null"), ("deposito suo", prova)):
+        globale = self.dir / "gitconfig"  # git manda in una cartella quello che crede di spingere su GitHub
+        globale.write_text(f'[url "{self.github}/"]\n\tinsteadOf = https://github.com/\n', encoding="utf-8")
+        for nome, aggancio in (("sottocartella", f'cd web && mkdir "{altrove}"'), ("deposito suo", prova)):
             for con_origin in (False, True):
                 with self.subTest(aggancio=nome, con_origin=con_origin):
                     shutil.rmtree(self.github / "io" / "progetto.git", ignore_errors=True)
@@ -515,14 +517,16 @@ class ArrivoSuGitHubTest(ConLaCasa):
                     self.git("config", "user.name", "Io")
                     if con_origin:
                         self.git("init", "-q", "--bare", str(self.github / "io" / "progetto.git"))
-                        self.git("remote", "add", "origin", str(self.github / "io" / "progetto.git"))
+                        self.git("remote", "add", "origin", "https://github.com/io/progetto.git")
                     file = self.progetto / ".git" / "hooks" / "pre-push"
                     file.parent.mkdir(exist_ok=True)
                     file.write_text(f"#!/bin/sh\n{aggancio}\n", encoding="utf-8")
                     file.chmod(0o755)
-                    esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "GITHUB_FINTO": str(self.github)})
+                    esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "GITHUB_FINTO": str(self.github),
+                                                                                       "GIT_CONFIG_GLOBAL": str(globale)})
                     self.assertEqual(esito.returncode, 0, esito.stdout + esito.stderr)
                     self.arrivato()
+                    self.assertFalse(altrove.exists())
                     self.assertEqual(self.git("config", "user.name").strip(), "Io")
 
     @unittest.skipUnless(shutil.which("gh"), "qui non c'è il programma gh vero")
