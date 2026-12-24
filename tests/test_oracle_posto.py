@@ -168,15 +168,15 @@ class ChiediTest(Base):
         self.assertEqual(finto.opzioni[-1]["stdin"], subprocess.DEVNULL)
         self.assertGreater(finto.opzioni[-1]["timeout"], 0)
 
-    def test_posti_esauriti_riprova_con_le_pause_giuste(self):
-        esauriti = [rifiuto(*ESAURITI) for _ in range(5)]
+    def test_posti_esauriti_riprova_ogni_cinque_minuti_sempre(self):
+        esauriti = [rifiuto(*ESAURITI) for _ in range(10)]
         finto = Finto(*esauriti, esito(macchina(stato="PROVISIONING")))
         self.assertEqual(self.lancia(finto), 0)
-        self.assertEqual(self.pause, [300, 600, 1200, 1800, 1800])
-        self.assertEqual(len(finto.quante("instance launch")), 6)
+        self.assertEqual(self.pause, [300] * 10)
+        self.assertEqual(len(finto.quante("instance launch")), 11)
         self.assertEqual(len(self.avvisi), 1)
-        self.assertIn("riprovo fra 5 minuti", self.scritto)
-        self.assertIn("riprovo fra 30 minuti", self.scritto)
+        # Due volte per giro: a video e nel registro.
+        self.assertEqual(self.scritto.count("posti esauriti, riprovo fra 5 minuti"), 20)
 
     def test_anche_l_altra_frase_di_posti_esauriti(self):
         altra = rifiuto("InternalError", f"Out of capacity for shape {A1} in availability domain AD-1.", 500)
@@ -712,6 +712,13 @@ class AvvioTest(Base):
         with redirect_stdout(io.StringIO()) as uscita, self.assertRaises(SystemExit):
             op.main(["--help"])
         self.assertIn("un computer solo", " ".join(uscita.getvalue().split()))
+
+    def test_l_aiuto_dice_ogni_quanto_riprova(self):
+        with redirect_stdout(io.StringIO()) as uscita, self.assertRaises(SystemExit):
+            op.main(["--help"])
+        aiuto = " ".join(uscita.getvalue().split())
+        self.assertIn("Con i posti esauriti riprova ogni 5 minuti", aiuto)
+        self.assertIn("dopo «troppe richieste» o senza rete aspetta 30 minuti", aiuto)
 
     def test_l_aiuto_da_la_riga_pronta_per_la_copia_a_orario(self):
         # La riga si prova come la lancia l'orario del computer: quasi senza ambiente, da un'altra cartella.

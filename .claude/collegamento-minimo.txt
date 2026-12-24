@@ -696,3 +696,5 @@ tools/session_sync.sh
 tools/unione_pr.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L398, ordine K95d)
 tools/hooks/revisione_protetta.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L415, ordine O12e)
+tools/oracle_posto.py

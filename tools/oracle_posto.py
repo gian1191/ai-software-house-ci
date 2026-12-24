@@ -1,10 +1,10 @@
 """Chiede a Oracle la macchina gratuita finché c'è posto, poi ne tiene le copie di scorta (ordine O12).
 
 Oracle regala una macchina sempre accesa ma spesso risponde «posti esauriti». Questo programma la richiede al posto di
-Titolare: ogni 5 minuti, poi 10, 20 e al massimo 30. Quando la macchina c'è manda un avviso e si ferma. Mentre chiede
-la macchina, due intoppi innocui non lo fermano: «troppe richieste» e la rete che manca. Aspetta 30 minuti e riprova,
-al massimo 48 volte di fila (un giorno), poi si ferma e avvisa. Con ogni altro errore si ferma subito. La copia di
-scorta non aspetta: si ferma e basta, la prossima volta che la lanci riparte. Uguale su Mac e Linux.
+Titolare: con i posti esauriti riprova ogni 5 minuti, sempre. Quando la macchina c'è manda un avviso e si ferma. Mentre
+chiede la macchina, due intoppi innocui non lo fermano: «troppe richieste» e la rete che manca. Aspetta 30 minuti e
+riprova, al massimo 48 volte di fila (un giorno), poi si ferma e avvisa. Con ogni altro errore si ferma subito. La copia
+di scorta non aspetta: si ferma e basta, la prossima volta che la lanci riparte. Uguale su Mac e Linux.
 
 Accendilo su un computer solo: due computer non si vedono fra loro e chiederebbero la macchina tutti e due.
 
@@ -49,7 +49,7 @@ FORME = {FORMA: {"ocpus": 2, "memoryInGBs": 12}}  # la parte gratuita di Oracle,
 UBUNTU = ("--operating-system", "Canonical Ubuntu", "--operating-system-version", "24.04")
 NOME = "casa-oracle"
 NOME_COPIA = f"{NOME}-copia-"
-PAUSA, PAUSA_MASSIMA = 5 * 60, 30 * 60  # secondi
+PAUSA, PAUSA_INTOPPO = 5 * 60, 30 * 60  # secondi: dopo «posti esauriti» e dopo un intoppo
 RIPROVE = 48  # intoppi di fila sopportati: con mezz'ora di attesa sono un giorno intero
 TEMPO_COMANDO = 10 * 60  # secondi: oltre, l'attrezzo è piantato
 # Dischi e copie gratuiti di tutto il conto, dalla pagina di Oracle com'era il 22/12/2026:
@@ -94,7 +94,7 @@ class Fermo(Exception):
 
 
 class PostiEsauriti(Fermo):
-    """Posto finito: si riprova, con pause sempre più lunghe."""
+    """Posto finito: si riprova dopo PAUSA."""
 
 
 class Passeggero(Fermo):
@@ -255,7 +255,7 @@ def chiedi(attrezzo: Attrezzo, forma: str, chiave: Path, dormi, scrivi) -> None:
     misure(forma)
     if chiave.suffix != ".pub" or not chiave.is_file():
         raise Fermo("non trovo la chiave pubblica: serve un file che finisce con .pub (opzione --chiave-pubblica)")
-    pronto, pausa, intoppi = None, PAUSA, 0
+    pronto, intoppi = None, 0
     while True:
         try:
             pronto = pronto or _prepara(attrezzo, forma, chiave)
@@ -272,13 +272,12 @@ def chiedi(attrezzo: Attrezzo, forma: str, chiave: Path, dormi, scrivi) -> None:
             intoppi += 1
             if intoppi > RIPROVE:
                 raise Fermo(f"{intoppo}. Ho riprovato {RIPROVE} volte di fila senza riuscire") from None
-            scrivi(f"{intoppo}: riprovo fra {PAUSA_MASSIMA // 60} minuti ({intoppi} di {RIPROVE})")
-            dormi(PAUSA_MASSIMA)
+            scrivi(f"{intoppo}: riprovo fra {PAUSA_INTOPPO // 60} minuti ({intoppi} di {RIPROVE})")
+            dormi(PAUSA_INTOPPO)
         else:
             intoppi = 0
-            scrivi(f"posti esauriti, riprovo fra {pausa // 60} minuti")
-            dormi(pausa)
-            pausa = min(pausa * 2, PAUSA_MASSIMA)
+            scrivi(f"posti esauriti, riprovo fra {PAUSA // 60} minuti")
+            dormi(PAUSA)
 
 
 def _quando(copia: dict) -> datetime:
@@ -421,7 +420,9 @@ def main(argv: list[str], esegui=subprocess.run, dormi=time.sleep, avvisa=None,
     """0 fatto · 1 fermo per un errore · 3 un'altra copia è già accesa · 130 fermato da tastiera."""
     leggi = argparse.ArgumentParser(
         prog="python -m tools.oracle_posto", epilog=GUIDA_ORARIO, formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="La macchina gratuita di Oracle. Accendilo su un computer solo: due computer non si vedono fra loro.")
+        description="La macchina gratuita di Oracle. Accendilo su un computer solo: due computer non si vedono fra loro.\n"
+                    f"Con i posti esauriti riprova ogni {PAUSA // 60} minuti; dopo «troppe richieste» o senza rete aspetta "
+                    f"{PAUSA_INTOPPO // 60} minuti.")
     leggi.add_argument("cosa", nargs="?", choices=("chiedi", "copia"), default="chiedi")
     leggi.add_argument("--profilo", default="DEFAULT")
     leggi.add_argument("--forma", default=FORMA)
