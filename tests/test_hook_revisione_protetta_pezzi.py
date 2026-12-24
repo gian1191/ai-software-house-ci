@@ -764,6 +764,8 @@ set -euo pipefail; for f in ~/*/x; do echo $f; done""".split("\n")
             ("for a; in", ["for", "a", "in"]),
             ("for a=in b", ["for", "in", "b"]),
             ("$a ${b} !c #d e= f+=1 9g h", ["h"]),
+            ("xselect a in b", ["xselect", "a", "in", "b"]),
+            ("for a b in c", ["for", "a", "b", "in", "c"]),
         ):
             with self.subTest(comando=comando):
                 self.assertEqual(list(guardiano._nomi_nudi(comando)), attesi)
@@ -774,6 +776,11 @@ set -euo pipefail; for f in ~/*/x; do echo $f; done""".split("\n")
             ("A\ncat <<A", []),
             ("cat <<A <<B\nx\nB", []),
             ("cat <<A\n<<B\nA\ncat <<-'B'\ny\nB", [(8, 12), (25, 27)]),
+            ("cat <<A\nA\nls", [(8, 8)]),
+            ("<<A\nx\nA", [(4, 6)]),
+            ("cat <<A\n<<B\nx\nB", [(12, 14)]),
+            ("cat <<A <<B\nx\nA\ncat <<C\ny\nC", [(12, 14), (24, 26)]),
+            ("A\ncat <<A\nx", []),
         ):
             with self.subTest(comando=comando):
                 self.assertEqual(guardiano._testi_incollati(comando), attesi)
