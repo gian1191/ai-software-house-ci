@@ -34,6 +34,9 @@ progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio n
 Se il foglio chiede di pubblicare, la domanda ti dice sempre anche dove, cioè in quale deposito di GitHub. Il tuo sì vale
 per quel posto: se il posto cambia, la casa te lo richiede. Se il posto è un deposito della casa, o se non si trova, la casa
 non te lo chiede nemmeno: si ferma e ti dice che cosa scrivere nel foglio.
+Un deposito può anche cambiare nome su GitHub. Quando la casa bussa, controlla che si sia aperto proprio il deposito
+chiesto. Se se ne apre un altro, non scrive niente e ti dice i due nomi. Se è ancora quello del tuo progetto, scrivi il
+nome nuovo nel foglio, alla voce `github.repo`, e ridai il sì. Se non lo riconosci, non scriverlo.
 Esempio: se nel foglio di «Pianificatore» non c'è scritto di pubblicare, la casa ci lavora ma non manda niente su GitHub,
 anche se per sé stessa pubblica.
 
