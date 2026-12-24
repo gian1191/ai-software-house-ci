@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests import nel_recinto
 from tests.test_import_progetto_storia import FIRMA
 from tests.test_import_solo_dentro import GH_COME_IL_VERO, Cartelle, ConLaCasa
 from tests.test_shell_prove import RADICE
@@ -93,8 +94,8 @@ class ConUnProgrammaDentro(ConLaCasa):
         self.git("config", "-f", ".git/config", "--add", nome, valore)
 
     def importa(self, *opzioni: str, **ambiente: str) -> subprocess.CompletedProcess:
-        # S22c: nelle stanze chiuse il git e il python3 di Apple hanno bisogno di una provvisoria dove scrivere (xcrun_db),
-        # se no si lamentano in cima al messaggio che qui si confronta. HOME la dà già `lancia`.
+        # S22c: nel recinto della casa il git e il python3 di Apple hanno bisogno di una provvisoria dove scrivere (xcrun_db),
+        # se no si lamentano in cima al messaggio. HOME la dà già `lancia`. Nella stanza di Claude non basta: S22d.
         extra = {**FIRMA, "TMPDIR": str(self.a.dir), **ambiente}
         return self.a.lancia(self.script, *(opzioni or ("--no-github",)), str(self.progetto), extra=extra)
 
@@ -365,8 +366,20 @@ class NienteParteTest(ConUnProgrammaDentro):
                                     f'"{self.fuori}";; esac\nexec "{vero}" "$@"')
                 esito = self.importa()
                 self.assertEqual(esito.returncode, 1, esito.stdout)
-                self.assertRegex(esito.stderr, r"\AErrore: a metà strada git ha smesso")
-                self.assertNotIn("Errore: non riesco", esito.stderr)
+                errori = nel_recinto.senza_appunto_di_apple(esito.stderr)
+                self.assertRegex(errori, r"\AErrore: a metà strada git ha smesso")
+                self.assertNotIn("Errore: non riesco", errori)
+
+    def test_si_toglie_solo_la_riga_del_git_di_apple(self):
+        """S22d: la riga misurata sul Mac sparisce, dovunque stia; ogni altro avviso resta e fa cadere chi confronta."""
+        riga = ("git: error: couldn't create cache file '/var/folders/zf/x_y0000gn/T/xcrun_db-m7qPVvmn' "
+                "(errno=Operation not permitted)\n")
+        self.assertEqual(nel_recinto.senza_appunto_di_apple(riga + "Errore: vero\n" + riga * 2), "Errore: vero\n")
+        for altra in ("warning: un avviso vero\n", riga.replace("xcrun_db-", "altro-"), riga.replace("git: ", "gh: "),
+                      riga.replace("Operation not permitted", "No space left on device"), "Errore: " + riga,
+                      riga.replace(")\n", ") e altro\n"), riga.replace("error", "fatal")):
+            with self.subTest(altra=altra):
+                self.assertEqual(nel_recinto.senza_appunto_di_apple(altra), altra)
 
     def test_senza_git_non_si_da_la_colpa_al_progetto(self):
         self.a.reale("bash", "dirname", "basename", "tr", "python3")
