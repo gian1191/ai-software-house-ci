@@ -16,6 +16,7 @@ from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import comune
+import lucchetto_fuori
 
 PROTETTI = ("main", "master", "cartella-condivisa")  # l'ultimo è il ramo della cartella condivisa
 # K61: i rami che non si cancellano e i pezzi di nome da togliere stanno in un posto solo, tools/ramo_base.py e
@@ -82,9 +83,12 @@ MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, 
                 "extensions.worktreeConfig), in nessun file dove git le legge (.git/config, .git/config.worktree, "
                 "~/.gitconfig, ~/.config/git/config, /etc/gitconfig) e nemmeno con git config -e: "
                 "possono sparire main e sviluppo. Pubblica solo il tuo ramo, per nome.")
-MOTIVO_GANCI = ("Mai saltare o spegnere il lucchetto di git: niente --no-verify, niente core.hooksPath, niente file "
-                "scritti, spostati o cancellati in tools/git-hooks/ o .git/hooks/ da un comando. Le modifiche vere al "
-                "lucchetto passano da una richiesta di unione.")
+MOTIVO_GANCI = ("Mai saltare o spegnere il lucchetto di git: niente --no-verify, niente core.hooksPath, niente "
+                "include.path tolto, niente file scritti, spostati o cancellati in tools/git-hooks/ o .git/hooks/ da un "
+                "comando. Le modifiche vere al lucchetto passano da una richiesta di unione.")
+MOTIVO_COPIA_FUORI = ("La copia del lucchetto di git fuori dai file del progetto (.git/hooks/casa) la mette e la toglie solo "
+                      "Titolare, dal Terminale: mai una sessione. Se serve, chiedilo a lui e dagli la riga pronta. "
+                      "Se è solo un testo, scrivilo in un file con lo strumento di scrittura.")
 MOTIVO_GANCI_VECCHI = ("Mai rimettere una versione vecchia del lucchetto di git: niente checkout, restore, reset, stash, "
                        "apply e simili su tools/git-hooks/, nemmeno prendendo da un altro commit tutta la cartella che lo "
                        "contiene (., tools). Se ti serve un altro file, scrivi solo il suo nome. Le modifiche vere al "
@@ -437,7 +441,7 @@ def _tocca_ganci(parola):
 def _git_config(resto):
     """`git config alias.p '…'`, `config set push.default …`, `--add remote.origin.push …`: scrivere è vietato.
     Leggere (`git config remote.origin.push`, `--get`) e togliere (`--unset`) restano liberi, tranne togliere
-    `core.hooksPath` (K68). `git config -e` è sempre vietato (K66): l'editor può scrivere qualunque cosa. Anche
+    `core.hooksPath` (K68) o `include.path` (G57b). `git config -e` è sempre vietato (K66): l'editor può scrivere qualunque cosa. Anche
     con le lettere corte unite: git legge `-ze` come `-z -e`.
     Ritorna il motivo, o None."""
     if resto[0] != "config":
@@ -446,7 +450,9 @@ def _git_config(resto):
         return MOTIVO_TUTTI
     if any(p in _CONFIG_LEGGE for p in resto[1:]):
         toglie = any(p in _CONFIG_TOGLIE for p in resto[1:])
-        return MOTIVO_GANCI if toglie and any(_tocca_ganci(p) for p in resto[1:] if not p.startswith("-")) else None
+        # G57b: la riga `include.path` accende la copia del lucchetto fuori dal progetto: toglierla la spegne
+        return MOTIVO_GANCI if toglie and any(_tocca_ganci(p) or p.lower() in ("include", "include.path")
+                                              for p in resto[1:] if not p.startswith("-")) else None
     argomenti, salta = [], False
     for p in resto[1:]:
         if salta:
@@ -456,7 +462,7 @@ def _git_config(resto):
         elif not p.startswith("-") and p not in _CONFIG_SCRIVE:
             argomenti.append(p)
     scrive = len(argomenti) >= 2 or any(p in _CONFIG_SCRIVE for p in resto[1:])
-    if scrive and any(_tocca_ganci(p) for p in argomenti):
+    if scrive and any(_tocca_ganci(p) or p.lower() == "include" for p in argomenti):  # anche `--rename-section include x`
         return MOTIVO_GANCI
     if scrive and argomenti and _CHIAVE_PROGRAMMA.fullmatch(argomenti[0].split("=", 1)[0]):
         return MOTIVO_PROGRAMMA  # G81: git farebbe partire quel programma più tardi, senza il guardiano
@@ -5065,7 +5071,63 @@ def da_evento(evento):
     def ramo_di(cartella):
         return comune.git(os.path.join(cwd, os.path.expanduser(cartella)), "rev-parse", "--abbrev-ref", "HEAD")
 
-    return decidi(comando, ramo_di("."), ramo_di)
+    return decidi(comando, ramo_di("."), ramo_di) or _cambia_la_copia_fuori(comando) or _lucchetto_rotto(comando, cwd)
+
+
+# G57b: qui un comando o un pezzo di comando finisce, anche dentro `$(…)` e apici inversi
+_FINE_DI_UN_PEZZO = re.compile(r"[;&|\n`]|[<>]\(")
+_IN_CARTELLA_GIT = re.compile(r"(?:^|/)\.git(?![\w-])", re.I)
+# Programmi che leggono, cercano o salvano un testo: se cominciano loro, `install_git_hooks.sh fuori` è solo nominato
+_NOMINANO_SOLTANTO = {"git", "gh", "grep", "egrep", "fgrep", "rg", "echo", "printf", "cat", "head", "tail", "less", "wc", "ls",
+                      "diff", "shellcheck", "chmod"}
+
+
+def _cancella_nella_cartella_git(parole):
+    """G57b: `find .git … -delete`: conta da dove `find` parte, non un `.git` che il comando dice di saltare."""
+    if "-delete" not in parole:
+        return False
+    posti = False  # stiamo leggendo i posti da cui `find` parte (una lettura sola: un testo lungo non deve rallentare)
+    for parola in parole:
+        if posti and _IN_CARTELLA_GIT.search(parola):
+            return True
+        if os.path.basename(parola) == "find":
+            posti = True
+        elif parola[0] == "-" and parola not in ("-H", "-L", "-P"):
+            posti = False
+    return False
+
+
+def _lancia_la_copia(parole, esegue):
+    """G57b: `install_git_hooks.sh` con `fuori`, `dentro` o una parola che non si legge."""
+    if not esegue and os.path.basename(parole[0]) in _NOMINANO_SOLTANTO:
+        return False
+    return any("install_git_hooks" in p.lower() and (dopo.lower() in ("fuori", "dentro") or dopo[0] in "$*?[{")
+               for p, dopo in zip(parole, parole[1:]))
+
+
+def _cambia_la_copia_fuori(comando):
+    """G57b: la copia del lucchetto fuori dal progetto la mette e la toglie Titolare dal Terminale, mai una sessione.
+    Qui si fermano le forme scritte in chiaro; il programma stesso si rifiuta a chi non ha un Terminale. Senza argomenti
+    resta libero."""
+    pulito = re.sub(r"[\"'\\]", "", _righe_incollate(comando))
+    if "install_git_hooks" not in pulito.lower() and "-delete" not in pulito:
+        return None
+    esegue = _ha_esecutore(pulito)
+    pezzi = ([p.lstrip("({").rstrip(")}") for p in pezzo.split()] for pezzo in _FINE_DI_UN_PEZZO.split(pulito.replace("$(", " $ ; ").replace("`", " $ ;")))
+    for parole in map(lambda pezzo: list(filter(None, pezzo)), pezzi):
+        if parole and (_cancella_nella_cartella_git(parole) or _lancia_la_copia(parole, esegue)):
+            return ("blocca", MOTIVO_COPIA_FUORI)
+    return None
+
+
+def _lucchetto_rotto(comando, cwd):
+    """G57b: un comando che nomina un invio non parte se la copia del lucchetto fuori dal progetto manca o non è buona.
+
+    Si guarda il progetto da dove parte il comando e quello di questo guardiano (il comando può spostarsi da solo)."""
+    if "push" not in re.sub(r"[\"'\\]", "", _righe_incollate(comando)).lower():
+        return None
+    trovati = filter(None, map(lucchetto_fuori.guasto, dict.fromkeys((cwd, _RADICE))))
+    return next((("blocca", frase) for _, frase in trovati), None)
 
 
 if __name__ == "__main__":
