@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "hooks"))
 import usa_la_casa
 import comune
+from tests.nel_recinto import serve_fuori_dal_recinto
 
 
 class TestUsaLaCasa(unittest.TestCase):
@@ -114,6 +115,7 @@ class TestPercorsiPerComponenti(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+    @serve_fuori_dal_recinto("cartella")
     def test_file_fuori_dal_progetto_non_conta(self):
         with tempfile.TemporaryDirectory() as t:
             evento = {"tool_name": "Write", "cwd": t, "tool_input": {"file_path": "/private/tmp/appunti/patch.py"}}
@@ -134,6 +136,7 @@ class TestEstensioniECasaDaFuori(unittest.TestCase):
         self.assertIsNone(usa_la_casa.decidi("Write", "/r/src/test_conti.py", []))
         self.assertEqual(usa_la_casa.decidi("Write", "/r/src/conti_test.py", [])[0], "blocca")
 
+    @serve_fuori_dal_recinto("cartella")
     def test_file_della_casa_con_percorso_intero_da_un_altra_cartella(self):
         import subprocess
         with tempfile.TemporaryDirectory() as casa, tempfile.TemporaryDirectory() as altrove:

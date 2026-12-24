@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests import nel_recinto
 from tools import ambiente_pulito, recinto
 from tools import sonar_copertura as sc
 
@@ -71,10 +72,7 @@ class SoloIlTokenDiSonar(unittest.TestCase):
             os.environ.pop(nome, None)
 
     def foglio_leggibile(self):
-        try:
-            (self.cartella / ".env").read_text(encoding="utf-8")
-        except PermissionError:  # dentro il recinto i fogli .env non si leggono, nemmeno quelli finti: va bene così
-            self.skipTest("qui (nel recinto) i fogli .env non si leggono")
+        nel_recinto.salta_con_una_chiave(".env")  # dentro il recinto non si legge, nemmeno finto: va bene così
 
     def test_le_altre_chiavi_non_entrano_nell_ambiente(self):
         self.foglio_leggibile()
@@ -134,7 +132,7 @@ class LaMisuraGiraSenzaChiavi(unittest.TestCase):
         self.assertEqual(sc.misura_locale(self.lavoro, ["tests.x"], esegui=esegui), {})
         self.assertEqual(len(lanci), 2)
         self.assertEqual([lavoro for _, lavoro in self.recinto.chiamate], [self.lavoro, self.lavoro])
-        self.assertEqual(self.recinto.chiamate[0][0][1:], ["-m", "coverage", "run", "-m", "unittest", "tests.x"])
+        self.assertEqual(self.recinto.chiamate[0][0][1:], ["-m", "coverage", "run", "-m", "unittest", "-v", "tests.x"])
         self.assertEqual(self.recinto.chiamate[1][0][1:4], ["-m", "coverage", "xml"])
         for (argv, opzioni), casa in zip(lanci, self.recinto.case_finte):
             self.assertEqual(argv[0], RecintoFinto.SEGNO)  # si lancia il comando che dà il recinto, non quello nudo

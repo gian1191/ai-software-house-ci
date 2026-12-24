@@ -4,11 +4,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tools import misura_rotta
 from tools.percorsi_ordini import cartella_ordini
 
 REGISTRO = "allinea-pr-stato.txt"
 PRIMA = 40  # quante righe sopra il rifiuto si guardano per trovarne il motivo
-SEGNI_MOTIVO = ("SONAR BLOCCA", "NON superat", "Revisione NON approvata", "ERRORE:")
+SEGNI_MOTIVO = ("SONAR BLOCCA", misura_rotta.TITOLO, "NON superat", "Revisione NON approvata", "ERRORE:")
 _NUMERO = re.compile(r"/pull/(\d+)$")
 
 

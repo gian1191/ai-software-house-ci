@@ -23,10 +23,12 @@ def _env() -> Dict[str, str]:
 
 
 def _run(cmd: List[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
-    """Esegue un comando. Se il programma manca non solleva: ritorna un esito con errore."""
+    """Esegue un comando. Se il programma manca non solleva: ritorna un esito con errore.
+
+    PermissionError: il programma manca e nel PATH c'è una cartella che non si può leggere (così nel recinto)."""
     try:
         return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=check, env=_env())
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
         return subprocess.CompletedProcess(cmd, 127, "", f"programma non trovato: {cmd[0]}")
 
 

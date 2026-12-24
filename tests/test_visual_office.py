@@ -14,6 +14,7 @@ from unittest import mock
 HOUSE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOUSE))
 
+from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 from tools import visual_office  # noqa: E402
 
 
@@ -388,6 +389,7 @@ class OfficeSessionsTest(unittest.TestCase):
             self.assertEqual(by_name, {"viva": "ferma?", "morta": "interrotta"})
             self.assertEqual(office.snapshot()["session"]["session"], "viva")
 
+    @serve_fuori_dal_recinto("ps")
     def test_process_alive_rejects_reused_pid(self):
         import os
         self.assertTrue(visual_office.process_alive(os.getpid(), time.time()))

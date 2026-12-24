@@ -93,6 +93,10 @@ class TestSquashERegistro(unittest.TestCase):
         r = pa._run(["programma-che-non-esiste-xyz"], self.clone)
         self.assertEqual(r.returncode, 127)
 
+    def test_programma_mancante_con_una_cartella_chiusa_nel_path(self):
+        with mock.patch.object(pa.subprocess, "run", side_effect=PermissionError(1, "Operation not permitted")):
+            self.assertEqual(pa._run(["programma-che-non-esiste-xyz"], self.clone).returncode, 127)
+
 
 if __name__ == "__main__":
     unittest.main()

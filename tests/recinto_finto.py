@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests import nel_recinto
 from tools import recinto
 
 
@@ -16,10 +17,14 @@ def _passante(cmd, worktree, piattaforma=None, *, scorta=None, **_):
 
 
 def senza_recinto_dove_manca():
-    """Da chiamare in setUpModule: dove il recinto manca, lo sostituisce fino alla fine del modulo."""
+    """Da chiamare in setUpModule: dove il recinto manca, lo sostituisce fino alla fine del modulo.
+
+    S22: anche dove le prove girano già chiuse nel recinto. Lì il Mac non ne accende un altro, e quello di fuori
+    chiude già anche questi comandi."""
     try:
         recinto.comando("true", tempfile.gettempdir(), provvisoria=tempfile.gettempdir())
-        return
+        if "recinto" not in nel_recinto.VIETATE:
+            return
     except recinto.RecintoMancante:
         pass
     toppa = mock.patch.object(recinto, "comando", side_effect=_passante)

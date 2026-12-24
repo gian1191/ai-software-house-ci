@@ -19,6 +19,8 @@ Uso:
     python -m tools.sonar_copertura land [base]   # prima di pubblicare (base predefinita: origin/main)
     python -m tools.sonar_copertura righe <base>  # le sessioni, prima di chiedere l'unione (senza Sonar)
     python -m tools.sonar_copertura promozione    # prima di promuovere sviluppo in main
+Quando la misura non riesce a pesare (prove di misura cadute, coverage o rapporto mancanti, recinto mancante sul Mac) il
+messaggio è un altro, «LA MISURA NON RIESCE A PESARE», e Titolare riceve un avviso (tools/misura_rotta.py, S22).
 Con land e righe, dopo le righe nuove parte anche la prova del lavoro come la fa la pubblicazione (G25).
 Per le correzioni (aggiungere test a un ramo già sotto) si lancia con SONAR_CORREZIONE=1.
 """
@@ -38,8 +40,8 @@ from pathlib import Path
 import requests
 from dotenv import dotenv_values
 
-from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, promozione_verifica, promuovi, prove_di_regola,
-                   recinto, riferimento_git, test_mirati, workspace)
+from tools import (ambiente_pulito, copertura_righe_nuove, load_guard, misura_rotta, promozione_verifica, promuovi,
+                   prove_di_regola, recinto, riferimento_git, sistema, telegram_testi, test_mirati, workspace)
 
 BASE = "https://sonarcloud.io/api"
 PROGETTO = "gian1191_ai-software-house"
@@ -53,11 +55,24 @@ MISURATI = ("tools/", "youtube_tool/")
 MISURATI_SINGOLI = ("orchestrator.py", "model_gateway.py", "start_house.py", "scripts/check_ios_simulator.py")
 ELENCO_MASSIMO = 50
 NON_MISURATO = "non misurato"
+NON_PESATE = "non pesate qui"
 SOLO_FUORI = "provata solo da una prova che nella copia pubblica si salta"
 
 
 class CoperturaNonLetta(Exception):
     """Sonar non ha dato una copertura utilizzabile: il messaggio dice perché, in parole semplici."""
+
+
+class MisuraRotta(CoperturaNonLetta):
+    """La misura non è riuscita a pesare: non è una riga scoperta, è la bilancia ferma (S22)."""
+
+
+class Misure(dict):
+    """Le righe misurate (file -> {riga: quante volte}) e, a parte, le prove che nel recinto si sono saltate."""
+
+    def __init__(self, righe: dict[str, dict[int, int]], saltate: dict[str, list[str]]):
+        super().__init__(righe)
+        self.saltate = saltate
 
 
 @contextlib.contextmanager
@@ -354,11 +369,37 @@ def _nel_recinto(comando: list[str], worktree: Path, aggiunte: dict[str, str], e
         return esegui(dentro.argv, cwd=worktree, env=ambiente, capture_output=True, text=True, check=False)
 
 
+def _rotta(spiegazione: str, errore: str, fogli: list[str] | None = None, fare: str = misura_rotta.DILLO,
+           prova: str = "") -> MisuraRotta:
+    """Suona il campanello (una volta per causa) e prepara l'errore col messaggio suo."""
+    misura_rotta.avvisa(fogli or [], errore, fare, prova=prova)
+    return MisuraRotta(f"{misura_rotta.messaggio(fogli or [], errore)}\n{spiegazione}")
+
+
+def _controlla_prove(prove) -> None:
+    """Alza MisuraRotta se le prove della misura non sono finite bene: senza, il peso non vale niente."""
+    if "No module named coverage" in prove.stderr:
+        raise _rotta("manca coverage: installalo con `.venv/bin/pip install coverage==7.17.5`, poi rilancia",
+                     "manca coverage, il programma che pesa")
+    if prove.returncode != 0:
+        uscita = prove.stdout + prove.stderr
+        coda = "\n".join(uscita.splitlines()[-30:])
+        raise _rotta(f"le prove usate per misurare la copertura falliscono:\n{coda}", misura_rotta.primo_errore(uscita),
+                     misura_rotta.fogli_caduti(uscita), telegram_testi.CLAUDE, misura_rotta.prima_prova(uscita))
+
+
+def _senza_recinto(errore: recinto.RecintoMancante) -> CoperturaNonLetta:
+    """Sul Mac il recinto c'è sempre: se manca è un guasto e si avvisa. Altrove (cloud) è «non misurato» e basta."""
+    testo = f"{NON_MISURATO}: le prove si misurano solo nel recinto ({errore})"
+    return _rotta(testo, f"recinto: {errore}") if sistema.nome() == "mac" else CoperturaNonLetta(testo)
+
+
 def misura_locale(worktree: Path, moduli: list[str], esegui=subprocess.run) -> dict[str, dict[int, int]]:
     """Lancia i test indicati sotto coverage (in coda come ogni suite) e ritorna le righe misurate.
 
     B42: le prove girano nel recinto con l'ambiente di tools/ambiente_pulito.py, mai con os.environ: niente chiavi
-    dei modelli, di Telegram, di GitHub o di Sonar. Senza recinto: «non misurato», e il land si ferma."""
+    dei modelli, di Telegram, di GitHub o di Sonar. Senza recinto: «non misurato», e il land si ferma.
+    S22: con `-v` unittest scrive anche quali prove si saltano perché vogliono stare fuori dal recinto."""
     try:
         with _casa_del_recinto(worktree), \
                 tempfile.TemporaryDirectory(prefix=".misura-", dir=worktree) as cartella:  # il recinto scrive solo qui
@@ -367,20 +408,18 @@ def misura_locale(worktree: Path, moduli: list[str], esegui=subprocess.run) -> d
             rapporto = Path(cartella) / "rapporto.xml"
             coverage = [sys.executable, "-m", "coverage"]
             with load_guard.slot("suite", say=lambda t: print(t, flush=True), label="copertura righe nuove", lower=False):
-                prove = _nel_recinto([*coverage, "run", "-m", "unittest", *moduli], worktree, aggiunte, esegui)
-            if "No module named coverage" in prove.stderr:
-                raise CoperturaNonLetta("manca coverage: installalo con `.venv/bin/pip install coverage==7.17.5`, poi rilancia")
-            if prove.returncode != 0:
-                coda = "\n".join((prove.stdout + prove.stderr).splitlines()[-30:])
-                raise CoperturaNonLetta(f"le prove usate per misurare la copertura falliscono:\n{coda}")
+                prove = _nel_recinto([*coverage, "run", "-m", "unittest", "-v", *moduli], worktree, aggiunte, esegui)
+            _controlla_prove(prove)
+            saltate = misura_rotta.prove_saltate(prove.stdout + prove.stderr)
             xml = _nel_recinto([*coverage, "xml", "-o", str(rapporto)], worktree, aggiunte, esegui)
             if "No data to report" in xml.stdout + xml.stderr:
-                return {}
+                return Misure({}, saltate)
             if xml.returncode != 0 or not rapporto.is_file():
-                raise CoperturaNonLetta("coverage non ha scritto il rapporto: non posso misurare le righe nuove")
-            return copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8"))
+                raise _rotta("coverage non ha scritto il rapporto: non posso misurare le righe nuove",
+                             "coverage non ha scritto il rapporto")
+            return Misure(copertura_righe_nuove.righe_misurate(rapporto.read_text(encoding="utf-8")), saltate)
     except recinto.RecintoMancante as errore:
-        raise CoperturaNonLetta(f"{NON_MISURATO}: le prove si misurano solo nel recinto ({errore})") from errore
+        raise _senza_recinto(errore) from errore
 
 
 def _cartella_per_la_copia() -> Path:
@@ -415,13 +454,13 @@ def _mancanti(worktree: Path, albero: str, cartella: Path) -> list[str]:
 
 
 @contextlib.contextmanager
-def copia_pubblica(worktree: Path, base: str):
-    """Il lavoro come sarà nella copia pubblica: solo i file dell'elenco già approvato della base (la stessa strada
+def copia_pubblica(worktree: Path, base: str, commit: str = "HEAD"):
+    """Il lavoro (`commit`) come sarà nella copia pubblica: solo i file dell'elenco già approvato della base (la stessa strada
     di controlli_pubblici.albero), scritto in una cartella nuova e tolto alla fine. Se manca anche un file: rosso."""
     cartella = None
     try:
         with contextlib.chdir(worktree):
-            albero = promuovi.albero_filtrato("HEAD", manifesto_da=riferimento_git.sicuro(base))
+            albero = promuovi.albero_filtrato(commit, manifesto_da=riferimento_git.sicuro(base))
         cartella = Path(tempfile.mkdtemp(prefix="copia-pubblica-", dir=_cartella_per_la_copia()))
         _estrai(worktree, albero, cartella)
         if mancanti := _mancanti(worktree, albero, cartella):
@@ -438,6 +477,43 @@ def copia_pubblica(worktree: Path, base: str):
 
 def _eseguita(misure: dict[str, dict[int, int]], nome: str, righe) -> bool:
     return any(misure.get(nome, {}).get(riga, 0) > 0 for riga in righe)
+
+
+def _saltate_per(worktree: Path, nome: str, saltate: dict[str, list[str]]) -> list[str]:
+    """Le prove saltate nel recinto che potrebbero eseguire quel file: quelle dei fogli che lo nominano."""
+    if not saltate:
+        return []
+    return [f"{modulo}.{prova}" for modulo in prove_dei_file(worktree, [nome]) for prova in saltate.get(modulo, [])]
+
+
+def _frase_righe(worktree: Path, nuove: dict[str, set[int]], scoperte: list[str], mai: list[str],
+                 fuori: dict[str, dict[int, int]], saltate: dict[str, list[str]]) -> str:
+    """Cosa manca, in due parti: le righe scoperte, e quelle che qui non si possono pesare (S22).
+
+    «Non pesata qui»: nessuna prova la esegue nel recinto, ma una prova di quel file nel recinto si salta e forse la
+    esegue fuori. Non conta mai come provata: blocca anche lei, con i nomi delle prove saltate."""
+    righe = {voce: (voce.rpartition(":")[0], [int(voce.rpartition(":")[2])]) for voce in scoperte}
+    righe |= {f"{nome} (mai eseguito dalle prove)": (nome, sorted(nuove[nome])) for nome in mai}
+    voci: list[str] = []
+    non_pesate: list[str] = []
+    prove: dict[str, None] = {}  # un elenco senza doppioni, nell'ordine in cui si trovano
+    for voce, (nome, numeri) in righe.items():
+        if _eseguita(fuori, nome, numeri):
+            voci.append(f"{voce[:-1]}; {SOLO_FUORI})" if voce.endswith(")") else f"{voce} ({SOLO_FUORI})")
+        elif candidate := _saltate_per(worktree, nome, saltate):
+            non_pesate.append(voce)
+            prove.update(dict.fromkeys(candidate))
+        else:
+            voci.append(voce)
+    frasi = []
+    if voci:
+        frasi.append(f"righe nuove o cambiate non coperte da nessuna prova nella copia pubblica: {_elenco(voci)}. "
+                     "Aggiungi le prove, poi rilancia")
+    if non_pesate:
+        frasi.append(f"righe nuove o cambiate non coperte da una prova che gira nel recinto, quindi {NON_PESATE}: "
+                     f"{_elenco(non_pesate)}. Nel recinto si saltano le prove che forse le eseguono: "
+                     f"{_elenco(list(prove))}. Aggiungi una prova che giri anche nel recinto, poi rilancia")
+    return "; ".join(frasi)
 
 
 def motivo_righe_nuove(worktree: Path, base: str, misura=misura_locale) -> str | None:
@@ -462,15 +538,7 @@ def motivo_righe_nuove(worktree: Path, base: str, misura=misura_locale) -> str |
         fuori = misura(worktree, moduli) if moduli else {}
     except (CoperturaNonLetta, OSError, ValueError) as errore:
         return str(errore)
-    voci = []
-    for voce in scoperte:
-        nome, _, riga = voce.rpartition(":")
-        voci.append(f"{voce} ({SOLO_FUORI})" if _eseguita(fuori, nome, [int(riga)]) else voce)
-    for nome in mai:
-        voci.append(f"{nome} (mai eseguito dalle prove; {SOLO_FUORI})" if _eseguita(fuori, nome, nuove[nome])
-                    else f"{nome} (mai eseguito dalle prove)")
-    return (f"righe nuove o cambiate non coperte da nessuna prova nella copia pubblica: {_elenco(voci)}. "
-            "Aggiungi le prove, poi rilancia")
+    return _frase_righe(worktree, nuove, scoperte, mai, fuori, getattr(misure, "saltate", {}))
 
 
 def registra_passaggio(motivo: str, perche: str) -> None:
@@ -545,7 +613,8 @@ def main(argv: list[str]) -> int:
         print("Uso: python -m tools.sonar_copertura land [base] | righe <base> | promozione")
         return 2
     if motivo:
-        print(f"SONAR BLOCCA (non deve peggiorare): {motivo}")
+        # la bilancia ferma ha già il suo titolo: non è un peggioramento
+        print(motivo if motivo.startswith(misura_rotta.TITOLO) else f"SONAR BLOCCA (non deve peggiorare): {motivo}")
         return 1
     print("Sonar: copertura e sicurezza non peggiorano.")
     return 0

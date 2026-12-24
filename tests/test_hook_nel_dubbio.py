@@ -148,7 +148,7 @@ class GuardianiComeProcesso(unittest.TestCase):
         self._fermo("revisione_protetta.py", self._lancia("revisione_protetta.py", evento))
 
     def test_revisione_land_chiave_che_non_si_legge(self):
-        chiave = os.path.join(self.cartella, "revisore.key")
+        chiave = os.path.join(self.cartella, "chiave-finta")
         os.mkdir(chiave)  # è una cartella: non si legge
         evento = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": self.cartella,
                   "tool_input": {"command": "tools/session_sync.sh land tema-prova"}}

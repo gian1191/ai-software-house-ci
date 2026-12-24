@@ -1,0 +1,3 @@
+#!/bin/sh
+# Dentro il recinto il vero ps è vietato: questo risponde «nessun programma acceso» (vedi tests/nel_recinto.py).
+exit 0

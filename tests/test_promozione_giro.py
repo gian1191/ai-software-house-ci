@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import promozione_giro
 
 
@@ -88,6 +89,7 @@ class PromozioneGiroTest(unittest.TestCase):
         self.assertIn("NON CONTROLLATO", riga)
         self.assertTrue((self.cartella / "runs" / "sonar-blocco.txt").exists())
 
+    @serve_fuori_dal_recinto("chiavi")
     def test_token_letto_da_dotenv_se_manca_nell_ambiente(self):
         (self.cartella / ".env").write_text("SONAR_TOKEN=abc\n")
         env = {k: v for k, v in os.environ.items() if k != "SONAR_TOKEN"}

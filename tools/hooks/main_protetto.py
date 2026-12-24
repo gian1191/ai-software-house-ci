@@ -85,6 +85,10 @@ MOTIVO_TUTTI = ("Mai pubblicare tutti i rami insieme (--mirror, --prune, --all, 
 MOTIVO_GANCI = ("Mai saltare o spegnere il lucchetto di git: niente --no-verify, niente core.hooksPath, niente file "
                 "scritti, spostati o cancellati in tools/git-hooks/ o .git/hooks/ da un comando. Le modifiche vere al "
                 "lucchetto passano da una richiesta di unione.")
+MOTIVO_GANCI_VECCHI = ("Mai rimettere una versione vecchia del lucchetto di git: niente checkout, restore, reset, stash, "
+                       "apply e simili su tools/git-hooks/, nemmeno prendendo da un altro commit tutta la cartella che lo "
+                       "contiene (., tools). Se ti serve un altro file, scrivi solo il suo nome. Le modifiche vere al "
+                       "lucchetto passano da una richiesta di unione.")
 MOTIVO_CHIARO = ("Scrivi il comando in chiaro, senza variabili e senza comandi annidati: questo invio (o questa "
                  "scrittura nelle impostazioni o nei ganci di git) ha un pezzo che il guardiano non sa leggere "
                  "($, apici inversi, *, ?, [, {, xargs, find -exec, virgolette non chiuse, troppi comandi uno "
@@ -1934,12 +1938,13 @@ def _gh_famiglia(nome):
 
 _GH_CON_VALORE = ("-R", "--repo")
 # dove git legge le impostazioni (K66) e dove sta il lucchetto (K68), come percorsi
-_FILE_CONFIG = re.compile(r"(^|/)\.git/(worktrees/[^/]+/)?config(\.worktree)?$|(^|/)\.?gitconfig$|(^|/)git/config$")
-_CONFIG_DENTRO_GIT = re.compile(r"(\./)?(worktrees/[^/]+/)?config(\.worktree)?")
-_FILE_GANCI = re.compile(r"(^|/)(git-hooks|\.git/hooks)(/|$)")
-_GANCI_DENTRO_GIT = re.compile(r"(\./)?hooks(/|$)")
+_FILE_CONFIG = re.compile(r"(^|/)\.git/(worktrees/[^/]+/)?config(\.worktree)?$|(^|/)\.?gitconfig$|(^|/)git/config$",
+                          re.I)  # G57: sul Mac `.GIT/CONFIG` e `TOOLS/GIT-HOOKS` sono gli stessi file: qui non contano
+_CONFIG_DENTRO_GIT = re.compile(r"(\./)?(worktrees/[^/]+/)?config(\.worktree)?", re.I)
+_FILE_GANCI = re.compile(r"(^|/)(git-hooks|\.git/hooks)(/|$)", re.I)
+_GANCI_DENTRO_GIT = re.compile(r"(\./)?hooks(/|$)", re.I)
 _NOME_GANCIO = re.compile(r"(^|/)((pre|post)-[a-z-]+|applypatch-msg|commit-msg|update|fsmonitor-watchman|"
-                          r"push-to-checkout|reference-transaction|sendemail-validate|prepare-commit-msg)$")
+                          r"push-to-checkout|reference-transaction|sendemail-validate|prepare-commit-msg)$", re.I)
 # esempi per i percorsi che contengono un pezzo che il guardiano non sa leggere: se il percorso PUÒ essere uno di
 # questi, nel dubbio fermo
 _ESEMPI_CONFIG = (".git/config", "../.git/config", "/a/.git/config", ".git/config.worktree",
@@ -1952,6 +1957,33 @@ _PEZZO_DINAMICO = re.compile(r"\$\{[^}]*\}?|\$\w*|`|\*|\{[^}]*\}?|\[[^\]]*\]?|\?
 _SCRIVE_ULTIMO = {"cp", "ln", "install", "rsync", "ditto"}
 _SCRIVE_TUTTI = {"tee", "truncate"}
 _TOCCA_GANCI = {"rm", "unlink", "rmdir", "shred", "chmod", "chown", "chflags", "mv"}
+# G57: altri programmi che scrivono un file con il nome scritto in un'opzione: (opzioni lunghe, lettere corte)
+_USCITE = {
+    **dict.fromkeys(("patch", "gpatch"), (("--output", "--directory", "--reject-file"), "odr")),
+    **dict.fromkeys(("cp", "mv", "ln", "install", "gcp", "gmv", "gln", "ginstall"), (("--target-directory",), "t")),
+    **dict.fromkeys(("tar", "gtar", "bsdtar"), (("--directory", "--cd"), "C")),
+    "sort": (("--output",), "o"), "shuf": (("--output",), "o"), "curl": (("--output", "--output-dir"), "o"),
+    "wget": (("--output-document", "--output-file", "--directory-prefix"), "OoP"),
+}
+_USCITE_DI_GIT = {"archive": (("--output",), "o"), "format-patch": (("--output", "--output-directory"), "o")}
+# G57: programmi che cambiano il file che si nomina, dovunque sia scritto, e quelli che scrivono dove ci si trova
+_CAMBIANO_IL_FILE = {"patch", "gpatch", "ed", "red", "ex", "vi", "vim", "nvim", "unzip", "cpio", "sponge", "setfacl", "chgrp"}
+_SCRIVONO_QUI = {"patch", "gpatch", "tar", "gtar", "bsdtar", "unzip", "cpio", "curl", "wget"}
+_PATCH_CON_VALORE = ("-i", "-p", "-d", "-F", "-D", "-o", "-r", "-B", "-Y", "-z", "-V", "-g", "--input", "--strip",
+                     "--directory", "--fuzz", "--ifdef", "--output", "--reject-file", "--prefix", "--suffix")
+# G57: i comandi di git che possono nominare il lucchetto senza cambiarlo (leggono, salvano, o prendono nomi di rami).
+# Tutti gli altri (checkout, restore, reset, stash, apply, un nome nuovo, una scorciatoia) no
+_GIT_NON_RIMETTONO = set("""add stage commit status show diff log blame annotate grep cat-file ls-files ls-tree rev-parse
+    rev-list hash-object shortlog whatchanged diff-tree diff-index diff-files range-diff merge-base merge-tree
+    name-rev describe check-ignore check-attr for-each-ref show-ref archive format-patch branch tag switch fetch pull push
+    merge rebase cherry-pick revert remote notes reflog help""".split())
+# quelli che cambiano i file della cartella dove ci si trova, anche senza nominarli
+_GIT_CAMBIANO_QUI = {"checkout", "restore", "reset", "stash", "apply", "am", "clean", "checkout-index", "read-tree",
+                     "update-index", "merge-file"}
+_SENZA_PERCORSI = ("-b", "-B", "--orphan", "--hard", "--soft", "--keep", "--merge")  # qui git non accetta dei file
+_VERSIONE_DI_OGGI = ("head", "@")  # il commit su cui si lavora: il lucchetto che contiene è quello di adesso
+# `:(top,icase)x`, `:/x`, `:!x`: i segni che git accetta davanti a un percorso
+_SEGNI_DEL_PERCORSO = re.compile(r":(?:\(([^)]*)\)|([/!^]*):?)")
 
 
 def _chiusura(testo, inizio):
@@ -2119,14 +2151,15 @@ def _risolvi(parola, variabili, annidati, flussi=True):
 
 
 def _come_regex(percorso):
-    """`$D/config` diventa `.*/config`, `c?nfig` diventa `c.nfig`: cosa PUÒ essere il percorso."""
-    pezzi, ultimo = [], 0
-    for trovato in _PEZZO_DINAMICO.finditer(percorso):
-        pezzi.append(re.escape(percorso[ultimo:trovato.start()]))
-        pezzi.append("." if trovato.group() == "?" or trovato.group().startswith("[") else ".*")
-        ultimo = trovato.end()
-    pezzi.append(re.escape(percorso[ultimo:]))
-    return "".join(pezzi)
+    """`$D/config` diventa `.*/config`, `c?nfig` diventa `c.nfig`: cosa PUÒ essere il percorso. G57: i pezzi attaccati
+    (`$A$A$A`, `*?*`) diventano uno solo, che dice la stessa cosa: tanti `.*` in fila non finivano mai."""
+    def unito(trovato):
+        uno = trovato.group().count("\1")
+        return f".{{{uno}}}" + (".*" if "\0" in trovato.group() else "")
+
+    segnato = _PEZZO_DINAMICO.sub(lambda m: "\1" if m.group()[0] in "?[" else "\0", re.sub("[\0\1]", "", percorso))
+    return "".join(re.escape(p) if p[:1] not in ("\0", "\1") else re.sub("[\0\1]+", unito, p)
+                   for p in re.split("([\0\1]+)", segnato))
 
 
 def _giudica_bersaglio(bersaglio, dove, config=True):
@@ -2140,7 +2173,8 @@ def _giudica_bersaglio(bersaglio, dove, config=True):
         esempi += ("pre-push",) if dove["ganci"] else ()
         if config:
             esempi += _ESEMPI_CONFIG + (("config", "config.worktree") if dove["git"] else ())
-        return MOTIVO_CHIARO if any(re.fullmatch(regola, e) for e in esempi) else None
+        # G57: `$PWD/tools/git-hooks`: il lucchetto è scritto, davanti c'è solo un pezzo che non si sa leggere
+        return MOTIVO_CHIARO if any((_FILE_GANCI.search(percorso), *(re.fullmatch(regola, e, re.I) for e in esempi))) else None
     if config and _FILE_CONFIG.search(percorso):
         return MOTIVO_TUTTI
     if config and dove["git"] and _CONFIG_DENTRO_GIT.fullmatch(percorso):
@@ -2513,14 +2547,138 @@ def _bersagli(nome, argomenti):
         scritti = nomi[-1:]
     elif nome == "dd":
         scritti = [p[3:] for p in argomenti if p.startswith("of=")]
-    elif nome in ("sed", "perl", "gsed") and any(
+    elif nome in ("sed", "perl", "gsed", "ruby") and any(
             p.startswith("--in-place") or (re.fullmatch(r"-[A-Za-hj-z]*i\S*", p) is not None) for p in argomenti):
         scritti = nomi
     if nome in _TOCCA_GANCI:
         toccati = nomi
+    elif nome in ("patch", "gpatch"):
+        toccati = _file_di_patch(argomenti)
     elif nome == "git" and argomenti[:1] in (["rm"], ["mv"]):
         toccati = [p for p in argomenti[1:] if not p.startswith("-")]
     return scritti, toccati
+
+
+def _altri_bersagli(nome, argomenti):
+    """G57: gli altri file che il comando può scrivere: quelli scritti in un'opzione (`sort -o`, `cp -t`, `git diff
+    --output=…`), quelli che cambia un programma come `patch` o `ed`, la cartella dove ci si trova, e la copia di una
+    cartella `git-hooks` messa dentro `tools`."""
+    nomi = [p for p in argomenti if not p.startswith("-")]
+    altri = nomi if nome in _CAMBIANO_IL_FILE else []
+    if nome == "git":
+        _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
+        sotto = "".join(argomenti[inizio:inizio + 1]).lower()
+        return _valori_delle_opzioni(argomenti[inizio + 1:], *_USCITE_DI_GIT.get(sotto, (("--output",), "")), "")
+    if nome in _USCITE:
+        altri = altri + _valori_delle_opzioni(argomenti, *_USCITE[nome], "")
+    if nome.endswith("tar") and (re.match(r"[A-Za-z]*x", "".join(argomenti[:1]))
+                                 or any(re.match(r"-[A-Za-z]*x|--(?:ex|ge)", p) for p in argomenti)):
+        altri = altri + nomi
+    if nome in _SCRIVE_ULTIMO or nome == "mv":
+        copie = [f"{nomi[-1]}/{os.path.basename(p.rstrip('/'))}" for p in nomi[:-1]]
+        altri = altri + [c for c in copie if re.search(r"(^|/)tools/+git-hooks$", c, re.I)]
+    return altri + (["."] if nome in _SCRIVONO_QUI else [])
+
+
+def _file_di_patch(argomenti):
+    """G57: il file che `patch` cambia: la prima parola che non è un'opzione né il suo valore."""
+    nomi = [p for prima, p in zip(["", *argomenti], argomenti) if not p.startswith("-") and prima not in _PATCH_CON_VALORE]
+    return nomi[:1]
+
+
+def _solo_una_variabile(percorso):
+    """G57: il percorso è tutto un pezzo che non si sa leggere (`$F`, `$D/$F`): non dice niente del lucchetto."""
+    return _DINAMICO.search(percorso) is not None and not _PEZZO_DINAMICO.sub("", percorso).strip("./")
+
+
+def _percorso_di_git(parola):
+    """G57: la parola senza i segni che git accetta davanti a un percorso (`:/x`, `:(icase)x`) e senza le barre rovesce;
+    None se è un percorso da saltare (`:!x`)."""
+    trovato = _SEGNI_DEL_PERCORSO.match(parola)
+    if not trovato:
+        return parola.replace("\\", "")
+    lunghi, corti = trovato.group(1) or "", trovato.group(2) or ""
+    return None if "exclude" in lunghi or re.search(r"[!^]", corti) else parola[trovato.end():].replace("\\", "")
+
+
+def _copre_i_ganci(percorso):
+    """G57: una cartella che contiene il lucchetto: tutto il progetto (`.`, `..`, niente) o `tools` (anche `$PWD/tools`)."""
+    if _DINAMICO.search(percorso):
+        regola = _come_regex(_percorso_pulito(percorso).rstrip("/"))
+        return not _solo_una_variabile(percorso) and re.fullmatch(regola, "/a/tools", re.I) is not None
+    intero = os.path.expanduser(percorso)
+    if intero.startswith("/"):
+        return any(os.path.isdir(os.path.join(intero, *pezzi)) for pezzi in (("tools", "git-hooks"), ("git-hooks",)))
+    return re.fullmatch(r"(?:\.\./)*(?:\.{1,2}|tools)", os.path.normpath(percorso), re.I) is not None
+
+
+def _dove_lavora_git(globali, stato):
+    """G57: la cartella di lavoro dopo `git -C x`, `--work-tree=x` o `GIT_WORK_TREE=x`, scritta come `stato["dove"]`."""
+    dove = stato["dove"]
+    cartelle = [stato["variabili"].get("GIT_WORK_TREE", ".")]
+    for prima, parola in zip(["", *globali], globali):
+        cartelle += [parola] if prima in ("-C", "--work-tree") else []
+        cartelle += [parola.split("=", 1)[1]] if parola.startswith("--work-tree=") else []
+    for cartella in cartelle:
+        if _FILE_GANCI.search(_percorso_pulito(cartella)):
+            dove = {"git": False, "ganci": True}
+        elif _DINAMICO.search(cartella):
+            dove = {**dove, "ganci": dove["ganci"] or "forse"}
+        elif os.path.normpath(cartella) != ".":
+            dove = {"git": False, "ganci": False}
+    return dove
+
+
+def _nomina_i_ganci(parole, dove):
+    """G57: una delle parole è un file del lucchetto, anche dentro un'opzione (`--directory=…`) o dopo una virgola
+    (`--cacheinfo modo,sha,file`)."""
+    pezzi = [pezzo for p in parole for pezzo in (p.split("=", 1)[-1] if p.startswith("-") else p).split(",")]
+    percorsi = [_percorso_pulito(p) for p in map(_percorso_di_git, pezzi) if p]
+    return any(_FILE_GANCI.search(p) or (dove["ganci"] and os.path.basename(p).lower() == "pre-push") for p in percorsi)
+
+
+def _presi_da_un_commit(sotto, resto, da_xargs):
+    """G57: (commit, percorsi) di `git checkout <commit> -- file`, `git restore -s <commit> file`, `git reset <commit> --
+    file`; il commit è None se non c'è. Con un nome solo e senza `--` è un ramo, o un file preso da dove si lavora già."""
+    ignoti = ["$__percorsi__"] if da_xargs or any(_inizio_di(p, "--pathspec-from-file", "--pathspec-fr") for p in resto) else []
+    taglio = resto.index("--") if "--" in resto else len(resto)
+    prima, dopo = [p for p in resto[:taglio] if not p.startswith("-")], resto[taglio + 1:]
+    if sotto == "restore":
+        commit = _valori_delle_opzioni(resto[:taglio], ("--source",), "s", "")
+        for scritto in set(commit) & set(prima):
+            prima.remove(scritto)  # `-s <commit>` staccato: non è un file
+        return "".join(commit[-1:]) or None, prima + dopo + ignoti
+    if any(p in _SENZA_PERCORSI for p in resto[:taglio]):
+        return None, []
+    if not prima and da_xargs and taglio == len(resto):  # `… | xargs git checkout`: arriva tutto da fuori
+        return "$__commit__", ignoti
+    return "".join(prima[:1]) or None, prima[1:] + dopo + ignoti
+
+
+def _rimette_i_ganci(argomenti, stato, da_xargs):
+    """G57: un comando di git che rimette, toglie o nasconde una versione del lucchetto. Se il lucchetto è nominato si ferma
+    sempre, tranne nei comandi che non lo cambiano; se si prende da un altro commit, anche quando il percorso lo contiene
+    (`.`, `tools`) o non si sa leggere (`$F`, `tools/*`)."""
+    argomenti = [_risolvi(p, stato["variabili"], stato["annidati"]) for p in argomenti]
+    _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
+    sotto, resto = "".join(argomenti[inizio:inizio + 1]).lower(), argomenti[inizio + 1:]
+    if not sotto or sotto in _GIT_NON_RIMETTONO:
+        return None
+    if stato.get("piu_avanti") and sotto not in _INTERNI.split():  # `"$X" != tools/git-hooks`: forse non è nemmeno git
+        return None
+    dove = _dove_lavora_git(argomenti[:inizio], stato)
+    if sotto == "config":  # qui conta solo il file delle impostazioni scritto a mano, non un valore
+        resto = _valori_delle_opzioni(resto, ("--file",), "f", "")
+    if _nomina_i_ganci(resto, dove) or (dove["ganci"] is True and sotto in _GIT_CAMBIANO_QUI):
+        return MOTIVO_GANCI_VECCHI
+    commit, percorsi = _presi_da_un_commit(sotto, resto, da_xargs) if sotto in ("checkout", "restore", "reset") else (None, [])
+    if commit is None or commit.lower() in _VERSIONE_DI_OGGI:
+        return None
+    puliti = [p for p in map(_percorso_di_git, percorsi) if p is not None]
+    # con soli percorsi da saltare (`':!docs'`) git prende tutto il resto
+    if any(map(_copre_i_ganci, puliti)) or (percorsi and not puliti):
+        return MOTIVO_GANCI_VECCHI
+    return next(filter(None, (_giudica_bersaglio(p, dove, False) for p in puliti)), None)
 
 
 def _giudica_git(argomenti, da_xargs, stella_nuda=True):
@@ -2650,8 +2808,12 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
     for bersaglio, config in [*((b, True) for b in scritti), *((b, False) for b in toccati)]:
         motivo = motivo or _giudica_bersaglio(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
                                               stato["dove"], config)
+    for bersaglio in _altri_bersagli(nome, argomenti):  # G57
+        percorso = _risolvi(bersaglio, stato["variabili"], stato["annidati"])
+        motivo = motivo or (None if _solo_una_variabile(percorso) else _giudica_bersaglio(percorso, stato["dove"]))
     if nome == "git":
         motivo = motivo or _giudica_git(argomenti, da_xargs, stato.get("stella_nuda", True))
+        motivo = motivo or _rimette_i_ganci(argomenti, stato, da_xargs)
     elif nome == "gh":
         motivo = motivo or _giudica_gh(argomenti, da_xargs)
     return motivo
@@ -2965,7 +3127,7 @@ _COPIANO = {"cp", "mv", "ln", "link", "install", "rsync", "ditto", "scp", "pax",
 _RINOMINANO = {"rename", "prename", "zmv", "mmv", "split", "csplit", "objcopy", "strip"}
 # gli altri programmi che questo guardiano sorveglia quando stanno al primo posto
 _ALTRI_SORVEGLIATI = (_SCRIVE_ULTIMO | _SCRIVE_TUTTI | _TOCCA_GANCI | set(_SCRITTURE_WEB) | set(_CAMBIANO_CARTELLA)
-                      | {"dd", "sed", "gsed"})
+                      | {"dd", "sed", "gsed"} | set(_USCITE) | _CAMBIANO_IL_FILE)
 # `brew install gh`, `npm link`: un sottocomando di un gestore di pacchetti, non il programma che copia
 _GESTORI = {"brew", "apt", "apt-get", "npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "conda", "mamba", "cargo",
             "gem", "go", "dnf", "yum", "apk", "pacman", "port", "snap", "nix-env", "mise", "asdf", "poetry", "gh", "make"}

@@ -72,7 +72,7 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
     avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola controllo_utf8 copertura_js
     copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
     doc_prima_della_pr fila_precedenza fila_scadenze file_nuovo_sessione fix_con_prova land_senza_rifare
-    limite_claude limite_tempo load_guard modifica_per_ancora modifica_per_funzione notifica_cliccabile
+    limite_claude limite_tempo load_guard misura_rotta modifica_per_ancora modifica_per_funzione notifica_cliccabile
     notifica_esito ordine_da_eseguire ordine_nomi_file ordine_semplice pacchetti_difetti percorsi
     percorsi_ordini percorso_sicuro pr_aperte pr_solo_vuoti promozione_avviso promozione_ci
     promozione_elenco promozione_passi promozione_pubblica promozione_verifica promuovi prove_di_regola
