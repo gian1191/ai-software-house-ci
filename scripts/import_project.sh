@@ -35,7 +35,7 @@ esac
 # Git, mentre lavora in una cartella, può far partire programmi scelti da quella cartella. Queste sono le difese della casa,
 # le stesse di OPZIONI_GIT_SICURE in tools/workspace.py (una prova confronta i due elenchi). Passano dall'ambiente, così
 # valgono per ogni git che parte da qui, anche quelli di gh e del foglio, e vincono sulla configurazione del progetto.
-DIFESE=("core.fsmonitor=" "core.hooksPath=/dev/null" "core.pager=cat" "core.attributesFile=/dev/null" "diff.ignoreSubmodules=all")
+DIFESE=("core.fsmonitor=" "core.hooksPath=/dev/null" "core.pager=cat" "core.attributesFile=/dev/null" "diff.ignoreSubmodules=all" "submodule.recurse=false")
 # Solo per importare: un sottomodulo andato avanti va salvato come sempre (senza entrarci), git non fa partire da solo le sue
 # pulizie dentro un altro comando, e non spinge anche i sottomoduli.
 DIFESE+=("diff.ignoreSubmodules=dirty" "maintenance.auto=false" "push.recurseSubmodules=no")

@@ -9,7 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -626,13 +626,26 @@ class DovePubblicaTest(SiDalTerminale):
     def foglio(self, **github) -> dict:
         return {**self.PUBBLICA, "github": {"enabled": True, **github}}
 
+    @contextmanager
+    def github(self, **nuovi: str):
+        """Un GitHub finto. `nuovi`: i depositi che hanno cambiato nome. A chi chiede quello vecchio apre quello nuovo."""
+        aperti = []
+
+        def apri(nome: str):
+            aperti.append(mock.MagicMock(full_name=nuovi.get(nome.replace("/", "_"), nome)))
+            return aperti[-1]
+
+        with mock.patch("github.Github") as github, mock.patch.object(qa_tools, "github_token", return_value="finto"):
+            github.return_value.get_repo.side_effect = apri
+            yield github.return_value.get_repo, aperti
+
     def dove(self, config: dict) -> str | None:
         """Il deposito a cui la casa bussa davvero, o niente se non pubblica."""
         if not orch.HouseNodes(config).publish:
             return None
-        with mock.patch("github.Github") as github, mock.patch.object(qa_tools, "github_token", return_value="finto"):
+        with self.github() as (bussa, _):
             qa_tools._github_repo(orch.ToolContext.from_config(config))
-        return github.return_value.get_repo.call_args.args[0]
+        return bussa.call_args.args[0]
 
     def test_la_domanda_mostra_il_deposito_che_il_foglio_non_scrive(self):
         for indirizzo in ("https://github.com/tizio/progetto.git", "git@github.com:tizio/progetto", "https://github.com/tizio/progetto/"):
@@ -660,11 +673,13 @@ class DovePubblicaTest(SiDalTerminale):
     def test_il_si_vale_solo_per_quel_deposito(self):
         self.config(self.PUBBLICA)
         self.comando("sì")
-        self.origin("https://github.com/altri/preso.git")
-        config = orch.load_config(self.progetto)
-        self.assertIsNone(self.dove(config))
-        self.assertIn("pubblicherebbe in altri/preso.", config["avviso_foglio"])
-        self.assertIn("     deposito: altri/preso (", self.comando("no"))
+        for altro in ("altri/preso", "tizio/preso", "altri/progetto"):  # basta che cambi il nome, o solo il proprietario
+            with self.subTest(altro=altro):
+                self.origin(f"https://github.com/{altro}.git")
+                config = orch.load_config(self.progetto)
+                self.assertIsNone(self.dove(config))
+                self.assertIn(f"pubblicherebbe in {altro}.", config["avviso_foglio"])
+                self.assertIn(f"     deposito: {altro} (", self.comando("no"))
         self.origin("https://github.com/tizio/progetto.git")
         self.assertEqual(self.dove(orch.load_config(self.progetto)), "tizio/progetto")
 
@@ -674,6 +689,38 @@ class DovePubblicaTest(SiDalTerminale):
         config = orch.load_config(self.progetto)
         self.origin("https://github.com/altri/preso.git")
         self.assertEqual(self.dove(config), "tizio/progetto")
+
+    def test_se_github_apre_un_altro_deposito_non_si_scrive_niente(self):
+        """K95g: il deposito ha cambiato nome e GitHub porta chi usa quello vecchio al nuovo, che può essere della casa."""
+        self.origin("https://github.com/tizio/vecchia-casa.git")
+        for foglio in (self.PUBBLICA, self.foglio(repo="tizio/vecchia-casa")):
+            self.config(foglio)
+            self.comando("sì")
+            ctx = orch.ToolContext.from_config(orch.load_config(self.progetto))
+            ctx.sonar = {"wait_seconds": 0, "poll_seconds": 0}  # senza la fermata la prova diventa rossa subito, non fra dieci minuti
+            for azione in ("create_branch", "push_files", "open_pull_request", "wait_sonar_check"):
+                with self.subTest(foglio=foglio, azione=azione), self.github(**{"tizio_vecchia-casa": "tizio/casa"}) as (bussa, aperti):
+                    esito = qa_tools.github_automation_tool(ctx, azione, branch="ai-house/x", title="Titolo", sha="1" * 40,
+                                                            files=[{"path": "a.txt", "content": b"a", "mode": "100644"}])
+                    self.assertFalse(esito["ok"])
+                    for pezzo in ("tizio/vecchia-casa, ma si è aperto tizio/casa", "scrivi tizio/casa in github.repo"):
+                        self.assertIn(pezzo, esito["error"])
+                    bussa.assert_called_once_with("tizio/vecchia-casa")
+                    self.assertEqual(aperti[0].mock_calls, [])  # aperto, letto il nome e basta
+
+    def test_se_github_apre_un_altro_deposito_il_lavoro_si_ferma_con_il_perche(self):
+        config = self.approvata(self.foglio(repo="tizio/vecchio"))
+        stato = {"published_sha": "1" * 40, "base_sha": "1" * 40, "branch": "ai-house/x"}
+        for aperto in ("tizio/nuovo", "altri/vecchio"):  # cambia il nome, o solo il proprietario
+            with self.subTest(aperto=aperto), self.github(tizio_vecchio=aperto), \
+                    self.assertRaisesRegex(orch.InfraError, f"tizio/vecchio, ma si è aperto {aperto}"):
+                orch.HouseNodes(config).publish_and_wait(stato, {})
+
+    def test_le_maiuscole_nella_risposta_di_github_non_contano(self):
+        for chiesto, risposto in (("tizio/x", "Tizio/X"), ("Tizio/X", "tizio/x")):
+            with self.subTest(chiesto=chiesto), self.github(**{chiesto.replace("/", "_"): risposto}) as (_, aperti):
+                config = self.approvata(self.foglio(repo=chiesto))
+                self.assertIs(qa_tools._github_repo(orch.ToolContext.from_config(config)), aperti[0])
 
     def test_un_si_detto_senza_vedere_il_deposito_si_richiede(self):
         config = self.approvata(self.PUBBLICA)  # ricordato come prima di G74a: solo il foglio

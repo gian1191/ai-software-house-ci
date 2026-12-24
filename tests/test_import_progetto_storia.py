@@ -65,7 +65,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
 
     def importa(self, *opzioni: str) -> subprocess.CompletedProcess:
         nel_recinto.salta_con_una_chiave(*(file.name for file in self.progetto.rglob("*")))
-        # S22c: una provvisoria dove il git e il python3 di Apple possono scrivere xcrun_db, anche nelle stanze chiuse.
+        # S22c: una provvisoria dove il git e il python3 di Apple possono scrivere xcrun_db nel recinto della casa.
         return self.a.lancia(self.script, *opzioni, str(self.progetto), extra={**FIRMA, "TMPDIR": str(self.a.dir)})
 
     def lasciati(self, temporanea: Path) -> list[str]:
@@ -818,7 +818,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.git("checkout", "-q", "-b", "lavoro")
         esito = self.concluso_con_avviso(OPZIONE)  # nessun messaggio di errore
         self.assertIn("Prima guarda l'elenco qui sopra", esito.stdout)
-        self.assertEqual(esito.stderr, "")
+        self.assertEqual(nel_recinto.senza_appunto_di_apple(esito.stderr), "")
 
     def test_con_origin_gia_presente_resta_fatto(self):
         self.git("checkout", "-q", "-b", "lavoro")
