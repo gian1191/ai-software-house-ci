@@ -62,6 +62,34 @@ class TestLucchettoAllAvvio(unittest.TestCase):
         self.assertEqual(uscita.returncode, 0, uscita.stderr)
         self.assertNotIn("lucchetto", uscita.stderr)
 
+    def test_acceso_da_fuori_dice_solo_se_la_copia_non_va(self):
+        """G57b: la copia sta in .git/hooks/casa; la giudica tools/hooks/lucchetto_fuori.py."""
+        fuori = self.root / ".git" / "hooks" / "casa"
+        finto = self.root.parent / "x" / "hooks" / "casa"
+        for cartella in (fuori, finto):
+            cartella.mkdir(parents=True)
+        (finto / "pre-push").write_text("#!/bin/sh\n")
+        (finto / "pre-push").chmod(0o755)
+        for percorso in (fuori, finto, "/non/esiste/hooks/casa", ".git/hooks/casa"):  # vuota, di altri, che non c'è, storta
+            with self.subTest(percorso):
+                git(self.root, "config", "core.hooksPath", str(percorso))
+                self.assertIn("lucchetto di git è spento", self.start("prova").stderr)
+        shutil.copy(finto / "pre-push", fuori)
+        self.assertIn("lucchetto di git è spento", self.start("prova").stderr)  # ancora scritto storto: .git/hooks/casa
+        git(self.root, "config", "core.hooksPath", str(fuori))
+        (fuori / "pre-push").chmod(0o644)
+        self.assertIn("lucchetto di git è spento", self.start("prova").stderr)
+        (fuori / "pre-push").chmod(0o755)
+        self.assertNotIn("lucchetto", self.start("prova").stderr)
+        (self.root / "tools" / "hooks").mkdir()
+        for nome in ("lucchetto_fuori.py", "comune.py"):
+            shutil.copy(SCRIPT.parent / "hooks" / nome, self.root / "tools" / "hooks" / nome)
+        uscita = self.start("prova")
+        self.assertEqual(uscita.returncode, 0, uscita.stderr)
+        self.assertIn("ATTENZIONE: Il lucchetto dei rami principali", uscita.stderr)
+        self.assertIn("tools/install_git_hooks.sh fuori", uscita.stderr)
+        self.assertEqual(uscita.stdout.strip(), str(self.root / "work" / "prova"))
+
     def test_cartella_gia_pronta_lo_dice_lo_stesso(self):
         self.start("prova")
         uscita = self.start("prova")

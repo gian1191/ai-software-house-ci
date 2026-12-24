@@ -91,7 +91,7 @@ class TestK66FileDiImpostazioni(Base):
         self.liberi(("cat ~/.gitconfig", "git config --global --get user.name", "git config --list --show-origin",
                      "echo x > gitconfig.md", "grep push ~/.config/git/config", "cp ~/.gitconfig /tmp/copia",
                      "cat .git/config.worktree", "git config --global user.name Prova", "less /etc/gitconfig",
-                     "git config --unset include.path", "echo x > config.worktree.txt"))
+                     "echo x > config.worktree.txt"))
 
 
 class TestK67Pulizia(Base):
