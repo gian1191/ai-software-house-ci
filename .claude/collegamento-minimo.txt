@@ -754,3 +754,8 @@ docs/guida/02-come-si-usa.md
 tools/oracle_posto.py
 docs/GUIDA_SEMPLICE.md
 docs/architettura/07-novita-reverse-e-controlli.md
+# 24/12/2026 · sessione L418, ordine S22c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tests/test_import_niente_parte.py
+tests/test_import_progetto_storia.py
+tests/test_import_solo_dentro.py
+tests/test_segno_recinto_regola.py
