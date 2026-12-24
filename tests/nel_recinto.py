@@ -79,11 +79,16 @@ def _utenti() -> None:
         raise PermissionError(errno.EPERM, "il sistema non dice quali utenti ci sono") from errore
 
 
+def _terminale() -> None:
+    for canale in os.openpty():
+        os.close(canale)
+
+
 # Le cose che possono mancare, con la prova che lo scopre: i programmi accesi, un server, un recinto dentro il recinto,
 # una cartella che non stia in runs/ (alcune regole della casa lì non valgono), i file con un nome da chiave, l'elenco
-# degli utenti del computer.
+# degli utenti del computer, un terminale finto.
 COSE = {"ps": _ps, "server": _server, "recinto": _recinto, "cartella": _cartella, "chiavi": _chiavi,
-        "utenti": _utenti}
+        "utenti": _utenti, "terminale": _terminale}
 
 
 def _vietata(prova) -> bool:

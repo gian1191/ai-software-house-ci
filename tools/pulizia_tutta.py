@@ -12,6 +12,7 @@ from tools import attese_ferme, cartella_neutra, promozione_giro, pulizia_automa
 from tools import pulizia_non_pronti, pulizia_runs
 from tools import pulizia_sessioni_inutili, pulizia_sessioni_superate, pulizia_superate, tetto_runs
 from tools import allarme_rami_casa, doc_giro_settimanale, pulizia_sessioni_archivia, ramo_cervello
+from tools.hooks import lucchetto_fuori
 
 
 def _fase_sviluppo_rosso(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
@@ -55,6 +56,14 @@ def _fase_allarme_rami(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]
 def _fase_cartella(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     """La cartella condivisa non resta su main: con quel nome l'app attacca la PR 633 a ogni thread."""
     righe = cartella_neutra.passo(cwd, applica=applica)
+    if applica:
+        pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
+def _fase_lucchetto(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """G57b: la copia del lucchetto dei rami fuori dai file del progetto è uguale a quella di main? (dopo la promozione)"""
+    righe = lucchetto_fuori.passo(str(cwd), applica, esegui)
     if applica:
         pulizia_automatica.registra(cwd, righe)
     return righe
@@ -173,7 +182,8 @@ def _fase_guide(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return righe
 
 
-FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), ("cartella condivisa", _fase_cartella), ("secondo cervello", _fase_cervello),
+FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), ("cartella condivisa", _fase_cartella),
+        ("secondo cervello", _fase_cervello), ("lucchetto dei rami", _fase_lucchetto),
         ("sviluppo rosso", _fase_sviluppo_rosso), ("PR superate", _fase_pr_superate), ("rami e PR già in main", _fase_rami_e_pr),
         ("rami locali già in main", _fase_rami_locali), ("rami locali inutili", _fase_rami_inutili),
         ("cartelle runs/ senza ramo", _fase_cartelle_runs), ("ordini non pronti", _fase_non_pronti),
