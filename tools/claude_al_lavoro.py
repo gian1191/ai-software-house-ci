@@ -294,7 +294,8 @@ def publishing(root: Path | None = None) -> dict:
     holder = _lock_holder(root)
     chiuse = pr_chiuse_numeri.numeri()
     waiting = []
-    for line in _git(root, "worktree", "list", "--porcelain").split("\n\n"):
+    # La prima cartella dell'elenco è sempre quella principale: non è un tema, anche se sta sotto un'altra work/.
+    for line in _git(root, "worktree", "list", "--porcelain").split("\n\n")[1:]:
         fields = dict(part.split(" ", 1) for part in line.splitlines() if " " in part)
         path = fields.get("worktree", "")
         if "/work/" not in path:

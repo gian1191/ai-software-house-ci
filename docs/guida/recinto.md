@@ -51,6 +51,8 @@ nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le 
 2. **Se la prova ha bisogno proprio della cosa vera, metti il segno.** Nel recinto si salta e dice perché.
    Fuori gira come sempre. Se le serve solo un file qualunque, dalle un nome che non sembra una chiave
    (`chiave-finta`, `prova.env.txt`): così gira anche nel recinto.
+3. **Non contare sul posto in cui gira la prova.** La cartella provvisoria può stare dentro una cartella `work/`,
+   e `/tmp` è chiusa anche per la shell zsh.
 
 ```python
 from tests.nel_recinto import serve_fuori_dal_recinto

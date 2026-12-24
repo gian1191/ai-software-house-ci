@@ -30,8 +30,9 @@ def partono_nelle_shell(prova, casi):
         with open(git_finto, "w", encoding="utf-8") as f:
             f.write('#!/bin/sh\necho "$*" >> "%s"\n' % registro)
         os.chmod(git_finto, 0o755)
+        # zsh scrive i testi dati con << in TMPPREFIX, di partenza /tmp/zsh, che nel recinto del Mac è chiusa.
         ambiente = dict(os.environ, PATH=finti + os.pathsep + os.environ.get("PATH", ""),
-                        GIT_CEILING_DIRECTORIES=base)
+                        GIT_CEILING_DIRECTORIES=base, TMPPREFIX=os.path.join(base, "zsh"))
         provati = 0
         for comando, shell in casi:
             for nome in filter(shutil.which, shell):

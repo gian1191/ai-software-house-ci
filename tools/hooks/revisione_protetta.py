@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Bash, Read, Edit, Write, NotebookEdit): protegge runs/revisioni, revisore.key e .config/ai-house."""
 import bisect
+import fnmatch
+import itertools
 import os
 import re
 import shlex
@@ -78,10 +80,13 @@ def _libero_ricomposto(comando, cartella):
     """K95c: lo stesso giudizio con le parole protette scritte per intero dove il comando le scrive a pezzi. Si aggiunge
     a quello di prima, quindi può solo fermare di più."""
     testi = {comando}
-    if LANCIA.search(comando):
+    if LANCIA.search(comando) or _lancia_anche(comando):
         testi.add(re.sub(r"\\[nt]", "\n", comando))  # `bash -c $'cd …\ncat …'`: per la shell che parte sono due righe
     try:
-        ricomposti = {_Ricompone(testo, cartella).comando_intero() for testo in testi} - testi
+        letture = {testo: _Ricompone(testo, cartella) for testo in testi}
+        ricomposti = {lettura.comando_intero() for lettura in letture.values()} - testi
+        if PULISCE.search(re.sub(r"[\"'\\]", "", comando)) and _Pulizie(letture[comando].contesto, cartella).giudica(comando):
+            return False  # K95d
     except _TroppoLungo:
         return False
     return all(map(_comando_libero, ricomposti))
@@ -288,13 +293,7 @@ def _solo_testo_per_la_shell(comando):
     lettore = main_protetto._blocchi_della_shell(comando)
     if lettore.dubbio is not None or len(lettore.pila) > 1 or _fine_spezzata(comando, lettore):
         return False
-    aperture = [taglio for taglio in lettore.tagli if taglio[2]]  # una per ogni testo, nello stesso ordine
-    segnati = [(inizio, fine, f"<<.blocco{n}.") for n, (inizio, fine, _) in enumerate(aperture)]
-    pezzi, da = [], 0
-    for inizio, fine, al_posto in sorted([*segnati, *(t for t in lettore.tagli if not t[2]), *lettore.commenti]):
-        pezzi += [comando[da:inizio], al_posto]
-        da = fine
-    testo = re.sub(r"(\\\\)|\\\n", lambda trovato: trovato.group(1) or "", "".join([*pezzi, comando[da:]]))
+    testo = _segna_i_blocchi(comando, lettore)
     if any(r.search(t) for r in (RIDEFINITO, RIDEFINISCE, CAMBIA_LE_OPZIONI) for t in (testo, re.sub(r"[\"'\\]", "", testo))):
         return False  # `git() { sh; }`: il testo non lo legge più git
     if "$'" in testo and "\\'" in testo:
@@ -303,6 +302,17 @@ def _solo_testo_per_la_shell(comando):
     if any(_la_shell_ci_guarda(*lettore.blocchi[n][1:]) for n in pericolosi):
         return False
     return not _annidati_incerti(testo, lettore.blocchi, main_protetto) and _solo_testo(testo, pericolosi, main_protetto)
+
+
+def _segna_i_blocchi(comando, lettore):
+    """Il comando senza note; al posto di ogni testo incorporato c'è il suo numero (`<<.blocco0.`)."""
+    aperture = [taglio for taglio in lettore.tagli if taglio[2]]  # una per ogni testo, nello stesso ordine
+    segnati = [(inizio, fine, f"<<.blocco{n}.") for n, (inizio, fine, _) in enumerate(aperture)]
+    pezzi, da = [], 0
+    for inizio, fine, al_posto in sorted([*segnati, *(t for t in lettore.tagli if not t[2]), *lettore.commenti]):
+        pezzi += [comando[da:inizio], al_posto]
+        da = fine
+    return re.sub(r"(\\\\)|\\\n", lambda trovato: trovato.group(1) or "", "".join([*pezzi, comando[da:]]))
 
 
 def _fine_spezzata(comando, lettore):
@@ -570,10 +580,24 @@ PASSA_AD_ALTRI = re.compile(r"\b(?:xargs|parallel|read|mapfile|readarray)\b")
 TROVA_E_PASSA = re.compile(PASSA_AD_ALTRI.pattern + r"|-exec|-ok|[$<]\(|`")
 MESSAGGI = {"gh", *(f"git {nome}" for nome in GIT_CON_MESSAGGIO)}
 LANCIA = re.compile(r"(?<![\w.-])(?:(?:ba|z|k|da)?sh(?![\w.-])|eval\b)")
+# K95d: chi non è una di quelle shell ma esegue un testo; e awk, perl… quando il loro programma ne fa partire un altro
+LANCIA_ANCHE = re.compile(r"(?<![\w.-])(?:(?:a|c|tc|fi|mk)sh(?![\w.-])|(?:trap|flock|watch|parallel)\b|"
+                          r"(?:script|su) +(?:[^\s;|&]+ +)?-)")
+LANCIA_DA_DENTRO = (
+    (re.compile(r"(?<![\w.-])[gmn]?awk(?![\w.-])"), re.compile(r"\bsystem\b|\bgetline\b|\|\s*\\?\"")),
+    (re.compile(r"(?<![\w.-])(?:perl|ruby)(?![\w.-])"), re.compile(r"\b(?:system|exec|qx|open|popen|spawn)\b|`")),
+    (re.compile(r"(?<![\w.-])(?:python[\d.]*|node)(?![\w.-])"), re.compile(r"\b(?:system|popen|exec\w*|spawn\w*|call|check_\w+|run)\(", re.I)),
+)
 # i nomi che find, grep e rg cercano da soli: con `strada` contano anche le cartelle
-DA_CERCARE = re.compile(r"(?:(?P<nome>-i?name)|--include|(?P<strada>-i?(?:path|wholename|(?P<regola>regex))|-g|--i?glob))[ \t=]+\Z")
+DA_CERCARE = re.compile(r"(?:(?P<nome>-i?name)|--include|(?P<tipo>--type-add)|(?P<strada>-i?(?:path|wholename|(?P<regola>regex))|-g|--i?glob))[ \t=]+\Z")
 PASSI = 1_000_000  # circa due secondi di conti: il guardiano ne ha otto
 SEGNI = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?P<taglio>[;|&\n(`])", re.S)
+
+
+def _lancia_anche(comando):
+    """K95d: il comando può far eseguire un testo fra apici anche senza una shell: con `trap` e simili, o con awk e perl."""
+    return bool(LANCIA_ANCHE.search(comando)) or any(
+        (trovato := programma.search(comando)) and lancia.search(comando, trovato.end()) for programma, lancia in LANCIA_DA_DENTRO)
 
 
 class _TroppoLungo(Exception):
@@ -823,7 +847,9 @@ class _Ricompone:
         self.inizi = [t.start() for t in self.parole]
         self.chiude, self.apre = self.coppie()
         self.incollati = _testi_incollati(comando)
-        self.esegue, self.passa = LANCIA.search(_senza_messaggi_incorporati(comando)), PASSA_AD_ALTRI.search(comando)
+        senza = _senza_messaggi_incorporati(comando)
+        self.esegue, self.passa = LANCIA.search(senza), PASSA_AD_ALTRI.search(comando)
+        self.esegue_anche = _lancia_anche(senza)
         self.separa = [t.end() for t in re.finditer(r"[;|&\n(`]", comando)]
         self.tagli = [t.start() for t in SEGNI.finditer(comando) if t["taglio"]]
         self.virgolette = [t.span() for t in SEGNI.finditer(comando)]  # fra i segni, contano quelli lunghi: i testi fra apici
@@ -973,11 +999,12 @@ class _Ricompone:
         """Il nome intero da scrivere accanto alla parola `i`, o "" se la parola non può essere un percorso protetto."""
         parola, punto = self.parole[i], self.parole[i].start()
         esiti = self.esiti(parola)
-        if CHIAVE in esiti or self.nome_cercato(parola):
-            return CHIAVE
+        cercato = self.nome_cercato(parola)
+        if CHIAVE in esiti or cercato:
+            return cercato or CHIAVE
         if not esiti:
             return ""
-        solo_scritto = self.solo_scritto(parola)
+        solo_scritto = self.solo_scritto(parola, NON_LEGGE_DENTRO if CARTELLA in esiti else SOLO_LETTURA)
         if CARTELLA in esiti:
             solo_testo = solo_scritto and parola.span() not in self.virgolette  # `"$HOME/.config"` da sola è un percorso
             prende = self.programmi(punto) & PRENDE_CARTELLE if solo_testo else not self.solo(punto, NON_LEGGE_DENTRO)
@@ -988,18 +1015,23 @@ class _Ricompone:
         return FOGLI if scrive or not self.solo(punto, SOLO_LETTURA) else ""
 
     def nome_cercato(self, parola):
-        """`find ~ -name '*.key'`: il nome può essere quello della chiave e si cerca da una cartella che la contiene."""
-        attaccato = re.match(r"--[a-z]+=", parola.group())
+        """`find ~ -name '*.key'`: il nome può essere quello della chiave e si cerca da una cartella che la contiene.
+        Dà quello che si scrive accanto alla parola, o ""."""
+        attaccato = re.match(r"--[a-z-]+=", parola.group())
         da = attaccato.end() if attaccato else 0
         opzione = DA_CERCARE.search(self.comando[max(parola.start() - 40, 0):parola.start() + da])
         if not opzione:
-            return False
+            return ""
         fissi = "".join(a[1] if a[0] == "=" else "\0" for a in self.atomi(parola, da))
+        if opzione["tipo"]:
+            fissi = fissi.rpartition(":")[2]  # `rg --type-add 'nome:*.key'`
         pezzi = re.split("[.\0]+" if opzione["regola"] else "\0", fissi)
         dove = [f"/{CARTELLA_CHIAVE}/{CHIAVE}" if opzione["strada"] else CHIAVE]
         if opzione["nome"] and TROVA_E_PASSA.search(self.comando):
             dove += CARTELLA_CHIAVE.split("/")  # `find ~ -name 'ai-h*' -exec grep -r . {} +`
-        return sum(map(len, pezzi)) > 2 and any(all(p in nome for p in pezzi) for nome in dove) and self.parte_da_sopra()
+        if sum(map(len, pezzi)) < 3 or not any(all(p in nome for p in pezzi) for nome in dove) or not self.parte_da_sopra():
+            return ""
+        return f" --file={CHIAVE}" if opzione["tipo"] else CHIAVE  # il nome di un tipo da solo sembrerebbe il testo da cercare
 
     def parte_da_sopra(self):
         """Il comando nomina una cartella che contiene quella della chiave, o una che non si sa (`find $X`), o ci sta dentro."""
@@ -1017,13 +1049,20 @@ class _Ricompone:
         arrivi = [_normale([*base, ("=", "/"), *percorso]) for base in self.contesto.basi]
         return any(arrivo in sopra or _solo_in_su(arrivo) for arrivo in arrivi)
 
-    def solo_scritto(self, parola):
+    def solo_scritto(self, parola, leggono):
         """In mezzo a un testo fra apici, o incorporato, `runs/*` è quasi sempre solo testo. Non lo è se il testo lo può
-        eseguire una shell: il comando ne nomina una, e il testo non è il messaggio di git o di gh."""
+        eseguire una shell: il comando ne nomina una, e il testo non è il messaggio di git o di gh. Con `trap '…'` e simili
+        (K95d) resta libero un testo che comincia con un programma di `leggono`, come `watch 'ls cartella'`."""
         taglio = bisect.bisect_left(self.tagli, parola.start())
         inizio = self.tagli[taglio - 1] + 1 if taglio else 0
-        if self.esegue and _nome_del_programma(self.comando[inizio:min(parola.start(), inizio + 300)]) not in MESSAGGI:
+        messaggio = _nome_del_programma(self.comando[inizio:min(parola.start(), inizio + 300)]) in MESSAGGI
+        if self.esegue and not messaggio:
             return False
+        if self.esegue_anche and not messaggio:
+            apice = re.compile("[\"']").search(self.comando, inizio, parola.start())
+            da = max(max(self.davanti(parola.start())), apice.end() if apice else 0)
+            if _nome_del_programma(self.comando[da:parola.start()]) not in leggono - {"="}:
+                return False
         numero = bisect.bisect_right(self.virgolette, (parola.start(), len(self.comando))) - 1
         if numero >= 0 and parola.end() <= self.virgolette[numero][1]:
             return True
@@ -1089,6 +1128,387 @@ def _nome_del_programma(davanti):
     if not parole:
         return "="
     return " ".join(parole[:2]) if parole[0] == "git" else os.path.basename(parole[0])
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# K95d: le pulizie. Un comando può cambiare o cancellare i fogli senza nominarli, se lavora su tutta `runs` o su una cartella
+# che la contiene. È una lettura in più, che può solo fermare: guarda i comandi uno per uno, che cosa fanno di quella
+# cartella e a chi passano i nomi che ci trovano. Le variabili e le cartelle sono quelle del `_Contesto` di K95c.
+# ---------------------------------------------------------------------------------------------------------------
+# senza una di queste parole il comando non cancella niente: non serve leggerlo
+PULISCE = re.compile(r"(?<![\w.-])(?:s?rm|trash|mv|rsync|zip|g?xargs|parallel|read|mapfile|readarray)(?![\w.-])|"
+                     r"--remove|-delete|-exec|-ok|[$<]\(|`|\|")
+CANCELLANO = {"rm", "srm", "trash"}
+# questi cancellano quello che hanno copiato, con un'opzione
+TOLGONO = {"tar": re.compile("--remove"), "zip": re.compile("--move|-[a-z]*m"), "rsync": re.compile("--remove-source")}
+RICORSIVO = re.compile(r"-[A-QS-Za-qs-z]*[rR][A-Za-z]*|--recursive")
+FONTI = {"find", "ls", "du", "echo", "printf", "git grep", "git ls-files", *GREP}  # stampano nomi che un altro può ricevere
+LANCIANO = {"sudo", "doas", "env", "nohup", "timeout", "gtimeout", "nice", "stdbuf", "setsid", "exec", "noglob", "coproc"}
+VALORE_DI_CHI_LANCIA = re.compile(r"-[ugCks]")
+PASSANO = {"xargs", "gxargs", "parallel"}
+VALORE_DI_XARGS = re.compile(r"-[InPdLsEJRajS]|--(?:max-(?:args|procs|lines|chars)|delimiter|arg-file|jobs)")
+RIEMPIONO = {"read", "mapfile", "readarray"}
+UNA_SHELL = re.compile(r"(?:ba|z|k|da|a|c|tc|fi|mk)?sh|\$\{?(?:SHELL|BASH|0)\}?")
+ESEGUONO = re.compile(UNA_SHELL.pattern + r"|\.|source|eval|trap|watch|su|script|flock")
+HANNO_UN_PROGRAMMA = re.compile(r"[gmn]?awk|perl|ruby|node|python[\d.]*")  # il comando sta in un testo del loro programma
+TESTO_DENTRO = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'|`([^`]*)`", re.S)
+NON_TOCCANO = SOLO_LETTURA | NON_LEGGE_DENTRO | FONTI | RIEMPIONO | {
+    "", "sort", "uniq", "tr", "column", "nl", "tac", "basename", "dirname", "realpath", "md5sum", "sha256sum", "shasum", "md5",
+    "case", "done", "sleep", "exit", "set", "tree", "git add"}
+APRONO, CHIUDONO = {"for", "select", "while", "until", "if", "case", "{"}, {"done", "fi", "esac", "}"}
+ANNIDATO = re.compile(r"(\$__annidato(\d+)__)")  # il segno che main_protetto lascia al posto di `$(…)`
+QUI = re.compile(r"\s*(?:pwd(?: -[LP])?|git rev-parse --show-toplevel)\s*")
+NOME_CERCATO = re.compile(r"-i?(?:name|path|wholename|(?P<regola>regex))")
+SOLO_ALCUNI = re.compile(r"(?:--include|-g|--i?glob)(?:[= ]|(?<=-g))([^!\s]\S*)|(?:-t|--type)[= ]?(\w+)(?!\S)")
+SENZA_RUNS = re.compile(r"--exclude-dir[= ]\S*runs|(?:!|-not) -\w+ \S*runs[/*]*(?!\S)|"
+                        r"runs[/*]*(?: -\w+)*? -prune|(?:-g|--glob)[= ]?!\S*runs")
+
+
+class _Comando(NamedTuple):
+    """Un comando solo: le parole senza apici e com'erano scritte, le porte (`>`, `<`, `<<`) e il segno che viene dopo."""
+    parole: list
+    grezze: list
+    porte: list
+    dopo: str
+
+    def tratto(self, da, a=None):
+        return self._replace(parole=self.parole[da:a], grezze=self.grezze[da:a])
+
+    def nome(self):
+        nome = os.path.basename(self.parole[0]) if self.parole else ""
+        return " ".join([nome, *self.parole[1:2]]) if nome == "git" else nome
+
+    def scritto(self):
+        """Tutto quello che c'è scritto, anche i file delle porte."""
+        return " ".join([*self.grezze, *(file for _, file, _ in self.porte)])
+
+
+def _senza_chi_lancia(comando):
+    """Il comando vero, senza quello che ha davanti: `do`, `X=1`, `sudo`, `timeout 5`…"""
+    i, lanciato = 0, False
+    for i, (prima, parola) in enumerate(zip(["", *comando.parole], [*comando.parole, ""])):
+        nome = os.path.basename(parola)
+        lanciato = lanciato or nome in LANCIANO
+        sua = lanciato and (re.match(r"-|\d", parola) or VALORE_DI_CHI_LANCIA.fullmatch(prima))  # un'opzione di `sudo`
+        if not (sua or nome in LANCIANO | PAROLE_DAVANTI or VALORE.fullmatch(parola)):
+            break
+    return comando.tratto(i)
+
+
+def _dopo_xargs(comando):
+    """Il comando che xargs lancia; vuoto se non c'è (allora xargs stampa e basta)."""
+    i = 1
+    while comando.parole[i:i + 1] and comando.parole[i][:1] == "-":
+        i += 2 if VALORE_DI_XARGS.fullmatch(comando.parole[i]) else 1
+    return _senza_chi_lancia(comando.tratto(i))
+
+
+def _lanciati(comando):
+    """I comandi che find (`-exec`, `-ok`) e xargs fanno partire."""
+    if comando.nome() in PASSANO:
+        return [_dopo_xargs(comando)]
+    if comando.nome() != "find":
+        return []
+    inizi = [i + 1 for i, parola in enumerate(comando.parole) if parola.startswith(("-exec", "-ok"))]
+    fini = [i for i, parola in enumerate(comando.parole) if parola in (";", "+")] + [len(comando.parole)]
+    return [_senza_chi_lancia(comando.tratto(da, next(a for a in fini if a >= da))) for da in inizi]
+
+
+def _apre_o_chiude(aperti, segno):
+    """Tiene il conto dei cicli e delle parentesi ancora aperti."""
+    if segno in APRONO or segno == "(":
+        aperti.append(segno)
+    elif aperti and (aperti[-1] == "(" if segno == ")" else segno in CHIUDONO):  # non la `)` di `case … in a)`
+        aperti.pop()
+
+
+def _periodi(letti):
+    """Per ogni comando il numero del suo periodo: vanno insieme i comandi uniti da `|`, di un ciclo o fra parentesi."""
+    numeri, numero, aperti = [], 0, []
+    for grezze, _, dopo in letti:
+        for segno in (*itertools.takewhile((APRONO | CHIUDONO | PAROLE_DAVANTI).__contains__, grezze), dopo):
+            _apre_o_chiude(aperti, segno)
+        numeri.append(numero)
+        numero += not aperti and dopo not in ("|", "|&", ")")
+    return numeri
+
+
+def _puo_essere_una_cartella(cercato):
+    return any(fnmatch.fnmatchcase(nome, cercato.casefold()) for nome in FOGLI.split("/"))
+
+
+def _puo_essere_un_foglio(cercato):
+    """Il nome cercato può essere quello di un foglio (`<tema>.json`, `<tema>.ok`) o di una delle sue due cartelle."""
+    coda = re.split(r"[]*?[{}()|\\$]", cercato.casefold())[-1]
+    return _puo_essere_una_cartella(cercato) or any(fine.endswith(coda) or coda.endswith(fine) for fine in (".json", ".ok"))
+
+
+def _find_trova_i_fogli(parole):
+    """Vero se una delle scelte di find (quelle divise da `-o`) può prendere un foglio o una delle sue due cartelle."""
+    scelte = [[]]
+    for parola in parole:
+        scelte += [[]] if parola in ("-o", "-or", ",") else []
+        scelte[-1].append(parola)
+    return any(map(_scelta_di_find, scelte))
+
+
+def _scelta_di_find(parole):
+    cartelle = ("-type", "d") in zip(parole, parole[1:])
+    adatto = _puo_essere_una_cartella if cartelle else _puo_essere_un_foglio
+    nomi = [(trovato["regola"], cercato) for prima, opzione, cercato in zip(["", *parole], parole, parole[1:])
+            if (trovato := NOME_CERCATO.fullmatch(opzione)) and prima not in ("!", "-not")]
+    if cartelle and "-empty" in parole:
+        return False  # una cartella vuota non ha fogli
+    return all(adatto(cercato.rstrip("$").replace("\\.", ".") if regola else cercato) for regola, cercato in nomi)
+
+
+def _grep_guarda_i_fogli(comando):
+    """Vero se `--include`, `-g` e `-t` lasciano passare i fogli."""
+    solo = [trovato.groups() for trovato in SOLO_ALCUNI.finditer(" ".join(comando.parole))]
+    return not solo or any(tipo in ("json", "all") if tipo else _puo_essere_un_foglio(nome) for nome, tipo in solo)
+
+
+class _Pulizie:
+    """Cerca chi cancella o cambia tutta la cartella che contiene i fogli."""
+
+    def __init__(self, contesto, cartella):
+        self.contesto = contesto
+        contesto.passi = PASSI  # un conto nuovo: questa è un'altra lettura
+        self.case = contesto.basi[:1]  # dove possono stare i fogli
+        if os.path.isdir(cartella):  # si sa dove siamo: contano solo le cartelle che i fogli li hanno davvero
+            vicine = {os.path.abspath(cartella), os.path.dirname(os.path.dirname(_QUI))}
+            while nuove := {os.path.dirname(v) for v in vicine} - vicine:
+                vicine |= nuove
+            self.case = [_normale(_atomi_fissi(v)) for v in vicine if os.path.isdir(os.path.join(v, FOGLI))]
+
+    # -- le cartelle
+
+    def sopra(self, percorso):
+        """Il percorso è una cartella che contiene `runs`, o ci sta sopra."""
+        in_su = [[*PUNTO * 2, *[("=", "/"), *PUNTO * 2] * quante] for quante in range(4)]  # `..`, `../..`
+        for casa in self.case:
+            intero = casa[len(percorso):][:1] in ([], [("=", "/")])
+            if (casa[:len(percorso)] == percorso and (intero or not percorso)) or (not casa and percorso in [[("=", CASA)], *in_su]):
+                return True
+        return False
+
+    def dove(self, grezza, basi):
+        """"runs" se la parola è la cartella `runs`, "sopra" se la contiene, "jolly" se è un `*` che la prende, o ""."""
+        atomi = _atomi(grezza)
+        strade = [atomi] if atomi else []
+        if atomi and atomi[0][0] == "$":
+            strade += [[*valore, *atomi[1:]] for valore in self.contesto.valori.get(atomi[0][1], ()) if valore]
+        esiti = {self.dove_da(_normale([*base, *[("=", "/")] * bool(base), *strada]))
+                 for strada in strade for base in ([[]] if _assoluta(strada) else basi)}
+        return next((esito for esito in ("runs", "sopra", "jolly") if esito in esiti), "")
+
+    def dove_da(self, percorso):
+        def prende(atomi, quanti, ovunque):
+            confronto = _Confronto("runs", self.contesto, ovunque=ovunque, in_fondo=True)
+            return any(certo and scritti >= quanti for certo, scritti in confronto.arrivi(atomi))
+
+        temporanea = percorso[:4] == _atomi_fissi("tmp/") and not any(casa[:4] == percorso[:4] for casa in self.case)
+        if prende(percorso, 2, True) and not temporanea:
+            return "runs"
+        if self.sopra(percorso):
+            return "sopra"
+        taglio = len(percorso) - (percorso[::-1] + [("=", "/")]).index(("=", "/"))
+        return "jolly" if prende(percorso[taglio:], 0, False) and self.sopra(percorso[:max(taglio - 1, 0)]) else ""
+
+    def basi_dei(self, comandi):
+        """Per ogni comando le cartelle dove può essere la shell. Dopo `cd x && …` è una sola: se `cd` non riesce, il resto
+        non parte."""
+        certa, prima, tutte = None, "", []
+        for comando in comandi:
+            certa = certa if prima in ("&&", "|") else None
+            tutte.append(certa or self.contesto.basi)
+            if comando.nome() in ("cd", "pushd", "popd"):
+                chiaro = [p[:1] == "-" for p in comando.parole[1:]] == [False]
+                certa = self.entra(comando.grezze[1], tutte[-1]) if chiaro and prima[:1] != "|" and comando.dopo == "&&" else None
+            prima = comando.dopo
+        return tutte
+
+    def entra(self, grezza, basi):
+        dove = _atomi(grezza)
+        return [_normale([*base, *[("=", "/")] * bool(base), *dove]) for base in ([[]] if _assoluta(dove) else basi)]
+
+    # -- i comandi
+
+    def giudica(self, testo, riceve=lambda: False, giro=0, blocchi=None, alla_shell=False):
+        """Vero se il testo, eseguito da una shell, tocca i fogli. `riceve()` dice se quello che stampa va a chi li tocca.
+        `blocchi` sono i testi incorporati, se il comando che ha dentro questo li ha già tolti; con `alla_shell` quello che
+        stampa è a sua volta un comando (`eval "$(…)"`)."""
+        if giro > 9:
+            raise _TroppoLungo
+        self.contesto.paga(10 + len(testo))
+        from tools.hooks import main_protetto
+        eseguiti = []
+        if blocchi is None:
+            lettore = main_protetto._blocchi_della_shell(testo)
+            testo, blocchi = _segna_i_blocchi(testo, lettore), lettore.blocchi
+            for _, parola, corpo in blocchi:
+                if _la_shell_ci_guarda(parola, corpo):  # la shell esegue i `$(…)` del testo
+                    eseguiti += main_protetto._annidati(re.sub(r"[\"']", " ", corpo), main_protetto._chiusura_della_shell)[1]
+        fuori, dentro = main_protetto._annidati(testo, main_protetto._chiusura_della_shell)
+        letti = _comandi_della_shell(fuori)
+        if letti is None:
+            return False  # un apice che non si chiude: la shell non parte
+        for n, interno in enumerate(dentro):
+            if QUI.fullmatch(interno):
+                self.contesto.valori.setdefault(f"__annidato{n}__", {})[tuple(PUNTO)] = None
+        interi = [_Comando([main_protetto._parola_senza_apici(g) for g in comando[0]], *comando) for comando in letti]
+        testo_letto = _Testo(self, interi, _periodi(letti), dentro, blocchi, riceve, giro, alla_shell)
+        return any(map(testo_letto.colpevole, range(len(interi)))) or any(self.giudica(t, giro=giro + 1) for t in eseguiti)
+
+    def cancella(self, comando, basi):
+        """`rm -r runs`, `mv runs altrove`, `rsync --delete vuota/ runs/`, `find runs -delete`: lo fa da solo."""
+        nome, luoghi = comando.nome(), [self.dove(g, basi) for g in comando.grezze[1:]]
+        if nome in CANCELLANO:
+            return any(luogo and (luogo != "jolly" or any(map(RICORSIVO.fullmatch, comando.parole))) for luogo in luoghi)
+        if nome == "mv":  # l'ultima parola è dove si sposta, se non lo dice `-t`; `mv runs{,.x}` è una parola sola
+            tutte = len(luoghi) == 1 or any(p.startswith(("-t", "--target")) for p in comando.parole)
+            return any(luoghi if tutte else luoghi[:-1])
+        if nome in TOLGONO:
+            svuota = nome == "rsync" and any(p.startswith("--del") for p in comando.parole)  # toglie da dove scrive
+            return any(luoghi[-1:] if svuota else luoghi) and (svuota or any(map(TOLGONO[nome].match, comando.parole)))
+        return nome == "find" and not self.innocuo(comando) and self.trova(comando, basi)
+
+    def trova(self, comando, basi):
+        """Il comando stampa (o dà a un altro) i nomi di quello che c'è in `runs`."""
+        nome = comando.nome()
+        if nome not in FONTI:
+            return False
+        percorsi, resto = self.percorsi(comando, nome)
+        luoghi = {self.dove(g, basi) for g in percorsi} - {""}
+        if nome not in GREP | {"find", "du"}:  # git conosce solo i file che segue, `ls` e `echo` non scendono nelle cartelle
+            return "runs" in luoghi or ("jolly" in luoghi and nome[:3] != "git")
+        if "runs" not in luoghi and (not luoghi or SENZA_RUNS.search(" ".join(comando.parole))):
+            return False
+        return _find_trova_i_fogli(resto) if nome == "find" else _grep_guarda_i_fogli(comando)
+
+    def percorsi(self, comando, nome):
+        """Le parole che sono cartelle da guardare (senza, è quella dove siamo) e, per find, quello che viene dopo."""
+        parole, grezze = comando.parole, comando.grezze
+        if nome == "find":
+            da = next((i for i, p in enumerate(parole) if i and not re.fullmatch(r"-[HLPEXdsx]+|-O\d", p)), len(parole))
+            a = next((i for i in range(da, len(parole)) if parole[i][:1] in ("-", "(", "!", ",")), len(parole))
+            return grezze[da:a] or ["."], parole[a:]
+        if nome in GREP:
+            lettura = _Lettura(parole, grezze, 1, OPZIONI.get(nome, OPZIONI["grep"]))
+            nude = lettura.nude if lettura.espressione else lettura.nude[1:]
+            ricorsivo = nome == "rg" or any(map(RICORSIVO.fullmatch, parole))
+            # rg da solo salta quello che git non segue, e `runs` è fra quello
+            nascosti = nome != "rg" or any(re.match(r"-[a-z]*u|--no-ignore", p) for p in parole)
+            return [g for g in [grezze[i] for i in nude] or ["."] * ricorsivo if nascosti or "runs" in g], []
+        scritti = [pezzo for g, p in zip(grezze[1:], parole[1:]) if p[:1] != "-" for pezzo in g.replace("\\n", " ").split()]
+        return scritti or ["."] * (nome in ("ls", "du")), []
+
+    def innocuo(self, comando):
+        """Il comando, se riceve il nome di un foglio, lo legge e basta. Un programma che non si conosce non è innocuo."""
+        nome, parole = comando.nome(), comando.parole
+        if any(">" in segno and re.search(r"\$|\{\}", file) for segno, file, _ in comando.porte):
+            return False
+        if nome == "find":
+            return "-delete" not in parole and all(self.innocuo(c) for c in _lanciati(comando) if "{}" in c.scritto())
+        if nome in PASSANO:
+            return all(map(self.innocuo, _lanciati(comando)))
+        if nome == "sed":
+            return not any(re.match(r"-[A-Za-z]*i|--in-place", p) for p in parole)
+        if nome == "tar":
+            return not any(p.startswith("--remove") for p in parole)
+        if nome.endswith("awk"):
+            return not re.search(r"system|inplace|>|\|", " ".join(parole))
+        if UNA_SHELL.fullmatch(nome) and len(parole) > 2:
+            comandi = _comandi_della_shell(parole[2])
+            return comandi is not None and parole[1][-1:] == "c" and all(
+                self.innocuo(_senza_chi_lancia(_Comando([re.sub(r"[\"'\\]", "", g) for g in c[0]], *c))) for c in comandi)
+        return nome in NON_TOCCANO
+
+
+class _Testo:
+    """Un testo letto come lo legge la shell: i suoi comandi, a periodi, con i testi e i comandi che hanno dentro."""
+
+    def __init__(self, pulizie, interi, periodi, dentro, blocchi, riceve, giro, alla_shell):
+        self.pulizie, self.interi, self.periodi, self.dentro = pulizie, interi, periodi, dentro
+        self.blocchi, self.riceve, self.giro, self.alla_shell = blocchi, riceve, giro, alla_shell
+        self.comandi = [_senza_chi_lancia(c) for c in interi]
+        self.basi = pulizie.basi_dei(self.comandi)
+
+    def colpevole(self, n):
+        """Il comando `n` tocca i fogli: da solo, con quello che stampa, con un `$(…)` o con un testo che fa eseguire."""
+        comando, basi, giudica = self.comandi[n], self.basi[n], self.pulizie.giudica
+        in_fila = [comando, *(c for primo in _lanciati(comando) for c in (primo, *_lanciati(primo)))]
+        if any(self.pulizie.cancella(c, basi) for c in in_fila) or (self.pulizie.trova(comando, basi) and self.passa(n)):
+            return True
+        esegue = bool(ESEGUONO.fullmatch(comando.nome()))
+        for segno, interno in self.annidati(self.interi[n].scritto()):
+            if giudica(interno, lambda s=segno: self.usa(n, s), self.giro + 1, self.blocchi, esegue):
+                return True
+        testi = [testo for c in in_fila for testo in self.eseguiti(c, n)]
+        return any(giudica(testo, lambda: self.passa(n), self.giro + 1) for testo in testi)
+
+    def annidati(self, scritto):
+        """I `$(…)` di un pezzo di testo: il segno al loro posto e che cosa c'era. Un segno che qui non c'è era di un altro."""
+        trovati = [(segno, int(numero)) for segno, numero in ANNIDATO.findall(scritto)]
+        return [(segno, self.dentro[numero]) for segno, numero in trovati if numero < len(self.dentro)]
+
+    def passa(self, n):
+        """I nomi che il comando `n` stampa finiscono a un comando che può cambiare quei file."""
+        self.pulizie.contesto.paga(5 * len(self.comandi))
+        periodo = [k for k, numero in enumerate(self.periodi) if numero == self.periodi[n]]
+        # i fogli dove i nomi restano scritti (`> elenco`, `| tee elenco`), e chi viene dopo e li apre
+        elenchi = [(k, file) for k in periodo for segno, file, _ in self.comandi[k].porte if ">" in segno]
+        elenchi += [(k, file) for k in periodo if self.comandi[k].nome() == "tee" for file in self.comandi[k].parole[1:]]
+        aperti = any(self.usa_il_nome(dopo, file) for k, file in elenchi if not re.match(r"/dev/|\d|-|$", file)
+                     for dopo in range(k + 1, len(self.comandi)))
+        return aperti or any(map(self.li_tocca, periodo)) or self.riceve()
+
+    def li_tocca(self, k):
+        """Il comando `k` riceve dei nomi (da xargs, da una variabile, come testo da eseguire) e non li legge soltanto."""
+        comando = self.comandi[k]
+        nome = comando.nome()
+        riceve = nome in PASSANO or UNA_SHELL.fullmatch(nome) or HANNO_UN_PROGRAMMA.fullmatch(nome) or re.search(
+            r"\$(?!__)|\{\}", comando.scritto())
+        return bool(riceve) and not self.pulizie.innocuo(comando)
+
+    def usa(self, n, segno):
+        """Il comando `n` ha dentro `$(…)`: dove vanno i nomi che stampa."""
+        intero = self.interi[n]
+        nomi = [assegna[1] for g in intero.grezze if segno in g and (assegna := VALORE.fullmatch(g))]
+        if self.comandi[n].nome() in RIEMPIONO:
+            nomi += self.comandi[n].parole[1:]
+        scritti = [segno + nome for nome in nomi for segno in ("$", "${")]
+        for k in range(n + 1, len(self.comandi)) if scritti else ():
+            if any(self.usa_il_nome(k, s) or (s in self.interi[k].scritto() and self.passa(k)) for s in scritti):
+                return True
+        return not self.pulizie.innocuo(self.comandi[n]) or self.passa(n)
+
+    def usa_il_nome(self, k, nome):
+        """Il comando `k` nomina la variabile (o il foglio con l'elenco) e non legge soltanto."""
+        scritto = self.interi[k].scritto()
+        nominato = nome in scritto or any(nome in interno for _, interno in self.annidati(scritto))
+        return nominato and not self.pulizie.innocuo(self.comandi[k])
+
+    def eseguiti(self, comando, n):
+        """I testi che il comando fa eseguire: `sh -c '…'`, `trap '…'`, `awk '… system("…")'`, `sh <<EOF`, `echo '…' | sh`."""
+        nome = comando.nome()
+        testi = [*comando.parole[1:], *(self.testo_di(file) for _, file, _ in comando.porte)]
+        if ESEGUONO.fullmatch(nome):
+            for numero in "0123456789@*":
+                self.pulizie.contesto.valgono(numero, map(_atomi, comando.grezze[3:]))
+            return [*testi, *(" ".join(comando.parole[da:]) for da in range(1, 5))]  # `watch -n 5 rm …`, `flock foglio rm …`
+        if HANNO_UN_PROGRAMMA.fullmatch(nome):
+            return ["".join(t.groups("")) for testo in testi for t in TESTO_DENTRO.finditer(testo)]
+        alla_shell = self.alla_shell or any(UNA_SHELL.fullmatch(self.comandi[k].nome()) for k in range(n + 1, len(self.comandi))
+                         if self.periodi[k] == self.periodi[n])
+        return testi if alla_shell and nome in ("echo", "printf", "cat") else []
+
+    def testo_di(self, file):
+        """Il testo che arriva da una porta: quello di `<<EOF` o la parola di `<<<`."""
+        blocco = SEGNO_DI_BLOCCO.fullmatch(file)
+        if blocco and int(blocco[1]) < len(self.blocchi):
+            return self.blocchi[int(blocco[1])][2]
+        return re.sub(r"[\"'\\]", "", file)
 
 
 def da_evento(evento):

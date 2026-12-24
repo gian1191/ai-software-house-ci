@@ -680,6 +680,8 @@ tools/misura_rotta.py
 tools/workspace.py
 docs/guida/pezzi-solo-mac.md
 tools/notifica_esito.py
+tools/claude_al_lavoro.py
+tools/pulizia_automatica.py
 tools/sentinella_recinto.py
 tools/pulizia_tutta.py
 tools/ufficio_pubblicazione.py
@@ -708,3 +710,5 @@ tools/pubblico_giro.py
 tools/pulizia_tutta.py
 tools/session_sync.sh
 tools/unione_pr.py
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L398, ordine K95d)
+tools/hooks/revisione_protetta.py
