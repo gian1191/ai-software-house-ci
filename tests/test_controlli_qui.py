@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import ambiente_pulito, controlli_qui, limite_tempo, load_guard, recinto
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -416,6 +417,7 @@ class ScriveLeSueVariabili(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
 class RecintoVeroTest(unittest.TestCase):
     """Il criterio di K53 provato davvero: un progetto finto, le sue prove dentro il recinto del Mac."""
 

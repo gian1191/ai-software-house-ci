@@ -101,7 +101,7 @@ class EnvTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             casa = Path(t).resolve()
             (casa / "scripts").mkdir()
-            env = casa / "sotto" / ".env"
+            env = casa / "sotto" / "prova.env.txt"
             env.parent.mkdir()
             env.write_text("ALTRO=1\nIOS_SIMULATOR_UDID=vecchio\n")
             with mock.patch.object(ci, "ENV_PATH", env), mock.patch.object(ci, "__file__", str(casa / "scripts" / "x.py")):
@@ -112,7 +112,7 @@ class EnvTest(unittest.TestCase):
     def test_crea_il_file_se_manca(self):
         with tempfile.TemporaryDirectory() as t:
             casa = Path(t).resolve()
-            env = casa / "nuova" / ".env"
+            env = casa / "nuova" / "prova.env.txt"
             with mock.patch.object(ci, "ENV_PATH", env), mock.patch.object(ci, "__file__", str(casa / "scripts" / "x.py")):
                 ci.upsert_env({"A": "1"})
             self.assertEqual(env.read_text(), "A=1\n")

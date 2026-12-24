@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import limite_tempo
 
 
@@ -144,6 +145,7 @@ def _leggi_numero(percorso: str) -> int:
     raise AssertionError("il figlio non ha scritto il suo numero")
 
 
+@serve_fuori_dal_recinto("ps")
 class FiglioStaccatoTest(unittest.TestCase):
     def test_figlio_staccato_non_resta_acceso(self):
         with tempfile.TemporaryDirectory() as cartella:
@@ -214,6 +216,12 @@ class RestaAccesoTest(unittest.TestCase):
         self.assertEqual([c.args for c in killpg.call_args_list], [(7, signal.SIGTERM), (7, signal.SIGKILL)])
         self.assertEqual(p.wait.call_count, 2)
 
+    def test_un_dubbio_sui_nati_durante_il_lavoro_e_rosso(self):  # S22: senza programmi veri, gira anche nel recinto
+        with mock.patch.object(limite_tempo, "_dubbi", return_value={77: "sleep"}):
+            codice, scritto, _ = self._scade(return_value=[])
+        self.assertEqual(codice, limite_tempo.CODICE_RESTA_ACCESO)
+        self.assertIn("nati durante il lavoro e senza padre 77 (77 = sleep)", scritto)
+
     def test_segno_nell_ambiente_del_comando(self):
         _, _, popen = self._scade(return_value=[])
         ambiente = popen.call_args.kwargs["env"]
@@ -261,6 +269,7 @@ class ElenchiProcessiTest(unittest.TestCase):
         self.assertEqual(processi.gruppi, {10: 10, 11: 10, 12: 12})
         self.assertIn("pid=,ppid=,pgid=,command=", run.call_args.args[0])
 
+    @serve_fuori_dal_recinto("ps")
     def test_elenco_vero_ha_il_gruppo_di_ogni_processo(self):
         processi = limite_tempo._processi()
         self.assertEqual(set(processi.gruppi), set(processi))
@@ -400,6 +409,7 @@ def _spegni(pid: int) -> bool:
     return vivo
 
 
+@serve_fuori_dal_recinto("ps")
 class NipoteStaccatoTest(unittest.TestCase):
     def _lancia(self, cartella, vita_del_padre, secondi=3):
         file_pid = os.path.join(cartella, "pid")
@@ -486,6 +496,7 @@ CODICE_LASCIA_ACCESO = (
 
 
 class FinitoInTempoTest(unittest.TestCase):
+    @serve_fuori_dal_recinto("ps")
     def test_pezzo_staccato_dopo_prove_finite_in_tempo_viene_fermato(self):
         with tempfile.TemporaryDirectory() as cartella, mock.patch("sys.stderr") as errore:
             file_pid = os.path.join(cartella, "pid")
@@ -497,12 +508,17 @@ class FinitoInTempoTest(unittest.TestCase):
         self.assertEqual(codice, 0)
         self.assertIn(f"Fermato un pezzo staccato rimasto acceso: {pid}", scritto)
 
-    def _finito(self, **finti):
+    def _finito(self, ancora=(66,), **finti):
         with mock.patch.object(limite_tempo, "_rimasti", **finti), \
-                mock.patch.object(limite_tempo, "_ferma_rimasti", return_value=[66]), \
+                mock.patch.object(limite_tempo, "_ferma_rimasti", return_value=list(ancora)), \
                 mock.patch("sys.stderr") as errore:
             codice = limite_tempo._finito(0, 5, "s", {5: "x"})
         return codice, "".join(c.args[0] for c in errore.write.call_args_list)
+
+    def test_pezzo_fermato_si_dice_e_il_codice_resta(self):  # S22: senza programmi veri, gira anche nel recinto
+        codice, scritto = self._finito(ancora=(), return_value=[66, 67])
+        self.assertEqual(codice, 0)
+        self.assertIn("Fermato un pezzo staccato rimasto acceso: 66, 67", scritto)
 
     def test_pezzo_che_non_si_ferma_e_rosso(self):
         codice, scritto = self._finito(return_value=[66])
@@ -970,6 +986,7 @@ STAFFETTA = (
 )
 
 
+@serve_fuori_dal_recinto("ps")
 class LavoroVeroTest(unittest.TestCase):
     def _scade(self, cartella, comando):
         file_pid, aspetta = os.path.join(cartella, "pid"), limite_tempo._aspetta
@@ -1100,6 +1117,7 @@ class LavoroVeroTest(unittest.TestCase):
 
 
 class NomeTest(unittest.TestCase):
+    @serve_fuori_dal_recinto("ps")
     def test_nome_di_un_processo_vero_senza_argomenti(self):
         with subprocess.Popen(["cat", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
             try:

@@ -19,6 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hook_come_processo import RADICE, interpreti, lancia  # noqa: E402
 
+from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 from tools.hooks import cartella_condivisa as guardiano  # noqa: E402
 
 FERMATI = (
@@ -338,6 +339,12 @@ class ScrittureStrane(unittest.TestCase):
         self.fermato("rm -rf ~titolare/Ai-Software-House", variabili=dict(VARIABILI, USER="titolare"))
         self.fermato("rm -rf ~titolare/Ai-Software-House", variabili=dict(VARIABILI, LOGNAME="titolare"))
         self.libero("rm -rf ~nessuno_che_esiste/Ai-Software-House")
+        with mock.patch.object(guardiano.pwd, "getpwnam", return_value=mock.Mock(pw_dir="/casa")) as utente:
+            self.fermato("rm -rf ~altro_utente/Ai-Software-House")
+        utente.assert_called_with("altro_utente")
+
+    @serve_fuori_dal_recinto("utenti")
+    def test_tilde_di_un_utente_vero(self):
         casa_di_root = os.path.realpath(os.path.expanduser("~root"))
         self.assertEqual(guardiano.decidi_comando("rm -rf ~root/Ai-Software-House", "/tmp",
                                                   casa_di_root + "/Ai-Software-House", VARIABILI),

@@ -1387,7 +1387,7 @@ class CheckIosSimulatorTest(unittest.TestCase):
 
         # Crea un file temporaneo dentro la cartella della house
         house_folder = Path(__file__).resolve().parent.parent
-        with tempfile.NamedTemporaryFile(dir=house_folder, delete=False, suffix=".env") as tmp:
+        with tempfile.NamedTemporaryFile(dir=house_folder, delete=False, suffix=".env.prova") as tmp:
             tmp_path = Path(tmp.name)
         self.addCleanup(tmp_path.unlink, missing_ok=True)
 

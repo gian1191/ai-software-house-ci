@@ -154,6 +154,16 @@ def _fase_tetto_runs(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return tetto_runs.passo(cwd, oggi, applica=applica)
 
 
+def _fase_sentinella_recinto(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """S22: ogni giorno i fogli di prova girano uno per volta nel recinto, pochi per passaggio; se uno cade, avvisa."""
+    if not applica:
+        return []
+    from tools import sentinella_recinto
+    righe = sentinella_recinto.passo(cwd, oggi, applica=applica)
+    pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
 def _fase_guide(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     """S24: una volta al giorno conta i lavori entrati senza le due guide e, se sono troppi, avvisa (niente rete)."""
     if not applica:
@@ -172,7 +182,8 @@ FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), 
         ("rami su GitHub", _fase_rami_github), ("PR della copia pubblica", _fase_copia_pubblica),
         ("cestino vecchio", _fase_cestino),
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
-        ("guide aggiornate", _fase_guide), ("tetto di runs/", _fase_tetto_runs)]
+        ("guide aggiornate", _fase_guide), ("sentinella del recinto", _fase_sentinella_recinto),
+        ("tetto di runs/", _fase_tetto_runs)]
 
 
 def passo_tutto(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run, fasi=None,

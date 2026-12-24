@@ -29,7 +29,8 @@ class CodaTest(unittest.TestCase):
         pr_chiuse_numeri._cache = None
 
     def _coda(self, chiuse):
-        elenco = "worktree /r/work/pr-469\n\nworktree /r/work/pr-600\n\nworktree /r/work/idea"
+        # git mette sempre per prima la cartella principale
+        elenco = "worktree /r\n\nworktree /r/work/pr-469\n\nworktree /r/work/pr-600\n\nworktree /r/work/idea"
 
         def git(root, *args):
             if args[:2] == ("worktree", "list"):

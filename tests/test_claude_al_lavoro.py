@@ -143,3 +143,12 @@ class TestCodaSenzaRami(unittest.TestCase):
             g(o, "worktree", "add", "-q", "-b", "ai/tema", str(wt))
             (wt / ".venv").symlink_to(o)
             self.assertEqual(cal.publishing(o)["coda"], [])
+
+    def test_la_cartella_principale_non_e_un_tema_nemmeno_sotto_un_altra_work(self):
+        elenco = "worktree /r/work/prova/casa\n\nworktree /r/work/prova/casa/work/tema"
+        risposte = {"worktree": elenco, "log": ""}
+        with unittest.mock.patch.object(cal, "_git", lambda _r, *a: risposte.get(a[0], "1\n" if "rev-list" in a else "")), \
+                unittest.mock.patch.object(cal, "_lock_holder", lambda _r: None), \
+                unittest.mock.patch.object(cal.pr_da_seguire, "elenco", lambda: []), \
+                unittest.mock.patch.object(cal.pr_chiuse_numeri, "numeri", set):
+            self.assertEqual([c["tema"] for c in cal.publishing(Path("/r/work/prova/casa"))["coda"]], ["tema"])
