@@ -17,6 +17,7 @@ from tools import fila_appesi
 from tools.percorsi import cartella_ordini
 
 PERCORSO_GANCIO = "hooks/post-checkout"
+SALVATO = "tools/git-hooks/post-checkout"  # dove sta nel progetto quando arriva salvato in git
 SEGNO = "# gancio-cartella-neutra"
 NEUTRO = "cartella-condivisa"
 # Sta tutto qui (non chiama file del progetto): deve funzionare anche dopo il checkout di un commit vecchio.
@@ -107,10 +108,11 @@ def _cede_il_posto(cwd: Path, esegui) -> Path | None:
 
     Git non passa sopra a un file non salvato nemmeno quando è uguale: senza questo passo la cartella condivisa
     resterebbe ferma alla pubblicazione di prima. Si toglie solo un gancio identico al nostro, mai quello di altri.
+    Si guarda sempre il posto nel progetto: con il lucchetto acceso da fuori (G57b) git usa un'altra cartella, ma una
+    copia rimasta lì da prima fermerebbe lo stesso l'aggiornamento.
     """
-    percorso = _git(cwd, esegui, "rev-parse", "--git-path", PERCORSO_GANCIO)
-    file = cwd / percorso
-    if _git(cwd, esegui, "ls-files", "--", percorso) or not _git(cwd, esegui, "ls-tree", "origin/main", "--", percorso):
+    file = cwd / SALVATO
+    if _git(cwd, esegui, "ls-files", "--", SALVATO) or not _git(cwd, esegui, "ls-tree", "origin/main", "--", SALVATO):
         return None  # è già salvato in git, oppure non sta arrivando
     if not file.is_file() or file.read_bytes() != GANCIO.encode("utf-8"):
         return None

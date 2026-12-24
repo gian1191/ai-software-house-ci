@@ -238,8 +238,19 @@ lavoro_rivisto() {
 
 # K68: il lucchetto di git (tools/git-hooks/pre-push) vale solo se core.hooksPath punta lì. Lo si dice, sull'errore
 # (chi legge il percorso della cartella dall'uscita normale lo trova da solo), ma non lo si cambia da soli.
+# G57b: se è acceso dalla copia fuori dai file del progetto (.git/hooks/casa), dice se quella copia è a posto.
+# Vale solo la cartella di questo deposito, con dentro il lucchetto: un altro posto con lo stesso nome non conta.
+copia_vera() {
+  local vera; vera="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks/casa"
+  [[ "$2" == /* && "$2" -ef "$vera" && -f "$2/pre-push" && -x "$2/pre-push" ]]
+}
 controlla_lucchetto() {
-  if [[ "$(git -C "$1" config --get core.hooksPath 2>/dev/null)" != "tools/git-hooks" ]]; then
+  local guasto acceso
+  guasto="$(python3 "$ROOT/tools/hooks/lucchetto_fuori.py" "$1" 2>/dev/null || true)"
+  acceso="$(git -C "$1" config --get core.hooksPath 2>/dev/null || true)"
+  if [[ -n "$guasto" ]]; then
+    echo "ATTENZIONE: $guasto" >&2
+  elif [[ "$acceso" != "tools/git-hooks" ]] && ! copia_vera "$1" "$acceso"; then
     echo "ATTENZIONE: il lucchetto di git è spento (core.hooksPath non è tools/git-hooks). Per riaccenderlo: $ROOT/tools/install_git_hooks.sh" >&2
   fi
 }
