@@ -31,6 +31,9 @@ volta per progetto. Se il foglio cambia, la casa te lo richiede. Se il foglio l'
 La casa ti chiede il sì solo per cose scritte in quel foglio. Il suo nome, il suo posto su GitHub e la sua chiave di Sonar
 non li presta a un altro progetto. Per pubblicare un progetto, scrivilo nel foglio di quel
 progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio non pubblica.
+Se il foglio chiede di pubblicare, la domanda ti dice sempre anche dove, cioè in quale deposito di GitHub. Il tuo sì vale
+per quel posto: se il posto cambia, la casa te lo richiede. Se il posto è un deposito della casa, o se non si trova, la casa
+non te lo chiede nemmeno: si ferma e ti dice che cosa scrivere nel foglio.
 Esempio: se nel foglio di «Pianificatore» non c'è scritto di pubblicare, la casa ci lavora ma non manda niente su GitHub,
 anche se per sé stessa pubblica.
 

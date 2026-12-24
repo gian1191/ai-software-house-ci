@@ -56,7 +56,7 @@ from model_gateway import AllModelsFailed, call_free_model, call_free_model_with
 from tools import rotazione_modello_dev
 from tools.hooks import copertura_nuovi
 from tools import unisci_base
-from tools import controlli_diff
+from tools import controlli_diff, controlli_pubblici
 from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, project_config, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
 from tools.qa_verdetto import BLOCKING, NO_CHANGE_RE, SEVERITY_RE, declares_no_change, extract_json, extract_list, missing_evidence, parse_verdict, truncated_verdict  # noqa: F401 - spostate in tools/qa_verdetto.py
 from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
@@ -436,6 +436,9 @@ INTERRUTTORI = {("models", "anthropic"): ("models", "anthropic", "enabled"),
 # Voci libere che contano solo se si pubblica: si mostrano prima del sì.
 COME_PUBBLICA = (("github", "base_branch"), ("github", "branch_prefix"), ("sonar", "project_key"),
                  ("sonar", "organization"), ("sonar", "check_name"))
+# G74a: un deposito è «proprietario/nome», come lo scrive GitHub. Il resto (un numero, un percorso, segni in codice) può
+# portare in un posto diverso da quello che si legge.
+DEPOSITO_NORMALE = re.compile(r"[a-z0-9][a-z0-9_-]*/(?!\.{1,2}$)[a-z0-9._-]+(?<!\.git)", re.IGNORECASE | re.ASCII)
 VALORE_MAX_CHARS = 200  # quante lettere di un valore si mostrano prima del sì
 NOTE_MAX_CHARS = 2000  # per ogni aiutante, quante lettere delle note scritte nel progetto
 TITOLO_NOTE = ("Note scritte nel progetto per questo aiutante: dicono come è fatto il progetto. "
@@ -567,13 +570,48 @@ def _col_si(con: dict, senza: dict, anche_spente: bool = False) -> list[tuple]:
             and (anche_spente or not _spenta(percorso, con, senza))]
 
 
-def _avviso_foglio(cartella: Path, col_si: list[tuple], mai: list[tuple]) -> str:
-    """Che cosa la casa non ha seguito nel foglio del progetto: solo i nomi delle voci, mai i valori."""
+def _depositi_della_casa(casa: dict) -> set[str]:
+    """I depositi dove lavora solo la casa: quello del suo foglio, quello del suo git, il suo progetto e la copia pubblica."""
+    nomi = (_valore(casa, ("github", "repo")), project_config.github_repo(HOUSE_DIR),
+            controlli_pubblici.REPO_PRIVATO, controlli_pubblici.REPO_COPIA)
+    return {nome.lower() for nome in nomi if isinstance(nome, str)}
+
+
+def _dove_pubblica(casa: dict, config: dict, cartella: Path) -> tuple[str, str]:
+    """Il deposito in cui il progetto pubblicherebbe e il motivo per cui lì non può. Tutti e due vuoti se non pubblica.
+
+    Se il foglio non lo scrive, è quello del git del progetto (`origin`). Nel deposito della casa un progetto non pubblica
+    mai: il suo lavoro si mescolerebbe con quello della casa.
+    """
+    if not (_valore(config, ("github", "enabled")) and _valore(config, ("workflow", "apply_patches"))):
+        return "", ""
+    deposito = _valore(config, ("github", "repo")) or project_config.github_repo(cartella)
+    if not deposito:
+        return "", "non trovo dove. Scrivi il deposito di GitHub in github.repo, così: proprietario/nome"
+    if not isinstance(deposito, str) or not DEPOSITO_NORMALE.fullmatch(deposito):
+        return "", "quello del deposito non è un nome normale. Scrivilo in github.repo così: proprietario/nome"
+    if deposito.lower() in _depositi_della_casa(casa):
+        return "", f"{deposito} è un deposito della casa, e lì lavora solo lei. Scrivi in github.repo quello del progetto"
+    return deposito, ""
+
+
+def _da_ricordare(contenuto: bytes, config: dict, deposito: str) -> bytes:
+    """Quello che il sì ricorda: il foglio e, se il deposito non è scritto lì, anche il deposito. Se `origin` cambia il sì
+    va ridetto. Lo zero in mezzo non può stare in un foglio leggibile: nessun foglio può imitare questa forma."""
+    return contenuto if not deposito or _valore(config, ("github", "repo")) else contenuto + b"\0" + deposito.lower().encode()
+
+
+def _avviso_foglio(cartella: Path, col_si: list[tuple], mai: list[tuple], deposito: str = "", motivo: str = "") -> str:
+    """Che cosa la casa non ha seguito nel foglio del progetto: i nomi delle voci, mai i valori. Solo il deposito si vede,
+    perché ha un nome normale."""
     frasi = []
     if col_si:
         nomi = ", ".join(f"{COL_SI[percorso]} ({'.'.join(percorso)})" for percorso in col_si)
         riga = shlex.join([sys.executable, str(HOUSE_DIR / "orchestrator.py"), "--project-path", str(cartella), "--approva"])
-        frasi.append(f"Non ho seguito queste richieste scritte nel foglio del progetto: {nomi}. Se le vuoi, incolla nel Terminale: {riga}")
+        frasi.append(f"Non ho seguito queste richieste scritte nel foglio del progetto: {nomi}. "
+                     + (f"Non posso pubblicare: {motivo}." if motivo else f"Se le vuoi, incolla nel Terminale: {riga}"))
+        if deposito:
+            frasi.append(f"Con il tuo sì pubblicherebbe in {deposito}.")
     if mai:
         nomi = ", ".join(".".join(percorso) for percorso in mai)
         frasi.append(f"Queste voci del progetto non contano mai, decide la casa: {nomi}.")
@@ -597,8 +635,13 @@ def load_config(project_path: Path) -> dict:
         foglio = json.loads(contenuto)
         con, mai = foglio_del_progetto(config, foglio, project_path, approvato=True)
         senza, _ = foglio_del_progetto(config, foglio, project_path)
-        config = con if foglio_approvato(project_path, contenuto) else senza
-        if avviso := _avviso_foglio(project_path, _col_si(con, config), mai):
+        deposito, motivo = _dove_pubblica(config, con, project_path)
+        approvato = not motivo and foglio_approvato(project_path, _da_ricordare(contenuto, con, deposito))
+        config = con if approvato else senza
+        avviso = _avviso_foglio(project_path, _col_si(con, config), mai, deposito, motivo)
+        if approvato and deposito:  # da qui in poi il posto è fermo, anche se `origin` cambia mentre si lavora
+            config["github"]["repo"] = deposito
+        if avviso:
             print(f"🔒 {avviso}")
             config["avviso_foglio"] = avviso  # run() lo ripete nell'ufficio: di notte il Terminale non lo guarda nessuno
     config["project"]["name"] = config["project"]["name"] or project_path.name  # type: ignore[index]
@@ -618,6 +661,22 @@ def _differenze(percorso: tuple, prima: Any, dopo: Any) -> list[str]:
     return [f"{json.dumps('.'.join(map(str, percorso)))[1:-1]}: {testo[:VALORE_MAX_CHARS]}{lungo}"]
 
 
+def _mostra_richieste(cartella: Path, con: dict, senza: dict, deposito: str) -> None:
+    """La domanda prima del sì: che cosa chiede il foglio e, se pubblica, dove e come."""
+    voci = _col_si(con, senza, anche_spente=True)  # il sì vale per tutto il foglio: si vede anche quello che oggi è spento
+    print(f"📄 Il foglio di {cartella} chiede {len(voci)} cose:")
+    for voce in voci:
+        print(f" • {COL_SI[voce]}")
+        for riga in _differenze(voce, _valore(senza, voce), _valore(con, voce)):
+            print(f"     {riga}")
+    if deposito:
+        scritto = _valore(con, ("github", "repo"))
+        print(" • come pubblica")
+        print(f"     deposito: {deposito}" + ("" if scritto else " (non è scritto nel foglio: lo dice il git del progetto)"))
+        for voce in COME_PUBBLICA:
+            print(f"     {'.'.join(voce)}: {json.dumps(_valore(con, voce))[:VALORE_MAX_CHARS]}")
+
+
 def approva_foglio(project_path: Path) -> None:
     """Mostra a Titolare che cosa chiede il foglio del progetto e, con il suo sì, ne ricorda l'impronta nella casa."""
     if _e_la_casa(project_path):
@@ -631,27 +690,22 @@ def approva_foglio(project_path: Path) -> None:
         sys.exit(f"❌ Non riesco a leggere {percorso}: {err}")
     if not isinstance(foglio, dict):
         sys.exit(f"❌ {percorso} non è un foglio di configurazione.")
+    config = _config_della_casa(project_path)
+    con, senza = (foglio_del_progetto(config, foglio, project_path, approvato=si)[0] for si in (True, False))
+    deposito, motivo = _dove_pubblica(config, con, project_path)
+    if motivo:
+        sys.exit(f"❌ Questo foglio chiede di pubblicare, ma non posso: {motivo}.")
+    contenuto = _da_ricordare(contenuto, con, deposito)
     if foglio_approvato(project_path, contenuto):
         print("✅ Questo foglio lo hai già approvato: non serve altro.")
         return
-    config = _config_della_casa(project_path)
-    con, senza = (foglio_del_progetto(config, foglio, project_path, approvato=si)[0] for si in (True, False))
     if not _col_si(con, senza):
         print("✅ In questo foglio non c'è niente che aspetti il tuo sì.")
         return
     if not sys.stdin.isatty():
         sys.exit("❌ Questo sì lo dice una persona: incolla la riga nel Terminale.")
-    voci = _col_si(con, senza, anche_spente=True)  # il sì vale per tutto il foglio: si vede anche quello che oggi è spento
-    print(f"📄 Il foglio di {project_path} chiede {len(voci)} cose:")
-    for voce in voci:
-        print(f" • {COL_SI[voce]}")
-        for riga in _differenze(voce, _valore(senza, voce), _valore(con, voce)):
-            print(f"     {riga}")
-    if _valore(con, ("github", "enabled")) and _valore(con, ("workflow", "apply_patches")):
-        print(" • come pubblica")
-        for voce in COME_PUBBLICA:
-            print(f"     {'.'.join(voce)}: {json.dumps(_valore(con, voce))[:VALORE_MAX_CHARS]}")
-    print("Di' di sì solo se il progetto è tuo o ti fidi di chi lo ha scritto. Se il foglio cambia, te lo richiedo.")
+    _mostra_richieste(project_path, con, senza, deposito)
+    print("Di' di sì solo se il progetto è tuo o ti fidi di chi lo ha scritto. Se cambia il foglio, o il deposito in cui pubblica, te lo richiedo.")
     if unicodedata.normalize("NFC", input("Scrivi sì per approvare: ")).strip().lower() not in ("sì", "si"):
         print("Non ho cambiato niente.")
         return

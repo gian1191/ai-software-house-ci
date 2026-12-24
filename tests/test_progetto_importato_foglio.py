@@ -16,7 +16,7 @@ from unittest import mock
 import orchestrator as orch
 from tests.test_progetto_importato_recinto import COMPITO, PAGINA, ProgettoFinto, abilita
 from tests.test_ricerca_recinto import ATTACCHI, ORDINE, SEGNI_IMITATI, fuori
-from tools import project_config, skills
+from tools import controlli_pubblici, project_config, qa_tools, skills
 from tools.untrusted import RULE
 
 RUOLI = (orch.PM, orch.CTX, orch.DEV, orch.QA, orch.PENTEST)
@@ -346,11 +346,7 @@ def foglio_con(percorso: tuple, valore) -> dict:
     return valore
 
 
-class ColSiDiTitolareTest(FoglioFinto):
-    def setUp(self):
-        super().setUp()
-        self.foglio_casa(checks={"words": ["cliente"]}, models={"claude_code": {"roles": [orch.PM]}, "router": {}})
-
+class SiDalTerminale(FoglioFinto):
     def comando(self, risposta: str | None, terminale: bool = True) -> str:
         """La riga vera che Titolare incolla nel Terminale; `risposta` è quello che scrive."""
         with mock.patch.object(sys, "argv", ["orchestrator.py", "--project-path", str(self.progetto), "--approva"]), \
@@ -360,6 +356,17 @@ class ColSiDiTitolareTest(FoglioFinto):
             orch.main()
         lavoro.assert_not_called()
         return uscita.getvalue()
+
+    def casa_che_pubblica(self) -> None:
+        """La casa lavora anche su sé stessa: nel suo foglio ci sono il suo nome, il suo deposito e la sua chiave di Sonar."""
+        self.foglio_casa(project={"name": "Casa"}, github={"enabled": True, "repo": "tizio/casa"},
+                         workflow={"apply_patches": True}, sonar={"project_key": "chiave-casa"})
+
+
+class ColSiDiTitolareTest(SiDalTerminale):
+    def setUp(self):
+        super().setUp()
+        self.foglio_casa(checks={"words": ["cliente"]}, models={"claude_code": {"roles": [orch.PM]}, "router": {}})
 
     def test_senza_il_si_nessuna_voce_delicata_cambia_la_casa(self):
         vera = self.config()
@@ -424,11 +431,6 @@ class ColSiDiTitolareTest(FoglioFinto):
                     self.assertIn("Claude fra i modelli", config.pop("avviso_foglio"))
                     self.assertEqual(config, vera)
 
-    def casa_che_pubblica(self) -> None:
-        """La casa lavora anche su sé stessa: nel suo foglio ci sono il suo nome, il suo deposito e la sua chiave di Sonar."""
-        self.foglio_casa(project={"name": "Casa"}, github={"enabled": True, "repo": "tizio/casa"},
-                         workflow={"apply_patches": True}, sonar={"project_key": "chiave-casa"})
-
     def niente_della_casa(self, config: dict) -> None:
         self.assertFalse(orch.HouseNodes(config).publish)
         self.assertEqual((config["project"]["name"], config["github"]["enabled"], config["github"]["repo"],
@@ -455,9 +457,6 @@ class ColSiDiTitolareTest(FoglioFinto):
         for foglio in ({}, {"tests": {"command": "npm test"}}, {"checks": {"secrets": False}}, {"github": {"base_branch": "main"}}):
             with self.subTest(foglio=foglio):
                 self.niente_della_casa(self.approvata(foglio))
-        suo = self.approvata({"github": {"enabled": True}, "workflow": {"apply_patches": True}})
-        self.assertTrue(orch.HouseNodes(suo).publish)  # nel deposito del progetto, che si legge da git
-        self.assertEqual((suo["project"]["name"], suo["github"]["repo"]), ("progetto", None))
         strano = self.approvata({"project": {"name": "../preso"}})
         self.assertEqual(strano["project"]["name"], "progetto")
         self.assertIn("decide la casa: project.name.", strano["avviso_foglio"])
@@ -518,7 +517,7 @@ class ColSiDiTitolareTest(FoglioFinto):
         self.assertIn('models.anthropic.roles: ["*"]', self.comando("no"))  # il sì vale per tutto: si vede anche questo
 
     def test_prima_del_si_si_vede_come_pubblica(self):
-        self.config({"github": {"enabled": True, "branch_prefix": "strano/"}, "workflow": {"apply_patches": True},
+        self.config({"github": {"enabled": True, "repo": "tizio/x", "branch_prefix": "strano/"}, "workflow": {"apply_patches": True},
                      "sonar": {"check_name": "Finto"}})
         detto = self.comando("no")
         self.assertIn('     github.branch_prefix: "strano/"\n', detto)
@@ -605,6 +604,148 @@ class ColSiDiTitolareTest(FoglioFinto):
         self.assertTrue(orch.foglio_approvato(self.progetto, percorso.read_bytes()))
         percorso.write_text(json.dumps(orch.deep_merge(foglio, {"github": {"enabled": True}})), encoding="utf-8")
         self.assertFalse(orch.load_config(self.progetto)["github"]["enabled"])  # cambiato dopo: serve il sì
+
+
+class DovePubblicaTest(SiDalTerminale):
+    """G74a: il sì vale per un posto preciso, quello che la casa ha mostrato. Git vero, GitHub finto."""
+
+    PUBBLICA = {"github": {"enabled": True}, "workflow": {"apply_patches": True}}
+
+    def setUp(self):
+        super().setUp()
+        self.casa_che_pubblica()
+        self.git("init", "-q")
+        self.origin("https://github.com/tizio/progetto.git")
+
+    def git(self, *comando: str) -> None:
+        subprocess.run(["git", "-C", str(self.progetto), *comando], check=True, capture_output=True)
+
+    def origin(self, indirizzo: str) -> None:
+        self.git("config", "remote.origin.url", indirizzo)
+
+    def foglio(self, **github) -> dict:
+        return {**self.PUBBLICA, "github": {"enabled": True, **github}}
+
+    def dove(self, config: dict) -> str | None:
+        """Il deposito a cui la casa bussa davvero, o niente se non pubblica."""
+        if not orch.HouseNodes(config).publish:
+            return None
+        with mock.patch("github.Github") as github, mock.patch.object(qa_tools, "github_token", return_value="finto"):
+            qa_tools._github_repo(orch.ToolContext.from_config(config))
+        return github.return_value.get_repo.call_args.args[0]
+
+    def test_la_domanda_mostra_il_deposito_che_il_foglio_non_scrive(self):
+        for indirizzo in ("https://github.com/tizio/progetto.git", "git@github.com:tizio/progetto", "https://github.com/tizio/progetto/"):
+            with self.subTest(indirizzo=indirizzo):
+                self.origin(indirizzo)
+                avviso = self.config(self.PUBBLICA)["avviso_foglio"]
+                self.assertIn("Con il tuo sì pubblicherebbe in tizio/progetto.", avviso)
+                self.assertNotIn("github.repo", avviso)  # il foglio non lo scrive
+                detto = self.comando("no")
+                self.assertIn("     deposito: tizio/progetto (non è scritto nel foglio: lo dice il git del progetto)\n", detto)
+                self.assertIsNone(self.dove(orch.load_config(self.progetto)))
+        self.assertIn("✅ Approvato", self.comando("sì"))
+        config = orch.load_config(self.progetto)
+        self.assertEqual((config["project"]["name"], self.dove(config)), ("progetto", "tizio/progetto"))
+        self.assertNotIn("avviso_foglio", config)
+        self.assertIn("già approvato", self.comando(None))
+
+    def test_la_domanda_mostra_anche_il_deposito_scritto(self):
+        self.assertIn("pubblicherebbe in altri/x.", self.config(self.foglio(repo="altri/x"))["avviso_foglio"])
+        self.assertIn("     deposito: altri/x\n", self.comando("sì"))
+        self.assertEqual(self.dove(orch.load_config(self.progetto)), "altri/x")
+        self.origin("https://github.com/tizio/nuovo")  # non conta: il posto lo dice il foglio
+        self.assertEqual(self.dove(orch.load_config(self.progetto)), "altri/x")
+
+    def test_il_si_vale_solo_per_quel_deposito(self):
+        self.config(self.PUBBLICA)
+        self.comando("sì")
+        self.origin("https://github.com/altri/preso.git")
+        config = orch.load_config(self.progetto)
+        self.assertIsNone(self.dove(config))
+        self.assertIn("pubblicherebbe in altri/preso.", config["avviso_foglio"])
+        self.assertIn("     deposito: altri/preso (", self.comando("no"))
+        self.origin("https://github.com/tizio/progetto.git")
+        self.assertEqual(self.dove(orch.load_config(self.progetto)), "tizio/progetto")
+
+    def test_se_il_deposito_cambia_a_lavoro_iniziato_vale_quello_mostrato(self):
+        self.config(self.PUBBLICA)
+        self.comando("sì")
+        config = orch.load_config(self.progetto)
+        self.origin("https://github.com/altri/preso.git")
+        self.assertEqual(self.dove(config), "tizio/progetto")
+
+    def test_un_si_detto_senza_vedere_il_deposito_si_richiede(self):
+        config = self.approvata(self.PUBBLICA)  # ricordato come prima di G74a: solo il foglio
+        self.assertIsNone(self.dove(config))
+        self.assertIn("pubblicherebbe in tizio/progetto.", config["avviso_foglio"])
+
+    def fermata(self, foglio: dict, motivo: str) -> None:
+        """Non si pubblica, nemmeno con un sì già detto, e la casa dice perché invece di chiedere."""
+        for config in (self.config(foglio), self.approvata(foglio)):
+            self.assertIsNone(self.dove(config))
+            self.assertIn(motivo, config["avviso_foglio"])
+            self.assertNotIn("--approva", config["avviso_foglio"])
+        with self.assertRaisesRegex(SystemExit, motivo):
+            self.comando("sì")
+
+    def test_nel_deposito_della_casa_un_progetto_non_pubblica_mai(self):
+        for nome in ("tizio/casa", "Tizio/CASA", controlli_pubblici.REPO_PRIVATO, controlli_pubblici.REPO_COPIA):
+            with self.subTest(nome=nome):
+                self.origin(f"https://github.com/{nome}.git")
+                self.fermata(self.PUBBLICA, f"{nome} è un deposito della casa")
+                self.origin("https://github.com/tizio/progetto.git")
+                self.fermata(self.foglio(repo=nome), f"{nome} è un deposito della casa")
+
+    def test_le_maiuscole_nel_foglio_della_casa_non_contano(self):
+        self.foglio_casa(github={"repo": "Tizio/Casa"})
+        self.fermata(self.foglio(repo="tizio/casa"), "tizio/casa è un deposito della casa")
+
+    def test_il_deposito_della_casa_si_riconosce_anche_dal_suo_git(self):
+        self.foglio_casa()
+        subprocess.run(["git", "init", "-q", str(self.casa)], check=True)
+        subprocess.run(["git", "-C", str(self.casa), "remote", "add", "origin", "git@github.com:tizio/altra-casa.git"], check=True)
+        self.fermata(self.foglio(repo="tizio/altra-casa"), "tizio/altra-casa è un deposito della casa")
+        dentro = self.casa / "work" / "x"  # senza un git suo: risponde quello della casa
+        dentro.mkdir(parents=True)
+        (dentro / "house-config.json").write_text(json.dumps(self.PUBBLICA), encoding="utf-8")
+        config = orch.load_config(dentro)
+        self.assertIsNone(self.dove(config))
+        self.assertIn("tizio/altra-casa è un deposito della casa", config["avviso_foglio"])
+
+    def test_senza_un_posto_su_github_non_si_pubblica(self):
+        self.git("config", "--unset", "remote.origin.url")
+        self.fermata(self.PUBBLICA, "non trovo dove")
+        self.origin("https://altri.example/tizio/progetto.git")
+        self.fermata(self.PUBBLICA, "non trovo dove")
+
+    def test_un_nome_di_deposito_strano_non_passa(self):
+        for nome in (5, ["tizio/x"], "tizio", "tizio/x/y", "tizio/..", "tizio/.", "tizio/x.git", "tizio/x.GIT", "tizio/x ", "tizio/x\n",
+                     "tizio/c%61sa", "../tizio/x", "/tizio/x", "tizio/ca\u017fa", "tizio/x?y"):
+            with self.subTest(nome=nome):
+                self.fermata(self.foglio(repo=nome), "non è un nome normale")
+        for nome in ("tizio/x", "Tizio-2/La_mia.app", "tizio/.github"):
+            with self.subTest(nome=nome):
+                self.assertEqual(self.dove(self.approvata(self.foglio(repo=nome))), nome)
+
+    def test_chi_non_pubblica_non_ha_un_posto_da_mostrare(self):
+        self.origin("https://github.com/tizio/casa.git")
+        for foglio in ({"github": {"enabled": True}}, {"workflow": {"apply_patches": True}}, {"checks": {"secrets": False}}):
+            with self.subTest(foglio=foglio):
+                self.assertNotIn("casa.", self.config(foglio)["avviso_foglio"].split("--approva")[-1])
+                self.assertNotIn("deposito:", self.comando("no"))
+                self.assertNotIn("avviso_foglio", self.approvata(foglio))
+
+    def test_solo_la_casa_e_la_casa(self):
+        """Né una cartella dentro la casa, né quella che la contiene, né una con lo stesso nome in un altro posto."""
+        for cartella in (self.casa / "work" / "x", self.casa.parent, self.casa.parent / "altrove" / self.casa.name):
+            cartella.mkdir(parents=True, exist_ok=True)
+            with self.subTest(cartella=cartella.name):
+                config = orch.load_config(cartella)
+                self.assertEqual(config["project"]["name"], cartella.name)
+                self.assertIsNone(self.dove(config))
+                self.assertEqual((config["github"]["repo"], config["sonar"]["project_key"]), (None, None))
+        self.assertEqual(self.dove(orch.load_config(self.casa)), "tizio/casa")
 
 
 class AbilitaMancantiTest(FoglioFinto):
