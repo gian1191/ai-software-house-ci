@@ -33,6 +33,27 @@ Per crearla a mano senza lanciare nulla:
 python3 ~/Ai-Software-House/tools/project_config.py <percorso-progetto>
 ```
 
+**Portare nella casa un progetto scritto da altri.** Il comando è questo:
+```bash
+~/Ai-Software-House/scripts/import_project.sh <percorso-progetto>
+```
+Un progetto può avere con sé dei programmi che partono da soli. La casa non li fa partire: li mette da parte, in una cartella
+dentro `.git` del progetto, e ti dice quali sono. Non cancella niente: se il progetto è tuo e ti fidi, li rimetti a posto tu.
+La storia dei salvataggi resta uguale.
+
+A volte la casa si ferma prima di cominciare e ti dice perché. Succede quando il progetto usa cose che non si possono
+togliere senza rovinare i file, per esempio i file cifrati. Succede anche se una sua sottocartella è a sua volta un progetto
+con impostazioni che la casa non conosce, o se c'è una cartella dove la casa non riesce a guardare dentro.
+Non ha toccato niente: leggi il messaggio, fai quello che dice e rilancia.
+
+Se dentro il progetto c'è un altro progetto, in una sottocartella, la casa non ci entra. Di quello salva solo
+«a che punto è», come fa git di suo. I suoi file restano dove sono.
+
+La casa pubblica solo in rete, per esempio su GitHub: mai in un'altra cartella del tuo computer, nemmeno se il progetto
+lo chiede. Se vuoi una copia su un disco, importalo con `--no-github` e poi fai tu la copia a mano.
+
+Se il progetto usa i file grandi (git-lfs), importalo con `--no-github` e poi mandalo tu su GitHub.
+
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:
 ```bash

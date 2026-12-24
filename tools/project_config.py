@@ -13,6 +13,7 @@ Solo libreria standard: lo usa anche scripts/import_project.sh, senza la .venv.
 Uso:
     python3 tools/project_config.py <percorso-progetto> [--github-repo owner/nome] [--force]
     python3 tools/project_config.py <percorso-progetto> --controlla   # non scrive: guarda solo se ci si può scrivere
+    python3 tools/project_config.py <percorso-progetto> --metti-da-parte   # toglie a git agganci e voci non conosciute
 """
 
 import argparse
@@ -25,11 +26,14 @@ import re
 import ssl
 import subprocess
 import sys
+import tempfile
+import time
 import tomllib
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple, NoReturn
 
 HOUSE_DIR = Path(__file__).resolve().parent.parent
 EXAMPLE = HOUSE_DIR / "house-config.example.json"
@@ -45,29 +49,71 @@ VOCI_DA_GUARDARE = (r"^(extensions\.|includeif\.|init\.templatedir$|fsmonitor\.s
 ESTENSIONI_BUONE = {f"extensions.{nome}" for nome in (
     "noop", "noop-v1", "partialclone", "preciousobjects", "worktreeconfig", "objectformat", "compatobjectformat",
     "relativeworktrees", "refstorage\nfiles", "refstorage\nreftable")}
+# Un progetto di altri porta anche la sua configurazione di git, e git può farne partire dei programmi (G74g). Restano dove
+# sono solo le voci di questo elenco: dicono com'è fatto il deposito, dove sta su GitHub, chi firma. Tutte le altre, anche
+# quelle che git inventerà domani, si mettono da parte. Prima di aggiungerne una: non è un programma né un percorso?
+VOCI_BUONE = re.compile("|".join((
+    r"core\.(repositoryformatversion|filemode|bare|worktree|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|eol"
+    r"|safecrlf|quotepath|longpaths|sparsecheckout|sparsecheckoutcone|untrackedcache|commitgraph|multipackindex)",
+    r"extensions\..+",  # passate prima da _voce_fuori, che ferma quelle sconosciute
+    r"remote\..+\.(url|pushurl|fetch|tagopt|prune|promisor|partialclonefilter|gh-resolved)|remote\.pushdefault",
+    r"branch\..+\.(remote|merge|rebase|pushremote|description|gh-merge-base|vscode-merge-base|github-pr-owner-number)",
+    r"submodule\..+\.(url|active|branch|ignore)|submodule\.active",
+    r"user\.(name|email|signingkey|useconfigonly)|commit\.gpgsign|tag\.gpgsign|gpg\.format",
+    r"pull\.(rebase|ff)|push\.(default|autosetupremote)|fetch\.prune|merge\.ff|init\.defaultbranch|rerere\.(enabled|autoupdate)",
+    r"gc\.auto|maintenance\.(auto|strategy)|index\.(sparse|version|threads|skiphash)|feature\.manyfiles|log\.showroot",
+    r"http\.(.+\.)?(postbuffer|version)|advice\..+|color\.ui|lfs\.repositoryformatversion|lfs\..+\.(access|locksverify)",
+    r"gitflow\.(branch|prefix)\..+")), re.DOTALL)
+# Senza queste git salverebbe i file in un altro modo (una cosa cifrata finirebbe in chiaro): non si tolgono, ci si ferma.
+VOCI_CHE_CAMBIANO_I_FILE = re.compile(r"filter\..+|core\.(excludesfile|attributesfile)", re.DOTALL)
+PERCHE_CAMBIA_I_FILE = (
+    "Dice a git di passare i file da un programma, o quali file saltare. Io quel programma non lo faccio partire, e "
+    "senza la voce i file verrebbero salvati in un altro modo (per esempio in chiaro invece che cifrati). Se il "
+    "progetto è tuo e usi i file grandi di git, lancia «git lfs install» e togli la voce; negli altri casi non toglierla.")
+DA_PARTE = "messo-da-parte-"  # in «.git»: la cartella con quello che è stato tolto, da rivedere con calma
+Voci = list[tuple[str, str | None]]  # nome e valore; None quando nel foglio c'è solo il nome
 GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 
 
-def _git(project: Path, *args: str) -> str:
+def _chiedi_a_git(project: Path, *args: str) -> subprocess.CompletedProcess | None:
+    """La risposta di git, byte per byte; None se git non parte o non risponde in tempo."""
     try:
-        out = subprocess.run(["git", "-C", str(project), *args], capture_output=True, text=True, timeout=10)
+        return subprocess.run(["git", "-C", str(project), *args], capture_output=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _git(project: Path, *args: str) -> str:
+    out = _chiedi_a_git(project, *args)
+    return os.fsdecode(out.stdout).strip() if out and out.returncode == 0 else ""
+
+
+def _del_progetto(project: Path, nome: str) -> str:
+    """Il testo di un file del progetto; vuoto se manca o se è un collegamento che porta fuori, o dentro «.git».
+
+    Quello che si legge qui può finire nel foglio, e con il foglio su GitHub."""
+    radice, vero = project.resolve(), (project / nome).resolve()
+    if not vero.is_file() or not vero.is_relative_to(radice) or ".git" in map(str.lower, vero.relative_to(radice).parts):
         return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+    return _safe_read(vero)
 
 
-def _read_json(path: Path) -> dict:
+def _json(testo: str) -> dict:
     try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
+        data = json.loads(testo)
+    except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def _read_toml(path: Path) -> dict:
+def _read_json(path: Path) -> dict:
+    return _json(_safe_read(path))
+
+
+def _toml(testo: str) -> dict:
     try:
-        return tomllib.loads(path.read_text())
-    except (OSError, ValueError):
+        return tomllib.loads(testo)
+    except ValueError:
         return {}
 
 
@@ -89,11 +135,7 @@ def base_branch(project: Path) -> str | None:
 
 def _readme_description(project: Path) -> str:
     for name in ("README.md", "LEGGIMI.md", "README"):
-        try:
-            text = (project / name).read_text()
-        except OSError:
-            continue
-        for block in re.split(r"\n\s*\n", text):
+        for block in re.split(r"\n\s*\n", _del_progetto(project, name)):
             line = " ".join(block.split())
             if line and not line.startswith(("#", "!", "[", "<", "```", "|", "-", "*")):
                 return line[:300]
@@ -120,7 +162,7 @@ def _first_script(scripts: dict, runner: str, names: tuple) -> str | None:
 
 def _python_commands(project: Path, pyproject: dict) -> dict:
     tools = pyproject.get("tool", {})
-    text = " ".join(_safe_read(project / f) for f in ("requirements.txt", "requirements-dev.txt", "pyproject.toml"))
+    text = " ".join(_del_progetto(project, f) for f in ("requirements.txt", "requirements-dev.txt", "pyproject.toml"))
     cmds: dict = {}
     if not (project / "tests").is_dir() and not (project / "test").is_dir() and any(project.glob("test_*.py")):
         cmds["test"] = "python -m pytest" if "pytest" in text else "python -m unittest discover -p 'test_*.py'"
@@ -143,18 +185,18 @@ def _python_commands(project: Path, pyproject: dict) -> dict:
 def _safe_read(path: Path) -> str:
     try:
         return path.read_text()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""
 
 
 def _make_targets(project: Path) -> set:
-    return set(re.findall(r"(?m)^([A-Za-z][\w-]*)\s*:", _safe_read(project / "Makefile")))
+    return set(re.findall(r"(?m)^([A-Za-z][\w-]*)\s*:", _del_progetto(project, "Makefile")))
 
 
 def commands(project: Path) -> dict:
     """Comandi di test, lint e typecheck dedotti dai file del progetto (solo quelli trovati)."""
-    package = _read_json(project / "package.json")
-    pyproject = _read_toml(project / "pyproject.toml")
+    package = _json(_del_progetto(project, "package.json"))
+    pyproject = _toml(_del_progetto(project, "pyproject.toml"))
     found: dict = {}
     if package:
         scripts, runner = package.get("scripts") or {}, _node_runner(project)
@@ -200,7 +242,7 @@ def _sonar_get(endpoint: str, params: dict) -> dict | None:
 
 def sonar_lookup(project: Path, repo: str | None) -> tuple[str | None, str | None]:
     """(sonar.projectKey, spiegazione in italiano di cosa manca se la chiave non c'è)."""
-    text = _safe_read(project / "sonar-project.properties")
+    text = _del_progetto(project, "sonar-project.properties")
     if text:
         parser = configparser.ConfigParser()
         parser.read_string("[s]\n" + text)
@@ -230,8 +272,8 @@ def sonar_key(project: Path, repo: str | None) -> str | None:
 
 
 def description(project: Path) -> str:
-    package = _read_json(project / "package.json")
-    pyproject = _read_toml(project / "pyproject.toml")
+    package = _json(_del_progetto(project, "package.json"))
+    pyproject = _toml(_del_progetto(project, "pyproject.toml"))
     return (package.get("description") or pyproject.get("project", {}).get("description")
             or _readme_description(project))
 
@@ -316,6 +358,8 @@ def _collegamento_buono(percorso: Path, arrivo: Path, project: Path, deposito: P
 def _collegamenti(radice: Path, chiuse: list[OSError]) -> Iterator[Path]:
     """Tutti i collegamenti sotto questa cartella; in `chiuse` le cartelle che non si lasciano leggere."""
     for cartella, sotto, file in os.walk(radice, onerror=chiuse.append):
+        if Path(cartella) == radice:  # quello messo da parte nessuno lo usa più, e git non ci scrive
+            sotto[:] = [nome for nome in sotto if not nome.startswith(DA_PARTE)]
         yield from (percorso for nome in sotto + file if (percorso := Path(cartella, nome)).is_symlink())
 
 
@@ -335,7 +379,10 @@ def _voce_fuori(file: Path) -> bool:
     Le «extensions» cambiano dove stanno i dati: passano solo quelle conosciute, le nuove di domani no."""
     if not os.path.lexists(file):  # quasi tutte le cartelle di un progetto non hanno un deposito: niente domanda a git
         return False
-    voci = _config(file, "--includes", "-z", "--get-regexp", VOCI_DA_GUARDARE)
+    risposta = _chiedi_a_git(Path(file.anchor), "config", "-f", str(file), "--includes", "-z", "--get-regexp", VOCI_DA_GUARDARE)
+    if risposta is None:  # «non lo so» non vuol dire «nessuna»
+        return True
+    voci = os.fsdecode(risposta.stdout)
     return any(voce not in ESTENSIONI_BUONE and voce.partition("\n")[0] not in ESTENSIONI_BUONE
                for voce in voci.split("\0") if voce)
 
@@ -374,22 +421,256 @@ def _deposito_fuori(cartella: Path, project: Path) -> str | None:
 def git_fuori(project: Path) -> str | None:
     """Il nome della cosa, in un «.git», che manderebbe le scritture di git in un posto che non è di questo progetto.
 
-    Si guardano anche i depositi nelle sottocartelle: git, salvando il progetto, aggiorna anche il loro indice."""
+    Si guardano anche i depositi nelle sottocartelle: git, salvando il progetto, aggiorna anche il loro indice.
+    Una cartella che non si lascia elencare non si salta in silenzio: git, se il nome lo sa già, ci entra lo stesso."""
     project = project.resolve()
-    for cartella, sotto, _ in os.walk(project):
+    chiuse: list[OSError] = []
+    for cartella, sotto, _ in os.walk(project, onerror=chiuse.append):
         sotto[:] = [nome for nome in sotto if nome != ".git"]
         if nome := _deposito_fuori(Path(cartella), project):
             return nome
+    return os.path.relpath(str(chiuse[0].filename), project) if chiuse else None
+
+
+def _ferma_se_chiusa(project: Path) -> None:
+    """Quello che non riesco a guardare non lo do per buono: una cartella che non si lascia elencare ferma, e lo dice chiaro."""
+    chiuse: list[OSError] = []
+    for _ in os.walk(project, onerror=chiuse.append):
+        pass
+    if chiuse:
+        sys.exit(f"Errore: nel progetto c'è una cartella dove non riesco a guardare dentro: "
+                 f"{os.path.relpath(str(chiuse[0].filename), project)!r}. Git, se la conosce già, ci entra lo stesso, e io "
+                 "non so cosa ci troverebbe. Mi fermo senza scrivere niente. Se il progetto è tuo, dalle i permessi di "
+                 "lettura (chmod -R u+rX sulla cartella) e rilancia.")
+
+
+def _voci(file: Path) -> Voci | None:
+    """Tutte le voci di un foglio di configurazione, con quelle dei file che include; None se git non le sa dire."""
+    risposta = _chiedi_a_git(Path(file.anchor), "config", "-f", str(file), "--includes", "-z", "--list")
+    if risposta is None or risposta.returncode:
+        return None
+    pezzi = (voce.partition("\n") for voce in os.fsdecode(risposta.stdout).split("\0")[:-1])
+    return [(nome, valore if segno else None) for nome, segno, valore in pezzi]
+
+
+def _cartella_del_computer(indirizzo: str, project: Path) -> Path | None:
+    """La cartella di questo computer a cui porta l'indirizzo; None se porta su un altro computer."""
+    schema, segno, resto = indirizzo.partition("://")
+    if segno and schema != "file":
+        return None
+    if not segno and ":" in indirizzo.partition("/")[0]:  # «git@github.com:tizio/progetto»
+        return None
+    return (project / (urllib.parse.unquote(resto) if segno else indirizzo)).resolve()
+
+
+def _porta_nel_progetto(indirizzo: str, project: Path) -> bool:
+    """L'indirizzo fa partire un programma («nome::…») o è un deposito arrivato con il progetto, agganci compresi."""
+    if re.match(r"[\w+.-]*::", indirizzo):
+        return True
+    arrivo = _cartella_del_computer(indirizzo, project)
+    return arrivo is not None and any(posto.exists() and posto.samefile(project) for posto in (arrivo, *arrivo.parents))
+
+
+def _perche_no(nome: str, valore: str | None, project: Path, pubblica: bool) -> str | None:
+    """Il motivo per cui questa voce ferma l'importazione, o None. Queste non si possono mettere da parte in silenzio."""
+    if VOCI_CHE_CAMBIANO_I_FILE.fullmatch(nome):
+        return PERCHE_CAMBIA_I_FILE
+    if re.fullmatch(r"remote\..+\.(url|pushurl)", nome, re.DOTALL) and _porta_nel_progetto(valore or "", project):
+        return ("Manda i salvataggi a un programma o a un deposito arrivato con il progetto. Se il progetto è tuo, "
+                "scrivi lì l'indirizzo di GitHub.")
+    if pubblica and nome in ("remote.origin.url", "remote.origin.pushurl") and (dove := _cartella_del_computer(valore or "", project)):
+        # scelta di Titolare (24/12/2026): mai, nemmeno chiedendo
+        return (f"Dice di pubblicare in una cartella di questo computer ({str(dove)!r}), e io lì non scrivo mai. Se il progetto è "
+                "tuo, scrivi lì l'indirizzo di GitHub; oppure rilancia con --no-github, e la copia in quella cartella la fai tu a mano.")
     return None
 
 
-def controlla(project: Path) -> None:
-    """Prima di importare: si ferma se una delle scritture dell'importazione uscirebbe dal progetto (ordine G74e)."""
+def _ferma_voce(nome: str, file: str, perche: str) -> NoReturn:
+    sys.exit(f"Errore: nella configurazione di git del progetto ({file!r}) c'è una cosa che non accetto: {nome!r}. {perche} "
+             "Mi fermo senza scrivere niente.")
+
+
+def _con_due_nomi(deposito: Path) -> Path | None:
+    """Un file di git con un secondo nome (hard link): scrivendo in uno git cambierebbe l'altro, già controllato.
+
+    Gli oggetti no: non si riscrivono mai, e «git clone» fa apposta a dargli due nomi."""
+    for cartella, sotto, file in os.walk(deposito):
+        if Path(cartella) == deposito:
+            sotto[:] = [nome for nome in sotto if nome not in ("objects", "lfs", "modules")]
+        for nome in file:
+            if (percorso := Path(cartella, nome)).lstat().st_nlink > 1:
+                return percorso
+    return None
+
+
+class DaTogliere(NamedTuple):
+    """Cosa, nel «.git» del progetto, git farebbe partire o userebbe da solo."""
+
+    deposito: Path
+    fogli: dict[Path, bytes]  # i fogli da riscrivere, già scritti con le sole voci che restano
+    tolte: list[str]
+    agganci: list[Path]
+
+
+def _leggi_foglio(file: Path, project: Path) -> tuple[str, Voci]:
+    """Come chiamare questo foglio parlando a Titolare, e le sue voci. Si ferma se git non le sa dire."""
+    detto, voci = os.path.relpath(file, project), _voci(file)
+    if voci is None:
+        _ferma_voce("tutto il foglio", detto, "Git non riesce a leggerlo, o ci mette troppo.")
+    return detto, voci
+
+
+def _guarda_foglio(file: Path, project: Path, suo: bool, pubblica: bool) -> tuple[bytes, list[str]]:
+    """Il foglio riscritto con le sole voci che restano, e i nomi delle altre. Si ferma se una non si può mettere da parte."""
+    detto, voci = _leggi_foglio(file, project)
+    for nome, valore in voci:
+        if perche := _perche_no(nome, valore, project, pubblica):
+            _ferma_voce(nome, detto, perche)
+    tolte = [nome for nome, _ in voci if not VOCI_BUONE.fullmatch(nome)]
+    if tolte and not suo:
+        _ferma_voce(tolte[0], detto, "Non la conosco, e il foglio è di un deposito fuori dal progetto: non lo cambio. "
+                                     "Se il progetto è tuo, importa la cartella principale di quel deposito.")
+    restano = [(nome, valore) for nome, valore in voci if VOCI_BUONE.fullmatch(nome)]
+    riscritto = _foglio_di_git(restano)
+    if tolte and not _si_rilegge_uguale(riscritto, restano):
+        _ferma_voce("tutto il foglio", detto, "Non riesco a riscriverlo uguale.")
+    return riscritto, tolte
+
+
+def _dove_sta(cartella: Path, project: Path) -> tuple[Path, Path]:
+    """Il deposito di questa cartella, e quello dove stanno i dati in comune (un altro solo per una cartella di lavoro in più)."""
+    deposito = _deposito(cartella, project) or cartella / ".git"
+    return deposito, _percorso_in(deposito / "commondir", deposito) or deposito
+
+
+def _da_togliere(project: Path, pubblica: bool = False) -> DaTogliere:
+    """Guarda il «.git» del progetto. Si ferma se trova una cosa che non si può mettere da parte.
+
+    `pubblica`: dopo l'importazione si spinge, quindi conta anche dove."""
+    deposito, comune = _dove_sta(project, project)
+    suo = comune.is_relative_to(project)  # se no è una cartella di lavoro in più di un altro deposito: quello non si tocca
+    if suo and (doppio := _con_due_nomi(comune)):
+        copertura_nuovi.ferma(os.path.relpath(doppio, project))
+    fogli: dict[Path, bytes] = {}
+    tolte: list[str] = []
+    for file in filter(os.path.lexists, (comune / "config", deposito / "config.worktree")):
+        riscritto, via = _guarda_foglio(file, project, suo, pubblica)
+        if via:
+            fogli[file] = riscritto
+            tolte += via
+    for vecchia in (comune / "remotes", comune / "branches"):
+        if vecchia.is_dir() and any(vecchia.iterdir()):
+            _ferma_voce(vecchia.name, os.path.relpath(vecchia, project), "È un modo vecchio di scrivere gli indirizzi. Se il "
+                                                                          "progetto è tuo, scrivili con «git remote add» e togli la cartella.")
+    ganci = comune / "hooks"  # quelli di un deposito fuori restano dove sono: lo script li spegne
+    agganci = sorted(p for p in ganci.iterdir() if p.suffix != ".sample") if suo and ganci.is_dir() else []
+    return DaTogliere(comune, fogli, tolte, agganci)
+
+
+def _guarda_foglio_dentro(file: Path, project: Path, cartella: Path, deposito: Path) -> None:
+    """Un foglio del deposito che sta in `cartella`. Tre cose fermano: una voce sconosciuta, un «core.worktree» che manda git a
+    lavorare in un'altra cartella (che nessuno ha guardato), e i pezzi mancanti da prendere in un deposito del progetto."""
+    detto, voci = _leggi_foglio(file, project)
+    # In una cartella di lavoro in più git non segue il «core.worktree» del foglio comune, se non con «worktreeConfig».
+    seguito = file.parent == deposito or any(nome == "extensions.worktreeconfig" for nome, _ in voci)
+    for nome, valore in voci:
+        if seguito and nome == "core.worktree" and not _stesso_posto(deposito / (valore or ""), cartella):
+            _ferma_voce(nome, detto, "Fa lavorare git in un'altra cartella, che io non ho guardato. Se il progetto è tuo, togli "
+                                     "la voce e rilancia.")
+    if any(nome == "extensions.partialclone" or nome.endswith(".promisor") for nome, _ in voci):
+        for nome, valore in voci:  # deposito scaricato a metà: git va a prendere da quell'indirizzo i pezzi che mancano
+            if re.fullmatch(r"remote\..+\.url", nome, re.DOTALL) and _porta_nel_progetto(
+                    str(_cartella_del_computer(valore or "", cartella) or valore), project):
+                _ferma_voce(nome, detto, "Fa prendere a git i pezzi che mancano da un deposito arrivato con il progetto. Se il "
+                                         "progetto è tuo, scrivi lì l'indirizzo di GitHub.")
+    for nome in (nome for nome, _ in voci if not VOCI_BUONE.fullmatch(nome)):
+        _ferma_voce(nome, detto, PERCHE_CAMBIA_I_FILE if VOCI_CHE_CAMBIANO_I_FILE.fullmatch(nome) else
+                    "È di un deposito in una sottocartella: git ci entra per salvare il progetto, e io quella voce non la "
+                    "conosco. Se il progetto è tuo, togli la voce, rilancia, e a importazione finita rimettila.")
+
+
+def _guarda_sottocartelle(project: Path) -> None:
+    """Seconda difesa. La prima è nello script: «git add» e «git rm» i depositi delle sottocartelle li saltano, e git non ci
+    entra. Se un giorno ci entrasse, lì seguirebbe la LORO configurazione: i filtri nessuna difesa dello script li spegne.
+    Quindi stesso elenco di voci buone, ma lì non si mette da parte niente: ci si ferma.
+
+    Da quei depositi non si spinge. Un indirizzo conta in un caso solo: quando git ci andrebbe a prendere i pezzi mancanti."""
+    gia_visto = _dove_sta(project, project)[1] / "config"  # anche una cartella di lavoro dentro il progetto usa quello
+    for cartella, sotto, _ in os.walk(project):
+        sotto[:] = [nome for nome in sotto if nome != ".git"]
+        if Path(cartella) == project or not os.path.lexists(os.path.join(cartella, ".git")):
+            continue
+        deposito, comune = _dove_sta(Path(cartella), project)
+        for file in filter(os.path.lexists, (comune / "config", deposito / "config.worktree")):
+            if not _stesso_posto(file, gia_visto):
+                _guarda_foglio_dentro(file, project, Path(cartella), deposito)
+
+
+def _foglio_di_git(voci: Voci) -> bytes:
+    """Le voci scritte come le legge git, una per una."""
+    righe = []
+    for nome, valore in voci:
+        sezione, _, resto = nome.partition(".")
+        sotto, punto, chiave = resto.rpartition(".")
+        titolo = re.sub(r'(["\\])', r"\\\1", sotto)
+        righe.append(f'[{sezione} "{titolo}"]' if punto else f"[{sezione}]")
+        scritto = re.sub(r'(["\\])', r"\\\1", valore or "").replace("\n", "\\n").replace("\t", "\\t").replace("\b", "\\b")
+        righe.append(f"\t{chiave}" if valore is None else f'\t{chiave} = "{scritto}"')
+    return os.fsencode("\n".join(righe) + "\n")
+
+
+def _si_rilegge_uguale(foglio: bytes, voci: Voci) -> bool:
+    with tempfile.TemporaryDirectory() as cartella:
+        prova = Path(cartella, "config")
+        prova.write_bytes(foglio)
+        return _voci(prova) == voci
+
+
+def _primi(nomi: list[str]) -> str:
+    return ", ".join(repr(nome) for nome in nomi[:10]) + (f" e altri {len(nomi) - 10}" if len(nomi) > 10 else "")
+
+
+def metti_da_parte(project: Path) -> str:
+    """Toglie a git gli agganci e le voci che la casa non conosce: vanno in una cartella dentro «.git», niente si cancella.
+
+    Restituisce il racconto per Titolare, vuoto se non c'era niente da togliere."""
+    project = project.resolve()
+    trovato = _da_togliere(project)
+    if not trovato.fogli and not trovato.agganci:
+        return ""
+    cartella = Path(tempfile.mkdtemp(prefix=f"{DA_PARTE}{time.strftime('%Y%m%d-%H%M%S')}-", dir=trovato.deposito))
+    nuovo = cartella / "nuovo"
+    for file, riscritto in trovato.fogli.items():
+        nuovo.write_bytes(riscritto)
+        nuovo.chmod(file.stat().st_mode & 0o777)
+        os.replace(file, cartella / file.name)
+        os.replace(nuovo, file)
+    (cartella / "hooks").mkdir()
+    for aggancio in trovato.agganci:
+        os.replace(aggancio, cartella / "hooks" / aggancio.name)
+    righe = ["Il progetto porta con sé cose che git userebbe o farebbe partire da solo. Non le uso: le ho messe da parte."]
+    if trovato.tolte:
+        righe.append(f"- impostazioni di git: {_primi(list(dict.fromkeys(trovato.tolte)))}")
+    if trovato.agganci:
+        righe.append(f"- programmi agganciati a git: {_primi([p.name for p in trovato.agganci])}")
+    righe.append(f"Non ho cancellato niente: sono in '{os.path.relpath(cartella, project)}'. Se il progetto è tuo e ti fidi, "
+                 "a importazione finita puoi rimetterle dov'erano, in '.git'.\n")
+    return "\n".join(righe)
+
+
+def controlla(project: Path, pubblica: bool = False) -> None:
+    """Prima di importare: si ferma se una scrittura uscirebbe dal progetto (G74e) o se git ne userebbe un programma (G74g)."""
+    _ferma_se_chiusa(project.resolve())
     nome = CONFIG_NAME if (project / CONFIG_NAME).is_symlink() else git_fuori(project)
+    elenco = project / ".gitignore"  # qui l'importazione aggiunge righe: con due nomi cambierebbe anche l'altro file
+    if not nome and elenco.is_file() and elenco.stat().st_nlink > 1:
+        nome = elenco.name
     if not nome and copertura_nuovi.e_nuovo(project):
         nome = copertura_nuovi.copia_fuori(project)
     if nome:
         copertura_nuovi.ferma(nome)
+    _da_togliere(project.resolve(), pubblica)
+    _guarda_sottocartelle(project.resolve())
 
 
 def ensure_config(project: Path, repo: str | None = None, force: bool = False) -> dict | None:
@@ -431,13 +712,18 @@ def main():
     parser.add_argument("--github-repo", help="owner/nome, se origin non esiste ancora")
     parser.add_argument("--force", action="store_true", help="Sovrascrive un house-config.json esistente")
     parser.add_argument("--controlla", action="store_true", help="Non scrive: dice solo se una scrittura uscirebbe")
+    parser.add_argument("--pubblica", action="store_true", help="Con --controlla: poi si spinge, quindi guarda anche dove")
+    parser.add_argument("--metti-da-parte", action="store_true", help="Toglie a git agganci e voci non conosciute, senza cancellarli")
     args = parser.parse_args()
     _load_env(HOUSE_DIR / ".env")
     project = args.project_path.expanduser().resolve()
     if not project.is_dir():
         sys.exit(f"Errore: '{project}' non è una cartella.")
     if args.controlla:
-        controlla(project)
+        controlla(project, args.pubblica)
+        return
+    if args.metti_da_parte:
+        print(metti_da_parte(project), end="")
         return
     config = ensure_config(project, args.github_repo, args.force)
     if config is None:

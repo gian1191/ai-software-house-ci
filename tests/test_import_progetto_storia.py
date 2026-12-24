@@ -786,7 +786,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         # il generatore finto fa come quello vero: un foglio già presente resta, il ramo base è quello attuale
         (self.script.parent.parent / "tools" / "project_config.py").write_text(
             "import pathlib, subprocess, sys\n"
-            "if '--controlla' in sys.argv:\n"  # il giro di controllo (G74e) non scrive niente
+            "if '--controlla' in sys.argv or '--metti-da-parte' in sys.argv:\n"  # i due giri su git non fanno il foglio
             "    sys.exit()\n"
             "foglio = pathlib.Path(sys.argv[1]) / 'house-config.json'\n"
             "if not foglio.exists():\n"
