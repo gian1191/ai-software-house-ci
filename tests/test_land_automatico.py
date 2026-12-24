@@ -692,7 +692,7 @@ class CartellaDiLavoroOvunque(unittest.TestCase):
         return codice, err.getvalue(), lav, comandi
 
     def test_worktree_fuori_da_work_si_ferma(self):
-        self.assertNotIn("work", self.altrove.parts)
+        self.assertIsNone(la.da_un_worktree(self.altrove, self.altrove))  # i nomi non bastano: deve dirlo git
         codice, err, lav, comandi = self.avvia(self.altrove)
         self.assertEqual(codice, 2)
         self.assertIn("lanciami dalla cartella della casa", err)

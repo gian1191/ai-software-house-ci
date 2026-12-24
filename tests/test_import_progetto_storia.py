@@ -12,6 +12,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tests import nel_recinto
 from tests.test_shell_prove import Ambiente
 
 FRASE = "la chiave è nella storia: cambiala e ripulisci la storia"
@@ -37,6 +38,8 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         self.salva("file.txt")
 
     def git(self, *args, cartella: Path | None = None, input_: str | None = None, env: dict | None = None) -> str:
+        if args[0] == "add":
+            nel_recinto.salta_con_una_chiave(*args)
         tutto = {**os.environ, "HOME": str(self.a.home), **FIRMA, **(env or {})}
         return subprocess.run(["git", *args], cwd=cartella or self.progetto, env=tutto, input=input_,
                               capture_output=True, text=True, check=True).stdout
@@ -61,7 +64,12 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         return cartella
 
     def importa(self, *opzioni: str) -> subprocess.CompletedProcess:
+        nel_recinto.salta_con_una_chiave(*(file.name for file in self.progetto.rglob("*")))
         return self.a.lancia(self.script, *opzioni, str(self.progetto), extra=FIRMA)
+
+    def lasciati(self, temporanea: Path) -> list[str]:
+        """I file rimasti nella cartella. Non conta xcrun_db: nel recinto lo scrive il git di Apple, non lo script."""
+        return [file.name for file in temporanea.iterdir() if file.name != "xcrun_db"]
 
     def fermato(self, esito: subprocess.CompletedProcess, *nomi: str) -> None:
         self.assertNotEqual(esito.returncode, 0, esito.stdout)
@@ -156,7 +164,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
         esito = self.a.lancia(self.script, str(self.progetto), extra={**FIRMA, "TMPDIR": str(temporanea)})
         self.assertNotEqual(esito.returncode, 0, esito.stdout)
         self.assertNotIn("repo create", self.a.registro())
-        self.assertEqual(list(temporanea.iterdir()), [])
+        self.assertEqual(self.lasciati(temporanea), [])
 
     def test_storia_pulita_spinge_come_oggi(self):
         self.salva(".env.example", "chiavi.md", "credentials.txt")
@@ -244,6 +252,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
                      "file trovato: doppio.key (ramo copia, ramo main)")
 
     def test_chiave_nella_stash_dice_dove(self):
+        nel_recinto.salta_con_una_chiave("nascosto.pem")
         (self.progetto / "nascosto.pem").write_text("x\n", encoding="utf-8")
         self.git("stash", "push", "-q", "-u")
         self.fermato(self.importa(), "nascosto.pem (riferimento refs/stash)")
@@ -447,7 +456,7 @@ class TestImportConChiaveNellaStoria(unittest.TestCase):
             esito = self.a.lancia(self.script, *opzioni, str(self.progetto), extra=extra)
             self.assertEqual(esito.returncode, codice, esito.stderr)
             self.assertIn(".env", esito.stdout + esito.stderr)
-            self.assertEqual(list(temporanea.iterdir()), [])
+            self.assertEqual(self.lasciati(temporanea), [])
 
     def test_non_posso_spingere_elenca_i_file(self):
         self.salva(".env", "conf/server.pem")

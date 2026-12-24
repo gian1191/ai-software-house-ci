@@ -1,0 +1,216 @@
+"""S22: la sentinella prova ogni giorno i fogli nel recinto, pochi per volta, e avvisa se uno cade senza il segno."""
+import contextlib
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests.test_sonar_copertura_ambiente import RecintoFinto
+from tools import load_guard, notifica_mac, pulizia_tutta, recinto, sonar_copertura
+from tools import sentinella_recinto as sentinella
+
+CADE = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        raise PermissionError('/bin/ps')\n"
+CON_IL_SEGNO = CADE.replace("    def test_a", "    @unittest.skip('serve fuori dal recinto: ps')\n    def test_a")
+VERDE = CADE.replace("raise PermissionError('/bin/ps')", "self.assertTrue(True)")
+
+
+class Orologio:
+    """Un orologio finto: ogni foglio dura `passo` secondi."""
+
+    def __init__(self, passo=1):
+        self.ora, self.passo = 0, passo
+
+    def __call__(self):
+        return self.ora
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.casa = Path(cartella.name).resolve() / "casa"
+        self.copia = Path(cartella.name).resolve() / "copia"
+        (self.copia / "tests").mkdir(parents=True)
+        (self.copia / "tests" / "__init__.py").write_text("", encoding="utf-8")
+        self.copie, self.partiti = [], []
+
+        @contextlib.contextmanager
+        def copia_pubblica(*argomenti):
+            self.copie.append(argomenti)
+            yield self.copia
+
+        self.metti(sonar_copertura, "copia_pubblica", copia_pubblica)
+        self.metti(sentinella.sistema, "nome", lambda: "mac")
+        self.metti(load_guard, "busy_reason", lambda: None)
+        self.metti(notifica_mac, "manda", lambda comando, *a, **k: self.partiti.append(comando) or True)
+        self.ambiente = mock.patch.dict(sentinella.os.environ, {"LOAD_GUARD_DIR": str(self.casa / "coda")})
+        self.ambiente.start()
+        self.addCleanup(self.ambiente.stop)
+        sentinella.os.environ.pop("LOAD_GUARD_OFF", None)
+
+    def metti(self, dove, nome, valore):
+        toppa = mock.patch.object(dove, nome, valore)
+        toppa.start()
+        self.addCleanup(toppa.stop)
+
+    def foglio(self, nome, testo=VERDE):
+        (self.copia / "tests" / nome).write_text(testo, encoding="utf-8")
+
+    def stato(self):
+        return json.loads((self.casa / "runs" / sentinella.STATO).read_text(encoding="utf-8"))
+
+
+class NelRecinto(Base):
+    """I fogli girano davvero, con unittest; al posto del recinto vero c'è quello finto delle altre prove."""
+
+    def setUp(self):
+        super().setUp()
+        self.recinto = RecintoFinto(vero=True)
+        self.metti(recinto, "chiuso", self.recinto)
+
+    def test_avvisa_solo_per_chi_cade_senza_il_segno(self):
+        self.foglio("test_cade.py", CADE)
+        self.foglio("test_segno.py", CON_IL_SEGNO)
+        self.foglio("test_verde.py")
+        self.foglio("test_vuoto.py", "x = 1\n")
+        righe = sentinella.passo(self.casa, "20261223", applica=True)
+        self.assertEqual(self.stato()["caduti"], ["tests/test_cade.py"])
+        self.assertEqual(len(self.stato()["fatti"]), 4)
+        self.assertIn("tests/test_cade.py cade nel recinto e non ha il segno", righe[0])
+        self.assertIn("PermissionError: /bin/ps", righe[0])
+        self.assertIn("4 fogli in 0 minuti, 1 caduti", righe[1])
+        self.assertEqual([lavoro for _, lavoro in self.recinto.chiamate], [self.copia] * 4)
+        self.assertEqual(self.copie, [(self.casa, "origin/sviluppo", "origin/sviluppo")])
+        testo = notifica_mac.titolo_e_testo(self.partiti[0])[1]
+        self.assertIn("cade la prova test_cade", testo)
+        self.assertIn("Tu: dillo a Claude", testo)
+
+    def test_il_giorno_dopo_rifa_il_giro_ma_non_ripete_l_avviso(self):
+        self.foglio("test_cade.py", CADE)
+        self.assertEqual(len(sentinella.passo(self.casa, "20261223", applica=True)), 2)
+        self.assertEqual(sentinella.passo(self.casa, "20261223", applica=True), [])  # oggi ha già finito
+        self.assertEqual(len(self.copie), 1)
+        self.assertEqual(len(sentinella.passo(self.casa, "20261224", applica=True)), 2)
+        self.assertEqual(len(self.partiti), 1)
+
+    def test_un_foglio_che_non_finisce_o_lascia_acceso_e_caduto(self):
+        scade = mock.Mock(side_effect=subprocess.TimeoutExpired("x", 1))
+        self.assertIn("non ha finito in 30 minuti", sentinella.prova_nel_recinto("tests/test_a.py", self.copia, scade))
+        self.metti(recinto, "chiuso", mock.Mock(side_effect=recinto.ProgrammaRimastoAcceso("numero 12")))
+        self.assertEqual(sentinella.prova_nel_recinto("tests/test_a.py", self.copia), "ProgrammaRimastoAcceso: numero 12")
+
+    def test_due_prove_dello_stesso_foglio_in_giorni_diversi_sono_due_avvisi(self):
+        rotta = CADE.replace("raise PermissionError('/bin/ps')", "self.fail('rotta')")
+        for giorno, prova in (("20261223", "test_a"), ("20261224", "test_seconda")):
+            self.foglio("test_cade.py", rotta.replace("test_a", prova))
+            sentinella.passo(self.casa, giorno, applica=True)
+        self.assertEqual(len(self.partiti), 2)
+
+    def test_l_ambiente_e_quello_pulito(self):
+        visto = {}
+
+        def esegui(argv, **opzioni):
+            visto.update(opzioni, argv=argv)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with mock.patch.dict(sentinella.os.environ, {"GH_TOKEN": "finto"}):
+            self.assertIsNone(sentinella.prova_nel_recinto("tests/test_a.py", self.copia, esegui))
+        self.assertEqual(visto["argv"][1:], ["-m", "unittest", "tests.test_a"])
+        self.assertNotIn("GH_TOKEN", visto["env"])
+        self.assertEqual(visto["env"]["LOAD_GUARD_OFF"], "1")
+
+
+class UnPocoPerVolta(Base):
+    def setUp(self):
+        super().setUp()
+        for nome in ("test_a.py", "test_b.py", "test_c.py"):
+            self.foglio(nome)
+        self.orologio = Orologio()
+        self.provati = []
+
+    def prova(self, foglio, _copia):
+        self.provati.append(foglio)
+        self.orologio.ora += self.orologio.passo
+
+    def passo(self, oggi="20261223"):
+        return sentinella.passo(self.casa, oggi, True, self.prova, self.orologio)
+
+    def test_finito_il_tempo_continua_al_passaggio_dopo(self):
+        self.orologio.passo = sentinella.SECONDI_PER_GIRO - 1
+        self.assertEqual(self.passo(), [])
+        self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py"])
+        self.assertIn("giro di oggi finito, 3 fogli in 6 minuti, 0 caduti", self.passo()[0])
+        self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"])
+
+    def test_se_l_ultimo_foglio_sparisce_il_giro_e_finito_lo_stesso(self):
+        self.orologio.passo = sentinella.SECONDI_PER_GIRO - 1
+        self.passo()
+        (self.copia / "tests" / "test_c.py").unlink()
+        self.assertEqual(self.passo(), [])
+        self.assertTrue(self.stato()["finito"])
+        self.assertEqual(self.provati, ["tests/test_a.py", "tests/test_b.py"])
+
+    def test_una_copia_senza_fogli_non_e_un_giro_finito(self):
+        for foglio in (self.copia / "tests").glob("test_*.py"):
+            foglio.unlink()
+        self.assertEqual(self.passo(), [])
+        self.assertFalse((self.casa / "runs" / sentinella.STATO).exists())
+
+    def test_col_posto_occupato_o_il_computer_carico_non_aspetta(self):
+        with load_guard.slot("suite", lower=False):
+            self.assertEqual(self.passo(), [])
+        with mock.patch.object(load_guard, "busy_reason", side_effect=[None, "carico alto"]):
+            self.assertEqual(self.passo(), [])
+        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto"):
+            self.assertEqual(self.passo(), [])
+        self.assertEqual(self.provati, [])
+        self.assertEqual(len(self.copie), 2)  # già carico in partenza: nemmeno la copia
+        self.passo()
+        self.assertEqual(len(self.provati), 3)  # il posto è tornato libero
+
+    def test_le_durate_non_entrano_nella_stima_della_coda(self):
+        with mock.patch("tools.stima_coda.registra") as registra:
+            self.passo()
+        self.assertEqual({c.args[0] for c in registra.call_args_list}, {"sentinella"})
+
+    def test_uno_stato_rovinato_riparte_da_zero(self):
+        stato = self.casa / "runs" / sentinella.STATO
+        stato.parent.mkdir(parents=True)
+        for rovinato in ("{", "[]", "{}"):
+            with self.subTest(rovinato=rovinato):
+                stato.write_text(rovinato, encoding="utf-8")
+                self.provati.clear()
+                self.passo()
+                self.assertEqual(len(self.provati), 3)
+
+    def test_dove_non_tocca_a_lei_non_fa_niente(self):
+        self.assertEqual(sentinella.passo(self.casa, "20261223", False, self.prova), [])
+        with mock.patch.dict(sentinella.os.environ, {"LOAD_GUARD_OFF": "1"}):
+            self.assertEqual(self.passo(), [])
+        with mock.patch.object(sentinella.sistema, "nome", return_value="linux"):
+            self.assertEqual(self.passo(), [])
+        self.assertEqual((self.provati, self.copie), ([], []))
+
+    def test_recinto_mancante_avvisa_una_volta(self):
+        manca = mock.Mock(side_effect=recinto.RecintoMancante("qui non c'è"))
+        for _ in range(2):
+            righe = sentinella.passo(self.casa, "20261223", True, manca, self.orologio)
+            self.assertEqual(righe, ["Sentinella del recinto: il recinto non si accende (qui non c'è)."])
+        self.assertEqual(len(self.partiti), 1)
+
+
+class NellaPulizia(unittest.TestCase):
+    def test_e_una_fase_e_scrive_nel_registro(self):
+        fase = dict(pulizia_tutta.FASI)["sentinella del recinto"]
+        with mock.patch.object(sentinella, "passo", return_value=["riga"]) as passo, \
+                mock.patch.object(pulizia_tutta.pulizia_automatica, "registra") as registra:
+            self.assertEqual(fase(Path("x"), "20261223", False, None), [])
+            passo.assert_not_called()
+            self.assertEqual(fase(Path("x"), "20261223", True, None), ["riga"])
+        registra.assert_called_once_with(Path("x"), ["riga"])
+
+
+if __name__ == "__main__":
+    unittest.main()

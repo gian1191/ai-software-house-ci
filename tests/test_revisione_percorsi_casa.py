@@ -24,6 +24,7 @@ sys.path.insert(0, str(REPO))
 from tools import revisione_firma, unione_pr  # noqa: E402
 from tests import lavoro_della_casa  # noqa: E402  (G63: il giro prende solo i lavori della casa)
 from tests.ambiente_della_casa import senza_claude  # noqa: E402  (G50: land della casa, senza Claude)
+from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 
 CHIAVE = b"c" * 32
 ATTREZZI = ("session_sync.sh", "land_senza_rifare.py", "verde_pubblico_prova.py", "percorso_sicuro.py",
@@ -55,6 +56,7 @@ def git(cwd, *args) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
 
 
+@serve_fuori_dal_recinto("chiavi")
 class RamiLocaliConControlloAcceso(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="k95-"))

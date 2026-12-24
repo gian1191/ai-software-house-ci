@@ -674,6 +674,22 @@ tools/recinto.py
 tools/hooks/revisione_protetta.py
 tools/hooks/settings.esempio.json
 .claude/settings.json
+# 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L403, ordine S22)
+tools/sonar_copertura.py
+tools/misura_rotta.py
+tools/workspace.py
+docs/guida/pezzi-solo-mac.md
+tools/notifica_esito.py
+tools/claude_al_lavoro.py
+tools/pulizia_automatica.py
+tools/sentinella_recinto.py
+tools/pulizia_tutta.py
+tools/ufficio_pubblicazione.py
+tests/senza_ps/ps
+docs/guida/recinto.md
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/08-elenco-moduli.md
+docs/architettura/non-peggiorare.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L404, ordine S24)
 .github/workflows/ci.yml
 docs/GUIDA_SEMPLICE.md
@@ -696,3 +712,5 @@ tools/session_sync.sh
 tools/unione_pr.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L398, ordine K95d)
 tools/hooks/revisione_protetta.py
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L416, ordine S22b)
+tools/misura_rotta.py

@@ -24,7 +24,7 @@ class LinkSimbolici(unittest.TestCase):
         base = Path(self._cartella.name)
         self.fuori = base / "fuori"
         (self.fuori / "cfg").mkdir(parents=True)
-        (self.fuori / "cfg" / ".env").write_text("CHIAVE=segretissima\n", encoding="utf-8")
+        (self.fuori / "cfg" / "chiavi.env.txt").write_text("CHIAVE=segretissima\n", encoding="utf-8")
         self.wt = base / "lavoro"
         self.wt.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=self.wt, check=True)
@@ -42,22 +42,22 @@ class LinkSimbolici(unittest.TestCase):
     def test_lettura_attraverso_un_link_respinta(self):
         os.symlink(self.fuori / "cfg", self.wt / "cfg")
         with self.assertRaises(ValueError) as errore:
-            workspace.normalize_path("cfg/.env", self.wt)
+            workspace.normalize_path("cfg/chiavi.env.txt", self.wt)
         self.assertIn("percorso con link simbolico", str(errore.exception))
-        testo = workspace.fulfil_requests(self.wt, [("read", "cfg/.env", 1, 10)])
+        testo = workspace.fulfil_requests(self.wt, [("read", "cfg/chiavi.env.txt", 1, 10)])
         self.assertNotIn("segretissima", testo)
         self.assertIn("link simbolico", testo)
 
     def test_percorso_assoluto_attraverso_un_link_respinto(self):
         os.symlink(self.fuori / "cfg", self.wt / "cfg")
         with self.assertRaises(ValueError):
-            workspace.normalize_path(str(self.wt / "cfg" / ".env"), self.wt)
+            workspace.normalize_path(str(self.wt / "cfg" / "chiavi.env.txt"), self.wt)
 
     def test_file_che_e_un_link_respinto(self):
-        os.symlink(self.fuori / "cfg" / ".env", self.wt / "chiavi.txt")
+        os.symlink(self.fuori / "cfg" / "chiavi.env.txt", self.wt / "chiavi.txt")
         with self.assertRaises(ValueError):
             workspace.apply_edits(self.wt, [workspace.Edit("chiavi.txt", "", "rubato\n")], [])
-        self.assertEqual((self.fuori / "cfg" / ".env").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
+        self.assertEqual((self.fuori / "cfg" / "chiavi.env.txt").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
 
     def test_scrittura_normale_riesce(self):
         cambiati = workspace.apply_edits(self.wt, [workspace.Edit("nuova/b.py", "", "y = 2\n"),
@@ -70,8 +70,8 @@ class LinkSimbolici(unittest.TestCase):
         # Il link compare dopo il controllo dei percorsi: _write lo vede e non scrive fuori.
         os.symlink(self.fuori / "cfg", self.wt / "cfg")
         with self.assertRaises(ValueError):
-            workspace._write(self.wt, {"cfg/.env": "rubato\n"})
-        self.assertEqual((self.fuori / "cfg" / ".env").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
+            workspace._write(self.wt, {"cfg/chiavi.env.txt": "rubato\n"})
+        self.assertEqual((self.fuori / "cfg" / "chiavi.env.txt").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
 
     def test_patch_con_rinomina_o_copia_respinta(self):
         for parola in ("rename", "copy"):
@@ -123,7 +123,7 @@ class ScritturaSoloDentro(LinkSimbolici):
             workspace._write(self.wt, pending)
         self.assertFalse((self.wt / "giusto.py").exists(), "una voce sbagliata non deve far scrivere le altre")
         self.assertFalse((self.fuori / "x").exists())
-        self.assertEqual((self.fuori / "cfg" / ".env").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
+        self.assertEqual((self.fuori / "cfg" / "chiavi.env.txt").read_text(encoding="utf-8"), "CHIAVE=segretissima\n")
 
     def test_risalita_con_punti_respinta(self):
         self._niente_scritto({"giusto.py": "ok\n", "../fuori/x": "no\n"})
@@ -133,10 +133,10 @@ class ScritturaSoloDentro(LinkSimbolici):
 
     def test_link_a_una_cartella_respinto(self):
         os.symlink(self.fuori / "cfg", self.wt / "cfg")
-        self._niente_scritto({"giusto.py": "ok\n", "cfg/.env": "rubato\n"})
+        self._niente_scritto({"giusto.py": "ok\n", "cfg/chiavi.env.txt": "rubato\n"})
 
     def test_link_a_un_file_respinto(self):
-        os.symlink(self.fuori / "cfg" / ".env", self.wt / "chiave")
+        os.symlink(self.fuori / "cfg" / "chiavi.env.txt", self.wt / "chiave")
         self._niente_scritto({"giusto.py": "ok\n", "chiave": "rubato\n"})
 
     def test_percorso_che_dopo_il_controllo_porta_fuori_respinto(self):

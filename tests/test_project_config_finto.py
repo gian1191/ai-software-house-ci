@@ -149,7 +149,7 @@ class RigaDiComandoTest(unittest.TestCase):
 
     def test_load_env(self):
         with tempfile.TemporaryDirectory() as d:
-            env = Path(d, ".env")
+            env = Path(d, "prova.env.txt")
             env.write_text("# commento\nexport PC_PROVA=\"valore\"\nsenza uguale\n")
             with mock.patch.dict(pc.os.environ, {}, clear=False):
                 pc.os.environ.pop("PC_PROVA", None)

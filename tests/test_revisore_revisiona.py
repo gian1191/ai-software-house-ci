@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import recinto, revisione_firma
 from tools.revisore_revisiona import revisiona
 
@@ -39,7 +40,7 @@ class TestRevisiona(unittest.TestCase):
         subprocess.run(["git", "commit", "-m", "Aggiunge nuovo_file"], cwd=self.radice, check=True, capture_output=True)
 
         # Chiave temporanea per il Revisore
-        self.key_path = Path(self.radice) / "test_revisore.key"
+        self.key_path = Path(self.radice) / "chiave-finta"
         self.key_bytes = b"0" * 32
         self.key_path.write_bytes(self.key_bytes)
 
@@ -74,6 +75,7 @@ class TestRevisiona(unittest.TestCase):
         """Mock raccogli che restituisce controlli NON superati."""
         return "Controlli NON superati: ci sono errori"
 
+    @serve_fuori_dal_recinto("chiavi")
     def test_k97_firma_ancora_con_la_chiave_della_casa(self):
         """La chiave sta al suo posto nella cartella personale (finta): chiusa per il recinto, non per il Revisore."""
         with tempfile.TemporaryDirectory() as utente:

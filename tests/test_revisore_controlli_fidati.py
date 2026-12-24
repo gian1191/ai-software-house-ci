@@ -59,6 +59,7 @@ def casa_con_tools_veri(cartella: Path) -> Casa:
     casa = Casa(cartella)
     shutil.copytree(RADICE / "tools", cartella / "tools", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     casa.scrivi("README.md", "# prova\n")
+    casa.scrivi(".gitignore", "__pycache__/\n")  # come la casa vera: i .pyc dicono in che cartella sono nati
     casa.salva("base")
     casa.git("update-ref", "refs/remotes/origin/main", "HEAD")
     return casa

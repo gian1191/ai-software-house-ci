@@ -82,7 +82,7 @@ class VerificaDaRigaDiComando(unittest.TestCase):
         (self.wt / "lavoro.txt").write_text("lavoro\n")
         _git(self.wt, "add", "-A")
         _git(self.wt, "commit", "-q", "-m", "lavoro")
-        self.file_chiave = self.tmp / "revisore.key"
+        self.file_chiave = self.tmp / "chiave-finta"
         self.file_chiave.write_bytes(self.CHIAVE)
         ambiente = patch.dict(os.environ, {"REVISORE_CHIAVE": str(self.file_chiave)})
         ambiente.start()

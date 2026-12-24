@@ -31,9 +31,9 @@ class RevisionaGiudizio(unittest.TestCase):
         _git(self.radice, "update-ref", "refs/remotes/origin/main", "HEAD")
         self.cartella = Path(self.radice) / "runs" / "cotti-ordini"
         self.cartella.mkdir(parents=True)
-        (Path(self.radice) / "test_revisore.key").write_bytes(b"0" * 32)
+        (Path(self.radice) / "chiave-finta").write_bytes(b"0" * 32)
         self.ambiente = mock.patch.dict(os.environ, {"RAMO_BASE": "main",
-                                                     "REVISORE_CHIAVE": str(Path(self.radice) / "test_revisore.key")})
+                                                     "REVISORE_CHIAVE": str(Path(self.radice) / "chiave-finta")})
         self.ambiente.start()
         self.chiamate = []
 

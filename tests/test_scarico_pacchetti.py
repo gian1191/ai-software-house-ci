@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import recinto, scarico_pacchetti, workspace
 
 
@@ -133,7 +134,7 @@ class FoglioLettoUnaVoltaTest(Base):
     def setUp(self):
         super().setUp()
         self.scrivi("requirements.txt", "six==1.16.0\n")
-        self.segreto = self.tmp / "casa" / ".env"
+        self.segreto = self.tmp / "casa" / "chiavi.env.txt"
         self.segreto.write_text("ghpSEGRETOFINTO987\n")
 
     def test_il_foglio_cambiato_durante_lo_scarico_non_conta(self):
@@ -407,6 +408,7 @@ with open({segni!r}, "a") as f:
 
 
 @unittest.skipUnless(SUL_MAC, "il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05")
+@serve_fuori_dal_recinto("recinto")
 class InstallazioneVeraSulMacTest(unittest.TestCase):
     """Il criterio di K40 provato davvero: un progetto con trucchi si installa dalla scorta, senza rete."""
 
@@ -445,6 +447,7 @@ class InstallazioneVeraSulMacTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SUL_MAC, "il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05")
+@serve_fuori_dal_recinto("recinto")
 class InstallazioneNpmVeraSulMacTest(unittest.TestCase):
     """Ricontrollo PR 843, punto 1: npm senza lockfile si installa dalla scorta, che il recinto legge soltanto."""
 
@@ -991,6 +994,7 @@ class ScortaButtataTest(Base):
 
 
 @unittest.skipUnless(SUL_MAC, "il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05")
+@serve_fuori_dal_recinto("recinto")
 class InstallazionePyprojectVeraSulMacTest(unittest.TestCase):
     """K63 provato davvero: un progetto con i pezzi in pyproject.toml si installa dalla scorta e le prove partono."""
 
