@@ -14,6 +14,10 @@ libera il suo posto da solo: niente lock orfani da ripulire. Prima di partire co
 Da riga di comando, per lanciare una cosa pesante in coda:
     python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests
 
+I posti sono uno solo per tutto il computer, anche fra copie diverse del progetto: stanno nella cartella
+~/.ai-software-house/coda (S19c). Se lì non si scrive, ogni copia torna a usare la sua runs/.load-guard e lo dice.
+L'attesa si dice nel canale degli errori: l'uscita resta quella del lavoro messo in coda.
+
 Variabili: LOAD_GUARD_OFF=1 spegne tutto (usata dai test), LOAD_GUARD_DIR cambia la cartella dei lock,
 LOAD_GUARD_MAX_LOAD (default: 1,5 x numero di core) e LOAD_GUARD_MIN_FREE (% di memoria libera, default 10).
 """
@@ -47,8 +51,30 @@ ARGOMENTO = r"^[\w ./:=@,+%-]{1,4000}$"  # l'unico tipo di argomento che la coda
 DISCO_PIENO = "poco spazio su disco"  # inizio del motivo quando il guaio è il disco: aspettare non serve
 
 
+def _comune() -> Path:
+    """La cartella dei posti di tutto il computer (Mac e Linux). Con una HOME finta, come nel recinto, è un'altra."""
+    return Path.home() / ".ai-software-house" / "coda"
+
+
+def _della_copia() -> Path:
+    return Path(__file__).resolve().parent.parent / "runs" / ".load-guard"
+
+
+def _si_scrive(base: Path) -> bool:
+    """Vero se nella cartella si riesce davvero a creare un file (un recinto può vietarlo)."""
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        with open(base / "segno", "a", encoding="utf-8"):
+            return True
+    except OSError:
+        return False
+
+
 def _dir() -> Path:
-    base = Path(os.environ.get("LOAD_GUARD_DIR") or Path(__file__).resolve().parent.parent / "runs" / ".load-guard")
+    scelta = os.environ.get("LOAD_GUARD_DIR")
+    if not scelta and _si_scrive(_comune()):
+        return _comune()
+    base = Path(scelta) if scelta else _della_copia()
     base.mkdir(parents=True, exist_ok=True)
     return base
 
@@ -218,6 +244,8 @@ def acquire(kind: str, say: Optional[Callable[[str], None]] = None, label: str =
     what = label or kind
     start, last_say, slot = time.monotonic(), 0.0, None
     next_avviso = max_wait
+    if not os.environ.get("LOAD_GUARD_DIR") and _dir() != _comune():
+        say("⚠️ la coda comune del computer non si scrive: conto solo i lavori di questa copia")
     while True:
         waited = time.monotonic() - start
         if slot is None:
@@ -258,7 +286,7 @@ def main(argv: list[str]) -> int:
         if kind not in LIMITS or not cmd or cmd[0].startswith("-") or shutil.which(cmd[0]) is None:
             print("Uso: load_guard run <tipo> -- <comando>: tipo o comando non validi", flush=True)
             return 2
-        with slot(kind, say=lambda t: print(t, flush=True), label=" ".join(cmd)[:60], lower=False):
+        with slot(kind, say=lambda t: print(t, file=sys.stderr, flush=True), label=" ".join(cmd)[:60], lower=False):
             # Il figlio non rifà la coda: il suo posto lo tengo io (altrimenti una suite che lancia run_tests si bloccherebbe).
             command = [str(shutil.which(cmd[0]))]
             for arg in cmd[1:]:
