@@ -1860,9 +1860,7 @@ _VARIABILE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 # le variabili che vengono dall'ambiente e non dal comando: si sa dove puntano
 _AMBIENTE = {"HOME": "~", "XDG_CONFIG_HOME": "~/.config"}  # `$TMPDIR`: la cartella provvisoria vera, vedi _risolvi
 # parole che stanno davanti al comando vero, e quelle che aprono o chiudono un blocco
-_DAVANTI = {"env", "command", "nohup", "exec", "time", "!", "builtin", "nice", "sudo", "timeout", "then", "do",
-            "else", "elif", "if", "while", "until", "{", "}", "fi", "done", "export", "local", "declare", "readonly",
-            "typeset", "busybox"}
+_DAVANTI = comune.DAVANTI
 _DAVANTI_CON_VALORE = {"-u", "-C", "-P", "-n", "-g", "-s", "-k", "--unset", "--chdir", "--signal", "--kill-after",
                        "--adjustment", "--user", "--group"}
 _SHELL = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -2942,60 +2940,20 @@ def _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs):
     return None
 
 
-# G57c: le opzioni con un valore dei programmi che ne lanciano un altro: (lettere, nomi lunghi, quelle che scelgono la cartella).
-# `-n` vuole un numero per nice e niente per sudo: con un elenco solo per tutti la parola dopo si perdeva
-_LANCIATORI = {
-    "env": ("uCSPa", ("--unset", "--chdir", "--split-string", "--argv0"), ("C", "--chdir")),
-    "sudo": ("CDghpRrtTUu", ("--close-from", "--chdir", "--group", "--host", "--prompt", "--chroot", "--role", "--type",
-                             "--command-timeout", "--other-user", "--user"), ("D", "--chdir")),
-    "doas": ("aCu", (), ()), "nice": ("n", ("--adjustment",), ()), "timeout": ("ks", ("--kill-after", "--signal"), ()),
-    "exec": ("a", (), ()), "time": ("fo", ("--format", "--output"), ()),
-}
-
-
-def _opzione_del_lanciatore(nome, parola):
-    """G57c: (opzione, valore attaccato) se `parola` è un'opzione con un valore di `sudo`, `env`, …, anche unita ad altre
-    (`-iC x`), accorciata (`--ch x`) o con il valore attaccato (`-Cx`, `--chdir=x`); altrimenti None."""
-    lettere, lunghe, _ = _LANCIATORI.get(nome, ("", (), ()))
-    if parola.startswith("--"):
-        scritta, _, valore = parola.partition("=")
-        return next(((lunga, valore) for lunga in lunghe if len(scritta) > 2 and lunga.startswith(scritta)), None)
-    trovata = re.fullmatch(rf"-[^{lettere}]*([{lettere}])(.*)", parola, re.S) if lettere else None
-    return trovata and trovata.groups()
-
-
-def _salta_le_opzioni(nome, parole, i, cartella):
-    """G57c: le opzioni di `nome` da `parole[i]` in poi: ritorna (dove finiscono, la cartella che scelgono). Il testo di `env -S`
-    prende il suo posto fra le parole."""
-    while i < len(parole) and parole[i].startswith("-") and parole[i] != "-":
-        opzione, valore = _opzione_del_lanciatore(nome, parole[i]) or ("", "")
-        i += 1
-        if opzione and not valore:
-            valore, i = "".join(parole[i:i + 1]), i + 1
-        if opzione and opzione in _LANCIATORI[nome][2]:
-            cartella = _unisci(cartella or "", valore)
-        if nome == "env" and opzione in ("S", "--split-string"):
-            with contextlib.suppress(ValueError):  # un apice che non si chiude
-                parole[i:i] = shlex.split(valore)
-    return i, cartella
-
-
 def _comando_lanciato(parole):
-    """G57c: il comando che `sudo`, `env` e gli altri di `_DAVANTI` fanno partire davvero, leggendo le opzioni di ognuno.
-    Ritorna (parole, cartella dove lo lanciano: `env -C x`, `sudo -D x`, o None)."""
+    """G57c: il comando che `sudo`, `env` e gli altri di `_DAVANTI` fanno partire davvero, leggendo le opzioni di ognuno
+    (`comune.passa_il_lanciatore`). Ritorna (parole, cartella dove lo lanciano: `env -C x`, `sudo -D x`, o None)."""
     parole, cartella, i = list(parole), None, 0
-    while i < len(parole):
-        nome = os.path.basename(parole[i]).lower()
-        if not (_ASSEGNA.match(parole[i]) or nome in _DAVANTI or nome in _LANCIATORI):
-            break
-        i, cartella = _salta_le_opzioni(nome, parole, i + 1, cartella)
-        i += nome == "timeout"  # la durata
+    while passo := comune.passa_il_lanciatore(parole, i):
+        i, scelte = passo
+        for scelta in scelte:
+            cartella = _unisci(cartella or "", scelta)
     return parole[i:], cartella
 
 
 def _comandi_lanciati_da_altri(parole, stato):
     """G57c: i comandi (parole, cartella) dietro `sudo`, `env` e simili che la prima lettura non vede o vede altrove."""
-    posti = [i for i, p in enumerate(parole) if os.path.basename(p).lower() in _LANCIATORI]
+    posti = [i for i, p in enumerate(parole) if os.path.basename(p).lower() in comune.LANCIATORI]
     if not posti:
         return
     prima, _ = _senza_davanti(parole, _copia_dello_stato(stato))
