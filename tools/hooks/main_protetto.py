@@ -1035,6 +1035,18 @@ def _sotto_da_un_testo(parole):
     return False
 
 
+# K98c: un rinvio con il suo file: `2>/dev/null`, `>&1`, `{n}< f`, `<<< "$X"`; non un flusso (`<(…)`)
+_RINVIO_INTERO = re.compile(r"""(?P<resta>\\.|'[^']*'|"(?:[^"\\]|\\.)*")|(?:(?<![^\s;&|()])(?:\{\w+\}|\d+))?(?:&>>?|<<[<-]?|>[>|!&]|<[>&]|[<>](?!\())"""
+                            r"""\s*(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|\$\([^()]*\)|`[^`]*`|[^\s;&|<>()"'`\\])*""", re.S)
+
+
+def _nome_da_un_testo(testo):
+    """Il testo ha un comando con il programma e il nome del comando che arrivano da un testo (vedi `_sotto_da_un_testo`)? K98c:
+    si guarda anche senza i rinvii, che la shell toglie: il loro file sembrerebbe il nome del comando (`$G 2>/dev/null $P`)."""
+    senza = _RINVIO_INTERO.sub(lambda trovato: trovato["resta"] or " ", testo) if re.search("[<>]", testo) else testo
+    return any(_sotto_da_un_testo(_parole_grezze(letto)) for letto in dict.fromkeys((testo, senza)))
+
+
 def _nomi_del_comando(parole, i):
     """Rilettura del 21/12: dopo il programma `parole[i]`, le parole del nome del comando: le opzioni prima si saltano,
     con il loro valore (`-C x`, `-R o/r`); una parola sola, o due se la prima è un gruppo di gh (`pr merge`)."""
@@ -3365,7 +3377,15 @@ def _giudica_un_inizio(segmento, stato, profondita, da_xargs):
         risultato = _giudica_le_parole(parole, segmento, stato, profondita, da_xargs)
     else:
         risultato = risultato or _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs)
-    return risultato or _con_i_valori_distesi(distese, copia, stato, profondita)
+    return (risultato or _con_i_valori_distesi(distese, copia, stato, profondita)
+            or _dal_valore_di_prima(parole, segmento, stato))
+
+
+def _dal_valore_di_prima(parole, segmento, stato):
+    """K98c: `P='log -1' git -C a\\ b $P`: chi rilegge il comando con il valore di `$P` crede a quello scritto davanti, ma la
+    shell usa quello di prima. Il nome del comando si cerca anche nelle parole com'erano."""
+    ignoto = _ignoto_davvero(_nome_del_comando_ignoto(parole[0], parole[1:]), segmento, stato)
+    return ("blocca", MOTIVO_GIT_SENZA_NOME) if ignoto else None
 
 
 def _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs):
@@ -3415,12 +3435,14 @@ def _nome_del_comando_ignoto(programma, argomenti):
     return next((nome for nome in nomi if re.match(r"[^\s;&|$`]*[$`]", nome)), "")
 
 
-def _ignoto_davvero(nome, stato):
+def _ignoto_davvero(nome, segmento, stato):
     """G59: `nome`, al posto del nome del comando, può davvero diventarlo? Conta solo nelle letture aggiunte, dopo quelle di
-    sempre che danno un motivo più preciso. No se il comando scrive il suo valore (`S=status; $G $S`): si giudica il valore. No
-    se è un file fra virgolette (`"$D/x"`): una barra, e nessuna variabile che la shell spezza (`nude`)."""
+    sempre che danno un motivo più preciso. No se il comando scrive il suo valore (`S=status; $G $S`): si giudica il valore. K98c:
+    un valore scritto davanti allo stesso comando (`S=status $G $S`) non conta, la shell usa quello di prima. No se è un file
+    fra virgolette (`"$D/x"`): una barra, e nessuna variabile che la shell spezza (`nude`)."""
     nomi = _nomi_in(nome)
-    if not nome or not stato.get("piu_avanti") or (nomi and nomi <= set(stato["variabili"])):
+    scritti = set(stato["variabili"]) - {p.split("=", 1)[0] for p in segmento["parole"] if _ASSEGNA.match(p)}
+    if not nome or not stato.get("piu_avanti") or (nomi and nomi <= scritti):
         return False
     if "/" in _SI_APRE_NELLA_PAROLA.sub("", nome):
         return "nude" in stato and (not nomi or bool(nomi & stato["nude"]))
@@ -3450,13 +3472,13 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     motivo = _motivo_del_comando(nome, argomenti, testi, stato, da_xargs)
     if motivo:
         return ("blocca", motivo)
-    return _giudica_il_sottocomando(parole[0], argomenti, stato)
+    return _giudica_il_sottocomando(parole[0], argomenti, segmento, stato)
 
 
-def _giudica_il_sottocomando(programma, argomenti, stato):
+def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
     """L'ultimo passo di `_giudica_dal_nome`: il nome del comando dopo git o gh. G59: se arriva da un testo, è fermo."""
     nome = os.path.basename(programma).lower()
-    if _ignoto_davvero(_nome_del_comando_ignoto(programma, argomenti), stato):
+    if _ignoto_davvero(_nome_del_comando_ignoto(programma, argomenti), segmento, stato):
         return ("blocca", MOTIVO_GIT_SENZA_NOME if nome in _SORVEGLIATI else MOTIVO_NOME_DA_TESTO)
     if nome == "git":  # `git PUSH`: git sul Mac accetta anche il sottocomando in maiuscolo
         _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
@@ -3589,6 +3611,14 @@ def _e_filtro(parole):
     return os.path.basename("".join(parole[:1])).lower() in _FILTRI
 
 
+def _con_un_aggiunta(parola, parole):
+    """K98c: la parola è git o gh scritto per intero, con attaccato davanti o in coda un pezzo che la shell può far sparire, e il
+    comando non comincia con un programma che riceve solo testi o file (`cp`, `echo`, …)."""
+    if "$" not in parola or os.path.basename(_SI_APRE_NELLA_PAROLA.sub("", parola)).lower() not in _SORVEGLIATI:
+        return False
+    return _nome_del_programma(parole) not in _SOLO_TESTO
+
+
 def _comandi_piu_avanti(parole, segmento, stato):
     """G96a: i comandi che cominciano più avanti, da una parola che è, o può essere, git o gh, oppure da un programma che
     fa partire un altro comando. Le opzioni di un git già trovato si saltano: `-C "$D"` e `-C /x/git` sono cartelle
@@ -3610,7 +3640,8 @@ def _comandi_piu_avanti(parole, segmento, stato):
         elif i and _altro_sorvegliato(parole, i, filtro):
             trovati.append([_nome_del_programma(parole[i:]), *dopo])
         nomi, sicuro = _sorvegliati_o_spezzati(parola, stato)
-        trovati += [[nome, *dopo] for nome in nomi if _da_giudicare([nome, *dopo], sicuro, filtro)]
+        scritto = any((sicuro, _con_un_aggiunta(parola, parole)))
+        trovati += [[nome, *dopo] for nome in nomi if _da_giudicare([nome, *dopo], scritto, filtro)]
         if sicuro and nomi == ("git",):
             opzioni = i + 1 + _opzioni_e_resto(dopo, _GIT_CON_VALORE)[1]
     return trovati
@@ -4635,32 +4666,45 @@ def decidi(comando, ramo_corrente, ramo_di=None, dove=None):
     G80c: e poi si rilegge con tutti i valori che le variabili possono avere (vedi `_decidi_con_ogni_valore`).
     G96c: nelle ultime due letture, e alla fine nei testi che un altro programma rilegge, è fermo anche dare a git o
     gh un altro nome (vedi `_altro_nome`).
-    G91c: e infine si guarda se un testo può diventare un comando dopo più passi (vedi `_giudica_le_strade`)."""
-    comando = comando or ""
+    G91c: e infine si guarda se un testo può diventare un comando dopo più passi (vedi `_giudica_le_strade`).
+    Il giudizio è il primo fermo di `_giudizi`, che li dà tutti in quest'ordine."""
+    return next(_giudizi(comando or "", ramo_corrente, ramo_di, dove), None)
+
+
+def _giudizi(comando, ramo_corrente, ramo_di, dove):
+    """K98c: tutti i fermi di `decidi`, uno dopo l'altro, nell'ordine delle sue letture; ognuno si calcola solo quando viene
+    chiesto. `decidi` prende il primo. Chi cerca un motivo preciso (`_solo_senza_nomi`) va avanti: così un fermo che arriva
+    prima non ne nasconde un altro."""
     incollato = _righe_incollate(comando)
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
     letture = dict.fromkeys((*testi, *map(_dollaro_tradotto, testi),
                              *(letto for testo in testi for letto in _tradotti_senza_blocchi(testo))))
+    letture = dict.fromkeys((*letture, *map(_scritto_per_esteso, letture)))  # K98c: prima, toglie quello che nasconde un valore
     letture = dict.fromkeys((*letture, *map(_con_i_valori_strani, letture)))  # G59
-    for lettura in letture:
-        risultato = _decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove)
-        if risultato:
-            return risultato
-    for lettura in letture:
-        risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo_corrente, ramo_di, dove), "piu_avanti": True,
-                                      "visti": set()}, 0)
-        if risultato:
-            return risultato
+    yield from filter(None, (_decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove) for lettura in letture))
+    yield from filter(None, (_rete_con_le_lettere_tradotte(letture, ramo_corrente, ramo_di),))
+    yield from filter(None, (_decidi(lettura, {**_stato_nuovo(lettura, ramo_corrente, ramo_di, dove), "piu_avanti": True,
+                                               "visti": set()}, 0) for lettura in letture))
     strade = {lettura: _Strade(lettura) for lettura in letture}
     for lettura in letture:
         risultato = _decidi_con_ogni_valore(lettura, ramo_corrente, ramo_di, strade[lettura], dove)
         if risultato:
-            return ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
-    for lettura in letture:
-        risultato = _altro_nome_nel_testo(lettura, ramo_corrente, ramo_di)
-        if risultato:
-            return risultato
-    return next(filter(None, (_giudica_le_strade(*coppia, ramo_corrente, ramo_di) for coppia in strade.items())), None)
+            yield ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
+    yield from filter(None, (_altro_nome_nel_testo(lettura, ramo_corrente, ramo_di) for lettura in letture))
+    yield from filter(None, (_giudica_le_strade(*coppia, ramo_corrente, ramo_di) for coppia in strade.items()))
+
+
+# K98c: `"$x"git`, `$1git`: tolte le virgolette non si vede più dove finisce il nome della variabile
+_ATTACCATO_AL_NOME = re.compile(r"\$([A-Za-z_]\w*(?=[\"'\\]+g[\"'\\$`]*[ih{(])|\d(?=[\"'\\]*g[\"'\\$`]*[ih{(]))", re.I)
+_CANALE_CON_NOME = re.compile(r"(?<![^\s;&|()])\{[A-Za-z_]\w*\}(?=[<>])")  # `{n}>f`: il canale di un rinvio, non una parola
+
+
+def _scritto_per_esteso(testo):
+    """K98c: lo stesso comando con le variabili attaccate al nome del programma fra graffe (`"${x}"git`, `${1}git`) e senza i nomi
+    dati ai canali dei rinvii. Se sono troppe resta com'è: lo ferma `_rete_con_le_lettere_tradotte`."""
+    if len(_ATTACCATO_AL_NOME.findall(testo)) > _TETTO_ATTACCATI:
+        return testo
+    return _CANALE_CON_NOME.sub("", _ATTACCATO_AL_NOME.sub(r"${\1}", testo))
 
 
 # G59: una parola fatta solo di segni della shell o di cifre, scritta con le barre o fra virgolette (`\\)`, `";"`, `'1'`), o un
@@ -4752,7 +4796,7 @@ def _virgolette(comando):
     senza_blocchi = _senza_testi_incorporati(comando)
     if _spezza_a_richiesta(comando) or any(map(_variabile_spezzata, senza_blocchi)):
         return ("blocca", MOTIVO_VIRGOLETTE)
-    if any(_sotto_da_un_testo(_parole_grezze(senza)) for senza in senza_blocchi):  # rilettura del 21/12
+    if any(map(_nome_da_un_testo, senza_blocchi)):  # rilettura del 21/12
         return ("blocca", MOTIVO_NOME_DA_TESTO)
     return None
 
@@ -5108,7 +5152,7 @@ def _sotto_da_un_testo_riletto(comando):
                 argomenti = [r for a in argomenti for r in (_tutti_i_riletti(a) or [a])]
             elif nome in _RILEGGONO:
                 argomenti.append(" ".join((nome, *argomenti)))  # `watch -n 1 '$G' '$X'`: le sue opzioni si saltano
-            if any(_sotto_da_un_testo(_parole_grezze(a)) for a in argomenti):
+            if any(map(_nome_da_un_testo, argomenti)):
                 return True
     return False
 
@@ -5118,7 +5162,7 @@ _FINESTRA_NEL_CODICE = 1000
 # git o gh dentro un codice, con le sue virgolette ancora al loro posto: `git`, `g''it`, `g"$(true)"it`, `g${x}it`
 _IN_MEZZO_AL_NOME = r"(?:[\"'\\]|\$\([^()]*\)|`[^`]*`|" + _PEZZO_CHE_SI_APRE % "?" + "){0,20}"  # non senza fine: resta veloce
 _NOME_NEL_CODICE = re.compile(rf"(?<![\w.-])g{_IN_MEZZO_AL_NOME}(?:i{_IN_MEZZO_AL_NOME}t|(?P<gh>h)){_IN_MEZZO_AL_NOME}(?![\w.-])", re.I)
-_SEGNI_NEL_COMANDO = re.compile(r"[^;&|\n]*?[\"'\\<>$`]")
+_SEGNI_NEL_COMANDO = re.compile(r"[^;&|\n]*?(?:[\"'\\<>$`]|&>)")  # K98c: `&>f` è un rinvio, non la fine del comando
 _CHIUDE_IL_NOME = re.compile(r"[\"')\\]*(?=[\s<>])")
 
 
@@ -5129,7 +5173,8 @@ def _fermo_nel_codice(testo, ramo, ramo_di):
         # quello che chiude il nome: `"git" -C`, `$(echo git) -C`; in `print("git", x)` non comincia un comando
         chiuso = _CHIUDE_IL_NOME.match(testo, trovato.end())
         dopo = testo[chiuso.end():][:_FINESTRA_NEL_CODICE + 1] if chiuso else ""
-        if _SEGNI_NEL_COMANDO.match(dopo):  # senza, le parole divise a ogni spazio le ha già lette chi chiama
+        # senza segni le parole divise a ogni spazio le ha già lette chi chiama, se il nome è scritto intero (K98c)
+        if _SEGNI_NEL_COMANDO.match(dopo) or trovato.group().lower() not in _SORVEGLIATI:
             motivi = (_motivo_nel_codice(trovato, parole, len(dopo) > _FINESTRA_NEL_CODICE, ramo, ramo_di)
                       for parole in _prime_parole(dopo))
             motivo = next(filter(None, motivi), None)
@@ -5225,6 +5270,60 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     if vietati:
         return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_RETE)
     return _giudica_nel_codice(testi, ramo, ramo_di)  # G59
+
+
+# K98c: un segno scritto a lettere dentro il codice di un altro linguaggio, anche dietro più barre: `\n`, `\t`, `\x0a`,
+# `\x{0a}`, `\u000a`, `\012`
+_SEGNO_A_LETTERE = re.compile(r"(?<!\\)(?P<barre>\\+)(?:(?P<lettera>[nrtfv])|x(?P<due>[\da-f]{2})|[xuU]\{(?P<graffe>[\da-f]{1,6})\}|(?-i:u)(?P<quattro>[\da-f]{4})"
+                              r"|(?-i:U)(?P<otto>[\da-f]{8})|(?P<ottale>[0-3]?[0-7]{2})|(?P<chiocciola>@))", re.I)
+_LETTERE_DEI_SEGNI = {"n": "\n", "r": "\n", "t": "\t", "f": "\n", "v": "\n"}
+
+
+def _segno_vero(trovato):
+    """K98c: il segno che il linguaggio mette al posto di quelle lettere, dietro alle barre che restano (`a\\\\\\x20b` è `a\\ b`). Se
+    non è uno spazio o un segno che si stampa, le lettere restano."""
+    if trovato["chiocciola"]:  # in perl `\@` è una chiocciola
+        segno = "@"
+    elif trovato["lettera"]:
+        segno = _LETTERE_DEI_SEGNI[trovato["lettera"].lower()]
+    else:
+        cifre = next(filter(None, trovato.group("due", "graffe", "quattro", "otto")), "")
+        numero = int(cifre, 16) if cifre else int(trovato["ottale"], 8)
+        segno = {10: "\n", 13: "\n", 9: "\t"}.get(numero, chr(numero) if 32 <= numero < 127 else "")
+    return "\\" * ((len(trovato["barre"]) - 1) // 2) + segno if segno else trovato.group()
+
+
+def _con_le_lettere_tradotte(testo):
+    """K98c: il testo con gli a capo, le tabulazioni e gli altri segni scritti a lettere al loro posto: per il linguaggio che legge
+    il codice `"true\\ngit …"` sono due righe, e la seconda comincia con git."""
+    return _SEGNO_A_LETTERE.sub(_segno_vero, testo)
+
+
+# K98c: altri linguaggi che ricevono il codice sulla riga, e le parole con cui fanno partire un comando: `_ha_esecutore` non li conosce
+_ALTRI_LINGUAGGI = re.compile(r"\b(?:bun|deno|php|lua(?:jit)?|[gmn]?awk|tclsh|rscript|julia)\b", re.I)
+_PARTE_NEL_CODICE = re.compile(r"system|exec|popen|spawn|getline|shell|\.command\b|\brun\(", re.I)
+_TETTO_ATTACCATI = 50
+_TETTO_TRADOTTE = 6_000_000
+
+
+def _rete_con_le_lettere_tradotte(letture, ramo, ramo_di):
+    """K98c: la rete di sicurezza anche sui testi con i segni scritti a lettere tradotti, letti poi nei modi delle letture
+    aggiunte da `decidi`. Si aggiunge a quella sui testi com'erano, e vale solo se c'è un programma che esegue un testo."""
+    if any(len(_ATTACCATO_AL_NOME.findall(lettura)) > _TETTO_ATTACCATI for lettura in letture):
+        return ("blocca", MOTIVO_CHIARO)
+    tradotte = dict.fromkeys(map(_con_le_lettere_tradotte, letture))
+    tradotte = dict.fromkeys((*tradotte, *map(_scritto_per_esteso, tradotte)))
+    for letto in dict.fromkeys((*tradotte, *map(_con_i_valori_strani, tradotte))):
+        pulito = re.sub(r"[\"'\\]", "", letto)
+        altri = None not in (_ALTRI_LINGUAGGI.search(pulito), _PARTE_NEL_CODICE.search(pulito))
+        if not _ne_parla(letto) or (not altri and (letto in letture or not _ha_esecutore(pulito))):
+            continue
+        # ogni git rilegge tutto quello che ha dopo: con migliaia, nel dubbio è fermo, così il giudizio resta veloce
+        troppi = len(_GIT_O_GH.findall(letto)) * len(letto) > _TETTO_TRADOTTE
+        risultato = ("blocca", MOTIVO_CHIARO) if troppi else _rete_di_sicurezza(letto, ramo, ramo_di, certo=altri)
+        if risultato:
+            return risultato
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -5492,9 +5591,10 @@ def _segna_chi_esegue(segmento, letti, stato):
     strade.lancia_un_testo = strade.lancia_un_testo or opzione_che_lancia
     if nome in _SOLO_TESTO or scritte[0] in ("export", "local", "declare", "typeset", "readonly"):
         return
+    letti_dal_codice = (*argomenti, *map(_con_le_lettere_tradotte, argomenti))  # K98c
     strade.segna(map(_file, argomenti), {_LANCIATO})
     strade.segna(map(_file, _FILE_LETTI_DA_SOLI.get(nome, ())), {_ESEGUITO})
-    strade.lancia_un_testo = strade.lancia_un_testo or any(lancia) or any(map(_COMANDO_NEL_TESTO.search, argomenti))
+    strade.lancia_un_testo = strade.lancia_un_testo or any(lancia) or any(map(_COMANDO_NEL_TESTO.search, letti_dal_codice))
     esegue = [_come_esegue(parole[i:], segmento, stato) for i in range(len(parole))]
     if "tutto" in esegue:
         strade.segna(letti | {_CANALE}, {_ESEGUITO})
@@ -5721,13 +5821,21 @@ def _come_lo_riceve(testo):
     staccato = re.sub(r"\\(?:t|0?11|x09)", " ", testo)  # la tabulazione è uno spazio
     a_capo = re.sub(r"\\(?:[nrfv]|0?12|x0[aAdD])", "\n", staccato)
     staccato = re.sub(r"(\s[\"']?-[a-zA-Z]*S)(?=[\"']?\w)", r"\1 ", a_capo)
-    return dict.fromkeys((testo, a_capo, staccato, re.sub(r"[/|,#@]\w*(?=[\"'}]|$)", " ", staccato)))
+    finito = re.sub(r"[/|,#@]\w*(?=[\"'}]|$)", " ", staccato)
+    return dict.fromkeys((testo, a_capo, staccato, finito, _con_le_lettere_tradotte(testo)))  # K98c: anche `\x67it`
+
+
+def _ne_parla(testo):
+    """Il testo, letto così com'è, nomina git, gh o i ganci (anche con virgolette in mezzo), o ha un pezzo variabile."""
+    pulito = re.sub(r"[\"'\\]", "", testo).lower()
+    return any(p in pulito for p in ("git", "gh", "hook")) or _DINAMICO.search(testo) is not None
 
 
 def _forse_interessa(comando):
-    """Vale la pena leggerlo: nomina git, gh o i ganci (anche con virgolette in mezzo), o ha un pezzo variabile."""
-    pulito = re.sub(r"[\"'\\]", "", _righe_incollate(comando)).lower()  # G89: `gi\⏎t` è `git`
-    return any(p in pulito for p in ("git", "gh", "hook")) or _DINAMICO.search(comando) is not None
+    """Vale la pena leggerlo: ne parla com'è scritto o (K98c) con i segni scritti a lettere tradotti: in un codice `\\x67it` è
+    `git`. È la stessa domanda di `_rete_con_le_lettere_tradotte`, che ferma solo un testo che ne parla."""
+    unito = re.sub("[\"']", "", _righe_incollate(comando))  # G89: `gi\⏎t` è `git`
+    return _ne_parla(comando) or _ne_parla(unito) or _ne_parla(_con_le_lettere_tradotte(unito))
 
 
 def _forse_senza_nomi(comando):
@@ -5735,10 +5843,11 @@ def _forse_senza_nomi(comando):
     return len(re.findall("-delete|xargs", re.sub(r"[\"'\\]", "", _righe_incollate(comando))))
 
 
-def _solo_senza_nomi(risultato, pezzi):
+def _solo_senza_nomi(giudizi, pezzi):
     """G57d: un comando che non parla di git: del suo giudizio conta solo la regola sulle cancellazioni senza nomi. Con più
-    `pezzi` di quel tipo un altro fermo può averla nascosta: vale anche lui."""
-    return risultato if risultato and (pezzi > 1 or risultato[1].startswith(MOTIVO_SENZA_NOMI)) else None
+    `pezzi` di quel tipo un altro fermo può averla nascosta: vale anche lui. K98c: si guardano tutti i `giudizi`, non solo il
+    primo: un altro fermo, arrivato prima, non prende il posto di quella regola per poi essere buttato via."""
+    return next((fermo for fermo in giudizi if pezzi > 1 or fermo[1].startswith(MOTIVO_SENZA_NOMI)), None)
 
 
 def da_evento(evento):
@@ -5755,9 +5864,10 @@ def da_evento(evento):
     def ramo_di(cartella):
         return comune.git(os.path.join(cwd, os.path.expanduser(cartella)), "rev-parse", "--abbrev-ref", "HEAD")
 
-    risultato = decidi(comando, ramo_di("."), ramo_di, dove)
+    giudizi = _giudizi(comando, ramo_di("."), ramo_di, dove)
     if not interessa:
-        return _solo_senza_nomi(risultato, senza_nomi)
+        return _solo_senza_nomi(giudizi, senza_nomi)
+    risultato = next(giudizi, None)
     if risultato and _lontano_dal_lucchetto(comando, cwd, lambda c: decidi(c, ramo_di("."), ramo_di, dove)):
         risultato = None
     copia_fuori = _cambia_la_copia_fuori(comando)
