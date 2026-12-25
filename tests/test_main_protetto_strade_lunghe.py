@@ -513,7 +513,9 @@ class TestStradeLunghe(Base):
 
     def test_senza_il_rimedio_sono_libere(self):
         # ogni famiglia ha forme che ferma solo il giudizio sulle strade: tolto lui, passano
-        with mock.patch.object(mp, "_giudica_le_strade", lambda *_: None):
+        # (G59: `git "$@"` in una funzione lo ferma da sola la lettura che divide le parole come la shell: spenta anche lei)
+        with (mock.patch.object(mp, "_giudica_le_strade", lambda *_: None),
+              mock.patch.object(mp, "_nome_del_comando_ignoto", lambda *_: "")):
             for famiglia, almeno in ((NOMI_CORTI, 10), (PASSAGGI, 25), (ALTRI_FILE, 11), (INTERPRETI, 14),
                                      (ALTRI_PROGRAMMI, 25), (NOMI_ALTROVE, 12), (DALLA_BARRA, 10), (SOPRANNOMI, 9),
                                      (FILE_LONTANI, 14), (INTERPRETI_E_FILE, 9), (LETTI, 18), (FUNZIONI, 3)):
