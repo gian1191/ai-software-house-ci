@@ -9,10 +9,10 @@ Un progetto che ha già del codice non viene toccato. Solo libreria standard.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
-import shutil
 import sys
 from pathlib import Path
 
@@ -27,6 +27,11 @@ COPIE = (("tools/hooks/copertura_totale.py", "tools/copertura_totale.py"),
          ("tools/hooks/copertura_mutazioni.py", "tools/copertura_mutazioni.py"),
          ("templates/progetto_nuovo/copertura.yml", ".github/workflows/copertura.yml"),
          ("templates/progetto_nuovo/claude_settings.json", ".claude/settings.json"))
+# K98a: l'impronta dei modelli che Titolare conosce. Da un modello diverso non nasce niente: dentro ci sono comandi che
+# partono da soli. Chi ne cambia uno lo rilegge, lo dice nella richiesta e solo dopo scrive qui l'impronta nuova.
+CONOSCIUTI = {
+    "templates/progetto_nuovo/copertura.yml": "7de6d08823f9f3c204bc522cfef208f6e1ad3692a19d979c262c8d024dfa7b48",
+    "templates/progetto_nuovo/claude_settings.json": "5be34d3d653bb8c50f7f5826d117bcbcd88eb5d98db86312fdbdacc05c4a06ee"}
 CREA_REPO = re.compile(r"(?:^|[;&|\n])\s*gh\s+repo\s+create\b")
 MOTIVO = ("Un repository nuovo nasce con la copertura al 100%: non usare `gh repo create` a mano, "
           "usa scripts/import_project.sh <cartella>, che attiva la regola e poi crea il repository.")
@@ -69,23 +74,35 @@ def copia_fuori(progetto: Path) -> str | None:
                  or _appeso(radice / nome)), None)
 
 
+def da_copiare(progetto: Path) -> dict[str, bytes]:
+    """Il testo di ogni copia che nel progetto manca. Si ferma se un modello non è quello conosciuto: si giudica lo stesso
+    testo che poi si scrive."""
+    testi = {}
+    for origine, destinazione in COPIE:
+        if (progetto / destinazione).exists():
+            continue
+        testi[destinazione] = (CASA / origine).read_bytes()
+        if origine in CONOSCIUTI and hashlib.sha256(testi[destinazione]).hexdigest() != CONOSCIUTI[origine]:
+            sys.exit(f"Errore: il modello {origine} della casa è cambiato e Titolare non l'ha ancora visto. Da lì nascono i "
+                     "progetti nuovi, quindi mi fermo senza scrivere niente. Rimetti il modello di prima, oppure fai "
+                     "approvare quello nuovo con una richiesta di unione.")
+    return testi
+
+
 def applica(progetto: Path, config: dict) -> list[str]:
     """Attiva la regola: modifica `config` e copia i file nel progetto (mai sopra uno esistente, mai fuori)."""
     if fuori := copia_fuori(progetto):
         ferma(fuori)
+    testi = da_copiare(progetto)
     comando = f"{shlex.quote(_python_della_casa())} {shlex.quote(str(CASA / 'tools' / 'hooks' / CONTROLLO))}"
     config.setdefault("tests", {})["command"] = comando
     protetti = config.setdefault("workflow", {}).setdefault("protected_paths", [])
-    copiati = []
-    for origine, destinazione in COPIE:
-        if destinazione not in protetti:
-            protetti.append(destinazione)
+    protetti += [destinazione for _, destinazione in COPIE if destinazione not in protetti]
+    for destinazione, testo in testi.items():
         arrivo = progetto / destinazione
-        if not arrivo.exists():
-            arrivo.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(CASA / origine, arrivo)
-            copiati.append(destinazione)
-    return copiati
+        arrivo.parent.mkdir(parents=True, exist_ok=True)
+        arrivo.write_bytes(testo)
+    return list(testi)
 
 
 def vincolato(prove: dict) -> bool:

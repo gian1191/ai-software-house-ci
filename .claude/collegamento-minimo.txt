@@ -823,6 +823,15 @@ docs/guida/02-come-si-usa.md
 tools/hooks/cartella_condivisa.py
 tools/comandi_distruttivi_regola.py
 docs/architettura/03-moduli-tools.md
+# 25/12/2026 · sessione L438, ordine K98a · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/hooks/usa_la_casa.py
+tools/hooks/copertura_nuovi.py
+tools/project_config.py
+tools/workspace.py
+docs/architettura/03-moduli-tools.md
+docs/architettura/06-configurazione-e-verifiche.md
+docs/architettura/copertura-nuovi-progetti.md
+docs/guida/02-come-si-usa.md
 docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L436, ordine K96g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/archivio_lavoro.py
