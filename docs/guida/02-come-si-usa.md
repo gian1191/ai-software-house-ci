@@ -32,6 +32,9 @@ aveva un foglio e lo crea la casa, il sì c'è già: la casa lo copia dal suo fo
 L'esempio è come il modulo in bianco di un ufficio: una sessione di Claude non lo può ritoccare di nascosto. Se un giorno il
 modulo cambia, o se fai rifare da capo il foglio di un progetto con `--force`, la casa aspetta il tuo sì prima di seguire le
 richieste delicate.
+Un progetto nuovo, ancora senza codice, riceve anche altri due file: le impostazioni di Claude e il controllo su GitHub. Anche
+questi nascono da moduli in bianco protetti. Se uno dei due moduli è cambiato e tu non l'hai ancora approvato, la casa non crea
+il progetto: si ferma, non scrive niente e ti dice quale modulo è cambiato.
 La casa ti chiede il sì solo per cose scritte in quel foglio. Il suo nome, il suo posto su GitHub e la sua chiave di Sonar
 non li presta a un altro progetto. Per pubblicare un progetto, scrivilo nel foglio di quel
 progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio non pubblica.
