@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-import subprocess
+
+from tools import workspace
 
 _DIVIETO = re.compile(r"non\s+(?:toccare|modificare)(?=[\s:]|$)", re.IGNORECASE)
 # da qui in poi la frase elenca ciò che si PUÒ cambiare: «Non modificare altri file: solo orchestrator.py»
@@ -88,23 +89,22 @@ def ripristina(worktree, percorsi: list[str], base: str = "origin/main") -> list
     """Rimette ogni file com'era in `base` (git checkout); restituisce quelli ripristinati."""
     fatti: list[str] = []
     for percorso in percorsi:
-        esito = subprocess.run(
-            ["git", "checkout", base, "--", percorso],
-            cwd=worktree, capture_output=True, text=True, check=False,
-        )
+        esito = workspace.lancia_git(worktree, "checkout", base, "--", percorso, text=True)
         if esito.returncode == 0:
             fatti.append(percorso)
     return fatti
 
 
 def modificati(worktree) -> list[str]:
-    """File cambiati nel worktree rispetto all'ultimo commit (anche nuovi)."""
-    esito = subprocess.run(["git", "status", "--porcelain"], cwd=worktree,
-                           capture_output=True, text=True, check=False)
-    return [riga[3:].strip() for riga in esito.stdout.splitlines() if len(riga) > 3]
+    """File cambiati nel worktree rispetto all'ultimo commit (anche nuovi).
+
+    WorkspaceError se git non risponde: il silenzio non vuol dire «niente di cambiato»."""
+    return [riga[3:].strip() for riga in workspace.git(worktree, "status", "--porcelain").splitlines() if len(riga) > 3]
 
 
 def ripristina_vietati(worktree, task: str, base: str = "origin/main") -> list[str]:
     """Rimette da `base` i file modificati che l'ordine vieta di toccare; restituisce quelli rimessi."""
+    if not file_vietati(task):
+        return []  # nessun divieto: non serve chiedere niente a git
     da_rimettere = da_ripristinare(task, modificati(worktree))
     return ripristina(worktree, da_rimettere, base) if da_rimettere else []

@@ -53,7 +53,7 @@ class GitNonRispondeTest(unittest.TestCase):
     def test_git_che_esce_con_128_ferma_il_lavoro(self):
         self.cambia("nuovo.py", "print(nome_inesistente)\n")
         rotto = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: not a git repository\n")
-        with mock.patch.object(land_checks.subprocess, "run", return_value=rotto):
+        with mock.patch.object(land_checks.workspace, "lancia_git", return_value=rotto):
             code, out = self.lancia()
         self.assertEqual(code, 1, out)
         self.assertIn(FRASE, out)

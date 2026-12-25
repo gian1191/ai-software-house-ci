@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools import file_vietati
+from tools import file_vietati, workspace
 
 TASK = ("Non modificare altri file. Non toccare tools/unione_giro.py, start_house.py, "
         "orchestrator.py, tests/test_house.py né la fila.")
@@ -106,6 +106,12 @@ class DivietiScrittiInAltriModiTest(unittest.TestCase):
     def test_frase_senza_divieto(self):
         self.assertEqual(file_vietati.file_vietati("Cambia `tools/x.py`: aggiungi una riga a tools/hooks/."), [])
         self.assertEqual(file_vietati.file_vietati("Non toccare niente oltre il necessario."), [])
+
+    def test_senza_divieti_non_si_chiede_niente_a_git(self):
+        with tempfile.TemporaryDirectory() as tmp:  # non è un progetto git: chiedendo, ci si fermerebbe
+            self.assertEqual(file_vietati.ripristina_vietati(tmp, "Crea tools/nuovo.py"), [])
+            with self.assertRaises(workspace.WorkspaceError):
+                file_vietati.ripristina_vietati(tmp, "Non toccare tools/x.py")
 
     def test_tra_apici_si_rimette_a_posto(self):
         with tempfile.TemporaryDirectory() as tmp:

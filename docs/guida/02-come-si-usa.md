@@ -74,6 +74,9 @@ In un caso la casa si ferma e te lo dice: quando i file del progetto devono pass
   del progetto. Da lì in poi la casa lavora su tutto il resto, e dei file grandi vede solo il segnaposto.
 - Se sono file cifrati: su quel progetto la casa non può lavorare.
 
+La stessa regola vale per i controlli che la casa fa sul lavoro: quando guarda che cosa è cambiato, e quando rimette a posto
+un file che le avevi detto di non toccare. Se git non le sa rispondere, la casa si ferma e te lo dice. Non tira a indovinare.
+
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:
 ```bash
