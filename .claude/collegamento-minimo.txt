@@ -793,3 +793,8 @@ docs/guida/hook-di-controllo.md
 .github/workflows/ci.yml
 docs/architettura/03-moduli-tools.md
 docs/guida/portiere-copia-pubblica.md
+# 25/12/2026 · sessione L430, ordine S22e · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tests/test_import_un_deposito_solo.py
+tests/test_segno_recinto_regola.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/recinto.md
