@@ -32,6 +32,9 @@ aveva un foglio e lo crea la casa, il sì c'è già: la casa lo copia dal suo fo
 L'esempio è come il modulo in bianco di un ufficio: una sessione di Claude non lo può ritoccare di nascosto. Se un giorno il
 modulo cambia, o se fai rifare da capo il foglio di un progetto con `--force`, la casa aspetta il tuo sì prima di seguire le
 richieste delicate.
+Un progetto nuovo, ancora senza codice, riceve anche altri due file: le impostazioni di Claude e il controllo su GitHub. Anche
+questi nascono da moduli in bianco protetti. Se uno dei due moduli è cambiato e tu non l'hai ancora approvato, la casa non crea
+il progetto: si ferma, non scrive niente e ti dice quale modulo è cambiato.
 La casa ti chiede il sì solo per cose scritte in quel foglio. Il suo nome, il suo posto su GitHub e la sua chiave di Sonar
 non li presta a un altro progetto. Per pubblicare un progetto, scrivilo nel foglio di quel
 progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio non pubblica.
@@ -80,6 +83,10 @@ In un caso la casa si ferma e te lo dice: quando i file del progetto devono pass
 
 La stessa regola vale per i controlli che la casa fa sul lavoro: quando guarda che cosa è cambiato, e quando rimette a posto
 un file che le avevi detto di non toccare. Se git non le sa rispondere, la casa si ferma e te lo dice. Non tira a indovinare.
+
+E vale in ogni altro momento: quando la casa rifà una cartella di lavoro, quando mette in archivio un lavoro vecchio, quando
+ti mostra le differenze nell'ufficio. Prima di togliere una cartella controlla che sia tutto salvato, anche nei progetti
+dentro le sottocartelle. Se non riesce a saperlo, la cartella resta dov'è.
 
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:

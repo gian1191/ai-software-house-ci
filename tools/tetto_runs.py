@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from tools import pulizia_automatica, pulizia_cestino
+from tools import pulizia_automatica, pulizia_cestino, workspace
 
 TETTO_BYTE = 1024**3
 TIENI_ULTIME = 5
@@ -79,15 +79,22 @@ def voci(runs: Path, protetta: Callable[[str], bool], sicura: Callable[[Path], b
             yield f"archivio {vecchia.name}", vecchia, peso(vecchia)
 
 
+def _git(cartella: Path, *args: str) -> subprocess.CompletedProcess:
+    """Git con le difese della casa. Se non parte non solleva: ritorna un esito con errore."""
+    try:
+        return workspace.lancia_git(cartella, *args, text=True)
+    except OSError as errore:
+        return subprocess.CompletedProcess(args, 127, "", f"git non parte: {errore}")
+
+
 def worktree_senza_perdite(copia: Path, cwd: Path) -> bool:
     """True se togliere la copia non perde niente: nessuna modifica non salvata e il commit è già su GitHub."""
-    stato = pulizia_automatica._run(["git", "status", "--porcelain"], copia)
-    if stato.returncode != 0 or stato.stdout.strip():
+    if not workspace.tutto_salvato(copia):
         return False
-    punta = pulizia_automatica._run(["git", "rev-parse", "HEAD"], copia)
+    punta = _git(copia, "rev-parse", "HEAD")
     if punta.returncode != 0 or not punta.stdout.strip():
         return False
-    contenuto = pulizia_automatica._run(["git", "branch", "-r", "--contains", punta.stdout.strip()], cwd)
+    contenuto = _git(cwd, "branch", "-r", "--contains", punta.stdout.strip())
     return contenuto.returncode == 0 and bool(contenuto.stdout.strip())
 
 
@@ -106,7 +113,7 @@ def piano(runs: Path, protetta: Callable[[str], bool], sicura: Callable[[Path], 
 
 
 def _worktree_registrati(cwd: Path) -> set[Path]:
-    risposta = pulizia_automatica._run(["git", "worktree", "list", "--porcelain"], cwd)
+    risposta = _git(cwd, "worktree", "list", "--porcelain")
     if risposta.returncode != 0:
         return set()
     return {Path(r[len("worktree "):]).resolve() for r in risposta.stdout.splitlines() if r.startswith("worktree ")}
@@ -123,7 +130,7 @@ def esegui(scelte: list[Voce], cwd: Path) -> list[str]:
     for motivo, percorso, byte in scelte:
         try:
             if percorso.resolve() in registrati:
-                risposta = pulizia_automatica._run(["git", "worktree", "remove", "--force", str(percorso)], cwd)
+                risposta = _git(cwd, "worktree", "remove", "--force", str(percorso))
                 if risposta.returncode != 0:
                     raise OSError(risposta.stderr.strip() or "git worktree remove non riuscito")
             if percorso.exists():
@@ -131,7 +138,7 @@ def esegui(scelte: list[Voce], cwd: Path) -> list[str]:
             righe.append(f"Tolgo {percorso.name} ({_mb(byte)} MB): {motivo}.")
         except OSError as errore:
             righe.append(f"Non ho potuto togliere {percorso.name} ({errore}).")
-    pulizia_automatica._run(["git", "worktree", "prune"], cwd)
+    _git(cwd, "worktree", "prune")
     return righe
 
 

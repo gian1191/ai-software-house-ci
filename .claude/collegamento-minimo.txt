@@ -819,6 +819,20 @@ tools/sovrapposizioni.py
 tools/workspace.py
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 25/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 25/12 ha risposto «Sì, solo per questo lavoro» alla scheda (sessione L432, ordine K96d)
+tools/hooks/cartella_condivisa.py
+tools/comandi_distruttivi_regola.py
+docs/architettura/03-moduli-tools.md
+# 25/12/2026 · sessione L438, ordine K98a · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/hooks/usa_la_casa.py
+tools/hooks/copertura_nuovi.py
+tools/project_config.py
+tools/workspace.py
+docs/architettura/03-moduli-tools.md
+docs/architettura/06-configurazione-e-verifiche.md
+docs/architettura/copertura-nuovi-progetti.md
+docs/guida/02-come-si-usa.md
+docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L402, ordine S19c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/load_guard.py
 tools/promozione_passi.py
@@ -829,3 +843,19 @@ tools/promozione_verifica.py
 docs/architettura/05-qualita-e-rilascio.md
 docs/architettura/promozione-passi.md
 docs/guida/coda-e-blocchi.md
+# 25/12/2026 · sessione L436, ordine K96g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/archivio_lavoro.py
+tools/consegne_sessione.py
+tools/controlli_qui.py
+tools/doc_obbligatoria.py
+tools/file_nuovo_sessione.py
+tools/project_config.py
+tools/pulizia_sessioni_archivia.py
+tools/ricrea_cartella_lavoro.py
+tools/sintassi_rotta.py
+tools/tetto_runs.py
+tools/visual_office.py
+tools/workspace.py
+docs/architettura/06-configurazione-e-verifiche.md
+docs/architettura/pulizia-sessioni-archivio.md
+docs/guida/02-come-si-usa.md

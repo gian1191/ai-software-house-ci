@@ -45,9 +45,10 @@ EXAMPLE = HOUSE_DIR / "house-config.example.json"
 ESEMPIO_CONOSCIUTO = "d5a8b149671d9ed949c3df5be29735b25edc9f19357c51b6d724b943634a627d"
 CONFIG_NAME = "house-config.json"
 APPROVATI = Path("runs", "fogli-approvati.json")  # nella casa: cartella del progetto → impronta del foglio approvato
-sys.path.append(str(HOUSE_DIR / "tools" / "hooks"))
+sys.path += [str(HOUSE_DIR / "tools" / "hooks"), str(HOUSE_DIR)]
 import copertura_notte  # noqa: E402
 import copertura_nuovi  # noqa: E402  (la regola dei progetti nuovi)
+from tools import workspace  # noqa: E402  (la porta protetta di git; anche lui usa solo la libreria standard)
 DEV_BRANCHES = ("sviluppo", "develop", "development", "dev")  # base delle PR, se esistono su origin
 # Le voci della configurazione di un deposito che possono far scrivere git in un altro posto (G74e).
 VOCI_DA_GUARDARE = (r"^(extensions\.|includeif\.|init\.templatedir$|fsmonitor\.socketdir$|gc\.repackfilterto$|lfs\.storage$"
@@ -84,7 +85,7 @@ GITHUB_RE = re.compile(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
 def _chiedi_a_git(project: Path, *args: str) -> subprocess.CompletedProcess | None:
     """La risposta di git, byte per byte; None se git non parte o non risponde in tempo."""
     try:
-        return subprocess.run(["git", "-C", str(project), *args], capture_output=True, timeout=10)
+        return workspace.lancia_git(project, *args, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -124,7 +125,8 @@ def _toml(testo: str) -> dict:
 
 
 def github_repo(project: Path) -> str | None:
-    match = GITHUB_RE.search(_git(project, "remote", "get-url", "origin"))
+    # Dice solo l'indirizzo, senza andare in rete, e conosce quelli abbreviati nella configurazione di git del computer.
+    match = GITHUB_RE.search(_git(project, "ls-remote", "--get-url", "origin"))
     return f"{match.group(1)}/{match.group(2)}" if match else None
 
 
@@ -707,10 +709,13 @@ def controlla(project: Path, pubblica: bool = False) -> None:
     elenco = project / ".gitignore"  # qui l'importazione aggiunge righe: con due nomi cambierebbe anche l'altro file
     if not nome and elenco.is_file() and elenco.stat().st_nlink > 1:
         nome = elenco.name
-    if not nome and copertura_nuovi.e_nuovo(project):
+    nuovo = not nome and copertura_nuovi.e_nuovo(project)
+    if nuovo:
         nome = copertura_nuovi.copia_fuori(project)
     if nome:
         copertura_nuovi.ferma(nome)
+    if nuovo:
+        copertura_nuovi.da_copiare(project)  # K98a: un modello ritoccato ferma tutto adesso, prima di toccare il progetto
     _da_togliere(project.resolve(), pubblica)
     _guarda_sottocartelle(project.resolve())
 

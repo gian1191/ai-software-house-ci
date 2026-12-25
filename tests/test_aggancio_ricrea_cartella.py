@@ -19,11 +19,11 @@ class AggancioRicreaCartellaTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             comandi = []
 
-            def esegui(lista, **_):
+            def lancia(_cartella, *lista, **_):
                 comandi.append(lista)
                 return SimpleNamespace(returncode=0)
 
-            esito = ricrea_cartella_lavoro.ricrea(Path(tmp), Path(tmp) / "wt", "ramo", esegui)
+            esito = ricrea_cartella_lavoro.ricrea(Path(tmp), Path(tmp) / "wt", "ramo", lancia)
         self.assertEqual(esito, "ricreata")
 
 

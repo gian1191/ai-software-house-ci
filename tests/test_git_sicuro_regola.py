@@ -50,27 +50,18 @@ RESTANO_CON_IL_PERCHE = {
     "unione_pr.py": (5, "le richieste della casa: scrive i comandi per unirle nel deposito della casa"),
     "verde_per_unire.py": (2, "l'unione di prova nel deposito della casa; il nome di un contenuto, senza guardare nessun deposito"),
 }
-# Questi possono trovarsi davanti la cartella di un progetto: vanno passati a workspace.lancia_git con un ordine a parte.
-CON_UN_ORDINE_A_PARTE = {
-    "archivio_lavoro.py": (1, "copia la cartella di lavoro di una sessione prima di archiviarla"),
-    "consegne_sessione.py": (1, "legge il nome del ramo nella cartella di lavoro di una sessione"),
-    "controlli_qui.py": (4, "lancia le prove di un progetto qualsiasi, nella sua cartella; si lancia a mano"),
-    "doc_obbligatoria.py": (1, "i nomi dei file cambiati, anche nella cartella di lavoro di una sessione"),
-    "file_nuovo_sessione.py": (1, "guarda se un file c'era già, nella cartella di lavoro di una sessione"),
-    "project_config.py": (1, "guarda un progetto prima di importarlo: ha difese sue, scritte nello script dell'importazione"),
-    "pulizia_sessioni_archivia.py": (1, "guarda e toglie la cartella di lavoro di una sessione finita"),
-    "ricrea_cartella_lavoro.py": (2, "rifà la cartella di lavoro di una sessione; da workspace passa già con le difese, dall'orchestratore no"),
-    "sintassi_rotta.py": (2, "rimette un file com'era, nella cartella di lavoro di una sessione"),
-    "tetto_runs.py": (6, "guarda e toglie le cartelle di lavoro delle sessioni finite"),
-    "visual_office.py": (1, "le differenze da mostrare nell'ufficio, dalla cartella di lavoro di una sessione"),
-}
+# Chi può trovarsi davanti la cartella di un progetto e non passa ancora da workspace.lancia_git, con il perché: da K96g nessuno.
+CON_UN_ORDINE_A_PARTE: dict[str, tuple[int, str]] = {}
 # La funzione sicura stessa: è l'unico punto che scrive "git" per tutti.
 LA_FUNZIONE = {"workspace.py": 1}
 MOTIVATE = {**RESTANO_CON_IL_PERCHE, **CON_UN_ORDINE_A_PARTE}
 ECCEZIONI = {**SULLA_CASA, **{nome: quante for nome, (quante, _) in MOTIVATE.items()}, **LA_FUNZIONE}
 # Hanno smesso di chiamare git da soli: non possono tornare nell'elenco.
 GIA_PASSATI = ("sonar_copertura.py", "copertura_righe_nuove.py", "unione_giudizio.py", "test_mirati.py",  # G38
-               "qa_tools.py", "sovrapposizioni.py", "file_vietati.py", "land_checks.py")  # K96b
+               "qa_tools.py", "sovrapposizioni.py", "file_vietati.py", "land_checks.py",  # K96b
+               "sintassi_rotta.py", "ricrea_cartella_lavoro.py", "archivio_lavoro.py", "consegne_sessione.py", "controlli_qui.py",
+               "doc_obbligatoria.py", "file_nuovo_sessione.py", "project_config.py", "pulizia_sessioni_archivia.py", "tetto_runs.py",
+               "visual_office.py")  # K96g
 
 
 def _e_git(nodo: ast.AST) -> bool:
@@ -143,11 +134,11 @@ class GitSoloConLeDifese(unittest.TestCase):
             self.assertEqual(di_troppo(copia), [])
             nuda = '\nimport subprocess\nsubprocess.run(["git", "status"], cwd="lavoro")\n'
             (copia / "tools" / "furbo.py").write_text(nuda, encoding="utf-8")
-            for vecchio in ("test_mirati.py", "sintassi_rotta.py"):  # uno pulito e uno che è già nell'elenco
+            for vecchio in ("test_mirati.py", "promuovi.py"):  # uno pulito e uno che è già nell'elenco
                 with (copia / "tools" / vecchio).open("a", encoding="utf-8") as file:
                     file.write(nuda)
             self.assertEqual([voce.split(":")[0] for voce in di_troppo(copia)],
-                             ["tools/furbo.py", "tools/sintassi_rotta.py", "tools/test_mirati.py"])
+                             ["tools/furbo.py", "tools/promuovi.py", "tools/test_mirati.py"])
 
     def test_forme_riconosciute(self):
         casi = {

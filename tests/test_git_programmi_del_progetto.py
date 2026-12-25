@@ -5,18 +5,21 @@ caso ha la controprova: lo stesso gesto con git semplice il segno lo lascia, se 
 """
 import contextlib
 import errno
+import functools
 import hashlib
 import io
 import itertools
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from unittest import mock
 
 from tests.test_git_annidato import Cantiere, _git, _premessa_possibile
 from tests.test_shell_prove import RADICE
-from tools import file_vietati, land_checks, project_config, sovrapposizioni, unisci_base, workspace
+from tools import (archivio_lavoro, controlli_qui, doc_obbligatoria, file_vietati, land_checks, project_config, pulizia_sessioni_archivia,
+                   ricrea_cartella_lavoro, sintassi_rotta, sovrapposizioni, tetto_runs, unisci_base, visual_office, workspace)
 
 # nome del caso → le voci del progetto («SPIA» è il programma) e il gesto della casa
 CASI = {
@@ -288,7 +291,7 @@ class DagliAttrezziTest(ConUnaSpia):
         self.voce("filter.f.clean", "SPIA")
         self.controlla(lambda: sovrapposizioni.temi(self.progetto, "main"), "diff", "HEAD", cartella=tema, legge=True)
 
-    def test_leggendo_i_messaggi_per_i_controlli(self):
+    def firma_la_cima(self) -> None:
         """Un salvataggio firmato: se il progetto lo chiede, git per mostrarlo controlla la firma con il programma scelto dal progetto."""
         intero = _git(self.lavoro, "cat-file", "commit", "HEAD")
         testa, messaggio = intero.split("\n\n", 1)
@@ -298,9 +301,81 @@ class DagliAttrezziTest(ConUnaSpia):
         _git(self.lavoro, "update-ref", "HEAD", firmato)
         self.voce("log.showSignature", "true")
         self.voce("gpg.program", "SPIA")
+
+    def test_leggendo_i_messaggi_per_i_controlli(self):
+        self.firma_la_cima()
         with contextlib.chdir(self.lavoro):
             self.controlla(lambda: self.assertIn("due", land_checks.git("log", "--format=%B%x00", f"{self.partenza}..HEAD")),
                            "log", "--format=%B", "-1", legge=True)
+
+    # K96g: le parti che erano rimaste fuori.
+    def test_rimettendo_un_file_rotto(self):
+        self.voce("filter.f.smudge", "SPIA")
+        (self.lavoro / "a.py").write_text("x = (\n", encoding="utf-8")
+        rimessi = []
+        self.controlla(lambda: rimessi.extend(sintassi_rotta.azzera(self.lavoro, ["a.py"], self.partenza)),
+                       "checkout", self.partenza, "--", "a.py")
+        self.assertEqual(rimessi, [], "il filtro serviva a quel file: non è stato rimesso, e non lo si dice rimesso")
+
+    def test_rifacendo_la_cartella_di_una_sessione(self):
+        self.voce("filter.f.smudge", "SPIA")
+        _git(self.progetto, "branch", "ai-house/s2")
+        nuova = self.base / "s2"
+        for lancia in ((), (workspace.lancia_git,)):  # chi non dice con che cosa lanciare git ha le difese lo stesso
+            with self.subTest(lancia=bool(lancia)):
+                self.controlla(lambda: ricrea_cartella_lavoro.ricrea(self.progetto, nuova, "ai-house/s2", *lancia),
+                               "worktree", "add", "--force", "--detach", str(self.base / f"semplice{len(lancia)}"), "main",
+                               cartella=self.progetto)
+
+    def test_copiando_un_lavoro_da_archiviare(self):
+        self.voce("filter.f.clean", "SPIA")
+        (self.lavoro / "a.py").write_text("x = 3\n", encoding="utf-8")
+        copie = []
+        self.controlla(lambda: copie.append(archivio_lavoro.fotografa(self.progetto, self.lavoro, self.due)), "add", "-A")
+        self.assertEqual(copie, [("", "non riesco a copiare le modifiche non salvate")], "il filtro serviva: ci si ferma, e lo si dice")
+
+    def test_mettendo_un_ramo_in_archivio(self):
+        archivia = pulizia_sessioni_archivia
+        ramo = f"refs/heads/{archivia.ARCHIVIO}s1"
+        for voce, casa, semplice in (
+                ("uploadpack", lambda: archivia._sul_remoto(self.progetto, "s1"), ("ls-remote", "origin")),
+                ("receivepack", lambda: archivia.archivia(self.progetto, "s1"), ("push", "origin", f"{self.due}:{ramo}"))):
+            with self.subTest(voce), mock.patch.dict(os.environ, {"RAMO_BASE": "main"}):
+                self.voce(f"remote.origin.{voce}", "SPIA")
+                self.controlla(casa, *semplice, cartella=self.progetto)
+                _git(self.progetto, "config", "--unset", f"remote.origin.{voce}")
+
+    def test_guardando_se_e_tutto_salvato(self):
+        """Quattro attrezzi fanno la stessa domanda. Se git non può rispondere senza quel programma, la risposta è «no»."""
+        self.voce("filter.f.clean", "SPIA")
+        lavoro = self.progetto / "runs/s1/worktree"
+        lavoro.parent.mkdir(parents=True)
+        _git(self.progetto, "worktree", "move", str(self.lavoro), str(lavoro))
+
+        def prove_del_progetto() -> bool:
+            with contextlib.redirect_stdout(io.StringIO()) as detto:
+                self.assertEqual(controlli_qui.main([str(lavoro)], lancia=mock.Mock(side_effect=AssertionError)), 2)
+            return "modifiche non salvate" not in detto.getvalue()
+        for nome, chiedi in (("tutto_salvato", lambda: workspace.tutto_salvato(lavoro)), ("controlli_qui", prove_del_progetto),
+                             ("tetto_runs", lambda: tetto_runs.worktree_senza_perdite(lavoro, self.progetto)),
+                             ("pulizia", lambda: pulizia_sessioni_archivia.cartella_pulita(self.progetto, "s1"))):
+            with self.subTest(nome):
+                (lavoro / "a.py").write_text("x = 3\n", encoding="utf-8")
+                risposte = []
+                self.controlla(lambda: risposte.append(chiedi()), "status", "--porcelain", cartella=lavoro, legge=True)
+                self.assertEqual(risposte, [False])
+
+    def test_mostrando_le_differenze_nell_ufficio(self):
+        self.voce("diff.f.command", "SPIA")
+        visto = []
+        self.controlla(lambda: visto.append(visual_office._diff_info(str(self.lavoro), self.partenza, self.due)),
+                       "diff", self.partenza, self.due, legge=True)
+        self.assertIn("+x = 2", visto[0]["diff"])
+
+    def test_leggendo_il_segno_delle_guide(self):
+        self.firma_la_cima()
+        self.controlla(lambda: self.assertIn("due", doc_obbligatoria._git(["log", "-1", "--format=%B", "HEAD"], str(self.lavoro)) or ""),
+                       "log", "--format=%B", "-1", legge=True)
 
 
 class UnendoTest(ConUnaSpia):
@@ -333,10 +408,82 @@ class UnendoTest(ConUnaSpia):
                 self.assertFalse(self.partita())
                 self.casa("reset", "-q", "--hard", self.due)
 
-    def test_controprova_con_git_semplice_il_foglio_arrivato_fa_partire_il_programma(self):
-        altro = self.con_un_foglio_che_arriva()
-        self.semplice(self.lavoro, "merge", "-m", "x", altro)
-        self.assertTrue(self.partita())
+    def test_ogni_comando_che_salva_unendo_ha_la_sua_controprova(self):
+        """Ognuno in un cantiere nuovo: con git semplice le pulizie leggono il foglio arrivato e il programma parte, con la casa no.
+
+        «rebase», «cherry-pick» e «revert» da soli non fanno pulizie. Le fanno in queste forme, e la difesa vale per tutte."""
+        for comando in (("merge", "-m", "x", "ALTRO"), ("pull", "--no-rebase", ".", "ALTRO"), ("rebase", "--apply", "ALTRO"),
+                        ("cherry-pick", "--edit", "ALTRO"), ("revert", "--edit", "TOLTO"), ("am", "TOPPA")):
+            for chi in ("casa", "semplice"):
+                with self.subTest(comando[0], chi=chi):
+                    self.setUp()
+                    altro = self.con_un_foglio_che_arriva()
+                    tolto = _git(self.progetto, "commit-tree", "-p", altro, "-m", "tolto", f"{self.partenza}^{{tree}}").strip()
+                    toppa = self.base / "altro.patch"
+                    toppa.write_text(_git(self.progetto, "format-patch", "-1", "--stdout", altro), encoding="utf-8")
+                    if comando[0] == "revert":  # annulla il salvataggio che aveva tolto il foglio: il foglio torna
+                        self.semplice(self.lavoro, "reset", "-q", "--hard", tolto)
+                    self.assertFalse((self.lavoro / "arriva.cfg").exists())
+                    self.partita()
+                    nomi = {"ALTRO": altro, "TOLTO": tolto, "TOPPA": str(toppa)}
+                    intero = ("-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.editor=:", *(nomi.get(pezzo, pezzo) for pezzo in comando))
+                    esito = self.casa(*intero) if chi == "casa" else self.semplice(self.lavoro, *intero)
+                    self.assertEqual(esito.returncode, 0, esito.stderr)
+                    self.assertTrue((self.lavoro / "arriva.cfg").exists())
+                    self.assertEqual(self.partita(), chi == "semplice")
+
+    def a_meta(self, richiama: bool) -> Path:
+        """Un deposito scaricato a metà: i pezzi che mancano git li va a prendere dall'origine quando servono."""
+        origine, cartella = self.base / f"intera-{richiama}", self.base / f"a-meta-{richiama}"
+        origine.mkdir()
+        _git(origine, "init", "-q", "-b", "main")
+        for voce in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+            _git(origine, "config", voce, "true")
+        (origine / "z.py").write_text("z = 1\n", encoding="utf-8")
+        _git(origine, "add", "-A")
+        _git(origine, "commit", "-qm", "uno")
+        _git(origine, "switch", "-qc", "altro")
+        (origine / "arriva.cfg").write_text(f'[remote "origin"]\n\tuploadpack = {self.attrezzo}\n', encoding="utf-8")
+        for numero in (2, 3):
+            (origine / "z.py").write_text(f"z = {numero}\n", encoding="utf-8")
+            _git(origine, "add", "-A")
+            _git(origine, "commit", "-qm", str(numero))
+        _git(origine, "switch", "-q", "main")
+        _git(self.base, "clone", "-q", "--filter=blob:none", f"file://{origine}", str(cartella))
+        if richiama:
+            _git(cartella, "config", "include.path", str(cartella / "arriva.cfg"))
+        return cartella
+
+    def test_un_foglio_arrivato_mentre_si_scrivono_i_file_non_fa_partire_niente(self):
+        """Il pezzo che manca lo prende un altro git, che rilegge la configurazione: il foglio appena scritto la casa non l'ha letto."""
+        for comando in (("checkout", "origin/altro", "--", "."), ("restore", "-s", "origin/altro", "."),
+                        ("cherry-pick", "origin/main..origin/altro"), ("rebase", "--no-ff", "origin/main", "origin/altro")):
+            for chi in ("casa", "semplice"):
+                with self.subTest(comando[0], chi=chi):
+                    self.setUp()
+                    cartella = self.a_meta(richiama=True)
+                    self.partita()
+                    if chi == "casa":
+                        esito = self.casa("-c", "user.name=t", "-c", "user.email=t@t", *comando, cartella=cartella)
+                        self.assertIn("not allowed", esito.stderr, "resta senza rete, e git lo dice")
+                    else:
+                        self.semplice(cartella, *comando)
+                    self.assertEqual(self.partita(), chi == "semplice")
+
+    def test_chi_scrive_a_pezzi_resta_senza_rete_solo_se_il_progetto_richiama_altri_fogli(self):
+        for richiama in (False, True):
+            if richiama:
+                self.voce("include.path", "altro.cfg")
+            for comando in ("checkout", "restore", "rebase", "cherry-pick", "revert", "am", "worktree", "merge", "fetch"):
+                with self.subTest(comando, richiama=richiama):
+                    ambiente = dict(os.environ)
+                    self.assertIsNone(workspace._spegni_i_programmi(self.lavoro, ambiente, comando, None))
+                    self.assertEqual(ambiente.get("GIT_ALLOW_PROTOCOL") == "nessuna", richiama and comando not in ("worktree", "merge", "fetch"))
+
+    def test_un_deposito_a_meta_che_non_richiama_fogli_prende_i_suoi_pezzi_come_prima(self):
+        cartella = self.a_meta(richiama=False)
+        self.assertEqual(self.casa("checkout", "origin/altro", "--", ".", cartella=cartella).returncode, 0)
+        self.assertEqual((cartella / "z.py").read_text(encoding="utf-8"), "z = 3\n")
 
     def test_le_altre_volte_git_fa_le_sue_pulizie_come_prima(self):
         for comando, atteso in (("commit", False), ("fetch", False), ("gc", False), ("merge", True), ("pull", True), ("rebase", True)):
@@ -366,7 +513,8 @@ class ComandoTroppoLungoTest(ConUnaSpia):
     def test_moltissime_voci_o_un_nome_lunghissimo_fermano_con_una_frase_chiara(self):
         foglio = self.progetto / ".git/config"
         prima = foglio.read_text(encoding="utf-8")
-        for caso, voci in (("moltissime", "".join(f'[filter "{n}{"x" * 90}"]\n\tclean = cat\n' for n in range(12000))),
+        for caso, voci in (("un richiamo con un nome lunghissimo", f'[includeIf "onbranch:{"x" * 1_100_000}"]\n\tpath = altro.cfg\n'),
+                           ("moltissime", "".join(f'[filter "{n}{"x" * 90}"]\n\tclean = cat\n' for n in range(12000))),
                            ("nome lunghissimo", f'[filter "{"x" * 1_100_000}"]\n\tclean = cat\n')):
             with self.subTest(caso):
                 foglio.write_text(prima + voci, encoding="utf-8")
@@ -382,6 +530,24 @@ class ComandoTroppoLungoTest(ConUnaSpia):
             with mock.patch.object(workspace.subprocess, "run", side_effect=FileNotFoundError(errno.ENOENT, "git")):
                 with self.assertRaises(FileNotFoundError):  # un altro motivo resta com'era
                     self.casa("status")
+
+
+class TempoMassimoTest(ConUnaSpia):
+    def test_chi_mette_un_tempo_massimo_lo_ha_anche_sulle_domande_della_casa(self):
+        """Un foglio che non finisce mai di leggersi non tiene ferma la casa più di quanto chi chiama aveva deciso."""
+        fine = self.base / "senza-fine"
+        os.mkfifo(fine)
+        self.voce("include.path", str(fine))
+        # Se la difesa si rompe la prova diventa rossa, non resta ferma: dopo un po' quel foglio sparisce.
+        def togli() -> None:
+            aperto = os.open(fine, os.O_RDWR | os.O_NONBLOCK)
+            fine.unlink()
+            os.close(aperto)
+        sblocca = threading.Timer(10, togli)
+        sblocca.start()
+        self.addCleanup(sblocca.cancel)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.casa("rev-parse", "HEAD", timeout=0.5)
 
 
 class DoveStaScrittaTest(ConUnaSpia):
@@ -445,7 +611,8 @@ class DoveStaScrittaTest(ConUnaSpia):
                 origini = _git(self.progetto, "config", "-z", "--show-origin", "--get-all", "filter.f.clean").split("\0")[::2]
                 letti = [self.progetto / origine.removeprefix("file:") for origine in filter(None, origini)]
                 visti: set[str] = set()
-                workspace._nomi_nel_foglio(self.progetto, dict(os.environ), str(foglio), visti)
+                chiedi = functools.partial(subprocess.run, cwd=self.progetto, capture_output=True)
+                workspace._nomi_nel_foglio(chiedi, str(foglio), visti)
                 _git(self.progetto, "config", "--unset", "include.path")
                 self.assertEqual(len(letti), 1, "la controprova: git quel foglio lo legge")
                 self.assertTrue(any(os.path.exists(visto) and os.path.samefile(visto, letti[0]) for visto in visti), (letti, visti))

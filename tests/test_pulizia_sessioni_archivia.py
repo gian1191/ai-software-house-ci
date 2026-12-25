@@ -49,6 +49,15 @@ class Base(unittest.TestCase):
         self.unite: list[str] = []
         self.gh_rotto = False
         self.rotti: tuple[str, ...] = ()
+        git_vero = pa.workspace.lancia_git
+
+        def lancia(cartella, *args, **kw):
+            if args[0] in self.rotti:
+                return subprocess.CompletedProcess(args, 1, "", "rotto")
+            return git_vero(cartella, *args, **kw)
+        git_finto = mock.patch.object(pa.workspace, "lancia_git", lancia)
+        git_finto.start()
+        self.addCleanup(git_finto.stop)
 
     def esegui(self, cmd, **kw):
         if cmd[0] == "gh":
@@ -161,7 +170,7 @@ class GiroTest(Base):
 
     def test_se_un_controllo_fallisce_non_toglie(self):
         info = self.sessione()
-        for comando, frase in (("merge-base", "punto di partenza"), ("diff", "salvare la patch"),
+        for comando, frase in (("merge-base", "punto di partenza"), ("diff-tree", "salvare la patch"),
                                ("apply", "non si applica"), ("read-tree", "non si applica"),
                                ("push", "spingere"), ("ls-remote", "non risulta")):
             with self.subTest(comando):
@@ -245,8 +254,8 @@ class ScadenzeTest(Base):
         punta = git(self.cwd, "rev-parse", "main")
         git(self.cwd, "push", "-q", "origin", "main:refs/heads/archivio/a", "main:refs/heads/archivio/b")
         pa.scrivi_registro(self.runs, [self.voce("a", scadenza=OGGI, commit=punta), self.voce("b", scadenza=OGGI)])
-        self.assertIn("Cancellerei", pa.scadenze(self.cwd, OGGI, False, self.esegui)[0])
-        righe = pa.scadenze(self.cwd, OGGI, True, self.esegui)
+        self.assertIn("Cancellerei", pa.scadenze(self.cwd, OGGI, False)[0])
+        righe = pa.scadenze(self.cwd, OGGI, True)
         self.assertEqual([r.split()[0] for r in righe], ["Cancello", "Non"])
         self.assertNotIn("archivio/a", self.remoti())
         self.assertIn("archivio/b", self.remoti())
@@ -280,23 +289,23 @@ class ContornoTest(Base):
 
 class RigheDiConfineTest(Base):
     def test_cartella_assente_pulita_e_ramo_sbagliato_no(self):
-        self.assertTrue(pa.cartella_pulita(self.cwd, "mai-vista", self.esegui))
+        self.assertTrue(pa.cartella_pulita(self.cwd, "mai-vista"))
         self.sessione()
         git(self.runs / S / "worktree", "checkout", "-q", "-b", "altro")
-        self.assertFalse(pa.cartella_pulita(self.cwd, S, self.esegui))
+        self.assertFalse(pa.cartella_pulita(self.cwd, S))
 
     def test_togli_si_ferma_se_sporca_o_senza_cartella(self):
         self.sessione()
         (self.runs / S / "worktree" / "nuovo.txt").write_text("non salvato")
-        self.assertIn("non è più pulita", pa.togli(self.cwd, {"session": S}, OGGI, self.esegui))
+        self.assertIn("non è più pulita", pa.togli(self.cwd, {"session": S}, OGGI))
         self.assertTrue((self.runs / S / "worktree" / "nuovo.txt").is_file())
-        self.assertIn("non trovo la cartella", pa.togli(self.cwd, {"session": "mai-vista"}, OGGI, self.esegui))
+        self.assertIn("non trovo la cartella", pa.togli(self.cwd, {"session": "mai-vista"}, OGGI))
 
     def test_ramo_di_archivio_gia_sparito(self):
-        self.assertTrue(pa._cancella_ramo(self.esegui, self.cwd, {"sessione": "mai-vista", "commit": "x"}))
+        self.assertTrue(pa._cancella_ramo(self.cwd, {"sessione": "mai-vista", "commit": "x"}))
 
     def test_lettura_dal_ramo(self):
-        leggi = pa._leggi_ramo(self.cwd, "origin/main", self.esegui)
+        leggi = pa._leggi_ramo(self.cwd, "origin/main")
         self.assertEqual(leggi(".gitignore"), "runs/\n")
         self.assertIsNone(leggi("manca.txt"))
 
