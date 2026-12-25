@@ -12,6 +12,7 @@ import re
 import shlex
 import sys
 import tempfile
+from collections import deque
 from functools import lru_cache
 from urllib.parse import unquote
 
@@ -95,6 +96,10 @@ MOTIVO_GANCI_VECCHI = ("Mai rimettere una versione vecchia del lucchetto di git:
                        "contiene (., tools). Se ti serve un altro file, scrivi per esteso solo il suo nome; se ti trovi "
                        "nella cartella del lucchetto, torna prima in quella del progetto. Le modifiche vere al "
                        "lucchetto passano da una richiesta di unione.")
+MOTIVO_SENZA_NOMI = ("Questo comando cancella o cambia quello che trova, senza scriverne i nomi, e da questa cartella può prendere "
+                     "anche il lucchetto di git (tools/git-hooks). Scrivi per esteso i nomi dei file, oppure aggiungi un filtro sul "
+                     "nome (find . -name '*.pyc' -delete) o parti da una cartella che non lo contiene. Le modifiche vere al "
+                     "lucchetto passano da una richiesta di unione.")
 MOTIVO_CHIARO = ("Scrivi il comando in chiaro, senza variabili e senza comandi annidati: questo invio (o questa "
                  "scrittura nelle impostazioni o nei ganci di git) ha un pezzo che il guardiano non sa leggere "
                  "($, apici inversi, *, ?, [, {, xargs, find -exec, virgolette non chiuse, troppi comandi uno "
@@ -1860,9 +1865,7 @@ _VARIABILE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 # le variabili che vengono dall'ambiente e non dal comando: si sa dove puntano
 _AMBIENTE = {"HOME": "~", "XDG_CONFIG_HOME": "~/.config"}  # `$TMPDIR`: la cartella provvisoria vera, vedi _risolvi
 # parole che stanno davanti al comando vero, e quelle che aprono o chiudono un blocco
-_DAVANTI = {"env", "command", "nohup", "exec", "time", "!", "builtin", "nice", "sudo", "timeout", "then", "do",
-            "else", "elif", "if", "while", "until", "{", "}", "fi", "done", "export", "local", "declare", "readonly",
-            "typeset", "busybox"}
+_DAVANTI = comune.DAVANTI
 _DAVANTI_CON_VALORE = {"-u", "-C", "-P", "-n", "-g", "-s", "-k", "--unset", "--chdir", "--signal", "--kill-after",
                        "--adjustment", "--user", "--group"}
 _SHELL = {"sh", "bash", "zsh", "dash", "ksh"}
@@ -1918,6 +1921,10 @@ _CODICE_CONFIG = re.compile(r"gitconfig(?![\w.-])|config\.worktree(?![\w.-])|git
                             r"|\.git\b.{0,200}?\bconfig(?:\.worktree)?(?![\w.-])", re.I | re.S)
 # G57c: i nomi che bastano quando ci si trova già nella cartella dei ganci o in quella di git
 _CODICE_DENTRO_I_GANCI = re.compile(r"pre-push", re.I)
+# G57d: nella cartella del lucchetto non serve nominarlo: `for f in os.listdir(): os.remove(f)`
+_CODICE_CHE_CANCELLA = re.compile(r"\b(?:remove(?:dirs)?|unlink(?:Sync)?|rmtree|rmdir|rm(?:_rf?|Sync)?|File\.delete|(?:os|shutil)\.(?:replace|move)|"
+                                  r"renames?(?:Sync)?|truncate(?:Sync)?|write_(?:text|bytes)|writeFile(?:Sync)?|system|popen|subprocess|"
+                                  r"spawn|exec\w*)\b", re.I)
 _CODICE_DENTRO_GIT = re.compile(r"\bhooks/|\bconfig(?:\.worktree)?\b", re.I)
 # i sottocomandi di git che scrivono i rami o le impostazioni
 _SOTTO_INVIO = {"push", "send-pack", "http-push"}
@@ -2096,7 +2103,8 @@ def _gettoni(testo):
 
 def _nuovo_segmento(da_pipe):
     return {"parole": [], "scritture": [], "ingressi": [], "testo_incorporato": False, "da_pipe": da_pipe,
-            "letti": [], "zitto": False}  # G96c: i file letti con `<`; vero se la stampa si butta via (`>/dev/null`)
+            "letti": [], "zitto": False,  # G96c: i file letti con `<`; vero se la stampa si butta via (`>/dev/null`)
+            "riga": [], "fino": 0, "prima_della_barra": None, "segno": "", "poi": ""}  # G57d, vedi `_prossimo_segmento`
 
 
 def _segna_il_canale(segmento, segno, canale, file):
@@ -2105,14 +2113,51 @@ def _segna_il_canale(segmento, segno, canale, file):
     segmento["zitto"] = segmento["zitto"] or (">" in segno and canale == "1" and file == "/dev/null")
 
 
+# G57d: `\\(`, `\\)` e `\\;`, da soli fra due spazi, sono parole per `find` e non segni della shell
+_SEGNI_DI_FIND = {"(": "\x02a", ")": "\x02c", ";": "\x02p"}
+_SEGNI_LETTI = {segno: scritto for scritto, segno in _SEGNI_DI_FIND.items()}
+_PAROLA_CON_APICI = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+
+
+def _con_i_segni_di_find(testo):
+    """G57d: il testo con un segnaposto dove una parentesi o un punto e virgola è una parola di `find`."""
+    def segna(trovato):
+        intorno = testo[max(trovato.start() - 1, 0):trovato.start()] + testo[trovato.end():trovato.end() + 1]
+        return trovato.group() if intorno.strip() else _SEGNI_DI_FIND.get(trovato.group().strip("\\'\""), trovato.group())
+
+    return _PAROLA_CON_APICI.sub(segna, testo) if "find" in testo else testo
+
+
+def _e_una_parola(gettone):
+    """Una parola del comando, non un segno della shell né (G57d) una parentesi di `find`."""
+    return gettone not in _SEGNI_LETTI and (not gettone or any(c not in _PUNTEGGIATURA for c in gettone))
+
+
+def _prossimo_segmento(attuale, segno):
+    """Il pezzo che comincia dopo `segno`. G57d: `riga` sono le parole del comando semplice per intero, anche quando una
+    parentesi di `find` lo divide in più pezzi, e `fino` dove finisce questo pezzo; `prima_della_barra` è la riga che gli passa
+    i nomi con `|`, insieme a quella prima ancora; `segno` e `poi` i segni che ha davanti e dopo."""
+    attuale["fino"] = len(attuale["riga"])
+    prossimo = _nuovo_segmento(segno in ("|", "|&"))
+    if segno not in _SEGNI_LETTI:
+        attuale["poi"] = prossimo["segno"] = segno
+    if segno in _SEGNI_LETTI:
+        attuale["riga"].append(_SEGNI_LETTI[segno])
+        prossimo.update(riga=attuale["riga"], prima_della_barra=attuale["prima_della_barra"])
+    elif "|" in segno and "||" not in segno:
+        prossimo["prima_della_barra"] = (attuale["riga"], attuale["prima_della_barra"])
+    return prossimo
+
+
 def _segmenti(testo):
     """Il comando pulito, a pezzi: le parole, i file scritti con `>`, i testi dati in ingresso (`<<<`, `<<`)."""
-    gettoni, segmenti = _gettoni(testo), []
+    gettoni, segmenti = _gettoni(_con_i_segni_di_find(testo)), []
     attuale, i = _nuovo_segmento(False), 0
     while i < len(gettoni):
         g = gettoni[i]
-        if not g or any(c not in _PUNTEGGIATURA for c in g):
+        if _e_una_parola(g):
             attuale["parole"].append(g)
+            attuale["riga"].append(g)
             i += 1
             continue
         if ("<" in g or ">" in g) and "(" not in g and ")" not in g:
@@ -2120,6 +2165,7 @@ def _segmenti(testo):
             canale = "1"
             if attuale["parole"] and attuale["parole"][-1].isdigit():
                 canale = attuale["parole"].pop()  # `2>`: il numero è il canale, non una parola del comando
+                attuale["riga"].pop()
             _segna_il_canale(attuale, g, canale, prossimo)
             if ">" in g and not (g.endswith("&") and (prossimo.isdigit() or prossimo == "-")):
                 attuale["scritture"].append(prossimo)
@@ -2130,8 +2176,9 @@ def _segmenti(testo):
             i += 2
             continue
         segmenti.append(attuale)
-        attuale = _nuovo_segmento(g in ("|", "|&"))
+        attuale = _prossimo_segmento(attuale, g)
         i += 1
+    _prossimo_segmento(attuale, "")
     segmenti.append(attuale)
     return segmenti
 
@@ -2158,8 +2205,24 @@ def _risolvi(parola, variabili, annidati, flussi=True):
         return trovato.group(0)
 
     for _ in range(3):
-        parola = _VARIABILE.sub(sostituisci, parola)
+        parola = _VARIABILE.sub(sostituisci, _tilde_in_variabile(parola, variabili))
     return parola
+
+
+_TILDE_DI_CARTELLA = re.compile(r"~([+-]?\d+|[+-]|[A-Za-z_]\w*)(?=/|$)")
+_CARTELLE_DELLA_TILDE = {"+": "PWD", "-": "OLDPWD"}
+
+
+def _tilde_in_variabile(parola, variabili):
+    """G57d: `~+` (la cartella di adesso), `~-` (quella di prima) e `~1` (una messa da parte con `pushd`) scritte come la
+    variabile che dice la stessa cosa: un pezzo che non si legge. In zsh `~D` è il valore di `$D`."""
+    trovato = _TILDE_DI_CARTELLA.match(parola)
+    if not trovato:
+        return parola
+    nome = trovato.group(1)
+    if nome[0].isalpha() or nome[0] == "_":
+        return "${" + nome + "}" + parola[trovato.end():] if nome in variabili else parola
+    return "${" + _CARTELLE_DELLA_TILDE.get(nome, "DIRSTACK") + "}" + parola[trovato.end():]
 
 
 def _come_regex(percorso):
@@ -2567,8 +2630,9 @@ def _codice_vietato(argomenti, testi, dove):
             codici.append(parola.split("=", 1)[1])
     ganci = [_CODICE_GANCI, *([_CODICE_DENTRO_I_GANCI] if dove["ganci"] else [])]
     impostazioni = [_CODICE_CONFIG, *([_CODICE_DENTRO_GIT] if dove["git"] is True else [])]
+    senza_nomi = [_CODICE_CHE_CANCELLA] if dove["ganci"] is True else []  # G57d
     for codice in codici:
-        for motivo, regole in ((MOTIVO_GANCI, ganci), (MOTIVO_TUTTI, impostazioni)):
+        for motivo, regole in ((MOTIVO_GANCI, ganci), (MOTIVO_TUTTI, impostazioni), (MOTIVO_SENZA_NOMI, senza_nomi)):
             if any(regola.search(codice) for regola in regole):
                 return motivo
     return None
@@ -2670,7 +2734,7 @@ def _copre_i_ganci(percorso):
 def _dove_lavora_git(globali, stato):
     """G57: la cartella di lavoro dopo `git -C x`, `--work-tree=x` o `GIT_WORK_TREE=x`, scritta come `stato["dove"]`."""
     dove = stato["dove"]
-    cartelle = [stato["variabili"].get("GIT_WORK_TREE", ".")]
+    cartelle = [_risolvi(stato["variabili"].get("GIT_WORK_TREE", "."), stato["variabili"], stato["annidati"])]
     for prima, parola in zip(["", *globali], globali):
         cartelle += [parola] if prima in ("-C", "--work-tree") else []
         cartelle += [parola.split("=", 1)[1]] if parola.startswith("--work-tree=") else []
@@ -2692,6 +2756,8 @@ def _con_il_posto(dove, qui, prima):
     anche lei. `passati` ricorda in quali delle due si è già stati, `prima` compresa; `veniva` la cartella di prima."""
     ganci, git = (qui is not None and regola.search(qui) is not None for regola in (_FILE_GANCI, _DENTRO_GIT))
     return {"git": git or dove["git"], "ganci": ganci or dove["ganci"], "qui": qui, "veniva": prima.get("qui"),
+            # G57d: il lucchetto è qui, o in una cartella dentro; e la cartella da cui la sessione è partita
+            "sopra": qui is None or bool(_lucchetto_sotto(qui, (qui, prima.get("inizio")))), "inizio": prima.get("inizio") or qui,
             "passati": {*prima.get("passati", ()), *(k for k in ("git", "ganci") if prima[k] is True)}}
 
 
@@ -2832,7 +2898,9 @@ def _cambia_cartella(argomenti, stato):
     _, inizio = _opzioni_e_resto(argomenti, ())
     cartella = _risolvi(argomenti[inizio] if inizio < len(argomenti) else "~", stato["variabili"], stato["annidati"])
     if _DINAMICO.search(cartella):
-        stato["dove"] = _con_il_posto({"git": "forse", "ganci": "forse"}, None, stato["dove"])
+        prima = stato["dove"]
+        stato["dove"] = _con_il_posto({"git": "forse", "ganci": "forse"}, None, prima)
+        stato["dove"]["anche"] = tuple(filter(None, (prima.get("veniva"), prima.get("qui"), *prima.get("anche", ()))))
         return
     prima = stato["dove"]
     ganci = _FILE_GANCI.search(cartella) is not None or (
@@ -2840,9 +2908,12 @@ def _cambia_cartella(argomenti, stato):
     dopo = {"git": _entra_in_git(cartella), "ganci": ganci}
     if os.path.normpath(cartella) == ".":  # G57c: `cd .` resta dov'è
         dopo = {k: dopo[k] or prima[k] for k in dopo}
+    if prima["ganci"] is True or "ganci" in prima.get("passati", ()):  # G57d: `(cd /tmp); rm pre-push`: forse si è ancora lì
+        dopo["ganci"] = dopo["ganci"] or "forse"
     stato["dove"] = _con_il_posto(dopo, _unisci(prima.get("qui"), cartella), prima)
+    _anche_dalle_vicine(cartella, prima, stato["dove"])
     if cartella.startswith(("-", "+")):  # `cd -`, `pushd +1`
-        _torna_indietro(stato)
+        _torna_indietro(stato, prima.get("veniva") if cartella == "-" else prima.get("qui"))
     if "posti" in stato:  # qui i posti possibili si moltiplicano: resta solo se la cartella è del lucchetto
         stato["dove"].update(qui=None, veniva=None)
     if stato["ramo_di"]:
@@ -2851,13 +2922,72 @@ def _cambia_cartella(argomenti, stato):
         stato["posti"] = [(stato["ramo"], stato["dove"])]
 
 
-def _torna_indietro(stato):
+def _anche_dalle_vicine(cartella, prima, dove):
+    """G57d: `cd cartella` anche partendo dalle altre cartelle dove forse ci si trovava (`prima["anche"]`)."""
+    if prima.get("anche"):
+        anche = tuple(filter(None, (_unisci(vicina, cartella) for vicina in prima["anche"])))
+        dove.update(anche=anche, sopra=dove["sopra"] or any(_lucchetto_sotto(vicina, anche) for vicina in anche))
+
+
+def _torna_indietro(stato, dove_era):
     """G57c: `cd -` e `popd` possono riportare in una cartella del lucchetto o di git dove si è già passati."""
     dove = stato["dove"]
+    sopra = dove.get("sopra", True) or dove_era is None or bool(_lucchetto_sotto(dove_era, (dove.get("inizio"),)))  # G57d
     forse = {k: dove[k] or ("forse" if k in dove.get("passati", ()) else False) for k in ("git", "ganci")}
-    stato["dove"] = {**dove, **forse, "qui": dove.get("veniva")}
+    stato["dove"] = {**dove, **forse, "qui": dove_era, "sopra": sopra}
     if "posti" in stato:
         stato["posti"] = [(stato["ramo"], stato["dove"])]
+
+
+# G57d: lanciano un testo con `-c` (`script -qc 'rm x' /dev/null`). Per gli ultimi due conta solo se parla del lucchetto o cancella
+# senza nomi: il resto lo guarda già il giudizio sulle strade (G91c)
+_LANCIANO_UN_TESTO = {"script": "", "su": "", "runuser": "hook|pre-push|-delete|xargs", "flock": "hook|pre-push|-delete|xargs"}
+
+
+_MASSIMO_VICINE = 8  # cartelle dove forse ci si trova: oltre, nel dubbio il lucchetto è vicino
+
+
+def _resta_anche(prima, stato):
+    """G57d: un `cd` che può non aver cambiato la cartella dei comandi dopo: si guarda anche in quella di `prima`."""
+    def con_quella(dove):
+        if dove.get("qui") == prima.get("qui") and dove.get("sopra") == prima.get("sopra"):
+            return dove
+        anche = dict.fromkeys(filter(None, (*dove.get("anche", ()), prima.get("qui"), *prima.get("anche", ()))))
+        return {**dove, "anche": tuple(anche)[:_MASSIMO_VICINE + 1], "sopra": dove.get("sopra", True) or prima.get("sopra", True)}
+
+    stato["dove"] = con_quella(stato["dove"])
+    if "posti" in stato:
+        stato["posti"] = [(ramo, con_quella(dove)) for ramo, dove in stato["posti"]]
+
+
+def _cd_incerto(segmento, dove):
+    """G57d: il `cd` può non partire (`false || cd docs`, `[ -d x ] && cd x`, `then cd docs`), vale solo per sé (`cd docs | x`,
+    `cd docs &`) o porta in una cartella che non c'è."""
+    qui, nuova = dove.get("qui") or "", os.path.join(tempfile.gettempdir(), "provvisoria")  # `cd "$(mktemp -d)"`: ci sarà
+    return (re.search(r"\|\||&&", segmento["segno"]) or segmento["poi"] in ("|", "|&", "&") or segmento["parole"][0] in _COMINCIA
+            or (qui.startswith("/") and qui != nuova and not os.path.isdir(qui)))
+
+
+def _dopo_un_cd(segmento, prima, stato, sospeso):
+    """G57d: un `cd` incerto. Finché i comandi dopo sono uniti con `&&` partono solo se è andato bene: il dubbio resta in
+    `sospeso` fino alla fine di quella fila."""
+    if stato["dove"] is prima or not segmento["parole"] or not _cd_incerto(segmento, stato["dove"]):
+        return
+    if segmento["poi"] == "&&" and "||" not in segmento["segno"]:
+        sospeso.append(prima)
+    else:
+        _resta_anche(prima, stato)
+
+
+def _segui_le_tonde(segno, stato, aperte, sospeso):
+    """G57d: `(cd docs); find .`: chiusa la parentesi si torna dov'era la shell prima; finita la fila di `&&` vale il dubbio."""
+    while sospeso and segno != "&&":
+        _resta_anche(sospeso.pop(), stato)
+    for tonda in re.sub("[^()]", "", segno):
+        if tonda == "(":
+            aperte.append(stato["dove"])
+        elif aperte:
+            _resta_anche(aperte.pop(), stato)
 
 
 def _testi_annidati(nome, argomenti, testi):
@@ -2867,6 +2997,8 @@ def _testi_annidati(nome, argomenti, testi):
         return ([dentro] if dentro is not None else []) + (testi if _esegue_l_ingresso(nome, argomenti) else [])
     if nome in ("source", "."):
         return testi
+    if nome in _LANCIANO_UN_TESTO:  # G57d
+        return [t for t in _valori_delle_opzioni(argomenti, ("--command",), "c", "") if re.search(_LANCIANO_UN_TESTO[nome], t, re.I)]
     if nome == "eval":
         return [" ".join(argomenti)]
     if nome == "alias":
@@ -2908,9 +3040,227 @@ def _comandi_lanciati(nome, argomenti):
     return lanciati
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# G57d: le cancellazioni che non scrivono i nomi (`find … -delete`, `… | xargs rm`). Conta da dove partono e che cosa possono
+# prendere: si guarda se il lucchetto è fra i file che il comando trova. Quello che non si sa leggere vale «può prenderlo».
+#
+# LIMITE, da sapere: un codice in riga che cancella partendo da una cartella SOPRA quella del lucchetto, senza nominarlo, da
+# qui non si distingue da una pulizia normale. Lì vale la copia del lucchetto fuori dal progetto (G57b).
+# ---------------------------------------------------------------------------------------------------------------
+_CANCELLANO = _TOCCA_GANCI | _SCRIVE_TUTTI
+_SONO_FIND = {"find", "gfind"}
+_ELENCANO = {"ls", "echo", "printf"}  # davanti a `| xargs rm`: i nomi sono le loro parole
+_STAMPE_DI_FIND = {"-print", "-print0", "-ls", "-printf", "-fprint", "-fprint0", "-fls", "-fprintf"}
+_FIND_SEMPRE_VERI = {"-depth", "-d", "-xdev", "-mount", "-noleaf", "-follow", "-daystart", "-true", "-prune", "-delete", "-print",
+                     "-print0", "-ls", "-a", "-and"}
+_FIND_CON_VALORE = set("""-amin -anewer -atime -cmin -cnewer -context -ctime -fls -fprint -fprint0 -fstype -gid -group -ilname -iname
+    -inum -ipath -iregex -iwholename -links -lname -maxdepth -mindepth -mmin -mtime -name -newer -path -perm -printf -regex
+    -regextype -samefile -size -type -uid -used -user -wholename -xtype""".split())
+_FIND_FINE_DI_UN_LANCIO = {"-exec", "-execdir", "-ok", "-okdir"}
+_MODELLO_STRANO = re.compile(r"[\\$`]|\[[\^:.=]|\[\[")  # un modello che Python non legge come `find`
+_VERO_O_FALSO = (True, True)
+_MASSIMO_TONDE = 50
+
+
+def _lucchetto_sotto(cartella, vicine):
+    """G57d: dove sta il lucchetto partendo da `cartella` (`tools/git-hooks/pre-push`); None se c'è ma non si sa dove. Si guarda sul
+    disco il progetto di quella cartella, di quelle `vicine` e di questo guardiano; se la cartella non c'è, solo il nome."""
+    intero = os.path.expanduser(cartella)
+    if not intero.startswith("/"):
+        return [None] if _copre_i_ganci(intero) else []
+    if not os.path.isdir(intero):
+        return ["git-hooks/pre-push"] if os.path.basename(intero).lower() == "tools" else []
+    basi = {intero, os.path.dirname(intero), _RADICE}
+    for sopra in vicine:
+        while sopra and sopra.startswith("/") and sopra not in basi:
+            basi.add(sopra)
+            sopra = os.path.dirname(sopra)
+    partenza = os.path.realpath(intero).rstrip("/") + "/"
+    posti = {os.path.realpath(posto) + "/pre-push" for posto in (os.path.join(base, "tools", "git-hooks") for base in basi)
+             if os.path.isdir(posto)}
+    return sorted(posto[len(partenza):] for posto in posti if posto.lower().startswith(partenza.lower()))
+
+
+_ADESSO_O_PRIMA = re.compile(r"\$(?:(OLD)?PWD\b|\{(OLD)?PWD\})(?=/|$)")
+
+
+def _con_la_cartella_nota(percorso, dove):
+    """G57d: `~+/tools` e `$OLDPWD` con la cartella che il guardiano conosce. Dopo un `cd` incerto non si sa quale sia quella di
+    prima: resta com'è."""
+    trovato = _ADESSO_O_PRIMA.match(percorso)
+    if not trovato:
+        return percorso
+    prima = trovato.group(1) or trovato.group(2)
+    nota = "." if not prima else None if dove.get("anche") else dove.get("veniva")
+    return nota + percorso[trovato.end():] if nota else percorso
+
+
+def _oscuro_dal_lucchetto(percorso, dove):
+    """G57d: il posto da cui parte `find` ha un pezzo che non si legge: vero se può essere sopra o dentro la cartella del lucchetto."""
+    if not _solo_una_variabile(percorso) or _JOLLY.search(percorso):
+        return _puo_coprire(percorso) or bool(_giudica_file(percorso, dove, False))
+    # `find $D -delete`: se `$D` è vuota `find` parte da qui; `~-` e `~1` possono portare dovunque si è stati
+    return re.search("OLDPWD|DIRSTACK", percorso) is not None or bool(_lucchetto_da(".", dove))
+
+
+def _lucchetto_da(posto, dove):
+    """G57d: come `_lucchetto_sotto`, per un posto scritto nel comando da cui `find` parte."""
+    percorso, qui, vicine = _con_la_cartella_nota(_percorso_pulito(posto), dove), dove.get("qui"), dove.get("anche", ())
+    if _DINAMICO.search(percorso):
+        return [None] if _oscuro_dal_lucchetto(percorso, dove) else []
+    adesso, sopra = os.path.normpath(percorso) == ".", dove.get("sopra", True)
+    dentro = _giudica_file(percorso, dove, False) or (adesso and (dove["ganci"] or dove["git"] is True))
+    if dentro or (len(vicine) > _MASSIMO_VICINE and sopra):
+        return [None]
+    if qui is None and not percorso.startswith(("/", "~")) and (sopra if adesso else _copre_i_ganci(percorso)):
+        return [None]
+    interi = filter(None, (_unisci(cartella, percorso) for cartella in (qui, *vicine)))
+    return [sotto for intero in dict.fromkeys(interi) for sotto in _lucchetto_sotto(intero, (qui, dove.get("inizio"), *vicine))]
+
+
+class _EspressioneDiFind:
+    """G57d: legge i filtri di `find` per un file solo, il lucchetto, e dice se può arrivare a una delle `azioni`. Ogni pezzo vale
+    (può essere vero, può essere falso): quello che non si sa leggere vale tutti e due."""
+
+    def __init__(self, parole, visto, azioni):
+        self.parole, self.visto, self.azioni, self.arriva = deque(parole), visto, azioni, False
+
+    def lista(self, attiva=True):
+        """Fino alla parentesi che chiude, o alla fine: `a -o b`, `a , b`."""
+        vero, falso = False, True
+        while True:
+            uno = self._catena(attiva and falso)
+            vero, falso = vero or uno[0], falso and uno[1]
+            segno = self._togli()
+            if segno == ",":
+                vero, falso = False, True
+            elif segno not in ("-o", "-or"):
+                return vero, falso
+
+    def _togli(self):
+        return self.parole.popleft() if self.parole else ""
+
+    def _catena(self, attiva):
+        vero, falso = True, False
+        while self.parole and self.parole[0] not in ("-o", "-or", ",", ")"):
+            uno = self._termine(attiva and vero)
+            vero, falso = vero and uno[0], falso or uno[1]
+        return vero, falso
+
+    def _termine(self, attiva):
+        girato, parola = False, self._togli()
+        while parola in ("!", "-not"):
+            girato, parola = not girato, self._togli()
+        if parola == "(":
+            uno = self.lista(attiva)
+        else:
+            self.arriva = self.arriva or (attiva and parola in self.azioni)
+            uno = self._prova(parola)
+        return uno[::-1] if girato else uno
+
+    def _prova(self, parola):
+        if parola in _FIND_SEMPRE_VERI:
+            return True, False
+        if parola in ("-false", "-empty"):  # il lucchetto non è un file vuoto
+            return False, True
+        if parola in _FIND_FINE_DI_UN_LANCIO:
+            prima = ""
+            while self.parole and not (parola == ";" or (parola == "+" and prima == "{}")):
+                prima, parola = parola, self._togli()
+            return _VERO_O_FALSO
+        if parola == "-fprintf":
+            self._togli()
+        if parola in _FIND_CON_VALORE or parola.startswith(("-newer", "-fprintf")):
+            return self._con_il_valore(parola, self._togli())
+        return _VERO_O_FALSO
+
+    def _con_il_valore(self, parola, valore):
+        if parola in ("-type", "-xtype"):
+            return "f" in valore.split(","), "f" not in valore.split(",")
+        testo = {"name": "pre-push", "path": self.visto, "wholename": self.visto}.get(re.sub("^-i?", "", parola))
+        if testo is None or _MODELLO_STRANO.search(valore):
+            return _VERO_O_FALSO
+        senza_maiuscole = parola.startswith("-i")
+        combacia = fnmatch.fnmatchcase(*((testo.lower(), valore.lower()) if senza_maiuscole else (testo, valore)))
+        return combacia, not combacia
+
+
+def _troppo_in_fondo(espressione, sotto):
+    """G57d: `-maxdepth 1` non arriva a un file che sta tre cartelle più giù."""
+    limiti = [v for p, v in zip(espressione, espressione[1:]) if p == "-maxdepth"]
+    return sotto is not None and any(v.isdigit() and int(v) <= sotto.count("/") for v in limiti)
+
+
+def _parti_di_find(argomenti):
+    """G57d: (i posti da cui `find` parte, i filtri e le azioni)."""
+    inizio = 0
+    while inizio < len(argomenti) and _PRIMA_DEI_POSTI.fullmatch(argomenti[inizio]):
+        inizio += 2 if argomenti[inizio] == "-D" else 1
+    fine = next((i for i in range(inizio, len(argomenti)) if argomenti[i][:1] in ("-", "(", "!", ",")), len(argomenti))
+    return argomenti[inizio:fine] or ["."], argomenti[fine:]
+
+
+def _filtri_oscuri(espressione):
+    """G57d: un pezzo che la shell può spezzare in più parole (`$X`), o troppe parentesi: i filtri non si sanno leggere."""
+    return any(re.search(r"[$`]", p) for p in espressione) or espressione.count("(") > _MASSIMO_TONDE or "-files0-from" in espressione
+
+
+def _arriva_al_lucchetto(espressione, visto, stampa):
+    """G57d: vero se `find` cancella il file che chiama `visto` (None: non si sa) o, con `stampa`, ne scrive il nome."""
+    azioni = {"-delete"} | (_STAMPE_DI_FIND if stampa else set())
+    lettura = _EspressioneDiFind(espressione, visto, azioni)
+    vero, _ = lettura.lista()
+    return lettura.arriva or (stampa and vero and not azioni.intersection(espressione))
+
+
+def _find_prende(argomenti, dove, stampa=False):
+    """G57d: vero se `find` con questi argomenti può cancellare il lucchetto o, con `stampa`, scriverne il nome."""
+    if not (stampa or "-delete" in argomenti):
+        return False
+    posti, espressione = _parti_di_find(argomenti)
+    trovati = [(posto, sotto) for posto in posti for sotto in _lucchetto_da(posto, dove) if not _troppo_in_fondo(espressione, sotto)]
+    if trovati and _filtri_oscuri(espressione):
+        return True
+    return any(_arriva_al_lucchetto(espressione, None if sotto is None else f"{posto.rstrip('/')}/{sotto}", stampa) for posto, sotto in trovati)
+
+
+def _parole_di_find(parole, stato):
+    """G57d: le parole con i valori delle variabili; una che diventa più parole (`-name $X`) resta un pezzo che non si legge."""
+    risolte = ((p, _risolvi(p, stato["variabili"], stato["annidati"])) for p in parole)
+    return ["$" if "$" in p and re.search(r"\s", letta) else letta for p, letta in risolte]
+
+
+def _nomi_dalla_barra(riga, stato):
+    """G57d: la riga prima di `| xargs rm` può scrivere il nome del lucchetto."""
+    parole = _parole_di_find(riga, stato)
+    nomi = [os.path.basename(p) for p in parole]
+    posto = next((i for i, nome in enumerate(nomi) if nome in _SONO_FIND), None)
+    if posto is not None:
+        return _find_prende(parole[posto + 1:], stato["dove"], True)
+    if nomi[:1] and nomi[0] in _ELENCANO:
+        return any(not _solo_una_variabile(p) or _JOLLY.search(p) for p in parole[1:] if _giudica_file(p, stato["dove"], False))
+    return False
+
+
+def _cancella_senza_nomi(nome, argomenti, segmento, stato):
+    """G57d: `find … -delete` e `… | xargs rm`: vero se possono prendere il lucchetto."""
+    if nome in _SONO_FIND:
+        return _find_prende(_parole_di_find(argomenti + segmento["riga"][segmento["fino"]:], stato), stato["dove"])
+    if nome != "xargs" or not any(_nome_del_programma(_comando_lanciato(p)[0]) in _CANCELLANO for p in _comandi_lanciati(nome, argomenti)):
+        return False
+    if stato["dove"]["ganci"]:
+        return True
+    prima = segmento["prima_della_barra"]
+    while prima:
+        riga, prima = prima
+        if _troppe_riletture(stato, len(riga)) or _nomi_dalla_barra(riga, stato):
+            return True
+    return False
+
+
 def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
     """Codice in riga, file scritti o toccati, invii e `gh api` che non si sanno leggere: il motivo, o None."""
-    motivo = _codice_vietato(argomenti, testi, stato["dove"]) if _INTERPRETE.fullmatch(nome) else None
+    motivo = _codice_vietato(argomenti, testi, stato["dove"]) if _INTERPRETE.fullmatch(nome) or nome == "expect" else None
     scritti, toccati = _bersagli(nome, argomenti)
     for bersaglio, config in [*((b, True) for b in scritti), *((b, False) for b in toccati)]:
         motivo = motivo or _giudica_file(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
@@ -2929,6 +3279,8 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
 def _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs):
     """Controllo della PR 964: il testo che una shell riceve dalla barra (`echo '…' | bash`), il file che esegue
     (`bash <(echo …)`, `source <(…)`) e i comandi che `xargs` le passa (`… | xargs sh -c`)."""
+    if _cancella_senza_nomi(nome, argomenti, segmento, stato):  # G57d
+        return ("blocca", MOTIVO_SENZA_NOMI)
     script = _legge_comandi(nome, argomenti)
     script = script and _risolvi(script, stato["variabili"], stato["annidati"], False)
     if da_xargs and (nome in ("eval", "source", ".") or (_e_shell(nome) and script is not None)
@@ -2942,60 +3294,20 @@ def _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs):
     return None
 
 
-# G57c: le opzioni con un valore dei programmi che ne lanciano un altro: (lettere, nomi lunghi, quelle che scelgono la cartella).
-# `-n` vuole un numero per nice e niente per sudo: con un elenco solo per tutti la parola dopo si perdeva
-_LANCIATORI = {
-    "env": ("uCSPa", ("--unset", "--chdir", "--split-string", "--argv0"), ("C", "--chdir")),
-    "sudo": ("CDghpRrtTUu", ("--close-from", "--chdir", "--group", "--host", "--prompt", "--chroot", "--role", "--type",
-                             "--command-timeout", "--other-user", "--user"), ("D", "--chdir")),
-    "doas": ("aCu", (), ()), "nice": ("n", ("--adjustment",), ()), "timeout": ("ks", ("--kill-after", "--signal"), ()),
-    "exec": ("a", (), ()), "time": ("fo", ("--format", "--output"), ()),
-}
-
-
-def _opzione_del_lanciatore(nome, parola):
-    """G57c: (opzione, valore attaccato) se `parola` è un'opzione con un valore di `sudo`, `env`, …, anche unita ad altre
-    (`-iC x`), accorciata (`--ch x`) o con il valore attaccato (`-Cx`, `--chdir=x`); altrimenti None."""
-    lettere, lunghe, _ = _LANCIATORI.get(nome, ("", (), ()))
-    if parola.startswith("--"):
-        scritta, _, valore = parola.partition("=")
-        return next(((lunga, valore) for lunga in lunghe if len(scritta) > 2 and lunga.startswith(scritta)), None)
-    trovata = re.fullmatch(rf"-[^{lettere}]*([{lettere}])(.*)", parola, re.S) if lettere else None
-    return trovata and trovata.groups()
-
-
-def _salta_le_opzioni(nome, parole, i, cartella):
-    """G57c: le opzioni di `nome` da `parole[i]` in poi: ritorna (dove finiscono, la cartella che scelgono). Il testo di `env -S`
-    prende il suo posto fra le parole."""
-    while i < len(parole) and parole[i].startswith("-") and parole[i] != "-":
-        opzione, valore = _opzione_del_lanciatore(nome, parole[i]) or ("", "")
-        i += 1
-        if opzione and not valore:
-            valore, i = "".join(parole[i:i + 1]), i + 1
-        if opzione and opzione in _LANCIATORI[nome][2]:
-            cartella = _unisci(cartella or "", valore)
-        if nome == "env" and opzione in ("S", "--split-string"):
-            with contextlib.suppress(ValueError):  # un apice che non si chiude
-                parole[i:i] = shlex.split(valore)
-    return i, cartella
-
-
 def _comando_lanciato(parole):
-    """G57c: il comando che `sudo`, `env` e gli altri di `_DAVANTI` fanno partire davvero, leggendo le opzioni di ognuno.
-    Ritorna (parole, cartella dove lo lanciano: `env -C x`, `sudo -D x`, o None)."""
+    """G57c: il comando che `sudo`, `env` e gli altri di `_DAVANTI` fanno partire davvero, leggendo le opzioni di ognuno
+    (`comune.passa_il_lanciatore`). Ritorna (parole, cartella dove lo lanciano: `env -C x`, `sudo -D x`, o None)."""
     parole, cartella, i = list(parole), None, 0
-    while i < len(parole):
-        nome = os.path.basename(parole[i]).lower()
-        if not (_ASSEGNA.match(parole[i]) or nome in _DAVANTI or nome in _LANCIATORI):
-            break
-        i, cartella = _salta_le_opzioni(nome, parole, i + 1, cartella)
-        i += nome == "timeout"  # la durata
+    while passo := comune.passa_il_lanciatore(parole, i):
+        i, scelte = passo
+        for scelta in scelte:
+            cartella = _unisci(cartella or "", scelta)
     return parole[i:], cartella
 
 
 def _comandi_lanciati_da_altri(parole, stato):
     """G57c: i comandi (parole, cartella) dietro `sudo`, `env` e simili che la prima lettura non vede o vede altrove."""
-    posti = [i for i, p in enumerate(parole) if os.path.basename(p).lower() in _LANCIATORI]
+    posti = [i for i, p in enumerate(parole) if os.path.basename(p).lower() in comune.LANCIATORI]
     if not posti:
         return
     prima, _ = _senza_davanti(parole, _copia_dello_stato(stato))
@@ -3081,7 +3393,7 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     if nome in _cambiano_cartella(stato):
         return _cambia_cartella(argomenti, stato)
     if nome == "popd":
-        return _torna_indietro(stato)
+        return _torna_indietro(stato, stato["dove"].get("veniva"))
     testi = list(segmento["ingressi"]) + (stato["corpi"] if segmento["testo_incorporato"] else [])
     risultato = _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs)
     if segmento["da_pipe"] and stato["prima"]:
@@ -3423,6 +3735,7 @@ def _forse_altrove(nome, stato, copia):
     qui, altro = stato["dove"], copia["dove"]
     stato["dove"] = {"git": qui["git"] or altro["git"], "ganci": qui["ganci"] or altro["ganci"],
                      "qui": qui.get("qui") if qui.get("qui") == altro.get("qui") else None,
+                     "sopra": qui.get("sopra", True) or altro.get("sopra", True),
                      "passati": {*qui.get("passati", ()), *altro.get("passati", ())}}
     if _tra(copia["ramo"] or "", _PRINCIPALI):
         stato["ramo"] = copia["ramo"]
@@ -4144,10 +4457,12 @@ def _ricorda_le_virgolette(testo, stato):
 
 def _decidi_annidati(testo, dentro, stato, profondita):
     """Il giudizio di un testo già diviso nei comandi che ha dentro (`dentro`) e in quello che resta fuori."""
+    prima, aperte, sospeso = stato["dove"], [], []
     for interno in dentro:
         risultato = _decidi(_senza_conto(interno, stato), stato, profondita + 1)
         if risultato:
             return risultato
+    _resta_anche(prima, stato)  # G57d: `$(cd docs && pwd)` non sposta la shell
     base, numeri = len(stato["annidati"]), _numera(dentro, stato)
     testo = _SEGNAPOSTO_TROVA.sub(lambda m: _SEGNAPOSTO.format(numeri.get(int(m[1]), base + int(m[1]))), testo)
     try:
@@ -4167,7 +4482,10 @@ def _decidi_annidati(testo, dentro, stato, profondita):
     for segmento in segmenti:
         letti = stato["letti_adesso"] = set()  # G91c
         _segna_la_strada(segmento, stato)
+        _segui_le_tonde(segmento["segno"], stato, aperte, sospeso)
+        prima = stato["dove"]
         risultato = giudica(segmento, stato, profondita)
+        _dopo_un_cd(segmento, prima, stato, sospeso)
         stato["prima"], stato["letti_prima"] = segmento["parole"], letti
         if risultato:
             return risultato
@@ -5251,13 +5569,25 @@ def _forse_interessa(comando):
     return any(p in pulito for p in ("git", "gh", "hook")) or _DINAMICO.search(comando) is not None
 
 
+def _forse_senza_nomi(comando):
+    """G57d: quanti pezzi del comando possono cancellare dei file senza scriverne i nomi."""
+    return len(re.findall("-delete|xargs", re.sub(r"[\"'\\]", "", _righe_incollate(comando))))
+
+
+def _solo_senza_nomi(risultato, pezzi):
+    """G57d: un comando che non parla di git: del suo giudizio conta solo la regola sulle cancellazioni senza nomi. Con più
+    `pezzi` di quel tipo un altro fermo può averla nascosta: vale anche lui."""
+    return risultato if risultato and (pezzi > 1 or risultato[1].startswith(MOTIVO_SENZA_NOMI)) else None
+
+
 def da_evento(evento):
     comando = comune.campo(evento, "command")
     cwd = evento.get("cwd") or "."
     dove = _da_dove_parte(evento.get("cwd"))
     # G57c: nella cartella del lucchetto, o delle impostazioni di git (`~/.config/git`), basta `rm pre-push`
     delicata = dove["git"] or dove["ganci"] or _FILE_CONFIG.search(os.path.join(cwd, "config"))
-    if not (_forse_interessa(comando) or delicata):
+    interessa, senza_nomi = _forse_interessa(comando) or delicata, _forse_senza_nomi(comando)
+    if not (interessa or senza_nomi):
         return None
 
     @functools.cache  # G57c: la stessa cartella si chiede a git una volta sola (`env -C a …` ripetuto trecento volte)
@@ -5265,9 +5595,14 @@ def da_evento(evento):
         return comune.git(os.path.join(cwd, os.path.expanduser(cartella)), "rev-parse", "--abbrev-ref", "HEAD")
 
     risultato = decidi(comando, ramo_di("."), ramo_di, dove)
+    if not interessa:
+        return _solo_senza_nomi(risultato, senza_nomi)
     if risultato and _lontano_dal_lucchetto(comando, cwd, lambda c: decidi(c, ramo_di("."), ramo_di, dove)):
         risultato = None
-    return risultato or _cambia_la_copia_fuori(comando) or _lucchetto_rotto(comando, cwd)
+    copia_fuori = _cambia_la_copia_fuori(comando)
+    if copia_fuori and risultato and risultato[1].startswith(MOTIVO_SENZA_NOMI):  # la frase più precisa delle due
+        risultato = copia_fuori
+    return risultato or copia_fuori or _lucchetto_rotto(comando, cwd)
 
 
 # G57c: due forme semplici dove si può sapere che il lucchetto non c'entra. Il comando dev'essere TUTTO qui, su una riga

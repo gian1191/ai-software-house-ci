@@ -14,6 +14,9 @@ lì git lavora libero. Il resto di `runs/` per git è la cartella condivisa: un 
 
 La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi incorporati, `bash -c`, virgolette,
 `env`, `sudo`, `xargs`, variabili davanti al comando), senza copiarli; qui si tolgono anche `builtin` e `timeout`.
+In più (ordine G57e) un comando lanciato da un altro programma si legge anche con le opzioni proprie di quel programma e
+nella cartella che lui sceglie, con la lettura di `comune.passa_il_lanciatore` che usa pure main_protetto e con l'elenco
+`LONTANI` della regola dei comandi (`_comandi_lanciati`): questa lettura si aggiunge a quella di sempre e può solo fermare.
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
@@ -45,6 +48,8 @@ Maiuscole e minuscole non contano per dire se un percorso è nella cartella cond
 tools/comandi_distruttivi_regola.py si carica solo quando arriva un comando: se è rotto, le modifiche ai file
 restano controllate e il comando è fermato con la frase di `comune.fermo` (uscita 2), mai lasciato passare.
 """
+import functools
+import itertools
 import os
 import pwd
 import re
@@ -122,6 +127,11 @@ _PY_CAMBIA = re.compile(r"\b(?:rmtree|remove|removedirs|unlink|rmdir|rename|repl
 _PY_TESTO = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"", re.S)
 _GRAFFE = " graffe"  # nelle variabili: i `${…}` della riga, letti al momento in cui servono
 SCONOSCIUTO = "$__non_si_legge"
+_COPERTI = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)  # le parti di una parola dove `>` è una lettera
+_CANALE = re.compile(r"\d+|\{\w+\}")  # `2>`, `{v}>`
+_DI_GIT = ("GIT_DIR", "GIT_WORK_TREE")
+_MAI = re.compile(r"(?!)")
+_IN_FONDO = 6  # testi dati a una shell da un programma che sceglie la cartella, uno dentro l'altro: oltre, fermo
 
 
 def decidi(percorso_relativo, e_worktree_collegato, ha_session_sync):
@@ -570,6 +580,102 @@ def _comando_vero(parole, variabili=None):
             return vere, da_xargs
 
 
+def _senza_rinvii(pezzo):
+    """Le parole del pezzo senza `>`, `2>&1`, `< file` e simili, anche attaccati (`sudo>/dev/null`), e senza le opzioni
+    con un valore vuoto (`--prompt=`): quello che resta sono i programmi, le opzioni e i loro valori."""
+    parole, salta = [], False
+    for trovata in regola.PAROLA.finditer(pezzo):
+        grezza = trovata.group()
+        segno = re.search("[<>]", _COPERTI.sub(lambda coperto: "_" * len(coperto.group()), grezza))
+        davanti = grezza[:segno.start()] if segno else grezza
+        if not salta and davanti and not (segno and _CANALE.fullmatch(davanti)):
+            parole.append(regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, davanti).replace("\\_", " "))  # `env -S 'a\_b'`
+        salta = segno is not None and regola.SOLO_REDIREZIONE.fullmatch(grezza[segno.start():]) is not None
+    return [parola for parola in parole if not (parola.startswith("--") and parola.endswith("="))]
+
+
+def _lanciatore(parola):
+    """Il nome del programma che lancia il comando scritto dopo, None se non è fra quelli noti. Sul Mac i programmi di
+    GNU hanno una `g` davanti: `genv` è `env`."""
+    nome = regola._nome(parola).lower()
+    if nome.startswith("g") and nome[1:] in comune.LANCIATORI:
+        nome = nome[1:]
+    return nome if any(nome in elenco for elenco in (comune.LANCIATORI, regola.LANCIATORI, regola.LONTANI)) else None
+
+
+def _dopo_le_opzioni(parole, i, nome):
+    """Dove comincia il comando lanciato da `parole[i]`, un programma degli elenchi della regola dei comandi."""
+    i += 1
+    while i < len(parole) and parole[i].startswith("-"):
+        i += 2 if regola._vuole_la_parola_dopo(parole[i], nome) else 1
+    return i + (nome in regola.PRIMA_UN_NUMERO)
+
+
+def _dice_solo_dove(parole, i):
+    """Vero per `command -v` e `command -V`: dicono dov'è il comando, non lo lanciano."""
+    opzioni = itertools.takewhile(lambda parola: parola.startswith("-"), parole[i + 1:])
+    return any("v" in parola.lower() for parola in opzioni)
+
+
+def _passa_uno(parole, i, nome, variabili):
+    """Se `parole[i]`, che si chiama `nome`, lancia il comando scritto dopo: (dove si va avanti a leggere, le cartelle che
+    sceglie); altrimenti None."""
+    if nome and nome not in comune.LANCIATORI:
+        return _dopo_le_opzioni(parole, i, nome), []
+    if parole[i] in ("-", "eval") or _vuota(parole[i], variabili):  # `env - git …`
+        return i + 1, []
+    return comune.passa_il_lanciatore(parole, i)
+
+
+def _comando_lanciato(parole, variabili):
+    """Il comando che parte davvero, letto un programma alla volta con le opzioni di ognuno (ordine G57e): (parole,
+    cartelle che scelgono, variabili di git scritte in mezzo, se gli argomenti arrivano da `xargs`)."""
+    parole, i, cartelle, di_git, da_xargs = list(parole), 0, [], {}, False
+    while i < len(parole):
+        if regola.ASSEGNAZIONE.match(parole[i]):
+            variabile, _, valore = parole[i].partition("=")
+            di_git.update({variabile: valore} if variabile in _DI_GIT else {})
+            i += 1
+            continue
+        nome = _lanciatore(parole[i])
+        parole[i] = nome or parole[i]
+        if nome == "command" and _dice_solo_dove(parole, i):
+            return [], [], {}, False
+        passo = _passa_uno(parole, i, nome, variabili)
+        if passo is None:
+            break
+        da_xargs = da_xargs or nome == "xargs"
+        i = passo[0]
+        cartelle += passo[1][-1:]  # se un programma la sceglie due volte vale l'ultima
+    return parole[i:], cartelle, di_git, da_xargs
+
+
+def _con_i_valori(parole, variabili):
+    """Le parole con le variabili da sole al posto del loro valore, spezzato agli spazi come fa la shell: una che vale
+    vuoto, o che non si legge, sparisce (`sudo $X --user root git …`)."""
+    lette = []
+    for parola in parole:
+        valore = _espandi(parola, variabili) if _UNA_VARIABILE.fullmatch(parola) else None
+        lette += [parola] if valore is None else [] if "$" in valore else valore.split()
+    return lette
+
+
+def _comandi_lanciati(pezzo, vere, dove, variabili):
+    """I comandi dietro `sudo`, `env`, `timeout`, `setsid` e simili, quando la lettura di sempre (`vere`) non li vede o li
+    vede altrove: (parole, cartella dove partono o None se non si legge, variabili, da `xargs`)."""
+    pulite = _senza_rinvii(pezzo)
+    sciolte = _con_i_valori(pulite, variabili)
+    for parole in [pulite] + ([sciolte] if sciolte != pulite else []):
+        if not any(map(_lanciatore, parole)):
+            continue
+        lanciate, cartelle, di_git, da_xargs = _comando_lanciato(parole, variabili)
+        if lanciate and (cartelle or di_git or lanciate != vere):
+            li = dove
+            for cartella in cartelle:
+                li = _cartella(cartella, li, variabili)
+            yield lanciate, li, {**variabili, **di_git}, da_xargs
+
+
 def _sequenza(trovato):
     """Una sequenza di `$'…'` come la scioglie la shell: `\\n`, `\\x7e`, `\\176`, `\\u00e8`, `\\cA`, `\\'`."""
     testo = trovato.group(1)
@@ -804,17 +910,77 @@ def decidi_comando(comando, cwd, radice, variabili):
     Ogni `cd` nel dubbio vale in tutti e due i modi: la riga si guarda una volta restando nella cartella di prima
     (tranne il caso buono, `_cd_sicuro`, quando prima di lui ci sono solo altri `cd` del caso buono) e una volta
     seguendo ogni `cd`, e si ferma se la ferma una delle due.
+    G57e: `&>` divide il comando in due (per `sh` è così); per bash e zsh no, quindi si guarda anche come `>`.
     G52: se la regola dei comandi esce da sola (`sys.exit`, anche con 0 o 1) è un errore, quindi un blocco."""
     try:
         _carica_regola()
-        return _decidi(comando, cwd, radice, variabili, False) or _decidi(comando, cwd, radice, variabili, True)
+        comando = comando or ""
+        letture = dict.fromkeys((comando, comando.replace("&>", " >")))
+        return next(filter(None, (_decidi(testo, cwd, radice, variabili, segui) for testo in letture for segui in (False, True))), None)
     except SystemExit as uscita:
         raise RuntimeError("la regola dei comandi è uscita da sola") from uscita
 
 
-def _decidi(comando, cwd, radice, variabili, segui_sempre):
+def _luoghi_del_comando(parole, da_xargs, dove, variabili, comando, radice):
+    """I luoghi che il comando cambia, lanciato nella cartella `dove`: (luogo o None se non si legge, modo)."""
+    nome = os.path.basename(parole[0])
+    if nome == "git":
+        return [(luogo, "git") for luogo in _git(parole, dove, variabili)]
+    if nome.startswith("python"):
+        return [(luogo, True) for luogo in _python(parole[1:], comando, dove, radice, variabili)]
+    trovati = _bersagli(parole)
+    if trovati is None:
+        return []
+    bersagli, anche_sopra = trovati
+    return ([(_luogo(parola, dove, variabili), anche_sopra) for parola in bersagli]
+            + ([(None, anche_sopra)] if da_xargs else []))
+
+
+def _toccata(luoghi, dove, radice):
+    """Vero se uno dei luoghi è nella cartella condivisa (nel dubbio, se ci si è dentro); None se uno non si legge."""
+    incerto = False
+    for luogo, modo in luoghi:
+        incerto = incerto or luogo is None
+        dubbio = luogo is None and dove is not None
+        if dubbio and _protetto((dove, True), radice, modo == "git"):
+            return True
+        if luogo is not None and _protetto(luogo, radice, modo == "git", modo is True):
+            return True
+    return None if incerto else False
+
+
+@functools.lru_cache(maxsize=64)
+def _in_arrivo(comando):
+    """I testi della riga che possono arrivare a una shell: quelli di `<<E` e `<<< '…'`, e quello che scrivono i comandi
+    prima di un `|`. La regola dei comandi li cerca solo per le shell che riconosce, qui la shell è già stata trovata."""
+    arrivano = []
+    for lettore in regola._lettori(regola._separa_i_testi(comando, _MAI)[1]):
+        arrivano += [testo for _, stringhe in lettore.comandi for testo in stringhe]
+        for condotta in lettore.condotte:  # None è un gruppo (`{ …; } | bash`): lì può scrivere ogni comando della riga
+            scrivono = lettore.comandi if None in condotta[:-1] else condotta[:-1]
+            arrivano += [testo for uno in scrivono for testo in regola._scritti(uno)]
+    return tuple(dict.fromkeys(arrivano))
+
+
+def _tocca_da_li(lanciato, comando, radice, segui_sempre, profondita):
+    """Come `_toccata`, per un comando di `_comandi_lanciati`. Se quel comando è una shell si leggono, da quella cartella,
+    anche i testi che esegue (`env -C x bash -c '…'`, `sudo --user root bash <<< '…'`)."""
+    parole, dove, variabili, da_xargs = lanciato
+    esito = _toccata(_luoghi_del_comando(parole, da_xargs, dove, variabili, comando, radice), dove, radice)
+    if esito:
+        return esito
+    testi = [*regola._testi_da_eseguire(parole, trap=False), *(_in_arrivo(comando) if regola._legge_l_ingresso(parole) else ())]
+    if testi and profondita >= _IN_FONDO:
+        return True
+    for testo in testi:
+        if _decidi(testo, dove or radice, radice, variabili, segui_sempre, profondita + 1):
+            return True if dove else None
+    return esito
+
+
+def _decidi(comando, cwd, radice, variabili, segui_sempre, profondita=0):
     radice, cwd, variabili = os.path.realpath(radice), os.path.realpath(cwd), dict(variabili)
-    graffe, prima = {}, variabili.get("OLDPWD", SCONOSCIUTO)
+    graffe, prima = dict(variabili.get(_GRAFFE, {})), variabili.get("OLDPWD", SCONOSCIUTO)
     variabili[_GRAFFE] = graffe
     incerti, nominata = False, False
     buoni, fine = _spostamenti_buoni(comando or "")
@@ -833,29 +999,21 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre):
             nominata = nominata or any(luogo and not luogo[1] and _protetto(luogo, radice) for luogo in letti)
             parole, da_xargs = _comando_vero(parole, variabili)
             luoghi = _scritture(pezzo, dove, variabili, comando or "")
-            nome = os.path.basename(parole[0]) if parole else ""
             sicuro = (catena and parole[:1] in (["cd"], ["pushd"]) and attesi[:1] == [pezzo.strip(" \t")]
                       and _cd_sicuro(pezzo, contorno, dove, variabili, comando or ""))
             attesi = attesi[1:] if sicuro else attesi
             catena = catena and (sicuro or vuoto)
+            lanciati = list(_comandi_lanciati(pezzo, parole, dove, variabili))
             if parole and parole[0] in ("cd", "pushd", "popd"):
                 if segui_sempre or sicuro:
                     dove = _sposta(parole, dove, variabili, pila)
-            elif nome == "git":
-                luoghi += [(luogo, "git") for luogo in _git(parole, dove, variabili)]
-            elif nome.startswith("python"):
-                luoghi += [(luogo, True) for luogo in _python(parole[1:], comando or "", dove, radice, variabili)]
-            elif parole and _bersagli(parole) is not None:
-                bersagli, anche_sopra = _bersagli(parole)
-                luoghi += [(_luogo(parola, dove, variabili), anche_sopra) for parola in bersagli]
-                luoghi += [(None, anche_sopra)] if da_xargs else []
-            for luogo, modo in luoghi:
-                if luogo is None:
-                    incerti = True
-                    if dove is not None and _protetto((dove, True), radice, modo == "git"):
-                        return ("blocca", MOTIVO_COMANDO)
-                elif _protetto(luogo, radice, modo == "git", modo is True):
-                    return ("blocca", MOTIVO_COMANDO)
+            elif parole:
+                luoghi += _luoghi_del_comando(parole, da_xargs, dove, variabili, comando or "", radice)
+            esiti = [_toccata(luoghi, dove, radice)]
+            esiti += [_tocca_da_li(uno, comando or "", radice, segui_sempre, profondita) for uno in lanciati]
+            if True in esiti:
+                return ("blocca", MOTIVO_COMANDO)
+            incerti = incerti or None in esiti
     return ("blocca", MOTIVO_COMANDO) if incerti and nominata else None
 
 

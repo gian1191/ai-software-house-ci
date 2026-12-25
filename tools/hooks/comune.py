@@ -1,5 +1,7 @@
 """Parti in comune degli hook di Claude Code: lettura dell'evento, risposta, comandi git.
 
+Qui sta anche la lettura dei programmi che ne lanciano un altro (`sudo`, `env`, …), usata da più guardiani.
+
 Ogni hook ha una funzione `da_evento(evento)` che ritorna None (via libera) oppure
 (azione, motivo) con azione 'blocca', 'chiedi' o 'avvisa'. Qui si trasforma in risposta.
 """
@@ -7,6 +9,7 @@ import json
 import os
 import re
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -189,3 +192,59 @@ def stato_dir():
     cartella = os.environ.get("HOOK_STATO") or os.path.expanduser("~/.claude/hook-stato")
     os.makedirs(cartella, exist_ok=True)
     return cartella
+
+
+# I comandi che ne lanciano un altro (G57c, spostati qui da main_protetto con G57e: li leggono due guardiani).
+_ASSEGNA = re.compile(r"[A-Za-z_]\w*=")
+DAVANTI = {"env", "command", "nohup", "exec", "time", "!", "builtin", "nice", "sudo", "timeout", "then", "do",
+           "else", "elif", "if", "while", "until", "{", "}", "fi", "done", "export", "local", "declare", "readonly",
+           "typeset", "busybox"}
+# Le opzioni con un valore dei programmi che ne lanciano un altro: (lettere, nomi lunghi, quelle che scelgono la cartella).
+# `-n` vuole un numero per nice e niente per sudo: con un elenco solo per tutti la parola dopo si perdeva
+LANCIATORI = {
+    "env": ("uCSPa", ("--unset", "--chdir", "--split-string", "--argv0"), ("C", "--chdir")),
+    "sudo": ("CDghpRrtTUu", ("--close-from", "--chdir", "--group", "--host", "--prompt", "--chroot", "--role", "--type",
+                             "--command-timeout", "--other-user", "--user"), ("D", "--chdir")),
+    "doas": ("aCu", (), ()), "nice": ("n", ("--adjustment",), ()), "timeout": ("ks", ("--kill-after", "--signal"), ()),
+    "exec": ("a", (), ()), "time": ("fo", ("--format", "--output"), ()),
+}
+
+
+def _opzione_del_lanciatore(nome, parola):
+    """(opzione, valore attaccato) se `parola` è un'opzione con un valore di `sudo`, `env`, …, anche unita ad altre
+    (`-iC x`), accorciata (`--ch x`) o con il valore attaccato (`-Cx`, `--chdir=x`); altrimenti None."""
+    lettere, lunghe, _ = LANCIATORI.get(nome, ("", (), ()))
+    if parola.startswith("--"):
+        scritta, _, valore = parola.partition("=")
+        return next(((lunga, valore) for lunga in lunghe if len(scritta) > 2 and lunga.startswith(scritta)), None)
+    trovata = re.fullmatch(rf"-[^{lettere}]*([{lettere}])(.*)", parola, re.S) if lettere else None
+    return trovata and trovata.groups()
+
+
+def _salta_le_opzioni(nome, parole, i):
+    """Le opzioni di `nome` da `parole[i]` in poi: (dove finiscono, le cartelle che scelgono). Il testo di `env -S` prende il
+    suo posto dentro `parole`."""
+    cartelle = []
+    while i < len(parole) and parole[i].startswith("-") and parole[i] != "-":
+        opzione, valore = _opzione_del_lanciatore(nome, parole[i]) or ("", "")
+        i += 1
+        if opzione and not valore:
+            valore, i = "".join(parole[i:i + 1]), i + 1
+        if opzione and opzione in LANCIATORI[nome][2]:
+            cartelle.append(valore)
+        if nome == "env" and opzione in ("S", "--split-string"):
+            with suppress(ValueError):  # un apice che non si chiude
+                parole[i:i] = shlex.split(valore)
+    return i, cartelle
+
+
+def passa_il_lanciatore(parole, i):
+    """Se `parole[i]` è un'assegnazione o un programma che lancia il comando scritto dopo (`sudo`, `env`, …): (dove comincia
+    quello che c'è dopo le sue opzioni, le cartelle che sceglie con `env -C x`, `sudo -D x`). None se non lancia niente."""
+    if i >= len(parole):
+        return None
+    nome = os.path.basename(parole[i]).lower()
+    if not (_ASSEGNA.match(parole[i]) or nome in DAVANTI or nome in LANCIATORI):
+        return None
+    i, cartelle = _salta_le_opzioni(nome, parole, i + 1)
+    return i + (nome == "timeout"), cartelle  # `timeout`: anche la durata

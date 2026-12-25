@@ -1,9 +1,13 @@
 """Ordine G57c (sessione L412): il guardiano del lucchetto sa da quale cartella parte un comando e quale comando fanno partire
 davvero `sudo`, `env` e simili; e non ferma più qualche comando che il lucchetto non lo tocca.
 
+Ordine G57d (sessione L423): conta anche che cosa può prendere un comando che cancella senza scrivere i nomi.
+
 Le forme si giudicano soltanto. Quelle lanciate davvero (`TestGitVero`) girano in un progetto finto.
 """
 import json
+import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -79,7 +83,7 @@ class TestInDueTempi(Base):
         self.fermati(("zz cd /tmp; rm pre-push",), da=GANCI)
         self.fermati(("A=pre-push; pushd /tmp; popd; rm $A; git status",), da=GANCI)
         stato = {"dove": {"git": False, "ganci": False, "passati": {"ganci"}, "veniva": None}, "posti": [], "ramo": "ai/x"}
-        mp._torna_indietro(stato)
+        mp._torna_indietro(stato, None)
         self.assertEqual(stato["posti"], [("ai/x", stato["dove"])])  # anche dove si provano più posti insieme
         self.assertEqual(stato["dove"]["ganci"], "forse")
         self.fermati(("zz cd tools/git-hooks; rm pre-push", "zz cd .git; echo x > config", "zz cd .git; zz cd docs; echo x > config"))
@@ -174,6 +178,94 @@ class TestFalsiAllarmi(Base):
                 self.assertIn("per esteso", mp.da_evento(evento(comando, "/x"))[1])
 
 
+class TestSenzaNomi(Base):
+    """Ordine G57d: conta da dove parte una cancellazione e che cosa può prendere, non solo i nomi scritti."""
+
+    def test_find_dentro_la_cartella_del_lucchetto(self):
+        self.fermati(("find . -type f -delete", "find -delete", "find . -name 'p*' -delete", "find . -maxdepth 1 -delete", "find ./ ! -name x -delete",
+                      "/usr/bin/find . -delete", "sudo -n find . -delete", "zz find . -delete"), mp.MOTIVO_SENZA_NOMI, da=GANCI)
+        self.fermati(("env -C tools/git-hooks find . -name 'pre*' -delete", "cd tools/git-hooks && find . -delete", "find tools/git-hooks -delete",
+                      "find docs tools/git-hooks/pre-push -delete", "D=tools/git-hooks; find $D -delete", "find t*/g*/ -delete"), mp.MOTIVO_SENZA_NOMI)
+        self.fermati(("find . -delete", "cd hooks && find . -type f -delete"), da="/x/.git")
+        self.liberi(("find . -name '*.pyc' -delete", "find . -type d -delete", "find /tmp/x -delete", "find . -name pre-push", "find .. -type d -delete"), da=GANCI)
+
+    def test_find_da_una_cartella_che_lo_contiene(self):
+        self.fermati(("find git-hooks -delete", "find . -name pre-push -delete", "find . -iname 'PRE*' -delete", "find . -path '*hooks/*' -delete",
+                      "cd .. && find tools -type f -delete", "find ../tools -delete"), mp.MOTIVO_SENZA_NOMI, da="/x/tools")
+        self.fermati(('cd "$D" && find . -delete', "zz cd docs; find .. -delete", "find tools -delete"), mp.MOTIVO_SENZA_NOMI)
+        self.assertEqual(mp.decidi("find . -delete", "ai/x"), ("blocca", mp.MOTIVO_SENZA_NOMI))  # non si sa da dove parte
+        self.liberi(("find hooks -delete", "find . -name '*.pyc' -delete"), da="/x/tools")
+        self.fermati(("find . -type f -delete",), da="/x/TOOLS")  # sul Mac è la stessa cartella
+        self.fermati(("find $D/tools -delete", "find $D/git-hooks -delete", "find $D/pre-push -delete"))
+        self.liberi(('find "$D" -delete', "find $D/docs/a -delete", "find -H docs -delete", "find docs -delete", "cd docs && find . -type f -delete", "cd /tmp/non-esiste && find . -delete"))
+
+    def test_senza_sapere_dove_si_e(self):
+        dove = {"git": False, "ganci": False, "qui": None, "sopra": False}
+        self.assertEqual(mp._lucchetto_da("tools", dove), [None])  # potrebbe essere la nostra
+        self.assertEqual(mp._lucchetto_da("docs", dove), [])
+
+    def test_che_cosa_prende_find(self):
+        """L'espressione si legge come fa `find`: `-o`, `!`, le parentesi, la virgola."""
+        prende = ("", "-type f", "-type f,l", "-name '*' ", "-name '[!a]*'", "-not -name '*.pyc'", "! -name a ! -name b", "-name a -o -type f", "-name a -or -name 'pre-*'",
+                  "\\( -name a -o -name 'p*' \\)", "'(' -name a -o -type f ')'", "! \\( -name a -o -name b \\)", "-name a , -type f", "-type f , -type f", "-size +0", "-name $X", "-name 'a\\*'", "-name '[^a]*'",
+                  "-path './*'", "-path './t*/pre-push'", "-regex '.*'", "-maxdepth 3", "-maxdepth x", "-newermt 2020-01-01", "-exec echo {} \\;", "-exec echo + -name a \\;", "-printf %p",
+                  "-fprintf /tmp/a %p", "-nuova", "-name a -exec true \\; -o -true", "! ! -type f", "-files0-from /tmp/a", "\\( " * 60 + "-name a" + " \\)" * 60, "-false -o -prune", "-a -type f", "!")
+        lascia = ("-name '*.pyc'", "-iname '*.PYC'", "-type d", "-type d -empty", "-empty", "-name a -type f", "-type f -name '*.py[co]'", "\\( -name '*.pyc' -o -name '*.pyo' \\)",
+                  "-type f \\( -name '*.a' -o -name '*.b' \\)", "! -type f", "-not \\( -type f -o -name x \\)", "-path './docs/*'", "-path '*/__pycache__/*'", "-maxdepth 1 -type f", "-maxdepth 2",
+                  "-false", "-name a -o -name b", "-type f , -name a", "-exec echo {} + -name a", "-path ./docs -prune -o -name '*.log'", "-type f -name",
+                  "-name 'a b'", "-name a \\( -name b -o -delete \\)", "! -print", "-fprintf /tmp/a -delete -name a")
+        with tempfile.TemporaryDirectory() as cartella:
+            gancio = Path(cartella).resolve() / GANCIO
+            gancio.parent.mkdir(parents=True)
+            gancio.write_text("nuovo")
+            radice = gancio.parents[2]
+            self.fermati([f"find . {e} -delete" for e in prende], mp.MOTIVO_SENZA_NOMI, da=radice)
+            self.liberi([f"find . {e} -delete" for e in lascia], da=radice)
+            self.fermati(("find . -name a -delete -o -delete", "find -H -D exec . -delete", "find -O3 -- . -type f -delete", f"find {radice.parent} -name pre-push -delete",
+                          "find ./tools/../ -type f -delete", "X='a -o -type f'; find . -name $X -delete"), mp.MOTIVO_SENZA_NOMI, da=radice)
+            self.liberi(("find . -delete", "find ../tools/hooks -delete", "find . -name '*.pyc' -type f -print -delete"), da=gancio.parents[2] / "docs")
+            self.liberi(("find . -type f -delete",), da="/usr")
+
+    def test_i_nomi_arrivano_dalla_barra(self):
+        self.fermati(("ls | xargs rm", "ls | xargs -n1 sudo rm", "ls | grep pre | xargs rm -f", "ls | xargs truncate -s0", "ls | xargs mv -t /tmp"), mp.MOTIVO_SENZA_NOMI, da=GANCI)
+        self.fermati(("find . -type f | xargs rm", "find . -name 'p*' -print0 | xargs -0 rm -f", "find . -type f | sort | xargs unlink", "ls */* | xargs rm", "echo g*/* | xargs rm",
+                      "find . \\( -name a -o -name 'p*' \\) | xargs rm", "find . -name a -o -name 'p*' -print | xargs rm"), mp.MOTIVO_SENZA_NOMI, da="/x/tools")
+        self.fermati(("find . | xargs rm" + " | xargs rm" * 700,), da="/x/docs")  # troppi pezzi: si ferma, non si perde per strada
+        self.liberi(("ls | xargs cat", "ls | xargs wc -l"), da=GANCI)
+        self.liberi(("find . -name '*.pyc' | xargs rm", "ls *.log | xargs rm", "find . -type f | xargs grep x", "X=1; ls; find . -name '*.a' | xargs rm", "xargs", "find . -type f | xargs -I% bash -c %", "find . -type f; ls | xargs rm", "find . -type f || ls | xargs rm",
+                     "find . -name '*.log' -print -o -type d | xargs rm", "echo $X | xargs rm", "git ls-files -d | xargs rm"), da="/x/tools")
+
+    def test_codice_che_cancella_senza_nomi(self):
+        codici = ("python3 -c 'import os;[os.remove(f) for f in os.listdir()]'", "python3 -c 'import shutil,os;shutil.rmtree(os.getcwd())'",
+                  "python3 <<'E'\nimport pathlib\nfor f in pathlib.Path().iterdir(): f.unlink()\nE", "ruby -e 'Dir.each_child(Dir.pwd){|f| File.delete f}'",
+                  "node -e 'fs.readdirSync(process.cwd()).forEach(f => fs.rmSync(f))'")
+        self.fermati(codici[:2], mp.MOTIVO_SENZA_NOMI, da=GANCI)
+        self.fermati(codici, da=GANCI)
+        self.liberi(codici[:2], da="/x")
+        self.liberi(("python3 -c 'print(1)'", "python3 -c 'import os;print(os.listdir())'"), da=GANCI)
+
+    def test_un_terminale_finto(self):
+        self.fermati((f"script -qc 'rm {GANCIO}' /dev/null", f"script -q -c 'rm {GANCIO}'", f"script --command='rm {GANCIO}' /tmp/a", f"su root -c 'rm {GANCIO}'",
+                      f"flock /tmp/a -c 'rm {GANCIO}'", f"script -q /dev/null rm {GANCIO}", "cd tools/git-hooks && script -qc 'rm pre-push' /dev/null"), mp.MOTIVO_GANCI)
+        self.fermati((f"expect -c 'spawn rm {GANCIO}; expect eof'", f"expect <<E\nspawn rm {GANCIO}\nE"))
+        self.liberi(("script -qc 'ls tools' /dev/null", "script -q /dev/null git status", "su postgres -c 'psql'", "expect -c 'spawn ls'", "flock /tmp/a -c 'git status'", "script"))
+
+
+class TestCartellaDiAdessoEDiPrima(Base):
+    """Ordine G57d: `~+` è la cartella di adesso, `~-` quella di prima, `~1` una di quelle messe da parte con `pushd`."""
+
+    def test_prendere_da_un_commit(self):
+        self.fermati(("git checkout HEAD~1 -- ~+/tools", "git restore -s HEAD~1 ~+/tools", "cd docs && git checkout HEAD~1 -- ~-/tools", "git checkout HEAD~1 -- docs ~+/tools",
+                      "for f in docs ~+/tools; do git checkout HEAD~1 -- $f; done", "git checkout HEAD~1 -- ~+", "pushd docs; git checkout HEAD~1 -- ~1/tools", "git checkout HEAD~1 -- ~+0/tools",
+                      "D=~+; git checkout HEAD~1 -- $D/tools", "D=$PWD/tools; git checkout HEAD~1 -- ~D"))
+
+    def test_tornare_e_cancellare(self):
+        self.fermati(("cd tools/git-hooks; cd /tmp; cd ~-; rm pre-push", "cd tools/git-hooks; cd /tmp; rm ~-/pre-push", "pushd tools/git-hooks; pushd /tmp; rm ~1/pre-push",
+                      "cd tools/git-hooks; cd /tmp; echo x > ~-/pre-push", "cd tools/git-hooks; cd /tmp; cd ~-; find . -delete", f"rm ~+/{GANCIO}"))
+        self.fermati(("rm ~+/pre-push", "cd ~+ && rm pre-push"), da=GANCI)
+        self.liberi(("rm ~+/docs/a.md", "cd docs; cd ~- && rm a.md", "git checkout HEAD~1 -- docs/a.md", "D=docs; git checkout HEAD~1 -- ~D", "ls ~+/tools", "git add ~+/tools", "rm ~/a.md", "cp a.md ~-/b.md"))
+
+
 class TestGitVero(Base):
     """In un progetto finto con git vero: il lucchetto cambia davvero, e il guardiano sa quando non può cambiare."""
 
@@ -200,6 +292,12 @@ class TestGitVero(Base):
     def lancia(self, comando, da):
         subprocess.run(["sh", "-c", comando], cwd=da, check=True, capture_output=True)
 
+    def lancia_chiuso(self, comando, da):
+        """Per le cancellazioni: solo comandi fissi scritti qui, solo nel progetto finto, senza variabili ereditate (`$D`, `$OLDPWD`, `$HOME`)."""
+        self.assertTrue(Path(da).is_relative_to(self.progetto) and not re.search(r"(^|[\s=;'\"])[/~](?![-+])|\.\.", comando), comando)
+        subprocess.run(["bash", "-c", "set -e; " + comando], cwd=da, check=True, capture_output=True, timeout=60,
+                       env={"PATH": os.environ["PATH"], "HOME": str(self.progetto)})
+
     def test_dove_il_lucchetto_non_c_e(self):
         gancio = self.progetto / GANCIO
         for comando, da in (("cd docs && git checkout HEAD~1 -- .", self.progetto), ("git -C docs checkout HEAD~1 -- .", self.progetto),
@@ -209,6 +307,57 @@ class TestGitVero(Base):
                 self.liberi((comando,), da=da)
                 self.lancia(comando, da)
                 self.assertEqual(gancio.read_text(), "nuovo")
+
+    def test_le_forme_senza_nomi_cambiano_il_lucchetto_e_sono_ferme(self):
+        """G57d: lanciate davvero. In bash, perché `~+` e `~-` sono suoi (e di zsh)."""
+        gancio = self.progetto / GANCIO
+        for comando, da in (("find . -type f -delete", gancio.parent), ("ls | xargs rm", gancio.parent), ("find git-hooks -delete", self.progetto / "tools"),
+                            ("find . -name pre-push -delete", self.progetto / "tools"), ("find . -type f \\( -name a -o -name 'pre*' \\) -delete", self.progetto),
+                            ("find . -type f | xargs rm", self.progetto / "tools"), ("python3 -c 'import os;[os.remove(f) for f in os.listdir()]'", gancio.parent),
+                            ("git checkout HEAD~1 -- ~+/tools", self.progetto), ("git restore -s HEAD~1 ~+/tools", self.progetto),
+                            ("cd docs && git checkout HEAD~1 -- ~-/tools", self.progetto), ("cd tools/git-hooks; cd $HOME/docs; cd ~-; rm pre-push", self.progetto)):
+            with self.subTest(comando):
+                self.git(self.progetto, "reset", "-q", "--hard")
+                self.lancia_chiuso(comando, da)
+                self.assertFalse(gancio.exists() and gancio.read_text() == "nuovo")
+                self.git(self.progetto, "reset", "-q", "--hard")
+                self.fermati((comando,), da=da)
+
+    def test_un_cd_che_forse_non_e_partito(self):
+        """G57d: `(cd docs)`, `$(cd docs)`, `cd` in una cartella che non c'è: il comando dopo parte ancora da qui."""
+        (self.progetto / "qui").symlink_to(".")
+        prende = "find . -type f -delete"
+        for giro in ("(cd docs); ", "A=$(cd docs; pwd); ", "cd nope; ", "true || cd docs; ", "false && cd docs; ", "cd docs | true; ", "cd docs & wait; ", "true || cd docs && ", "true || cd docs && true && ", "if false; then cd docs; fi; ",
+                     "cd nope && ls; ", "cd nope && cd ../docs; ", "[ -d nope ] && cd docs && ls; ", "X=1; (cd docs); ", "X=1; cd nope; ", "cd nope; cd ../docs/..; ", "cd docs; cd ..; ", "cd docs; cd -; ", "cd docs; cd ~-; "):
+            self.fermati((giro + prende,), mp.MOTIVO_SENZA_NOMI, da=self.progetto)
+        for giro in ("cd docs; ", "cd docs && ", "true && cd docs && ", "(ls); cd docs; ", "A=$(pwd); cd docs; ", "D=docs; cd $D; ", 'D=$(mktemp -d); cd "$D"; ', "cd nope && ",
+                     "(cd docs && ls); cd /usr; ", "X=1; cd docs; ", "X=1; (ls); cd docs; "):
+            self.liberi((giro + prende,), da=self.progetto)
+        self.fermati(("cd nope; " * 12 + prende, "(cd nope1; cd nope2); " * 9 + "find docs -type f -delete", "cd docs; find ~- -name pre-push -delete", "find ~+/tools -delete", "find $PWD -name 'p*' -delete",
+                      "find $D -type f -delete", "find $D -name 'pre*' -delete", "pushd docs; find ~1 -delete", "cd nope; find ~- -delete", "cd ..; find $PWD -name pre-push -delete", 'cd "$OLDPWD"; find qui/ -type f -delete',
+                      "false; cd tools/hooks; cd nope; cd ..; find . -type f -delete"), mp.MOTIVO_SENZA_NOMI, da=self.progetto)
+        self.liberi(("cd docs; find ~+ -type f -delete", "find ~+/docs -delete", "cd docs; cd ../tools/hooks; find ~-/ -type f -delete", "find $D -name '*.pyc' -delete"), da=self.progetto)
+        for comando in ("(cd docs); find . -name pre-push -delete", "cd docs; find ~- -name pre-push -delete"):
+            with self.subTest(comando):
+                self.git(self.progetto, "reset", "-q", "--hard")
+                self.lancia_chiuso(comando, self.progetto)
+                self.assertFalse((self.progetto / GANCIO).exists())
+
+    def test_il_dubbio_vale_per_ogni_posto(self):
+        """G57d: anche quando il guardiano prova più posti insieme."""
+        prima = {"git": False, "ganci": False, "qui": str(self.progetto), "sopra": True}
+        dopo = {"git": False, "ganci": False, "qui": str(self.progetto / "docs"), "sopra": False}
+        stato = {"dove": dopo, "posti": [("ai/x", dopo), ("ai/y", prima)]}
+        mp._resta_anche(prima, stato)
+        self.assertEqual([(dove["sopra"], dove.get("anche")) for _, dove in stato["posti"]], [(True, (str(self.progetto),)), (True, None)])
+
+    def test_forse_si_e_ancora_nella_cartella_del_lucchetto(self):
+        """G57d: usciti dalla cartella del lucchetto, resta il dubbio per chi nomina proprio quel file."""
+        gancio = self.progetto / GANCIO
+        self.fermati(("(cd /tmp); rm pre-push", "cd nope; rm pre-push", "true || cd /tmp; rm pre-push", "(cd /tmp); ls | xargs rm"), da=gancio.parent)
+        self.liberi(("cd /tmp && rm *.log", "cd ../.. && rm docs/a.md", "cd ../../docs && find . -name '*.pyc' -delete"), da=gancio.parent)
+        self.lancia_chiuso("(cd $HOME); rm pre-push", gancio.parent)
+        self.assertFalse(gancio.exists())
 
     def test_nel_dubbio_resta_fermo(self):
         prende = "git checkout HEAD~1 -- ."
