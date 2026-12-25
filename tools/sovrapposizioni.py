@@ -15,49 +15,50 @@ import sys
 import time
 from pathlib import Path
 
-from tools import registro_temi, riferimento_git
+from tools import registro_temi, riferimento_git, workspace
 
 GIORNI = 3
 MASSIMO = 30
 RAMI_FISSI = ("main", "sviluppo")  # la PR di promozione contiene tutto: non è un lavoro in corso
 
 
-def _uscita(comando: list[str], cartella: Path, esegui) -> str:
+def _git(cartella: Path, *argomenti: str) -> str:
+    """L'uscita di git; vuota se git non riesce."""
     try:
-        r = esegui(comando, cwd=str(cartella), capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.SubprocessError):
+        r = workspace.lancia_git(cartella, *argomenti, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError, workspace.WorkspaceError):
         return ""
     return r.stdout if r.returncode == 0 else ""
 
 
-def temi(radice: Path, base: str, esegui=subprocess.run, adesso: float | None = None) -> dict[str, tuple[str, set[str]]]:
+def temi(radice: Path, base: str, adesso: float | None = None) -> dict[str, tuple[str, set[str]]]:
     """{«tema x»: (ramo, file toccati)}: commit non ancora nella base e modifiche non salvate."""
     adesso = time.time() if adesso is None else adesso
     trovati = {}
     for cartella in sorted((radice / "work").glob("*")):
         if not (cartella / ".git").exists():
             continue
-        quando = _uscita(["git", "log", "-1", "--format=%ct"], cartella, esegui).strip()
+        quando = _git(cartella, "log", "-1", "--format=%ct").strip()
         if not quando.isdigit() or adesso - int(quando) > GIORNI * 86400:
             continue
-        file = set(_uscita(["git", "diff", "--name-only", f"origin/{base}...HEAD"], cartella, esegui).splitlines())
-        file |= set(_uscita(["git", "diff", "--name-only", "HEAD"], cartella, esegui).splitlines())
-        file |= set(_uscita(["git", "ls-files", "--others", "--exclude-standard"], cartella, esegui).splitlines())
+        file = set(_git(cartella, "diff", "--name-only", f"origin/{base}...HEAD").splitlines())
+        file |= set(_git(cartella, "diff", "--name-only", "HEAD").splitlines())
+        file |= set(_git(cartella, "ls-files", "--others", "--exclude-standard").splitlines())
         if file:
-            ramo = _uscita(["git", "rev-parse", "--abbrev-ref", "HEAD"], cartella, esegui).strip()
+            ramo = _git(cartella, "rev-parse", "--abbrev-ref", "HEAD").strip()
             trovati[f"tema {cartella.name}"] = (ramo, file)
     return trovati
 
 
 def richieste(radice: Path, esegui=subprocess.run) -> dict[str, tuple[str, set[str]]] | None:
     """{«PR n»: (ramo, file)} delle PR aperte; None se GitHub non risponde."""
-    testo = _uscita(["gh", "pr", "list", "--state", "open", "--limit", "50", "--json", "number,headRefName,files"],
-                    radice, esegui)
+    comando = ["gh", "pr", "list", "--state", "open", "--limit", "50", "--json", "number,headRefName,files"]
     try:
-        elenco = json.loads(testo)
+        r = esegui(comando, cwd=str(radice), capture_output=True, text=True, timeout=60, check=False)
+        elenco = json.loads(r.stdout if r.returncode == 0 else "")
         return {f"PR {p['number']}": (p["headRefName"], {f["path"] for f in p["files"]})
                 for p in elenco if p["headRefName"] not in RAMI_FISSI}
-    except (ValueError, KeyError, TypeError):
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -117,11 +118,11 @@ def main(argv: list[str], esegui=subprocess.run) -> int:
     parser.add_argument("--radice", default=".")
     scelte = parser.parse_args(argv)
     radice, base = Path(scelte.radice).resolve(), riferimento_git.sicuro(scelte.base)
-    _uscita(["git", "fetch", "--quiet", "origin", base], radice, esegui)
+    _git(radice, "fetch", "--quiet", "origin", base)
     aperte = richieste(radice, esegui)
     if aperte is None:
         print("Sovrapposizioni: GitHub non risponde, guardo solo i temi.")
-    lavori = con_dichiarati({**temi(radice, base, esegui), **(aperte or {})}, registro_temi.dichiarati(radice))
+    lavori = con_dichiarati({**temi(radice, base), **(aperte or {})}, registro_temi.dichiarati(radice))
     righe = con_nomi(avvisi(lavori, scelte.tema), radice)
     for riga in righe[:MASSIMO]:
         print(riga)
