@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook PreToolUse (Edit, Write, NotebookEdit, Agent): il codice lo scrive la casa, il foglio di esempio non si cambia; Agent chiede conferma."""
+"""Hook PreToolUse (Edit, Write, NotebookEdit, Agent): il codice lo scrive la casa, i modelli non si cambiano; Agent chiede conferma."""
 import os
 import sys
 
@@ -12,9 +12,15 @@ CARTELLE_ESCLUSE = ("tests", "tools/hooks", ".claude", "runs", "docs")
 STRUMENTI_AGENTI = ("Agent", "Task")
 # K95h: non è codice, ma da qui nasce il foglio dei progetti. Conta il nome, in ogni cartella e con ogni maiuscola.
 FOGLIO_ESEMPIO = "house-config.example.json"
-MOTIVO_ESEMPIO = ("Da house-config.example.json la casa copia il foglio dei progetti nuovi: una sessione non lo cambia da sola. "
+COME_CAMBIARLO = ("una sessione non lo cambia da sola. "
                   "Leggerlo si può. Se serve cambiarlo, chiedi prima il sì a Titolare: poi il nome va dichiarato in "
                   ".claude/collegamento-minimo.txt, con la data del suo sì, e tolto a lavoro finito.")
+MOTIVO_ESEMPIO = "Da house-config.example.json la casa copia il foglio dei progetti nuovi: " + COME_CAMBIARLO
+# K98a: nemmeno questi sono codice, ma diventano comandi che partono da soli: in ogni progetto nuovo, o sul Mac.
+CARTELLA_MODELLI = "templates/progetto_nuovo"
+FINALE_LAVORI = ".plist.esempio"
+MOTIVO_MODELLI = "Da questo modello nascono le impostazioni di Claude o i controlli di ogni progetto nuovo: " + COME_CAMBIARLO
+MOTIVO_LAVORI = "Da questo modello nasce un lavoro che il Mac lancia da solo: " + COME_CAMBIARLO
 
 
 def _in_cartella(percorso, cartella):
@@ -28,13 +34,25 @@ def _dichiarato(percorso, dichiarato):
     return normale.endswith(voce) or (voce + "/") in normale
 
 
+def _modello(percorso):
+    """Il motivo per cui il file non si cambia, se è un modello protetto. `casefold` legge le lettere come il disco del Mac."""
+    piatto = percorso.casefold()
+    nome = os.path.basename(piatto)
+    if nome == FOGLIO_ESEMPIO:
+        return MOTIVO_ESEMPIO
+    if _in_cartella(piatto, CARTELLA_MODELLI):
+        return MOTIVO_MODELLI
+    return MOTIVO_LAVORI if nome.endswith(FINALE_LAVORI) else None
+
+
 def decidi(nome_strumento, percorso, dichiarati):
     if nome_strumento in STRUMENTI_AGENTI:
         return ("chiedi", "Stai per far lavorare altri agenti Claude: serve davvero? Il lavoro va dato alla software house, Claude solo per coordinare.")
 
     nome = os.path.basename(percorso)
-    if nome.lower() == FOGLIO_ESEMPIO:
-        return None if any(d and _dichiarato(percorso, d) for d in dichiarati) else ("blocca", MOTIVO_ESEMPIO)
+    motivo = _modello(percorso)
+    if motivo:
+        return None if any(d and _dichiarato(percorso, d) for d in dichiarati) else ("blocca", motivo)
     if not percorso.lower().endswith(ESTENSIONI_CODICE) or nome.startswith("test_"):
         return None
     if any(_in_cartella(percorso, cartella) for cartella in CARTELLE_ESCLUSE):
@@ -63,10 +81,27 @@ def _radice_del_file(percorso):
     return comune.git(cartella, "rev-parse", "--show-toplevel") if os.path.isdir(cartella) else ""
 
 
+def _letture(percorso, cwd):
+    """K98a: il nome com'è scritto, poi i file a cui può portare: con i collegamenti seguiti, com'è e ripulito (`~`, spazi e
+    sbarre in fondo). `..` si legge in due modi: dopo aver seguito i collegamenti, come il disco, o prima, come molti programmi."""
+    ripulito = os.path.expanduser(percorso.replace("\ufeff", "").strip())
+    interi = [os.path.join(cwd, nome) for nome in (percorso, ripulito)]
+    return dict.fromkeys([percorso, *(os.path.realpath(modo) for nome in interi for modo in (nome, os.path.normpath(nome)))])
+
+
 def da_evento(evento):
+    """La risposta della prima lettura che ferma: le letture oltre al nome com'è scritto possono solo fermare di più."""
     nome_strumento = evento.get("tool_name", "")
-    percorso = comune.campo(evento, "file_path")
+    percorso = comune.campo(evento, "file_path") or comune.campo(evento, "notebook_path")
     cwd = evento.get("cwd") or "."
+    try:
+        letture = _letture(percorso, cwd) if percorso else [percorso]
+        return next(filter(None, (_giudica(nome_strumento, lettura, cwd) for lettura in letture)), None)
+    except ValueError:  # segni che nessun disco sa scrivere: gli altri programmi li cambiano, e il file potrebbe essere un altro
+        return ("blocca", "Nel nome del file c'è un segno che non so leggere: riscrivilo con lettere normali.")
+
+
+def _giudica(nome_strumento, percorso, cwd):
     radice = (percorso and os.path.isabs(percorso) and _radice_del_file(percorso)) \
         or comune.git(cwd, "rev-parse", "--show-toplevel") or cwd
     if percorso and os.path.isabs(percorso) and \

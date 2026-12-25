@@ -68,6 +68,9 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/project_config.py",
                      # K95h: da questo esempio nasce il foglio dei progetti che non ne hanno uno.
                      "house-config.example.json",
+                     # K98a: da questi nascono le impostazioni di Claude e i controlli dei progetti nuovi, e i lavori del Mac.
+                     "templates/progetto_nuovo/*", "tools/*.plist.esempio", "docs/*.plist.esempio",
+                     "tools/pulizia_tutta_installa.sh",
                      # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
                      # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
                      *(modello for nome in sorted(sys.stdlib_module_names)

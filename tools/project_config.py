@@ -707,10 +707,13 @@ def controlla(project: Path, pubblica: bool = False) -> None:
     elenco = project / ".gitignore"  # qui l'importazione aggiunge righe: con due nomi cambierebbe anche l'altro file
     if not nome and elenco.is_file() and elenco.stat().st_nlink > 1:
         nome = elenco.name
-    if not nome and copertura_nuovi.e_nuovo(project):
+    nuovo = not nome and copertura_nuovi.e_nuovo(project)
+    if nuovo:
         nome = copertura_nuovi.copia_fuori(project)
     if nome:
         copertura_nuovi.ferma(nome)
+    if nuovo:
+        copertura_nuovi.da_copiare(project)  # K98a: un modello ritoccato ferma tutto adesso, prima di toccare il progetto
     _da_togliere(project.resolve(), pubblica)
     _guarda_sottocartelle(project.resolve())
 

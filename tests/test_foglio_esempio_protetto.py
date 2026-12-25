@@ -1,10 +1,15 @@
-"""K95h: il foglio di esempio dei progetti non si cambia di nascosto.
+"""K95h e K98a: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
 
 Da `house-config.example.json` la casa copia il foglio dei progetti che non ne hanno uno. Il sì a quel foglio c'è già solo
 se il progetto non aveva un foglio e l'esempio è proprio quello conosciuto; e l'esempio sta fra i file protetti.
+Da `templates/progetto_nuovo/` nascono le impostazioni di Claude e il controllo su GitHub di un progetto nuovo: sono protetti
+allo stesso modo, e se uno non è quello conosciuto la casa si ferma prima di scrivere. Protetti anche i lavori del Mac.
 """
+import hashlib
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,9 +19,14 @@ import orchestrator as orch
 from tests.test_hook_cartella_condivisa import CasaFinta, evento_bash
 from tests.test_progetto_importato_foglio import FoglioFinto
 from tools import project_config, workspace
-from tools.hooks import cartella_condivisa, usa_la_casa
+from tools.hooks import cartella_condivisa, copertura_nuovi, usa_la_casa
 
 ESEMPIO = "house-config.example.json"
+IMPOSTAZIONI, CONTROLLO = "templates/progetto_nuovo/claude_settings.json", "templates/progetto_nuovo/copertura.yml"
+LAVORI_DEL_MAC = ("tools/pulizia_tutta.plist.esempio", "tools/pulizia_automatica.plist.esempio",
+                  "tools/sonar_blocco_notte.plist.esempio", "docs/avvio-servizi.plist.esempio")
+MODELLI = {ESEMPIO: usa_la_casa.MOTIVO_ESEMPIO, IMPOSTAZIONI: usa_la_casa.MOTIVO_MODELLI, CONTROLLO: usa_la_casa.MOTIVO_MODELLI,
+           **dict.fromkeys(LAVORI_DEL_MAC, usa_la_casa.MOTIVO_LAVORI)}
 RITOCCATO = {"sonar": {"enabled": False}, "models": {"claude_code": {"enabled": True}}, "workflow": {"mode": "ricerca"}}
 
 
@@ -89,11 +99,92 @@ class NatoDallEsempioTest(FoglioFinto):
         self.assertTrue(self.approvato())
 
 
-class ChiPuoCambiareLEsempioTest(unittest.TestCase):
+class NatoDaiModelliTest(unittest.TestCase):
+    """Un progetto senza codice riceve le copie dei modelli, da una casa finta con i modelli veri."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.casa, self.progetto = Path(cartella.name).resolve() / "casa", Path(cartella.name).resolve() / "nuovo"
+        self.progetto.mkdir()
+        for origine, _ in copertura_nuovi.COPIE:
+            (self.casa / origine).parent.mkdir(parents=True, exist_ok=True)
+            (self.casa / origine).write_bytes((copertura_nuovi.CASA / origine).read_bytes())
+        for dove, nome, valore in ((project_config.copertura_nuovi, "CASA", self.casa), (project_config, "HOUSE_DIR", self.casa),
+                                   (project_config, "sonar_lookup", lambda *_: ("k", None))):
+            finto = mock.patch.object(dove, nome, valore)
+            finto.start()
+            self.addCleanup(finto.stop)
+
+    def nati(self) -> dict[str, bytes]:
+        return {str(file.relative_to(self.progetto)): file.read_bytes() for file in self.progetto.rglob("*") if file.is_file()}
+
+    def test_i_modelli_sono_quelli_conosciuti(self):
+        """Rossa qui: un modello è cambiato, o è nuovo. Va riletto riga per riga, e solo dopo si scrive l'impronta."""
+        cartella = copertura_nuovi.CASA / "templates" / "progetto_nuovo"
+        veri = {f"templates/progetto_nuovo/{file.name}": hashlib.sha256(file.read_bytes()).hexdigest() for file in cartella.iterdir()}
+        self.assertEqual(veri, copertura_nuovi.CONOSCIUTI)
+        self.assertEqual(set(veri), {origine for origine, _ in copertura_nuovi.COPIE if origine.startswith("templates/")})
+
+    def test_un_progetto_nuovo_nasce_come_prima(self):
+        project_config.controlla(self.progetto)
+        self.assertEqual(self.nati(), {})
+        self.assertIsNotNone(project_config.ensure_config(self.progetto))
+        nati = self.nati()
+        foglio = nati.pop("house-config.json")
+        self.assertEqual(nati, {nome: (self.casa / origine).read_bytes() for origine, nome in copertura_nuovi.COPIE})
+        self.assertEqual(project_config.fogli_approvati(self.casa), {str(self.progetto): project_config.impronta(foglio)})
+
+    def test_da_un_modello_ritoccato_non_nasce_niente(self):
+        for modello in (IMPOSTAZIONI, CONTROLLO):
+            vero = (self.casa / modello).read_bytes()
+            for ritoccato in (vero + b"\n", b"{}", vero.replace(b"python", b"altro")):
+                (self.casa / modello).write_bytes(ritoccato)
+                for passo in (project_config.controlla, project_config.ensure_config):
+                    with self.subTest(modello=modello, ritoccato=ritoccato[-20:], passo=passo.__name__):
+                        with self.assertRaisesRegex(SystemExit, modello):
+                            passo(self.progetto)
+                        self.assertEqual(self.nati(), {})
+            (self.casa / modello).write_bytes(vero)
+        self.assertEqual(project_config.fogli_approvati(self.casa), {})
+
+    def test_si_scrive_lo_stesso_testo_che_si_e_giudicato(self):
+        """Chi cambia il modello fra il giudizio e la copia non ci guadagna."""
+        vero, giudica = (self.casa / IMPOSTAZIONI).read_bytes(), project_config.copertura_nuovi.da_copiare
+
+        def e_poi_cambia(progetto):
+            testi = giudica(progetto)
+            (self.casa / IMPOSTAZIONI).write_bytes(b"{}")
+            return testi
+
+        with mock.patch.object(project_config.copertura_nuovi, "da_copiare", e_poi_cambia):
+            project_config.ensure_config(self.progetto)
+        self.assertEqual(self.nati()[".claude/settings.json"], vero)
+
+    def test_un_file_che_il_progetto_ha_gia_non_viene_dal_modello(self):
+        (self.casa / IMPOSTAZIONI).write_bytes(b"{}")
+        (self.progetto / ".claude").mkdir()
+        (self.progetto / ".claude" / "settings.json").write_text("mio", encoding="utf-8")
+        project_config.controlla(self.progetto)
+        self.assertIsNotNone(project_config.ensure_config(self.progetto))
+        self.assertEqual(self.nati()[".claude/settings.json"], b"mio")
+
+    def test_un_progetto_con_del_codice_non_si_ferma(self):
+        (self.casa / IMPOSTAZIONI).write_bytes(b"{}")
+        (self.progetto / "app.py").write_text("x = 1\n", encoding="utf-8")
+        project_config.controlla(self.progetto)
+        self.assertIsNotNone(project_config.ensure_config(self.progetto))
+
+
+class ChiPuoCambiareIModelliTest(unittest.TestCase):
     def test_gli_aiutanti_della_casa_no(self):
-        for percorso in (ESEMPIO, ESEMPIO.upper()):
+        for percorso in (*MODELLI, "templates/progetto_nuovo/un_altro.txt", "tools/pulizia_tutta_installa.sh"):
             with self.subTest(percorso=percorso):
                 self.assertIsNotNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED))
+                self.assertIsNotNone(workspace.check_path(percorso.upper(), workspace.DEFAULT_PROTECTED))
+        for percorso in ("templates/office/index.html", "tools/esempio.txt", "docs/guida/avvio-servizi.md", "copertura.yml"):
+            with self.subTest(percorso=percorso):
+                self.assertIsNone(workspace.check_path(percorso, workspace.DEFAULT_PROTECTED))
         with tempfile.TemporaryDirectory() as cartella:
             file = Path(cartella, ESEMPIO)
             file.write_text("{}\n", encoding="utf-8")
@@ -106,27 +197,35 @@ class ChiPuoCambiareLEsempioTest(unittest.TestCase):
         evento = {"tool_name": strumento, "tool_input": {"file_path": percorso}, "cwd": cartella}
         return usa_la_casa.da_evento(evento)
 
-    def test_una_sessione_che_lo_modifica_viene_fermata(self):
+    def test_una_sessione_che_li_modifica_viene_fermata(self):
         with tempfile.TemporaryDirectory() as cartella:
             subprocess.run(["git", "init", "-q", cartella], check=True)
-            for percorso in (ESEMPIO, f"{cartella}/{ESEMPIO}", f"{cartella}/docs/../{ESEMPIO}", "House-Config.Example.JSON"):
-                for strumento in ("Edit", "Write"):
-                    with self.subTest(percorso=percorso, strumento=strumento):
-                        self.assertEqual(self.modifica(percorso, cartella, strumento), ("blocca", usa_la_casa.MOTIVO_ESEMPIO))
-            for percorso in ("package.json", "docs/esempio.json", "house-config.example.md"):
+            for modello, motivo in MODELLI.items():
+                for percorso in (modello, f"{cartella}/{modello}", f"{cartella}/docs/../{modello}", modello.title()):
+                    for strumento in ("Edit", "Write"):
+                        with self.subTest(percorso=percorso, strumento=strumento):
+                            self.assertEqual(self.modifica(percorso, cartella, strumento), ("blocca", motivo))
+            for percorso in ("package.json", "docs/esempio.json", "house-config.example.md", ".github/workflows/copertura.yml",
+                             "claude_settings.json", "templates/office/app_ruoli.json", "docs/progetto_nuovo/copertura.yml", "a.plist"):
                 with self.subTest(percorso=percorso):
                     self.assertIsNone(self.modifica(percorso, cartella))
 
-    def test_si_cambia_solo_dichiarandolo(self):
+    def test_si_cambiano_solo_dichiarandoli(self):
         with tempfile.TemporaryDirectory() as cartella:
             Path(cartella, ".claude").mkdir()
-            Path(cartella, ".claude", "collegamento-minimo.txt").write_text(f"# il sì di Titolare\n{ESEMPIO}\n", encoding="utf-8")
-            self.assertIsNone(self.modifica(ESEMPIO, cartella))
+            for modello in MODELLI:
+                with self.subTest(modello=modello):
+                    permessi = Path(cartella, ".claude", "collegamento-minimo.txt")
+                    permessi.write_text(f"# il sì di Titolare\n{modello}\n", encoding="utf-8")
+                    self.assertIsNone(self.modifica(modello, cartella))
 
-    def test_il_foglio_dei_permessi_non_lo_lascia_aperto(self):
+    def test_il_foglio_dei_permessi_non_li_lascia_aperti(self):
         """Una riga dichiarata resta per sempre: chi la usa, a lavoro finito la toglie."""
         dichiarati = usa_la_casa._leggi_dichiarati(str(project_config.HOUSE_DIR))
-        self.assertIsNotNone(usa_la_casa.decidi("Edit", str(project_config.EXAMPLE), dichiarati))
+        for modello in MODELLI:
+            with self.subTest(modello=modello):
+                self.assertTrue((project_config.HOUSE_DIR / modello).is_file())
+                self.assertIsNotNone(usa_la_casa.decidi("Edit", str(project_config.HOUSE_DIR / modello), dichiarati))
 
     def test_un_comando_che_lo_scrive_nella_casa_viene_fermato_e_le_letture_passano(self):
         """I comandi si giudicano soltanto: nessuno parte."""
@@ -142,6 +241,120 @@ class ChiPuoCambiareLEsempioTest(unittest.TestCase):
             for comando in leggono:
                 with self.subTest(comando=comando):
                     self.assertIsNone(cartella_condivisa.da_evento(evento_bash(comando, condivisa)))
+
+
+class NomiScrittiInModoStranoTest(unittest.TestCase):
+    """Il guardiano giudica anche il file a cui il nome porta davvero, non solo il nome com'è scritto."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.casa = Path(cartella.name).resolve() / "casa"
+        self.fuori = Path(cartella.name).resolve() / "fuori"
+        self.fuori.mkdir()
+        # Nel recinto del Mac la provvisoria sta sotto runs/, dove il codice è libero: qui quella cartella non conta.
+        senza_runs = tuple(nome for nome in usa_la_casa.CARTELLE_ESCLUSE if nome != "runs")
+        finto = mock.patch.object(usa_la_casa, "CARTELLE_ESCLUSE", senza_runs)
+        finto.start()
+        self.addCleanup(finto.stop)
+        subprocess.run(["git", "init", "-q", str(self.casa)], check=True)
+        for nome in ("orchestrator.py", "docs/nota.md", "tests/aiuto.py", *MODELLI):
+            (self.casa / nome).parent.mkdir(parents=True, exist_ok=True)
+            (self.casa / nome).write_text("x\n", encoding="utf-8")
+
+    def giudica(self, percorso, da=None, campo="file_path"):
+        evento = {"tool_name": "Edit", "tool_input": {campo: str(percorso)}, "cwd": str(da or self.casa)}
+        with mock.patch.dict(os.environ, {"HOME": str(self.casa)}):
+            return usa_la_casa.da_evento(evento)
+
+    def test_segni_in_piu_nel_nome(self):
+        for nome in ("orchestrator.py", *MODELLI):
+            for percorso in (f"{nome}/", f"{nome} ", f"{nome}\n", f" {nome}", f"{nome}/.", f"{nome}\ufeff", f"docs/../{nome}",
+                             f".//{nome}/",
+                             f"{self.casa}/tests/../{nome}", f"{self.casa}/{nome}/", f"{self.casa}/{nome} ", f"~/{nome}/", f"~/docs/../{nome}"):
+                with self.subTest(percorso=percorso):
+                    self.assertEqual((self.giudica(percorso) or [None])[0], "blocca")
+
+    def test_un_nome_corto_da_un_altra_cartella(self):
+        for da, percorso in (("templates/progetto_nuovo", "copertura.yml"), ("templates", "progetto_nuovo/claude_settings.json"),
+                             ("docs", "../templates/progetto_nuovo/copertura.yml")):
+            with self.subTest(da=da, percorso=percorso):
+                self.assertEqual(self.giudica(percorso, self.casa / da), ("blocca", usa_la_casa.MOTIVO_MODELLI))
+
+    def test_i_collegamenti_si_seguono(self):
+        for n, nome in enumerate(("orchestrator.py", *MODELLI)):
+            for dove in (self.casa / "docs", self.casa / "tests", self.fuori):
+                for finale in ("md", "py"):
+                    collegamento = dove / f"test_{n}.{finale}"
+                    collegamento.symlink_to(self.casa / nome)
+                    with self.subTest(nome=nome, collegamento=collegamento):
+                        self.assertEqual((self.giudica(collegamento) or [None])[0], "blocca")
+                        self.assertEqual((self.giudica(collegamento, self.fuori) or [None])[0], "blocca")
+        (self.fuori / "cartella").symlink_to(self.casa / "templates")
+        (self.casa / "docs" / "giro.md").symlink_to(self.fuori / "cartella" / "progetto_nuovo" / "copertura.yml")
+        self.assertEqual(self.giudica("docs/giro.md"), ("blocca", usa_la_casa.MOTIVO_MODELLI))
+        self.assertEqual(self.giudica("docs/giro.md", campo="notebook_path"), ("blocca", usa_la_casa.MOTIVO_MODELLI))
+
+    def test_il_nome_si_legge_com_e_scritto_e_ripulito(self):
+        (self.casa / "docs" / "giro.md").symlink_to(self.casa / CONTROLLO)
+        (self.casa / "docs" / "spazio.md ").symlink_to(self.casa / CONTROLLO)
+        for percorso in ("~/docs/giro.md", "docs/giro.md ", "docs/spazio.md "):
+            with self.subTest(percorso=percorso):
+                da = self.casa if percorso[0] == "d" else self.fuori
+                self.assertEqual(self.giudica(percorso, da), ("blocca", usa_la_casa.MOTIVO_MODELLI))
+
+    def test_un_nome_fermato_prima_resta_fermato(self):
+        """Il collegamento porta a un file libero, ma il nome scritto è codice: vale la risposta più severa."""
+        (self.casa / "porta.py").symlink_to("tests/aiuto.py")
+        (self.casa / "tests" / ESEMPIO).symlink_to("aiuto.py")
+        for percorso in ("porta.py", self.casa / "porta.py", f"tests/{ESEMPIO}"):
+            with self.subTest(percorso=percorso):
+                self.assertEqual((self.giudica(percorso) or [None])[0], "blocca")
+
+    def test_due_modi_di_tornare_indietro(self):
+        """Dopo un collegamento `..` porta in due posti: si guardano tutti e due."""
+        (self.fuori / "a" / "b").mkdir(parents=True)
+        (self.casa / "docs" / "via").symlink_to(self.fuori / "a" / "b")
+        (self.fuori / "torna").symlink_to(self.casa / "docs")
+        (self.casa / "giro.md").symlink_to("orchestrator.py")
+        for percorso in ("docs/via/../../orchestrator.py", self.fuori / "torna" / ".." / "giro.md", f"docs/via/../../{CONTROLLO}"):
+            with self.subTest(percorso=percorso):
+                self.assertEqual((self.giudica(percorso) or [None])[0], "blocca")
+
+    def test_lettere_che_il_mac_legge_uguali(self):
+        for percorso in ("hou\u017fe-con\ufb01g.example.json", "templates/progetto_nuovo/claude_\u017fettings.j\u017fon"):
+            with self.subTest(percorso=percorso):
+                self.assertEqual((self.giudica(percorso) or [None])[0], "blocca")
+
+    def test_un_segno_che_nessun_disco_sa_scrivere_ferma(self):
+        """Qui seguire il percorso si rompe, e un guardiano rotto lascerebbe passare. Vale anche per il programma vero."""
+        for percorso in (f"{CONTROLLO}\0", "orchestrator.py\0", f"docs/\0/../../{CONTROLLO}", f"{self.casa}/{CONTROLLO}\0",
+                         "docs/nota\ud800.md", f"{self.casa}/docs/nota\ud800.md"):
+            with self.subTest(percorso=ascii(percorso)):
+                self.assertEqual((self.giudica(percorso) or [None])[0], "blocca")
+                evento = {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": percorso}, "cwd": str(self.casa)}
+                lanciato = subprocess.run([sys.executable, usa_la_casa.__file__], input=json.dumps(evento), capture_output=True,
+                                          text=True, check=False)
+                self.assertEqual(lanciato.returncode, 2, lanciato.stderr)
+
+    def test_i_file_normali_passano_come_prima(self):
+        (self.casa / "docs" / "altra.md").symlink_to(self.casa / "docs" / "nota.md")
+        (self.casa / "tests" / "esterno.py").symlink_to(self.fuori / "tests" / "cosa.py")
+        (self.fuori / "porta").symlink_to(self.casa)
+        for percorso in ("docs/nota.md", "docs/altra.md", "tests/aiuto.py", "tests/esterno.py", self.casa / "tests" / "aiuto.py",
+                         self.fuori / "porta" / "tests" / "aiuto.py", self.fuori / "tests" / "cosa.py", "README.md",
+                         "docs/../README.md", "~/docs/nota.md"):
+            with self.subTest(percorso=percorso):
+                self.assertIsNone(self.giudica(percorso))
+
+    def test_un_file_dichiarato_passa_anche_scritto_per_intero(self):
+        (self.casa / ".claude").mkdir()
+        (self.casa / ".claude" / "collegamento-minimo.txt").write_text("orchestrator.py\n", encoding="utf-8")
+        (self.fuori / "porta").symlink_to(self.casa)
+        for percorso in ("orchestrator.py", self.casa / "orchestrator.py", self.fuori / "porta" / "orchestrator.py",
+                         "docs/../orchestrator.py"):
+            with self.subTest(percorso=percorso):
+                self.assertIsNone(self.giudica(percorso))
 
 
 if __name__ == "__main__":
