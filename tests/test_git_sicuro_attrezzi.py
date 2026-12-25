@@ -257,12 +257,16 @@ class TestUltimeParti(LavoroConSpie):
         self.assert_spia_ferma()
         self.salva_i_depositi()
         self.spia.unlink(missing_ok=True)
-        with self.osserva_git():
+        with self.osserva_git(), mock.patch.object(workspace, "lancia_git", side_effect=workspace.lancia_git) as chiamate:
             copia, errore = archivio_lavoro.fotografa(self.progetto, self.lavoro, cima)
+        aggiunte = [chiamata.args[1:] for chiamata in chiamate.call_args_list if "add" in chiamata.args]
+        self.assertEqual([sorted(voce for voce in args if voce.startswith(":(")) for args in aggiunte],
+                         [[f":(exclude,literal)tests/dati{n}" for n in (0, 1)]], "nei due depositi «git add» non entra")
+        # Prima della domanda qui sotto: quella è di git senza difese, che leggendo l'indice può far partire la spia da solo.
+        self.assert_spia_ferma()
         self.assertEqual(errore, "")
         self.assertEqual(_git(self.progetto, "diff-tree", "-r", "--name-status", cima, copia), "A\tnuovo.txt\n",
                          "i due depositi fermi al loro posto restano com'erano")
-        self.assert_spia_ferma()
 
     def test_archivio_lavoro_con_un_deposito_che_non_sa_copiare(self):
         cima, altro = self.cima(), ("", "nella cartella c'è un altro repository git, che non so copiare")
