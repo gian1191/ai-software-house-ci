@@ -8,6 +8,7 @@ guardiano come processo, come fa Claude Code, con una casa finta: `HOME` è una 
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -104,6 +105,16 @@ class ComeProcesso(unittest.TestCase):
             with self.subTest(comando=comando):
                 self.assertEqual(self.lancia(comando, self.condivisa).returncode, 0)
         self.assertEqual(self.lancia("git pull", self.condivisa).returncode, 2)
+
+    def test_un_comando_lanciato_da_un_altro_programma(self):
+        for comando, cartella in (("sudo --user root git commit -m x", self.condivisa), (f"env -C {self.condivisa} git commit -m x", self.tema),
+                                  (f"sudo --chdir={self.condivisa} git commit -m x", self.tema)):
+            with self.subTest(comando=comando):
+                esito = self.lancia(comando, cartella)
+                self.assertEqual(esito.returncode, 2, esito.stderr)
+                self.assertIn("La cartella condivisa non si tocca", esito.stderr)
+        self.assertEqual(self.lancia(f"env -C {self.condivisa} git status").returncode, 0)
+        self.assertEqual(self.lancia("sudo --user root git commit -m x").returncode, 0)
 
     def test_con_il_python_della_shell(self):
         for interprete in interpreti():
@@ -1073,6 +1084,126 @@ class RegolaSevera(unittest.TestCase):
         for pezzo in ("cd -x /usr", "pushd -n /usr", "builtin cd -e /usr", "cd /usr /tmp"):  # opzione non ammessa
             with self.subTest(pezzo=pezzo):
                 self.assertFalse(sicuro(pezzo, ("", ""), "/", {}, pezzo))
+
+
+# I programmi che ne lanciano un altro, scritti nei modi che il guardiano leggeva male (ordine G57e).
+DAVANTI_AL_COMANDO = (
+    "sudo --user root", "sudo --group root", "sudo -n --command-timeout 5", "sudo --prompt= --user root", "sudo -R /", "sudo sudo --user root",
+    "doas", "doas -u root", "doas -nu root", "env --argv0 x", "env -a x", "env -S 'A=1'", "env --split-string='-u X'", "env -S '-u\\_X'",
+    "sudo --user root env -", "nice --adjustment 5", "timeout --sig TERM 5", "gtimeout --sig TERM 5", "genv --argv0 x", "/usr/bin/time --output f",
+    "time --format x", "setsid", "setsid -w", "stdbuf -oL", "ionice -c 3", "chrt 5", "caffeinate -t 5", "arch -arm64", "busybox", "noglob",
+    "sudo --user root nohup", "setsid nice --adjustment 5", "xargs sudo --user root", "sudo --user root xargs -n 1", "SUDO --user root",
+    "X=/bin/timeout sudo --user root", "A+=1 sudo --user root", "if sudo --user root", "sudo --user root eval",
+    "sudo 2>/dev/null --user root", "sudo>/dev/null --user root", "sudo > /dev/null --user root", "sudo &>/dev/null --user root",
+    "sudo {v}>/dev/null --user root", "nohup</dev/null", "sudo $VUOTA --user root", "sudo --user root $VUOTA", "$VUOTA sudo --user root",
+    "N='--user root'; sudo $N", "S=sudo; $S --user root", "sudo --user $IGNOTA $VUOTA", "sudo --user root --group $IGNOTA $VUOTA", "sudo --user root --",
+)
+# Quelli che scelgono la cartella dove parte il comando; al posto di `@` la cartella condivisa.
+SCEGLIE_LA_CARTELLA = (
+    "env -C @", "env -C@", "env -iC @", "env --chdir=@", "env --chdir @", "env --ch @", "env -C '@'", "env -C work/tema -C @", "env -C /casa env -C Ai-Software-House",
+    "env -S '-C @'", "genv -C @", "X=1 env -u X -C @", "D=@; env -C $D", "sudo -D @", "sudo -D@", "sudo -nD @", "sudo --chdir=@", "sudo --chdir @",
+    "sudo --user root env -C @", "doas -u root env -C @", "setsid env -C @", "timeout 5 env -C @", "xargs env -C @", "env -C @ 2>/dev/null", "env &>/dev/null -C @",
+)
+CAMBIANO = ("git commit -m x", "git -C . checkout ai/x", "rm -rf tools", "touch tools/x", "bash -c 'touch tools/x'", "bash <<< 'git commit -m x'",
+            "sh <<'E'\ntouch tools/x\nE\n", "python3 -c \"open('tools/x', 'w')\"")
+
+
+class LanciatiDaUnAltro(unittest.TestCase):
+    """Ordine G57e: il comando si legge anche dietro un programma che ne lancia un altro, con le opzioni di quel programma e
+    nella cartella che lui sceglie."""
+
+    def fermati(self, comandi, **dove):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertEqual(decidi(comando, **dove), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def liberi(self, comandi, **dove):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(decidi(comando, **dove))
+
+    def test_dentro_la_cartella_condivisa(self):
+        self.fermati((f"{davanti} {comando}" for davanti in DAVANTI_AL_COMANDO for comando in CAMBIANO), cwd=RADICE_FINTA)
+
+    def test_le_letture_restano_libere(self):
+        for davanti in DAVANTI_AL_COMANDO:
+            self.liberi((f"{davanti} git status", f"{davanti} ls tools", f"{davanti} bash -c 'git log -1'"), cwd=RADICE_FINTA)
+
+    def test_nella_cartella_di_lavoro_si_lavora(self):
+        for davanti in DAVANTI_AL_COMANDO:
+            self.liberi((f"{davanti} git commit -m x", f"{davanti} touch tools/x", f"{davanti} bash <<< 'git commit -m x'"))
+
+    def test_da_fuori_verso_la_cartella_condivisa(self):
+        for davanti in SCEGLIE_LA_CARTELLA:
+            davanti = davanti.replace("@", RADICE_FINTA)
+            self.fermati((f"{davanti} {comando}" for comando in CAMBIANO))
+            self.fermati((f"{davanti} git commit -m x",), cwd="/tmp")
+            self.liberi((f"{davanti} git status", f"{davanti} cat tools/x", f"{davanti} bash -c 'git log -1'", f"{davanti} ls; git commit -m x"))
+
+    def test_verso_una_cartella_di_lavoro(self):
+        for davanti in SCEGLIE_LA_CARTELLA:
+            davanti = davanti.replace("@", RADICE_FINTA + "/work/altro").replace("-C Ai-Software-House", "-C /tmp")
+            self.liberi((f"{davanti} git commit -m x", f"{davanti} bash -c 'touch tools/x'"))
+        self.liberi((f"env -C {RADICE_FINTA} -C /tmp touch x",))  # vale l'ultima
+
+    def test_percorsi_presi_dalla_cartella_scelta(self):
+        self.fermati(("env -C ../.. rm -rf docs", "sudo -D ../.. touch x", "env -C ../.. git -C docs commit -m x", "env -C ../.. find . -delete"))
+        self.liberi(("env -C tools rm -rf x", "sudo -D .. git -C tema commit -m x"))
+
+    def test_git_dir_scritta_dopo_il_programma(self):
+        for davanti in ("sudo", "sudo --user root", "env -u X", "setsid env"):
+            self.fermati((f"{davanti} GIT_DIR={RADICE_FINTA}/.git git commit -m x", f"{davanti} GIT_WORK_TREE={RADICE_FINTA} git checkout ."))
+            self.liberi((f"{davanti} GIT_DIR=/tmp/x/.git git commit -m x", f"{davanti} ALTRA={RADICE_FINTA} git commit -m x"))
+
+    def test_una_cartella_che_non_si_legge(self):
+        self.fermati((f"ls {RADICE_FINTA}/tools; env -C $IGNOTA {comando}" for comando in ("git commit -m x", "touch x", "bash -c 'git commit -m x'")))
+        self.liberi(("env -C $IGNOTA git commit -m x", "env -C $IGNOTA bash -c 'git commit -m x'", f"ls {RADICE_FINTA}/tools; env -C $IGNOTA git status"))
+
+    def test_quello_che_arriva_a_una_shell(self):
+        scelta = f"env -C {RADICE_FINTA} bash"
+        self.fermati((f"echo 'touch tools/x' | {scelta}", f"printf 'ls\\ntouch tools/x\\n' | {scelta} -s", f"cat <<E | {scelta}\ntouch tools/x\nE",
+                      f"{{ echo 'touch tools/x'; }} | {scelta}"))
+        self.liberi((f"echo ls | {scelta}", f"{scelta} <<< 'ls tools'", f"{scelta} script.sh <<< 'touch tools/x'",
+                     f"echo 'touch tools/x' > /tmp/nota; echo ls | {scelta}"))
+
+    def test_un_testo_dentro_l_altro(self):
+        self.fermati((f"env -C /tmp bash -c \"env -C {RADICE_FINTA} bash -c 'touch x'\"", f"env -C {RADICE_FINTA} bash -c \"echo ${{X:-a}}; touch ${{Y:-x}}\""))
+        testo = "ls"
+        for _ in range(8):  # troppi: nel dubbio fermo
+            testo = "env -C /tmp bash -c " + shlex.quote(testo)
+        self.fermati((testo,))
+
+        testo = "env -C /tmp ls"
+        for _ in range(6):  # il più lungo che si legge
+            testo = "env -C /tmp bash -c " + shlex.quote(testo)
+        self.liberi((testo,))
+
+    def test_gli_argomenti_da_xargs(self):
+        self.fermati(("ls | sudo --user root xargs rm", "ls | xargs sudo --user root rm", f"cd /tmp; ls | xargs env -C {RADICE_FINTA} rm"), cwd=RADICE_FINTA)
+        self.liberi(("ls | sudo --user root xargs cat", "ls | sudo --user root rm"), cwd=RADICE_FINTA)
+
+    def test_la_casa_non_cambia(self):
+        """`~` la scioglie la shell di fuori: una `HOME` scritta dopo `sudo` non conta."""
+        self.fermati(("sudo --user root HOME=/tmp rm -rf ~/Ai-Software-House/tools",))
+
+    def test_i_pezzi_della_lettura(self):
+        guardiano._carica_regola()
+        self.assertEqual([guardiano._lanciatore(parola) for parola in ("/usr/bin/env", "genv", "xenv", "git", "SETSID", "xargs")],
+                         ["env", "env", None, None, "setsid", "xargs"])
+        self.assertIsNone(guardiano.comune.passa_il_lanciatore(["env"], 1))
+        self.assertEqual(guardiano.comune.passa_il_lanciatore(["command", "-p", "rm"], 0), (2, []))
+        self.assertIsNone(guardiano._toccata([(None, False), (("/tmp/x", False), False)], None, RADICE_FINTA))
+        self.assertIsNone(decidi(None))
+
+    def test_command_v_dice_solo_dove(self):
+        self.liberi(("command -v rm tools", "setsid command -V touch x", "command -pv git"), cwd=RADICE_FINTA)
+        self.fermati(("command -p rm -rf tools", "sudo --user root command rm -rf tools"), cwd=RADICE_FINTA)
+
+    def test_i_lavori_di_tutti_i_giorni(self):
+        self.liberi(("nohup python3 -m tools.visual_office > /tmp/o.txt 2>&1 &", "env -u GIT_DIR git status", "timeout 600 python3 -m unittest tests.test_x",
+                     "caffeinate -i git fetch origin", "sudo -n true", "env -C work/tema git status", "nice -n 5 git log | head", "time git diff &>/dev/null",
+                     "env", "sudo -u root", "echo env -C . git commit"), cwd=RADICE_FINTA)
+        self.liberi(("cp $D/a.txt $D/b.txt 2>/dev/null",), cwd="/")  # nessun programma davanti: si legge solo come sempre
 
 
 class DaEvento(unittest.TestCase):
