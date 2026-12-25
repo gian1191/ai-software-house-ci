@@ -2839,7 +2839,9 @@ def _rimette_i_ganci(argomenti, stato, da_xargs):
 
 def _giudica_git(argomenti, da_xargs, stella_nuda=True):
     """K67: un invio o una scrittura di impostazioni con un pezzo che il guardiano non sa leggere."""
-    _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
+    opzioni, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
+    if "--shallow-file" in opzioni:  # G59: opzione interna di git, che nessuno scrive: il suo valore nasconde il nome del comando
+        return MOTIVO_GIT_SENZA_NOME
     if inizio >= len(argomenti):
         return None
     sotto = argomenti[inizio].lower()
@@ -3385,6 +3387,46 @@ def _giudica_le_parole(parole, segmento, stato, profondita, da_xargs):
     return _giudica_piu_avanti(parole, segmento, stato, profondita, da_xargs)
 
 
+# G59: un pezzo di parola che la shell riempie, anche con niente: `${x}`, `${x:-${y}}`, `$@`, `$x`, il segnaposto di `$(…)`
+_PEZZO_CHE_SI_APRE = r"\$(?:__annidato\d+__|\{(?:[^{}]|\{[^{}]*\})*\}|[@*#?!$-]|(?!__annidato)\w*%s)"
+_SI_APRE_NELLA_PAROLA = re.compile(_PEZZO_CHE_SI_APRE % "")
+# `g${x}it`, `gi$(true)t`, `/usr/bin/g$@h`: git o gh con in mezzo un pezzo che può essere vuoto. Le virgolette qui non ci sono
+# più: `g$x""it` si legge `g$xit`, per questo `$x` prende meno lettere che può
+_NOME_SPEZZATO = re.compile("(?:.*/)?g(?:P){0,20}(?:i(?:P){0,20}t|h)".replace("P", _PEZZO_CHE_SI_APRE % "?"), re.I | re.S)
+
+
+def _nome_spezzato(parola):
+    """G59: quale fra git e gh è la parola, se è scritta in due pezzi con in mezzo qualcosa che la shell può far sparire."""
+    if "$" not in parola or not _NOME_SPEZZATO.fullmatch(parola):
+        return ()
+    return ("git",) if parola[-1] in "tT" else ("gh",)
+
+
+def _nome_del_comando_ignoto(programma, argomenti):
+    """G59: dopo git (o un nome che la shell può far diventare git o gh: `g${x}it`, `g$(true)it`) il nome del comando arriva da
+    un testo (`$P`, `$(…)`, apici inversi). Le parole sono già divise come fa la shell: uno spazio dietro una barra (`-C a\\ b`),
+    le virgolette dentro altre virgolette (`-c "x=\\" y"`) e un rinvio in mezzo (`2>/dev/null`) non nascondono dove comincia.
+    `_GIT_SENZA_NOME`, che cerca nel testo, lì si perde. Un programma scritto tutto con una variabile lo guardano già
+    `_sotto_da_un_testo` e `_parole_lette`: qui serve almeno una lettera del nome. Ritorna la parola che non si legge, o ""."""
+    nome = os.path.basename(_SI_APRE_NELLA_PAROLA.sub("*", programma)).lower()
+    possibili = [p for p in _SORVEGLIATI if _LETTERE_DEL_NOME.search(nome) and _puo_essere(nome, (p,))]
+    # solo l'inizio della parola: in un codice, dopo un apice girato, `status; eval $T` sembra una parola sola
+    nomi = (nome for p in possibili for nome in _nomi_del_sottocomando([p, *argomenti]))
+    return next((nome for nome in nomi if re.match(r"[^\s;&|$`]*[$`]", nome)), "")
+
+
+def _ignoto_davvero(nome, stato):
+    """G59: `nome`, al posto del nome del comando, può davvero diventarlo? Conta solo nelle letture aggiunte, dopo quelle di
+    sempre che danno un motivo più preciso. No se il comando scrive il suo valore (`S=status; $G $S`): si giudica il valore. No
+    se è un file fra virgolette (`"$D/x"`): una barra, e nessuna variabile che la shell spezza (`nude`)."""
+    nomi = _nomi_in(nome)
+    if not nome or not stato.get("piu_avanti") or (nomi and nomi <= set(stato["variabili"])):
+        return False
+    if "/" in _SI_APRE_NELLA_PAROLA.sub("", nome):
+        return "nude" in stato and (not nomi or bool(nomi & stato["nude"]))
+    return True
+
+
 def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     """Giudica un comando semplice: `parole[0]` è il nome del programma. Ritorna ("blocca", motivo) o None."""
     nome, argomenti = os.path.basename(parole[0]).lower(), parole[1:]
@@ -3408,6 +3450,14 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     motivo = _motivo_del_comando(nome, argomenti, testi, stato, da_xargs)
     if motivo:
         return ("blocca", motivo)
+    return _giudica_il_sottocomando(parole[0], argomenti, stato)
+
+
+def _giudica_il_sottocomando(programma, argomenti, stato):
+    """L'ultimo passo di `_giudica_dal_nome`: il nome del comando dopo git o gh. G59: se arriva da un testo, è fermo."""
+    nome = os.path.basename(programma).lower()
+    if _ignoto_davvero(_nome_del_comando_ignoto(programma, argomenti), stato):
+        return ("blocca", MOTIVO_GIT_SENZA_NOME if nome in _SORVEGLIATI else MOTIVO_NOME_DA_TESTO)
     if nome == "git":  # `git PUSH`: git sul Mac accetta anche il sottocomando in maiuscolo
         _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
         argomenti = [*argomenti[:inizio], *(p.lower() for p in argomenti[inizio:inizio + 1]), *argomenti[inizio + 1:]]
@@ -3467,6 +3517,13 @@ def _sorvegliati_in(parola, stato):
     pezzi = re.split("\0+", _PEZZO_DINAMICO.sub("\0", letta).rpartition("/")[2].lower())
     regola = ".*".join(map(re.escape, pezzi))
     return tuple(n for n in _SORVEGLIATI if re.fullmatch(regola, n)), False
+
+
+def _sorvegliati_o_spezzati(parola, stato):
+    """G59: come `_sorvegliati_in`, e un nome scritto in due pezzi (`g${x}it`) vale come scritto. Anche `$@`,
+    `$!` e `$-`, da soli o attaccati al nome, sono un pezzo che non si legge, come `${x}`."""
+    spezzato = _nome_spezzato(parola)
+    return (spezzato, True) if spezzato else _sorvegliati_in(re.sub(r"\$[@!-]", "${__}", parola), stato)
 
 
 def _con_le_graffe_della_shell(parole):
@@ -3552,7 +3609,7 @@ def _comandi_piu_avanti(parole, segmento, stato):
             trovati.append([os.path.basename(parola).lower(), *dopo])
         elif i and _altro_sorvegliato(parole, i, filtro):
             trovati.append([_nome_del_programma(parole[i:]), *dopo])
-        nomi, sicuro = _sorvegliati_in(parola, stato)
+        nomi, sicuro = _sorvegliati_o_spezzati(parola, stato)
         trovati += [[nome, *dopo] for nome in nomi if _da_giudicare([nome, *dopo], sicuro, filtro)]
         if sicuro and nomi == ("git",):
             opzioni = i + 1 + _opzioni_e_resto(dopo, _GIT_CON_VALORE)[1]
@@ -4469,7 +4526,7 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         segmenti = _segmenti(testo)
     except ValueError:  # virgolette che non si chiudono: la shell non lo lancerebbe, ma nel dubbio
         pulito = re.sub(r"[\"'\\]", "", testo).lower()
-        if _PAROLE_PERICOLOSE.search(pulito):
+        if _PAROLE_PERICOLOSE.search(pulito) or ("$'" in testo and _fermo_nel_codice(testo, stato["ramo"], stato["ramo_di"])):  # G59
             return ("blocca", MOTIVO_CHIARO)
         segmenti = _segmenti(_fino_all_apice_aperto(testo))  # G80a: le righe prima di quell'apice la shell le lancia
     _ricorda_le_virgolette(testo, stato)
@@ -4584,6 +4641,7 @@ def decidi(comando, ramo_corrente, ramo_di=None, dove=None):
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
     letture = dict.fromkeys((*testi, *map(_dollaro_tradotto, testi),
                              *(letto for testo in testi for letto in _tradotti_senza_blocchi(testo))))
+    letture = dict.fromkeys((*letture, *map(_con_i_valori_strani, letture)))  # G59
     for lettura in letture:
         risultato = _decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove)
         if risultato:
@@ -4603,6 +4661,49 @@ def decidi(comando, ramo_corrente, ramo_di=None, dove=None):
         if risultato:
             return risultato
     return next(filter(None, (_giudica_le_strade(*coppia, ramo_corrente, ramo_di) for coppia in strade.items())), None)
+
+
+# G59: una parola fatta solo di segni della shell o di cifre, scritta con le barre o fra virgolette (`\\)`, `";"`, `'1'`), o un
+# numero staccato dal rinvio che lo segue (`-C 1 >f`): per la shell è una parola come le altre
+_VALORE_STRANO = re.compile(r"""(?<![^\s;&|(])(?:\\+[();<>|&\d]|\\*'[();<>|&\n\d]*\\*'|\\*"[();<>|&\n\d]*\\*"|\d)+(?=[\s;&|<>)]|$)""")
+
+
+# una parola che non può volere un valore da git o da gh: quelle di `find` (`-delete`, `-o`) e tutte quelle senza trattino
+_SENZA_VALORE = re.compile(r"find\s(?:[^<>]*\s)?(?:-(?:\w\w+|[oa])|[^\s<>-][^\s<>]*)\s+", re.I)
+
+
+def _segno_di_find(testo, inizio):
+    """G59: il segno che comincia a `inizio` è una parentesi o un punto e virgola di `find`? Sì se `find` è poco prima, non c'è
+    un rinvio in mezzo e la parola davanti non è un'opzione con un valore (`-C`, `--work-tree`). Il nome di git non conta: si
+    può scrivere in troppi modi."""
+    davanti = testo[max(testo.rfind("find", 0, inizio), inizio - 2000, 0):inizio]
+    return _SENZA_VALORE.fullmatch(re.sub(r"[\"'\\]", "", davanti)) is not None
+
+
+def _con_i_valori_strani(testo):
+    """G59: il testo con `x` al posto di ogni parola fatta solo di segni o di cifre: le letture delle parole la prenderebbero per
+    un segno vero, o per il numero di un rinvio, e perderebbero dove comincia il nome del comando."""
+    def scrivi(trovato):
+        parola = trovato.group()
+        pulita = re.sub(r"[\"'\\]", "", parola)
+        prima_di_un_rinvio = r"\s+&?[<>]" if pulita == parola else r"\s*&?[<>]"  # `2>f`: il numero attaccato è del rinvio
+        if _segno_di_find(testo, trovato.start()):
+            return parola
+        cambia = not pulita.isdigit() or re.match(prima_di_un_rinvio, testo[trovato.end():trovato.end() + 99])
+        return "x" if pulita and cambia else parola
+
+    return _con_i_segni_misti(_VALORE_STRANO.sub(scrivi, testo))
+
+
+def _con_i_segni_misti(testo):
+    """G59: `"';"`, un segno con un apice vicino, se è il valore di un'opzione: `_con_i_segni_di_find` lo prenderebbe per il segno."""
+    def scrivi(trovato):
+        parola, inizio = trovato.group(), trovato.start()
+        intorno = testo[max(inizio - 1, 0):inizio] + testo[trovato.end():trovato.end() + 1]
+        un_segno = not intorno.strip() and re.sub(r"[\"'\\]", "", parola) in _SEGNI_DI_FIND
+        return "x" if un_segno and not _segno_di_find(testo, inizio) else parola
+
+    return _PAROLA_CON_APICI.sub(scrivi, testo) if "find" in testo else testo
 
 
 def _stato_nuovo(comando, ramo, ramo_di, dove=None):
@@ -5012,6 +5113,66 @@ def _sotto_da_un_testo_riletto(comando):
     return False
 
 
+# G59: quante lettere si leggono dopo un git scritto dentro un codice, per trovare il nome del comando
+_FINESTRA_NEL_CODICE = 1000
+# git o gh dentro un codice, con le sue virgolette ancora al loro posto: `git`, `g''it`, `g"$(true)"it`, `g${x}it`
+_IN_MEZZO_AL_NOME = r"(?:[\"'\\]|\$\([^()]*\)|`[^`]*`|" + _PEZZO_CHE_SI_APRE % "?" + "){0,20}"  # non senza fine: resta veloce
+_NOME_NEL_CODICE = re.compile(rf"(?<![\w.-])g{_IN_MEZZO_AL_NOME}(?:i{_IN_MEZZO_AL_NOME}t|(?P<gh>h)){_IN_MEZZO_AL_NOME}(?![\w.-])", re.I)
+_SEGNI_NEL_COMANDO = re.compile(r"[^;&|\n]*?[\"'\\<>$`]")
+_CHIUDE_IL_NOME = re.compile(r"[\"')\\]*(?=[\s<>])")
+
+
+def _fermo_nel_codice(testo, ramo, ramo_di):
+    """G59: ogni git e gh dentro un testo che un altro linguaggio può lanciare (`os.system("git -C …")`), letto da lì in avanti
+    con le parole divise come fa la shell: il motivo per cui sarebbe fermo scritto da solo, o None."""
+    for trovato in _NOME_NEL_CODICE.finditer(testo):
+        # quello che chiude il nome: `"git" -C`, `$(echo git) -C`; in `print("git", x)` non comincia un comando
+        chiuso = _CHIUDE_IL_NOME.match(testo, trovato.end())
+        dopo = testo[chiuso.end():][:_FINESTRA_NEL_CODICE + 1] if chiuso else ""
+        if _SEGNI_NEL_COMANDO.match(dopo):  # senza, le parole divise a ogni spazio le ha già lette chi chiama
+            motivi = (_motivo_nel_codice(trovato, parole, len(dopo) > _FINESTRA_NEL_CODICE, ramo, ramo_di)
+                      for parole in _prime_parole(dopo))
+            motivo = next(filter(None, motivi), None)
+            if motivo:
+                return motivo
+    return None
+
+
+def _giudica_nel_codice(testi, ramo, ramo_di):
+    """G59: `_fermo_nel_codice` su più testi: ("blocca", motivo) per il primo fermo, o None."""
+    motivo = next(filter(None, (_fermo_nel_codice(testo, ramo, ramo_di) for testo in testi)), None)
+    return ("blocca", motivo) if motivo else None
+
+
+def _motivo_nel_codice(trovato, parole, lungo, ramo, ramo_di):
+    """G59: il giudizio su un solo git o gh trovato in un codice. Se il testo è troppo `lungo` e il nome del comando non è ancora
+    arrivato, nel dubbio è fermo."""
+    programma = "gh" if trovato["gh"] else "git"
+    if (lungo and not _nomi_del_sottocomando([programma, *parole])) or _nome_del_comando_ignoto(programma, parole):
+        return MOTIVO_GIT_SENZA_NOME
+    motivo = _giudica_git(parole, False) if programma == "git" else None
+    vietato = _segmento([programma, *parole], ramo, ramo_di)
+    if motivo or not vietato or vietato[1] == MOTIVO_GIT_SENZA_NOME:  # `f"git {azione}"`: la graffa è del codice, non della shell
+        return motivo
+    return MOTIVO_RETE
+
+
+@lru_cache(maxsize=256)
+def _prime_parole(testo):
+    """G59: le parole fino alla fine del comando semplice. In un codice una barra davanti a un'altra barra o a un apice è del
+    codice, non della shell: si legge com'è scritto, senza quelle barre, e con una barra sola al posto di tante. Ogni volta
+    anche con `$'…'` come lo legge la shell."""
+    scritti = (testo, re.sub(r"\\([\\\"'`$])", r"\1", testo), re.sub(r"\\+", r"\\", testo))
+    lette = []
+    for scritto in dict.fromkeys(letto for s in scritti for letto in (s, _dollaro_tradotto(s))):
+        pulito = _annidati(scritto)[0]
+        try:
+            lette.append(_segmenti(pulito)[0]["parole"])
+        except ValueError:  # l'apice che chiude il testo di fuori
+            lette.append(_segmenti(_fino_all_apice_aperto(pulito))[0]["parole"])
+    return lette
+
+
 def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
     programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
@@ -5063,7 +5224,7 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
         return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_CHIARO)
     if vietati:
         return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_RETE)
-    return None
+    return _giudica_nel_codice(testi, ramo, ramo_di)  # G59
 
 
 # ---------------------------------------------------------------------------------------------------------------
