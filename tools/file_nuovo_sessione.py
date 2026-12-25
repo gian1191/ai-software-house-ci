@@ -1,7 +1,3 @@
-import subprocess
-from pathlib import Path
-
-
 def creato_dalla_sessione(worktree, percorso: str, base: str | None = None) -> bool:
     """
     Restituisce True se 'percorso' NON esiste in 'base' (quindi è stato creato in questa sessione).
@@ -15,12 +11,9 @@ def creato_dalla_sessione(worktree, percorso: str, base: str | None = None) -> b
     """
     if not base:
         return False
-    result = subprocess.run(
-        ["git", "ls-tree", "-r", "--name-only", base, "--", percorso],
-        capture_output=True,
-        text=True,
-        cwd=str(worktree)
-    )
+    from tools import workspace  # qui dentro: workspace carica questo modulo
+
+    result = workspace.lancia_git(worktree, "ls-tree", "-r", "--name-only", base, "--", percorso, text=True)
     if result.returncode != 0:
         return False
     return result.stdout.strip() == ""

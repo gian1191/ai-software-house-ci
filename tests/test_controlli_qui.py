@@ -93,7 +93,9 @@ def _git_finto(origine="git@github.com:acme/cliente.git", radice=None, sporco=""
     def lancia(argv, **kw):
         chiamate.append(argv)
         out, err, rc = "abc123\n", "", 0
-        if "get-url" in argv:
+        if "-s" in argv:  # l'elenco dei file con il loro modo: nessun sottodeposito
+            out = b""
+        elif "--get-url" in argv:
             out = origine + "\n"
         elif "--show-toplevel" in argv:
             out = (radice or argv[2]) + "\n"
@@ -106,9 +108,15 @@ def _git_finto(origine="git@github.com:acme/cliente.git", radice=None, sporco=""
     return lancia, chiamate
 
 
+def _al_posto_di_git(lancia):
+    """I git di controlli_qui passano da workspace.lancia_git: qui rispondono con `lancia`."""
+    return mock.patch.object(controlli_qui.workspace, "lancia_git",
+                             side_effect=lambda cartella, *args, **_: lancia(["git", "-C", str(cartella), *args]))
+
+
 def _main(args, **kw):
     lancia, chiamate = _git_finto(**kw)
-    with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print") as stampa:
+    with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print") as stampa, _al_posto_di_git(lancia):
         rc = controlli_qui.main([d, *args], lancia=lancia, guardia=mock.MagicMock())
     return rc, chiamate, stampa
 
@@ -192,11 +200,11 @@ class MainTest(unittest.TestCase):
         self.assertFalse(case[0].exists())
 
     def test_il_comando_vero_usa_il_lanciatore_con_tempo_massimo(self):
-        """main senza `lancia`: i git vanno col subprocess vero, i passi col lanciatore con limite."""
+        """main senza `lancia`: i passi vanno col lanciatore con limite."""
         git, _ = _git_finto()
         finto = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout="", stderr=""))
         with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print"), \
-                mock.patch.object(controlli_qui.subprocess, "run", side_effect=git), \
+                _al_posto_di_git(git), \
                 mock.patch.object(controlli_qui, "_lancia_con_limite", finto):
             rc = controlli_qui.main([d, "--senza-bollino"], guardia=mock.MagicMock())
         self.assertEqual(rc, 0)
@@ -285,7 +293,7 @@ class RecintoTest(unittest.TestCase):
         git, chiamate = _git_finto()
         guardia = mock.MagicMock()
         with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print") as stampa, \
-                mock.patch.object(controlli_qui.subprocess, "run", side_effect=git), \
+                _al_posto_di_git(git), \
                 mock.patch.object(controlli_qui.recinto, "comando", side_effect=errore), \
                 mock.patch("tools.limite_tempo.esegui_con_limite") as lim:
             rc = controlli_qui.main([d, *args], guardia=guardia)
@@ -348,7 +356,7 @@ class RecintoTest(unittest.TestCase):
                     git, _ = _git_finto()
                     with tempfile.TemporaryDirectory() as d, mock.patch("builtins.print"), \
                             mock.patch.dict("os.environ", {"SENZA_RECINTO": "1", "NO_RECINTO": "1"}), \
-                            mock.patch.object(controlli_qui.subprocess, "run", side_effect=git), \
+                            _al_posto_di_git(git), \
                             mock.patch.object(controlli_qui.recinto, "comando",
                                               side_effect=lambda argv, cartella, **_: ["RECINTO", *argv]) as rec, \
                             mock.patch("tools.limite_tempo.esegui_con_limite", return_value=0) as lim:

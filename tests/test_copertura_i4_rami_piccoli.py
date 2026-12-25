@@ -91,7 +91,7 @@ class SquadPochiePianoTest(unittest.TestCase):
 
 class TettoRunsWorktreeTest(unittest.TestCase):
     def test_worktree_senza_head_non_e_sicuro(self):
-        pulito = mock.Mock(returncode=0, stdout="")
         senza_head = mock.Mock(returncode=128, stdout="")
-        with mock.patch.object(tetto_runs.pulizia_automatica, "_run", side_effect=[pulito, senza_head]):
+        with mock.patch.object(tetto_runs.workspace, "tutto_salvato", return_value=True), \
+                mock.patch.object(tetto_runs, "_git", return_value=senza_head):
             self.assertFalse(tetto_runs.worktree_senza_perdite(Path("/c"), Path("/w")))

@@ -98,10 +98,10 @@ class TettoRunsTest(unittest.TestCase):
 
 class SenzaPerditeTest(unittest.TestCase):
     def _run(self, risposte):
-        def finto(comando, cwd, check=False):
-            esito = risposte[comando[1]]
+        def finto(_cartella, comando, *_args, **_opzioni):
+            esito = risposte.get(comando, (0, b""))
             return mock.Mock(returncode=esito[0], stdout=esito[1], stderr="")
-        return mock.patch("tools.tetto_runs.pulizia_automatica._run", side_effect=finto)
+        return mock.patch("tools.tetto_runs.workspace.lancia_git", side_effect=finto)
 
     def test_pulita_e_su_github(self):
         with self._run({"status": (0, ""), "rev-parse": (0, "abc\n"), "branch": (0, "  origin/x\n")}):
