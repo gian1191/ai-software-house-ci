@@ -361,9 +361,11 @@ class TestIlNomeDelComandoDaUnTestoRiletto(unittest.TestCase):
         forme = (f"bash -c '\"git\" $(echo {P}) {INVIO}'", f"sh -c 'g\\it {B}cat f{B} {INVIO}'",
                  f"eval '\"git\" {B}cat f{B} {INVIO}'", f"bash -c '\"git\" \"$X\" {INVIO}'",
                  "watch " + shlex.quote('"git" "$(cat f)" origin'))
-        # (G96a e G91c: la lettura che cerca il nome più avanti e quella delle strade più lunghe ne fermano qualcuna da
-        # sole: qui si spengono anche loro)
+        # (G96a, G91c e G59: la lettura che cerca il nome più avanti, quella delle strade più lunghe e quella che divide le
+        # parole come la shell ne fermano qualcuna da sole: qui si spengono anche loro)
         with (mock.patch.object(mp, "_tutti_i_riletti", lambda testo: []),
+              mock.patch.object(mp, "_nome_del_comando_ignoto", lambda *_: ""),
+              mock.patch.object(mp, "_fermo_nel_codice", lambda *_: None),
               mock.patch.object(mp, "_giudica_le_strade", lambda *_: None),
               mock.patch.object(mp, "_giudica_piu_avanti", lambda *_: None)):
             for c in forme:
