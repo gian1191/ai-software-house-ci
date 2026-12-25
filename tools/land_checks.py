@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import controllo_utf8, dati_privati, fix_con_prova, riferimento_git
+from tools import controllo_utf8, dati_privati, fix_con_prova, riferimento_git, workspace
 from tools.ramo_base import riferimento
 
 WAIVER = "land-ok"
@@ -46,16 +46,16 @@ class GitNonLeggibile(RuntimeError):
 def git(*args: str) -> str:
     """L'uscita di git. Se git non riesce (argomento rifiutato, git che non parte, uscita diversa da 0) alza GitNonLeggibile:
     un testo vuoto vuole dire solo «git ha risposto vuoto»."""
-    command = ["git"]
+    command: list[str] = []
     for arg in args:
         # «%» serve al formato di `git log` (--format=%B%x00): prima era rifiutato e il controllo dei commit non vedeva niente.
         if not re.match(r"^[\w./:@^~=,+%-]{1,300}$", arg):
-            raise GitNonLeggibile(" ".join(command)[:120], f"argomento rifiutato {arg[:60]!r}")
+            raise GitNonLeggibile(f"git {' '.join(command)}"[:120], f"argomento rifiutato {arg[:60]!r}")
         command.append(arg)
-    testo = " ".join(command)[:120]
+    testo = f"git {' '.join(command)}"[:120]
     try:
-        res = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
-    except OSError as problema:
+        res = workspace.lancia_git(Path.cwd(), *command, text=True, errors="replace")
+    except (OSError, workspace.WorkspaceError) as problema:
         raise GitNonLeggibile(testo, f"git non parte: {problema}") from problema
     if res.returncode != 0:
         dettaglio = next((riga.strip() for riga in res.stderr.splitlines() if riga.strip()), "")[:160]
