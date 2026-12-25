@@ -45,7 +45,7 @@ sys.path.insert(0, str(HOUSE_DIR))
 load_dotenv(HOUSE_DIR / ".env")
 
 from model_gateway import call_vision_model  # noqa: E402
-from tools import controlli_pubblici, ramo_base  # noqa: E402
+from tools import controlli_pubblici, ramo_base, workspace  # noqa: E402
 from tools.workspace import local_git_branch  # noqa: E402,F401 - riesportato per compatibilità
 
 
@@ -471,8 +471,9 @@ def _github_repo(ctx: ToolContext):
 
     name = ctx.github.get("repo")
     if not name:
-        url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=ctx.project_path,
-                             capture_output=True, text=True).stdout.strip()
+        # Dice solo l'indirizzo, senza andare in rete. Come «remote get-url», ma vede anche gli indirizzi abbreviati
+        # («insteadOf») scritti nella configurazione di git del computer.
+        url = workspace.lancia_git(ctx.project_path, "ls-remote", "--get-url", "origin", text=True).stdout.strip()
         match = re.search(r"github\.com[:/](.+?)(?:\.git)?$", url)
         if not match:
             raise RuntimeError("Repository GitHub non trovato: imposta github.repo in house-config.json")
@@ -517,7 +518,7 @@ def _uguale_alla_base(repo, merged: str, f: dict) -> bool:
 
 def _protetti_da_inviare(repo, files: list[dict], merged: str | None) -> list[str]:
     """I file protetti fra quelli da inviare, tolti quelli arrivati uguali dal ramo base unito."""
-    from tools import uscita_protetta, workspace
+    from tools import uscita_protetta
 
     protetti = set(uscita_protetta.protetti_toccati([f["path"] for f in files], workspace.DEFAULT_PROTECTED))
     return [f["path"] for f in files
