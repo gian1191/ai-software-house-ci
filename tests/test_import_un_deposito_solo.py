@@ -6,6 +6,10 @@ segue la configurazione di QUEL deposito. Le difese sono due, e qui si provano u
   git stesso, con la sua traccia, dove ha lavorato e che cosa ha lanciato. In queste prove la seconda difesa è spenta;
 - la seconda è nel controllo di prima (project_config.py): quello che non conosce, o non riesce a guardare, ferma.
 
+Nel recinto della casa un file o una cartella con un nome da chiave (`.env`, `.key`…) non si apre, nemmeno finto (S22e): qui
+si usano, dove basta, altri nomi che per lo script sono da non salvare (`id_rsa`, `credentials-….json`, `.sqlite`). Il
+caso che vuole proprio `.env` o `.key` nel recinto si salta, da solo, e fuori gira come sempre.
+
 Script, generatore del foglio e git sono veri, in cartelle temporanee. Il programma «portato dal progetto» è innocuo.
 """
 import hashlib
@@ -19,6 +23,7 @@ from collections.abc import Callable
 from unittest import mock
 from pathlib import Path
 
+from tests import nel_recinto
 from tests.test_import_niente_parte import NON_ACCETTO, ConUnProgrammaDentro
 from tests.test_import_progetto_storia import FIRMA
 from tools import project_config as pc
@@ -51,6 +56,7 @@ class ConUnDepositoDentro(ConUnProgrammaDentro):
 
     def dentro(self, nome: str, assorbito: bool = False, salvato: bool = True) -> Path:
         """Un deposito in questa sottocartella, con un filtro e un aggancio suoi, e un file che git rileggerebbe."""
+        nel_recinto.salta_con_una_chiave(nome)  # prima di crearla: poi nel recinto non si riuscirebbe nemmeno a toglierla
         sotto = self.progetto / nome
         sotto.mkdir(parents=True)
         (sotto / "a.txt").write_text("a\n", encoding="utf-8")
@@ -148,9 +154,9 @@ class GitNonEntraTest(ConUnDepositoDentro):
 
     def con_il_nome_di_una_chiave_riacceso(self) -> list[tuple[str, ...]] | None:
         (self.progetto / "chiavi").mkdir()
-        (self.progetto / "chiavi/.gitignore").write_text("!certs.key\n", encoding="utf-8")
-        self.dentro("chiavi/certs.key", assorbito=True, salvato=False)
-        return [("add", "-A"), ("rm", "-q", "--cached", "--", "chiavi/certs.key")]
+        (self.progetto / "chiavi/.gitignore").write_text("!credentials-certs.json\n", encoding="utf-8")
+        self.dentro("chiavi/credentials-certs.json", assorbito=True, salvato=False)
+        return [("add", "-A"), ("rm", "-q", "--cached", "--", "chiavi/credentials-certs.json")]
 
     def con_il_nome_di_una_chiave_gia_preparato(self) -> list[tuple[str, ...]] | None:
         self.dentro("id_rsa", assorbito=True, salvato=False)
@@ -174,9 +180,9 @@ class GitNonEntraTest(ConUnDepositoDentro):
         return [("add", "-A")]
 
     def dietro_un_collegamento_con_un_nome_da_non_salvare(self) -> list[tuple[str, ...]] | None:
-        (self.progetto / ".env").write_text("SEGRETO=1\n", encoding="utf-8")  # un file vero da togliere: così «git rm» parte
-        self.git("add", "-f", ".env")
-        self.dentro("d/.env", assorbito=True)
+        (self.progetto / "x.sqlite").write_text("dati\n", encoding="utf-8")  # un file vero da togliere: così «git rm» parte
+        self.git("add", "-f", "x.sqlite")
+        self.dentro("d/x.sqlite", assorbito=True)
         (self.progetto / "d").rename(self.progetto / ".git/nascosta")
         (self.progetto / "d").symlink_to(".git/nascosta")
         return None
@@ -257,7 +263,8 @@ class GitNonEntraTest(ConUnDepositoDentro):
 
     def test_anche_pubblicando_git_resta_nel_deposito_del_progetto(self):
         self.dentro("sotto", assorbito=True)
-        self.dentro(".env")
+        self.dentro("id_rsa")  # un nome da chiave nella storia: per questo serve l'opzione qui sotto
+        self.dentro("x.sqlite")
         ambiente = self.github_sul_disco()
         traccia = self.dir / "traccia.json"
         esito = self.importa("--ho-cambiato-le-chiavi", GIT_TRACE2_EVENT=str(traccia), **ambiente)
@@ -288,37 +295,47 @@ class SiSalvaComePrimaTest(ConUnDepositoDentro):
 
     def test_un_deposito_con_il_nome_di_una_chiave_resta_e_le_chiavi_vere_no(self):
         """Il deposito dentro non è un file: di suo si salva solo il punto. I file con quei nomi restano fuori come sempre."""
-        (self.progetto / "chiavi").mkdir()
-        (self.progetto / "chiavi/.gitignore").write_text("!*.key\n", encoding="utf-8")
-        (self.progetto / "chiavi/mia.key").write_text("SEGRETO\n", encoding="utf-8")
-        self.normale("chiavi/certs.key", salvato=False)
-        self.normale("dati/x.db")
-        self.normale(".env")
-        (self.progetto / "dati/vero.db").write_text("dati\n", encoding="utf-8")
-        self.git("add", "-f", "dati/vero.db")
-        self.git("commit", "-q", "-m", "una base dati salvata per sbaglio")
-        esito = self.importa()
-        self.assertEqual(esito.returncode, 0, esito.stderr)
-        salvati = self.nel_salvataggio()
-        self.assertEqual({nome: salvati.get(nome) for nome in ("chiavi/certs.key", "dati/x.db", ".env")},
-                         {"chiavi/certs.key": "160000", "dati/x.db": "160000", ".env": "160000"})
-        self.assertNotIn("chiavi/mia.key", salvati)
-        self.assertNotIn("dati/vero.db", salvati)
-        self.assertIn("non la salvo: chiavi/mia.key", esito.stdout)
-        self.assertNotIn("non la salvo: chiavi/certs.key", esito.stdout)
-        self.assertIn("file '*.db' già tracciati", esito.stdout)
-        self.assertNotIn("file '.env' già tracciati", esito.stdout)
-        self.assertTrue((self.progetto / "dati/vero.db").exists())
+        for riaccese, dentro, chiave, tracciato in (("*.key", "chiavi/certs.key", "chiavi/mia.key", ".env"),
+                                                    ("credentials*.json", "chiavi/credentials-certs.json",
+                                                     "chiavi/credentials-mie.json", "x.sqlite")):
+            with self.subTest(dentro=dentro, tracciato=tracciato):
+                nel_recinto.salta_con_una_chiave(dentro, chiave, tracciato)
+                self.rifai()
+                (self.progetto / "chiavi").mkdir()
+                (self.progetto / "chiavi/.gitignore").write_text(f"!{riaccese}\n", encoding="utf-8")
+                (self.progetto / chiave).write_text("SEGRETO\n", encoding="utf-8")
+                self.normale(dentro, salvato=False)
+                self.normale("dati/x.db")
+                self.normale(tracciato)
+                (self.progetto / "dati/vero.db").write_text("dati\n", encoding="utf-8")
+                self.git("add", "-f", "dati/vero.db")
+                self.git("commit", "-q", "-m", "una base dati salvata per sbaglio")
+                esito = self.importa()
+                self.assertEqual(esito.returncode, 0, esito.stderr)
+                salvati = self.nel_salvataggio()
+                self.assertEqual({nome: salvati.get(nome) for nome in (dentro, "dati/x.db", tracciato)},
+                                 {dentro: "160000", "dati/x.db": "160000", tracciato: "160000"})
+                self.assertNotIn(chiave, salvati)
+                self.assertNotIn("dati/vero.db", salvati)
+                self.assertIn(f"non la salvo: {chiave}", esito.stdout)
+                self.assertNotIn(f"non la salvo: {dentro}", esito.stdout)
+                self.assertIn("file '*.db' già tracciati", esito.stdout)
+                self.assertNotIn(f"file '{tracciato.replace('x.', '*.')}' già tracciati", esito.stdout)
+                self.assertTrue((self.progetto / "dati/vero.db").exists())
 
     def test_un_deposito_diventato_un_file_di_chiavi_non_si_salva(self):
-        sotto = self.normale(".env")
-        shutil.rmtree(sotto)
-        sotto.write_text("SEGRETO=1\n", encoding="utf-8")
-        esito = self.importa()
-        self.assertEqual(esito.returncode, 0, esito.stderr)
-        self.assertNotIn(".env", self.nel_salvataggio())
-        self.assertIn("file '.env' già tracciati", esito.stdout)
-        self.assertEqual(sotto.read_text(encoding="utf-8"), "SEGRETO=1\n")
+        for nome, detto in ((".env", ".env"), ("x.sqlite", "*.sqlite")):
+            with self.subTest(nome=nome):
+                nel_recinto.salta_con_una_chiave(nome)
+                self.rifai()
+                sotto = self.normale(nome)
+                shutil.rmtree(sotto)
+                sotto.write_text("SEGRETO=1\n", encoding="utf-8")
+                esito = self.importa()
+                self.assertEqual(esito.returncode, 0, esito.stderr)
+                self.assertNotIn(nome, self.nel_salvataggio())
+                self.assertIn(f"file '{detto}' già tracciati", esito.stdout)
+                self.assertEqual(sotto.read_text(encoding="utf-8"), "SEGRETO=1\n")
 
     def test_andato_avanti_tolto_o_cambiato_si_salva_come_fa_git(self):
         casi = ("andato avanti", "nome strano", "in una cartella da non salvare", "tolto", "diventato un file",
@@ -380,7 +397,7 @@ class SiSalvaComePrimaTest(ConUnDepositoDentro):
                 self.rifai()
                 sotto = self.normale("sotto")
                 self.git("commit", "-q", "--allow-empty", "-m", "avanti", cartella=sotto)
-                (self.progetto / "mia.key").write_text("SEGRETO\n", encoding="utf-8")
+                (self.progetto / "id_rsa").write_text("SEGRETO\n", encoding="utf-8")
                 prima = self.git("rev-parse", "HEAD").strip()
                 conta.unlink(missing_ok=True)
                 self.a.finto("git", f'case " $* " in *"{quando}"*) echo x >> "{conta}"\n'

@@ -51,6 +51,8 @@ nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le 
 2. **Se la prova ha bisogno proprio della cosa vera, metti il segno.** Nel recinto si salta e dice perché.
    Fuori gira come sempre. Se le serve solo un file qualunque, dalle un nome che non sembra una chiave
    (`chiave-finta`, `prova.env.txt`): così gira anche nel recinto.
+   Vale anche per le cartelle: una cartella che si chiama `.env` nel recinto si crea ma poi non si apre
+   e non si cancella. Metti il segno prima di crearla, se no cadono anche le prove dopo.
    Ogni segno va scritto anche nell'elenco `SEGNATE` di `tests/test_segno_recinto_regola.py`: così, se qualcuno
    ne toglie uno per sbaglio, la casa se ne accorge subito.
 3. **Non contare sul posto in cui gira la prova.** La cartella provvisoria può stare dentro una cartella `work/`,
