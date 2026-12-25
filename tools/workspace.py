@@ -65,6 +65,8 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/__init__.py", "tools/notifica_mac.py",
                      # G74f: tiene il ricordo dei sì di Titolare ai fogli dei progetti.
                      "tools/project_config.py",
+                     # K95h: da questo esempio nasce il foglio dei progetti che non ne hanno uno.
+                     "house-config.example.json",
                      # K30 (controllore PR 830): in cima al progetto un file col nome di un modulo di Python
                      # (json.py, subprocess.py…) verrebbe caricato al posto di quello vero, prima di ogni controllo.
                      *(modello for nome in sorted(sys.stdlib_module_names)
