@@ -1,4 +1,4 @@
-"""G38: quattro attrezzi chiamano git su un lavoro con le stesse difese della casa (B86).
+"""G38 e K96b: gli attrezzi chiamano git su un lavoro con le stesse difese della casa (B86).
 
 Git vero, in una cartella provvisoria. Per ogni attrezzo si guardano due cose, tutte e due con git vero:
   - il programma-spia nascosto nel lavoro non parte;
@@ -21,7 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_git_annidato import CHIAVE_FINTA, Cantiere, _git, _premessa_possibile
-from tools import copertura_righe_nuove, sonar_copertura, test_mirati, unione_giudizio, workspace
+from tools import (copertura_righe_nuove, file_vietati, land_checks, qa_tools, sonar_copertura, sovrapposizioni, test_mirati,
+                   unione_giudizio, workspace)
 
 RAMO = "ai/lavoro"
 DIFESE = ("core.fsmonitor=", f"core.hooksPath={os.devnull}", "diff.ignoreSubmodules=all")
@@ -53,8 +54,10 @@ class LavoroConSpie(Cantiere):
         self.addCleanup(ramo_base.stop)
 
     @contextlib.contextmanager
-    def osserva_git(self):
-        """Dentro il blocco ogni «git» passa dal testimone; all'uscita si controlla come è stato chiamato."""
+    def osserva_git(self, senza_chiavi: bool = True):
+        """Dentro il blocco ogni «git» passa dal testimone; all'uscita si controlla come è stato chiamato.
+
+        senza_chiavi=False per i comandi di rete: quelli tengono l'ambiente della casa (COMANDI_GIT_DI_RETE)."""
         cartella = self.base / "testimone"
         cartella.mkdir()
         registro = self.base / "chiamate.txt"
@@ -67,7 +70,8 @@ class LavoroConSpie(Cantiere):
         chiamate = registro.read_text(encoding="utf-8").splitlines() if registro.exists() else []
         self.assertTrue(chiamate, "l'attrezzo non ha chiamato git: la prova non dice niente")
         for chiamata in chiamate:
-            self.assertNotIn(CHIAVE_FINTA, chiamata, "git ha ricevuto le chiavi della casa")
+            if senza_chiavi:
+                self.assertNotIn(CHIAVE_FINTA, chiamata, "git ha ricevuto le chiavi della casa")
             for difesa in DIFESE:
                 self.assertIn(difesa, chiamata, "git chiamato senza le difese della casa")
 
@@ -129,6 +133,63 @@ class TestAttrezzi(LavoroConSpie):
             sonar_copertura._estrai(self.lavoro, self.partenza, Path(copia))
             self.assertEqual([p.name for p in Path(copia).iterdir()], ["a.py"])
         self.assertEqual(_git(self.lavoro, "write-tree"), prima)
+
+
+class TestAttrezziVicinoAiProgetti(LavoroConSpie):
+    """K96b: i quattro attrezzi che lavorano più vicino a un progetto di altri. Fanno quello che facevano, con le difese."""
+
+    def test_file_vietati(self):
+        (self.lavoro / "tools" / "conto.py").write_text("x = 5\n", encoding="utf-8")
+        with self.osserva_git():
+            self.assertEqual(file_vietati.ripristina_vietati(self.lavoro, "Non toccare tools/conto.py", "HEAD"), ["tools/conto.py"])
+        self.assertEqual((self.lavoro / "tools" / "conto.py").read_text(encoding="utf-8"), "x = 1\ny = 2\n")
+        self.assert_spia_ferma()
+
+    def test_land_checks(self):
+        with contextlib.chdir(self.lavoro), self.osserva_git():
+            self.assertEqual(land_checks.added_lines(self.partenza), {"tools/conto.py": {1: "x = 1", 2: "y = 2"}})
+            self.assertEqual(land_checks.fogli_attributi_cambiati(self.partenza), [])
+            self.assertIn("Unione PR 9", land_checks.git("log", "--format=%B%x00", f"{self.partenza}..HEAD"))
+        self.assert_spia_ferma()
+
+    def test_land_checks_se_il_comando_e_troppo_lungo_non_passa(self):
+        with contextlib.chdir(self.lavoro), mock.patch.object(workspace, "lancia_git", side_effect=workspace.GitTroppoLungo("troppo lungo")):
+            with self.assertRaisesRegex(land_checks.GitNonLeggibile, "git log, git non parte: troppo lungo"):
+                land_checks.git("log")
+
+    def test_sovrapposizioni(self):
+        tema = self.progetto / "work" / "tema"
+        _git(self.progetto, "worktree", "add", "-q", "-b", "ai/tema", str(tema), "main")
+        (tema / "a.py").write_text("x = 9\n", encoding="utf-8")
+        (tema / "nuovo.py").write_text("x = 9\n", encoding="utf-8")
+        self.spia.unlink(missing_ok=True)
+        with self.osserva_git():
+            self.assertEqual(sovrapposizioni.temi(self.progetto, "main"), {"tema tema": ("ai/tema", {"a.py", "nuovo.py"})})
+        self.assert_spia_ferma()
+
+    def test_sovrapposizioni_se_git_non_parte_l_avviso_tace(self):
+        for errore in (workspace.WorkspaceError("troppi fogli"), OSError("git non c'è"), subprocess.TimeoutExpired("git", 60)):
+            with self.subTest(type(errore)), mock.patch.object(workspace, "lancia_git", side_effect=errore):
+                self.assertEqual(sovrapposizioni._git(self.lavoro, "status"), "")
+        with mock.patch.object(workspace, "lancia_git", return_value=subprocess.CompletedProcess([], 128, "a metà", "")):
+            self.assertEqual(sovrapposizioni._git(self.lavoro, "status"), "")
+
+    def test_il_deposito_di_github(self):
+        """Dove si pubblica lo dice `origin`, anche se è scritto con un indirizzo abbreviato nella configurazione del computer."""
+        personale = self.base / "gitconfig"
+        personale.write_text('[url "https://github.com/"]\n\tinsteadOf = gh:\n', encoding="utf-8")
+        contesto = qa_tools.ToolContext(project_path=self.progetto)
+        with mock.patch.object(qa_tools, "github_token", return_value="t"), mock.patch("github.Github") as github:
+            github.return_value.get_repo.side_effect = lambda nome: mock.Mock(full_name=nome)
+            with self.assertRaisesRegex(RuntimeError, "Repository GitHub non trovato"):  # `origin` non c'è
+                qa_tools._github_repo(contesto)
+            for indirizzo in ("git@" "github.com:io/p.git", "https://github.com/io/p", "gh:io/p"):
+                with self.subTest(indirizzo):
+                    _git(self.progetto, "config", "remote.origin.url", indirizzo)
+                    with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(personale)}), self.osserva_git(senza_chiavi=False):
+                        self.assertEqual(qa_tools._github_repo(contesto).full_name, "io/p")
+                    shutil.rmtree(self.base / "testimone")
+        self.assert_spia_ferma()
 
 
 class TestVociInPiu(LavoroConSpie):

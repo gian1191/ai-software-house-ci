@@ -3,7 +3,10 @@
 Git vero, in cartelle provvisorie, mai la rete vera. Il programma «del progetto» è innocuo: lascia un segno se parte. Ogni
 caso ha la controprova: lo stesso gesto con git semplice il segno lo lascia, se no la prova sarebbe verde per caso.
 """
+import contextlib
+import errno
 import hashlib
+import io
 import itertools
 import os
 import re
@@ -11,9 +14,9 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from tests.test_git_annidato import Cantiere, _git
+from tests.test_git_annidato import Cantiere, _git, _premessa_possibile
 from tests.test_shell_prove import RADICE
-from tools import project_config, unisci_base, workspace
+from tools import file_vietati, land_checks, project_config, sovrapposizioni, unisci_base, workspace
 
 # nome del caso → le voci del progetto («SPIA» è il programma) e il gesto della casa
 CASI = {
@@ -234,6 +237,153 @@ class NienteParteTest(ConUnaSpia):
                           and not any(modello.fullmatch(nome) for modello in coperte)], [])
 
 
+class DagliAttrezziTest(ConUnaSpia):
+    """K96b: gli stessi casi, passando dagli attrezzi della casa che lavorano più vicino a un progetto."""
+
+    def controlla(self, casa, *semplice: str, cartella: Path | None = None, legge: bool = False) -> None:
+        """legge: con un comando che legge soltanto, su alcune macchine (il cloud di Claude) nemmeno git semplice fa partire
+        niente: lì la controprova si salta con il motivo, dopo aver guardato la casa."""
+        casa()
+        self.assertFalse(self.partita(), "un programma del progetto è partito")
+        if legge:
+            _premessa_possibile(self, "filtro")
+        self.semplice(cartella or self.lavoro, *semplice)
+        self.assertTrue(self.partita(), "la controprova: con git semplice deve partire")
+
+    def test_rimettendo_un_file_vietato(self):
+        self.voce("filter.f.smudge", "SPIA")
+        (self.lavoro / "a.py").unlink()
+        rimessi = []
+        self.controlla(lambda: rimessi.extend(file_vietati.ripristina(self.lavoro, ["a.py"], self.due)), "checkout", self.due, "--", "a.py")
+        self.assertEqual(rimessi, [], "il filtro serviva a quel file: non è stato rimesso, e non lo si dice rimesso")
+
+    def test_cercando_i_file_cambiati(self):
+        self.voce("filter.f.clean", "SPIA")
+        (self.lavoro / "a.py").write_text("x = 3\n", encoding="utf-8")
+
+        def casa():
+            with contextlib.suppress(workspace.WorkspaceError):  # il filtro serviva: git si ferma, e lo dice
+                file_vietati.modificati(self.lavoro)
+        self.controlla(casa, "status", "--porcelain", legge=True)
+
+    def test_se_git_non_risponde_i_file_cambiati_non_sono_nessuno(self):
+        (self.lavoro / ".git").write_text("gitdir: /non/c/e\n", encoding="utf-8")
+        with self.assertRaisesRegex(workspace.WorkspaceError, "git status"):
+            file_vietati.ripristina_vietati(self.lavoro, "Non toccare a.py", self.due)
+
+    def test_scaricando_la_base_per_le_sovrapposizioni(self):
+        self.voce("remote.origin.uploadpack", "SPIA")
+
+        def casa():
+            with contextlib.redirect_stdout(io.StringIO()):
+                sovrapposizioni.main(["--radice", str(self.progetto), "--base", "main"],
+                                     lambda comando, **_: subprocess.CompletedProcess(comando, 1, "", ""))
+        self.controlla(casa, "fetch", "origin", "main", cartella=self.progetto)
+
+    def test_guardando_i_file_di_un_tema(self):
+        tema = self.progetto / "work/tema"
+        _git(self.progetto, "worktree", "add", "-q", "-b", "ai/tema", str(tema))
+        (tema / "a.py").write_text("x = 3\n", encoding="utf-8")
+        self.assertEqual(sovrapposizioni.temi(self.progetto, "main"), {"tema tema": ("ai/tema", {"a.py"})})
+        self.voce("filter.f.clean", "SPIA")
+        self.controlla(lambda: sovrapposizioni.temi(self.progetto, "main"), "diff", "HEAD", cartella=tema, legge=True)
+
+    def test_leggendo_i_messaggi_per_i_controlli(self):
+        """Un salvataggio firmato: se il progetto lo chiede, git per mostrarlo controlla la firma con il programma scelto dal progetto."""
+        intero = _git(self.lavoro, "cat-file", "commit", "HEAD")
+        testa, messaggio = intero.split("\n\n", 1)
+        firma = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----"
+        firmato = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.lavoro, capture_output=True, text=True,
+                                 input=f"{testa}\n{firma}\n\n{messaggio}", check=True).stdout.strip()
+        _git(self.lavoro, "update-ref", "HEAD", firmato)
+        self.voce("log.showSignature", "true")
+        self.voce("gpg.program", "SPIA")
+        with contextlib.chdir(self.lavoro):
+            self.controlla(lambda: self.assertIn("due", land_checks.git("log", "--format=%B%x00", f"{self.partenza}..HEAD")),
+                           "log", "--format=%B", "-1", legge=True)
+
+
+class UnendoTest(ConUnaSpia):
+    def con_un_foglio_che_arriva(self) -> str:
+        """Il salvataggio da unire porta un foglio che la configurazione richiama già: prima dell'unione non c'è ancora."""
+        self.voce("include.path", str(self.lavoro / "arriva.cfg"))
+        # Quale pulizia, e quando, lo diciamo noi: dalla versione 2.54 git ne sceglie un'altra («geometric»), che qui non chiama
+        # il programma. In più git la fa in sottofondo: l'unione finirebbe prima, e la spia si guarderebbe troppo presto.
+        for nome, valore in (("maintenance.strategy", "gc"), ("maintenance.autoDetach", "false"), ("gc.autoDetach", "false")):
+            self.voce(nome, valore)
+        foglio = self.base / "arriva.cfg"
+        for nome, valore in CASI["pulizia"][0].items():
+            self.voce(nome, valore, str(foglio))
+        with mock.patch.object(self, "semplice"), contextlib.suppress(StopIteration):
+            self.pulisci(lambda *_: None)  # quattro pezzi sciolti: abbastanza perché git voglia fare pulizia
+        blob = _git(self.progetto, "hash-object", "-w", "--no-filters", str(foglio)).strip()
+        vecchio = _git(self.progetto, "rev-parse", f"{self.partenza}:a.py").strip()
+        albero = subprocess.run(["git", "mktree"], cwd=self.progetto, input=f"100644 blob {vecchio}\ta.py\n100644 blob {blob}\tarriva.cfg\n",
+                                capture_output=True, text=True, check=True).stdout.strip()
+        return _git(self.progetto, "commit-tree", "-p", self.partenza, "-m", "altro", albero).strip()
+
+    def test_un_foglio_arrivato_con_l_unione_non_fa_partire_niente(self):
+        altro, io_ = self.con_un_foglio_che_arriva(), ("-c", "user.name=t", "-c", "user.email=t@t")
+        for comando in (("merge", "-m", "x", altro), ("rebase", altro), ("cherry-pick", altro)):
+            with self.subTest(comando[0]):
+                self.assertEqual(self.casa(*io_, *comando).returncode, 0)
+                self.assertTrue((self.lavoro / "arriva.cfg").exists())
+                self.assertFalse(self.partita(), "un programma del progetto è partito")
+                self.casa("gc", "--auto")  # le pulizie le può fare il git dopo, che quel foglio l'ha letto
+                self.assertFalse(self.partita())
+                self.casa("reset", "-q", "--hard", self.due)
+
+    def test_controprova_con_git_semplice_il_foglio_arrivato_fa_partire_il_programma(self):
+        altro = self.con_un_foglio_che_arriva()
+        self.semplice(self.lavoro, "merge", "-m", "x", altro)
+        self.assertTrue(self.partita())
+
+    def test_le_altre_volte_git_fa_le_sue_pulizie_come_prima(self):
+        for comando, atteso in (("commit", False), ("fetch", False), ("gc", False), ("merge", True), ("pull", True), ("rebase", True)):
+            with self.subTest(comando):
+                self.assertEqual("maintenance.auto=false" in workspace.git_sicuro("-c", "a.b=c", comando)[0], atteso)
+
+    def test_un_git_comparso_durante_l_unione_la_annulla(self):
+        """Il controllo di prima non lo vede: compare un attimo dopo, quando git sta già lavorando."""
+        altro = _git(self.progetto, "commit-tree", "-p", self.partenza, "-m", "altro", self.albero("x = 1\n")).strip()
+        vero = workspace.lancia_git
+
+        def con_un_vicino_svelto(cwd, *args, **opzioni):
+            if "merge" in args and "--abort" not in args:
+                (self.lavoro / "sotto/.git").mkdir(parents=True)
+            return vero(cwd, *args, **opzioni)
+        unisci = ("-c", "user.name=t", "-c", "user.email=t@t", "merge", "--no-commit", "--no-ff", altro)
+        with mock.patch.object(workspace, "lancia_git", con_un_vicino_svelto), \
+                self.assertRaisesRegex(workspace.WorkspaceError, "«.git» nascosto"):
+            workspace.git(self.lavoro, *unisci, check=False)
+        self.assertEqual(self.semplice(self.lavoro, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout, "", "l'unione è annullata")
+        (self.lavoro / "sotto/.git").rmdir()
+        workspace.git(self.lavoro, *unisci)  # senza quel «.git» si unisce, e l'unione resta lì da salvare
+        self.assertNotEqual(self.semplice(self.lavoro, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout, "")
+
+
+class ComandoTroppoLungoTest(ConUnaSpia):
+    def test_moltissime_voci_o_un_nome_lunghissimo_fermano_con_una_frase_chiara(self):
+        foglio = self.progetto / ".git/config"
+        prima = foglio.read_text(encoding="utf-8")
+        for caso, voci in (("moltissime", "".join(f'[filter "{n}{"x" * 90}"]\n\tclean = cat\n' for n in range(12000))),
+                           ("nome lunghissimo", f'[filter "{"x" * 1_100_000}"]\n\tclean = cat\n')):
+            with self.subTest(caso):
+                foglio.write_text(prima + voci, encoding="utf-8")
+                with self.assertRaisesRegex(workspace.WorkspaceError, "troppo lungo.*moltissime voci"):
+                    workspace.git(self.lavoro, "rev-parse", "HEAD")
+
+    def test_chi_gestisce_gia_un_git_che_non_parte_gestisce_anche_questo(self):
+        with mock.patch.object(workspace, "_spegni_i_programmi", return_value=None):
+            with mock.patch.object(workspace.subprocess, "run", side_effect=OSError(errno.E2BIG, "Argument list too long")):
+                self.assertIsNone(workspace.file_non_salvati(self.lavoro))
+                with self.assertRaises(workspace.GitTroppoLungo):
+                    self.casa("status")
+            with mock.patch.object(workspace.subprocess, "run", side_effect=FileNotFoundError(errno.ENOENT, "git")):
+                with self.assertRaises(FileNotFoundError):  # un altro motivo resta com'era
+                    self.casa("status")
+
+
 class DoveStaScrittaTest(ConUnaSpia):
     """La voce può stare in un foglio richiamato, anche solo a certe condizioni, o in quello di un'altra cartella di lavoro."""
 
@@ -354,6 +504,18 @@ class DoveStaScrittaTest(ConUnaSpia):
             with self.subTest(percorso), mock.patch.dict(os.environ, {"HOME": str(scritto.parent)}):
                 self.voce("include.path", percorso, ".git/config.worktree")
                 self.controlla()
+
+    def test_un_foglio_vecchio_che_git_non_usa_piu_ferma_lo_stesso(self):
+        """«config.worktree» rimasto lì con «extensions.worktreeConfig» spento: git non lo legge, la casa si ferma se nel progetto c'è
+        anche un «solo se…». È un fermo di troppo, dal lato sicuro: la frase dice che cosa togliere, e tolto quello si lavora."""
+        self.voce("include.path", "../altro.cfg", ".git/config.worktree")
+        self.assertEqual(self.casa("rev-parse", "HEAD").returncode, 0)  # senza un «solo se…» quel foglio non si guarda
+        self.voce("includeIf.onbranch:mai.path", "altro.cfg")
+        with self.assertRaisesRegex(workspace.WorkspaceError, "«config.worktree».*Scrivi il percorso intero, o togli il richiamo"):
+            workspace.git(self.lavoro, "rev-parse", "HEAD")
+        self.assertEqual(self.semplice(self.progetto, "config", "--get-all", "include.path").stdout, "", "git non lo legge")
+        _git(self.progetto, "config", "-f", ".git/config.worktree", "--unset", "include.path")
+        self.assertEqual(self.casa("rev-parse", "HEAD").returncode, 0)
 
     def test_in_un_altra_cartella_di_lavoro_dello_stesso_deposito(self):
         self.voce("extensions.worktreeConfig", "true")

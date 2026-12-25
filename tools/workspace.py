@@ -14,6 +14,7 @@ non viene mai toccata. Qui vivono anche:
 
 import ast
 import difflib
+import errno
 import fnmatch
 import functools
 import importlib.util
@@ -110,6 +111,11 @@ class WorkspaceError(RuntimeError):
     """Errore di git o del file system, non del codice scritto dal modello."""
 
 
+class GitTroppoLungo(WorkspaceError, OSError):
+    """Il computer non fa partire git perché il comando è troppo lungo. È anche un OSError: chi sa già che cosa fare
+    quando git non parte fa la stessa cosa."""
+
+
 # B86: la casa lancia git da sé, fuori dal recinto, sulle cartelle dove hanno scritto i modelli. Git, mentre
 # legge una cartella, può eseguire programmi scritti nella sua configurazione (fsmonitor, ganci, pager).
 # Perciò ogni git della casa parte senza ganci, senza la configurazione dell'utente e senza le chiavi della casa.
@@ -130,6 +136,11 @@ VOCI_PER_GIT = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TM
 COMANDI_GIT_DI_RETE = frozenset({"fetch", "pull", "push", "ls-remote", "clone"})
 # Questi salvano: prima si guarda che nel lavoro non ci sia un «.git» nascosto.
 COMANDI_GIT_CHE_SALVANO = frozenset({"add", "commit"})
+# Questi scrivono i file del progetto e poi salvano, tutto nello stesso git. Alla fine git farebbe le sue pulizie, e lì
+# rilegge la configurazione: un foglio appena arrivato con l'unione la casa non l'ha ancora letto. Senza pulizie non
+# parte niente; le fa il git dopo, quando i nomi del foglio nuovo sono già coperti.
+COMANDI_GIT_CHE_UNISCONO = frozenset({"merge", "pull", "rebase", "cherry-pick", "revert", "am"})
+SENZA_PULIZIE = ("-c", "maintenance.auto=false")
 # Questi, per mostrare le differenze, possono far partire un programma scelto dal progetto: si chiede di non farlo.
 COMANDI_GIT_CHE_MOSTRANO = frozenset({"diff", "log", "show"})
 # E questi entrerebbero nei depositi delle sottocartelle, se il progetto lo chiede per uno di loro («submodule.<nome>.ignore»
@@ -160,6 +171,9 @@ PROGRAMMA_LONTANO = re.compile(r"remote\..*\.(uploadpack|receivepack)", re.DOTAL
 DEL_PROGETTO = ("local", "worktree")  # da dove viene una voce, detto da git: il deposito, o una sua cartella di lavoro
 MASSIMO_FOGLI = 100  # fogli di configurazione richiamati uno dall'altro: di più, li ha scritti qualcuno per confondere
 RICHIAMO = re.compile(r"include(if\..*)?\.path", re.DOTALL)  # un foglio che ne richiama un altro
+TROPPO_LUNGO = ("git non parte: il comando è troppo lungo per questo computer. Succede se la configurazione di git del progetto ha "
+                "moltissime voci, o un nome lunghissimo, che la casa deve coprire: toglile dal «.git/config» del progetto. "
+                "Oppure i file sono troppi in una volta sola")
 FILTRO_FERMO = re.compile(r"(clean|smudge) filter '?.*'? failed")  # la frase di git
 FILTRO_SPENTO = (". Questo progetto fa passare i suoi file da un programma scritto nella sua configurazione, e la casa quel programma "
                  "non lo fa partire. Se sono i file grandi di git (git-lfs): «git lfs install», poi togli le voci «filter» dal "
@@ -198,7 +212,8 @@ def git_sicuro(*args: str) -> tuple[list[str], dict[str, str]]:
         dopo = _posto_del_comando(args) + 1
         niente = ("--no-ext-diff", "--no-textconv") if comando in COMANDI_GIT_CHE_MOSTRANO else ()
         args = (*args[:dopo], f"--ignore-submodules={SENZA_SOTTODEPOSITI[comando]}", *niente, *args[dopo:])
-    return ["git", *OPZIONI_GIT_SICURE, *args], ambiente
+    senza_pulizie = SENZA_PULIZIE if comando in COMANDI_GIT_CHE_UNISCONO else ()
+    return ["git", *OPZIONI_GIT_SICURE, *senza_pulizie, *args], ambiente
 
 
 def _voci_di_git(cwd: Path, ambiente: dict[str, str], *domanda: str) -> list[list[str]] | subprocess.CompletedProcess:
@@ -305,7 +320,12 @@ def lancia_git(cwd: Path, *args: str, voci: dict[str, str] | None = None, **opzi
         testo = opzioni.get("text") or opzioni.get("encoding") or opzioni.get("errors")
         return subprocess.CompletedProcess(comando, no.returncode, *(
             uscita.decode("utf-8", "replace") if testo else uscita for uscita in (no.stdout, no.stderr)))
-    return subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente, **opzioni)
+    try:
+        return subprocess.run(comando, cwd=cwd, capture_output=True, env=ambiente, **opzioni)
+    except OSError as errore:
+        if errore.errno == errno.E2BIG:
+            raise GitTroppoLungo(TROPPO_LUNGO) from errore
+        raise
 
 
 def _come_lancia_git(comando: list[str], cwd: Path, capture_output: bool = True, **opzioni: Any) -> subprocess.CompletedProcess:
@@ -501,9 +521,22 @@ def _diff_con_a_capo_veri(cwd: Path, args: tuple[str, ...], input: str | None) -
     return res
 
 
+def _ferma_unione_con_un_git_comparso(worktree: Path) -> None:
+    """Dopo un'unione: se mentre git lavorava è comparso un «.git» nascosto, annulla l'unione e si ferma.
+
+    Come per «add», fra il controllo di prima e il comando passa un attimo. Git non mette mai un «.git» in una
+    sottocartella: se adesso c'è, l'ha messo qualcun altro. Annullare si può: per farlo git non ci entra."""
+    try:
+        ferma_git_annidati(worktree)
+    except WorkspaceError:
+        lancia_git(worktree, "merge", "--abort")
+        raise
+
+
 def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> str:
     comando = _sottocomando(args)
-    if comando in COMANDI_GIT_CHE_SALVANO or comando == "merge" and "--abort" not in args:  # unendo, git ci entra come con «add»
+    unisce = comando == "merge" and "--abort" not in args
+    if comando in COMANDI_GIT_CHE_SALVANO or unisce:  # unendo, git ci entra come con «add»
         ferma_git_annidati(cwd)
     if comando == "commit":
         ferma_depositi_nuovi(cwd)
@@ -513,6 +546,8 @@ def git(cwd: Path, *args: str, check: bool = True, input: str | None = None) -> 
         res = lancia_git(cwd, *args, text=True, input=input)
     if comando == "add":
         ferma_depositi_nuovi(cwd)  # appena entrato nell'indice: fuori subito, prima che un altro git lo guardi
+    if unisce:
+        _ferma_unione_con_un_git_comparso(cwd)
     if check and res.returncode != 0:
         motivo = res.stderr.strip() or res.stdout.strip()
         raise WorkspaceError(f"git {' '.join(args[:3])}: {motivo}{FILTRO_SPENTO if FILTRO_FERMO.search(motivo) else ''}")
