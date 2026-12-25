@@ -1,4 +1,6 @@
 """Modulo per registrare durate passate e stimare tempi di attesa in coda."""
+from __future__ import annotations
+
 import json
 import statistics
 import math

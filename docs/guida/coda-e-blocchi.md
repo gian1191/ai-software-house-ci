@@ -7,4 +7,10 @@ Quando due lavori toccano gli stessi file, il secondo deve rifare tutto. Ora la 
 - **Un solo invio alla volta sul repo pubblico.** Se i controlli di un ramo sono ancora in corso, il nuovo invio aspetta la fine invece di cancellarli.
 - **Avvisi corti.** Tre righe su Mac e Telegram: chi aspetta, chi sta aspettando, cosa succede dopo. Non serve fare niente.
 
+Anche i lavori pesanti (tutte le prove, le ricerche, i video) aspettano il loro turno:
+
+- **La fila è una sola per tutto il computer.** Anche se il progetto è copiato in due cartelle, le due copie si vedono e una aspetta l'altra. Unica eccezione: se un programma non può scrivere nella cartella della fila, conta solo i suoi lavori e lo dice.
+- **Ti dice tra quanto parte,** quando lo sa, anche con il Python vecchio del Mac.
+- **L'avviso «In attesa» non si mescola** con quello che scrive il lavoro.
+
 Non c'è nessuno da svegliare: l'attesa la fanno i programmi, non Claude.

@@ -36,7 +36,8 @@ class LandSenzaParoleMagiche(unittest.TestCase):
         pulito = {k: v for k, v in senza_claude().items()
                   if k not in {"CHECK_CMD", "TEST_CMD", "DOC_CMD", "REGOLE_CMD", "SKIP_CHECKS", "SKIP_TESTS",
                                "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE"}}
-        ambiente = {**pulito, "RAMO_BASE": "sviluppo", **variabili}
+        # Un posto suo, non la coda del computer: può avere dentro una suite vera.
+        ambiente = {**pulito, "RAMO_BASE": "sviluppo", "LOAD_GUARD_DIR": str(self.tmp / "coda"), **variabili}
         return subprocess.run(["bash", str(self.casa / "tools" / "session_sync.sh"), "land", k04.TEMA], cwd=self.casa,
                               env=ambiente, capture_output=True, text=True, timeout=120, check=False)
 

@@ -1,4 +1,5 @@
 import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -20,7 +21,9 @@ class LoadGuardLimiteTest(unittest.TestCase):
             self.assertEqual(load_guard.secondi_massimi("suite"), 5400)
 
     def test_comando_bloccato_torna_124(self):
-        with mock.patch.dict(os.environ, {"LOAD_GUARD_LIMITE_SECONDI": "1"}), _conta_solo_il_lavoro():
+        # Un posto suo: lanciata a mano, la prova non si mette in fila dietro a una suite vera del computer.
+        with tempfile.TemporaryDirectory() as posti, _conta_solo_il_lavoro(), \
+                mock.patch.dict(os.environ, {"LOAD_GUARD_LIMITE_SECONDI": "1", "LOAD_GUARD_DIR": posti}):
             codice = load_guard.main(["run", "suite", "--", "sleep", "30"])
         self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
 
