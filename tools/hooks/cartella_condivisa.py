@@ -2,8 +2,8 @@
 """Hook PreToolUse (Edit, Write, NotebookEdit, Bash): niente modifiche nel checkout condiviso.
 
 Per Edit, Write e NotebookEdit guarda il file. Per Bash (ordini B77 e G56) legge il comando e ferma quello che agisce
-sulla cartella condivisa o su un suo file fuori da `work/` e `runs/`: `rm`, `rmdir`, `mv`, `unlink`, `cp`, `ln` e
-`rsync` verso di lei, `touch`, `truncate`, `chmod`, `chown`, `chgrp`, `sed -i`, `dd of=`, `find` con `-delete` o con
+sulla cartella condivisa o su un suo file fuori da `work/` e `runs/`: `rm`, `rmdir`, `mv`, `unlink`, `cp`, `ln`,
+`install` e `rsync` verso di lei, `touch`, `truncate`, `chmod`, `chown`, `chgrp`, `sed -i`, `dd of=`, `find` con `-delete` o con
 `-exec` di un programma che non solo legge, Python che cancella o scrive, `>` e `tee` verso un suo file (anche con gli
 argomenti dati da `xargs`), e git che scrive (`checkout`, `reset`, `clean`, `stash`, `commit`, `merge`, `rebase`,
 `restore`, `switch`, `rm`, `mv`, `cherry-pick`, `revert`, `am`, `apply`, `branch -D` e simili, `worktree remove`,
@@ -17,6 +17,10 @@ La riga si legge con gli attrezzi di tools/comandi_distruttivi_regola.py (testi 
 In più (ordine G57e) un comando lanciato da un altro programma si legge anche con le opzioni proprie di quel programma e
 nella cartella che lui sceglie, con la lettura di `comune.passa_il_lanciatore` che usa pure main_protetto e con l'elenco
 `LONTANI` della regola dei comandi (`_comandi_lanciati`): questa lettura si aggiunge a quella di sempre e può solo fermare.
+Dall'ordine K96d la stessa lettura vale per ogni comando, senza i rinvii che ha accanto; conosce anche i programmi di
+`PIU_LONTANI`, le opzioni di `OPZIONI_LUNGHE`, quello che lancia `find -exec` e `install`; e un `$(…)` si guarda anche dalla
+cartella dove lo porta uno spostamento (`_tocca_dentro`). Un percorso che non si legge, senza un programma davanti, ferma
+solo chi è nella cartella condivisa.
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
@@ -132,6 +136,14 @@ _CANALE = re.compile(r"\d+|\{\w+\}")  # `2>`, `{v}>`
 _DI_GIT = ("GIT_DIR", "GIT_WORK_TREE")
 _MAI = re.compile(r"(?!)")
 _IN_FONDO = 6  # testi dati a una shell da un programma che sceglie la cartella, uno dentro l'altro: oltre, fermo
+_SEGNATO = re.compile(r"\$__non_si_legge_(\d+)_")  # al posto di un `$(…)`: il suo numero fra i testi di `_testi`
+# I nomi di `_DI_GIT` in un testo dato a una shell: la regola dei comandi gli mette un finale, per non mescolarli con gli altri
+_DI_GIT_LORO = re.compile(r"GIT_(?:DIR|WORK_TREE)(?:__prima|__fuori)*")
+_DI_GIT_NON_DATE = tuple("$" + nome for nome in _DI_GIT)
+_INSTALL_CARTELLE = re.compile(r"-[bCcDpsvZ]*d.*|--di[a-z]*", re.S)  # `install -d`: crea tutte le cartelle dette
+_INSTALL_DENTRO = re.compile(r"-[bCcDpsvZ]*t(.*)|--t[a-z-]*(?:=(.*))?", re.S)  # `-t x`, `-Dtx`, `--target-directory=x`
+_INSTALL_CON_VALORE = re.compile(r"-[bCcDpsvZ]*[fgmo]|--(?:group|mode|owner|suffix|strip-program)")
+_CHIUDE_EXEC = (";", "+")
 
 
 def decidi(percorso_relativo, e_worktree_collegato, ha_session_sync):
@@ -301,6 +313,24 @@ def _cp_destinazione(argomenti, da_sola_qui=False):
     return altri[-1:] if len(altri) > 1 else []
 
 
+def _install(argomenti):
+    """Dove scrive `install`: la cartella di `-t`, tutte quelle di `-d`, oppure l'ultima parola che non è un'opzione né il
+    valore di un'opzione. `-S` ha un valore su Linux e non sul Mac: nel dubbio contano le ultime due parole."""
+    parole, i = [], 0
+    while i < len(argomenti):
+        parola = argomenti[i]
+        dentro = _INSTALL_DENTRO.fullmatch(parola)
+        if dentro:
+            return [dentro[1] or dentro[2] or "".join(argomenti[i + 1:i + 2])]
+        if not parola.startswith("-"):
+            parole.append(parola)
+        i += 2 if _INSTALL_CON_VALORE.fullmatch(parola) else 1
+    if any(_INSTALL_CARTELLE.fullmatch(parola) for parola in argomenti):
+        return parole
+    ultime = 2 if len(parole) > 2 and "-S" in argomenti else 1
+    return parole[-ultime:] if len(parole) > 1 else []
+
+
 def _argomenti(argomenti, con_valore=()):
     """Le parole che non sono opzioni né valori delle opzioni `con_valore`; dopo `--` tutte."""
     scelte, i = [], 0
@@ -337,8 +367,8 @@ def _rsync(argomenti):
     return altri[-1:] if len(altri) > 1 else []
 
 
-def _find(argomenti):
-    """`find` che cancella (`-delete`, o `-exec` di un programma che non solo legge): (cartelle di partenza, True)."""
+def _parti_di_find(argomenti):
+    """(cartelle di partenza di `find`, quello che c'è dopo)."""
     i = 0
     while i < len(argomenti) and _FIND_OPZIONE.fullmatch(argomenti[i]):
         i += 2 if argomenti[i] == "-D" else 1
@@ -346,7 +376,12 @@ def _find(argomenti):
     while i < len(argomenti) and not argomenti[i].startswith(("-", "(", "!", ")")):
         radici.append(argomenti[i])
         i += 1
-    resto = argomenti[i:]
+    return radici, argomenti[i:]
+
+
+def _find(argomenti):
+    """`find` che cancella (`-delete`, o `-exec` di un programma che non solo legge): (cartelle di partenza, True)."""
+    radici, resto = _parti_di_find(argomenti)
     lanciati = [resto[j + 1] for j, parola in enumerate(resto[:-1]) if parola in ("-exec", "-execdir", "-ok", "-okdir")]
     if "-delete" in resto or any(os.path.basename(programma) not in _SOLO_LEGGE for programma in lanciati):
         return radici or ["."], True
@@ -362,6 +397,8 @@ def _bersagli(parole):
         return [parola for parola in argomenti if not parola.startswith("-")], False
     if nome in ("cp", "ln"):
         return _cp_destinazione(argomenti, nome == "ln"), False
+    if nome == "install":
+        return _install(argomenti), False
     if nome in ("touch", "truncate", "unlink"):
         return _argomenti(argomenti, _CON_VALORE.get(nome, ())), False
     if nome in ("chmod", "chown", "chgrp"):
@@ -468,7 +505,8 @@ def _git_scrive(comando, resto):
 
 def _git(parole, cwd, variabili):
     """I luoghi dove lavora un git che scrive (None se non si legge); [] se git solo legge."""
-    altri = [_luogo(variabili[nome], cwd, variabili) for nome in ("GIT_DIR", "GIT_WORK_TREE") if nome in variabili]
+    altri = [_luogo(valore, cwd, variabili) for nome, valore in variabili.items()
+             if _DI_GIT_LORO.fullmatch(nome) and (nome in _DI_GIT or valore not in _DI_GIT_NON_DATE)]
     dove, i = cwd, 1
     while i < len(parole) and parole[i].startswith("-"):
         nome, uguale, valore = parole[i].partition("=")
@@ -600,15 +638,53 @@ def _lanciatore(parola):
     nome = regola._nome(parola).lower()
     if nome.startswith("g") and nome[1:] in comune.LANCIATORI:
         nome = nome[1:]
-    return nome if any(nome in elenco for elenco in (comune.LANCIATORI, regola.LANCIATORI, regola.LONTANI)) else None
+    elenchi = (comune.LANCIATORI, regola.LANCIATORI, regola.LONTANI, regola.PIU_LONTANI)
+    return nome if any(nome in elenco for elenco in elenchi) else None
+
+
+def _e_lunga(parola, lunghe):
+    """Vero se `parola` è una delle opzioni `lunghe`, anche accorciata (`--max-a` per `--max-args`)."""
+    return len(parola) > 2 and any(lunga.startswith(parola) for lunga in lunghe)
 
 
 def _dopo_le_opzioni(parole, i, nome):
     """Dove comincia il comando lanciato da `parole[i]`, un programma degli elenchi della regola dei comandi."""
-    i += 1
+    i, lunghe = i + 1, regola.OPZIONI_LUNGHE.get(nome, ())
     while i < len(parole) and parole[i].startswith("-"):
-        i += 2 if regola._vuole_la_parola_dopo(parole[i], nome) else 1
+        i += 2 if _e_lunga(parole[i], lunghe) or regola._vuole_la_parola_dopo(parole[i], nome) else 1
     return i + (nome in regola.PRIMA_UN_NUMERO)
+
+
+def _opzione_lontana(parola, lettere, lunghe):
+    """(opzione, valore attaccato) se `parola` è un'opzione con un valore di un programma di `PIU_LONTANI`, altrimenti None."""
+    if parola.startswith("--"):
+        scritta, _, valore = parola.partition("=")
+        return next(((lunga, valore) for lunga in lunghe if _e_lunga(scritta, (lunga,))), None)
+    trovata = re.fullmatch(rf"-[^{lettere}]*([{lettere}])(.*)", parola, re.S) if lettere else None
+    return trovata and trovata.groups()
+
+
+def _piu_lontano(parole, i, nome):
+    """Come `comune.passa_il_lanciatore` per `flock`, `script`, `watch` e gli altri di `PIU_LONTANI` (ordine K96d): (dove
+    comincia il comando, le cartelle che scelgono). Un testo per una shell (`script -c '…'`, `flock f -c '…'`, `watch '…'`)
+    prende il posto del comando dentro `parole`, scritto come `sh -c '…'`."""
+    lettere, lunghe, davanti, della_cartella, del_testo = regola.PIU_LONTANI[nome]
+    cartelle, testo, i = [], "", i + 1
+    while i < len(parole) and parole[i].startswith("-"):  # anche `sg - gruppo …`
+        opzione, valore = _opzione_lontana(parole[i], lettere, lunghe) or ("", "")
+        i += 1
+        if opzione and not valore:
+            valore, i = "".join(parole[i:i + 1]), i + 1
+        cartelle += [valore] if opzione in della_cartella else []
+        testo = valore if opzione in del_testo else testo
+    i = min(i + davanti, len(parole))
+    if parole[i:i + 1] in (["-c"], ["--command"]):
+        testo = "".join(parole[i + 1:i + 2])
+    elif nome in regola.SEMPRE_UN_TESTO:
+        testo = " ".join(parole[i:])
+    if testo:
+        parole[i:] = ["sh", "-c", testo]
+    return i + (parole[i:i + 1] == ["--"]), cartelle
 
 
 def _dice_solo_dove(parole, i):
@@ -620,6 +696,8 @@ def _dice_solo_dove(parole, i):
 def _passa_uno(parole, i, nome, variabili):
     """Se `parole[i]`, che si chiama `nome`, lancia il comando scritto dopo: (dove si va avanti a leggere, le cartelle che
     sceglie); altrimenti None."""
+    if nome in regola.PIU_LONTANI:
+        return _piu_lontano(parole, i, nome)
     if nome and nome not in comune.LANCIATORI:
         return _dopo_le_opzioni(parole, i, nome), []
     if parole[i] in ("-", "eval") or _vuota(parole[i], variabili):  # `env - git …`
@@ -634,7 +712,7 @@ def _comando_lanciato(parole, variabili):
     while i < len(parole):
         if regola.ASSEGNAZIONE.match(parole[i]):
             variabile, _, valore = parole[i].partition("=")
-            di_git.update({variabile: valore} if variabile in _DI_GIT else {})
+            di_git.update({variabile: valore} if _DI_GIT_LORO.fullmatch(variabile) else {})
             i += 1
             continue
         nome = _lanciatore(parole[i])
@@ -660,20 +738,51 @@ def _con_i_valori(parole, variabili):
     return lette
 
 
-def _comandi_lanciati(pezzo, vere, dove, variabili):
-    """I comandi dietro `sudo`, `env`, `timeout`, `setsid` e simili, quando la lettura di sempre (`vere`) non li vede o li
-    vede altrove: (parole, cartella dove partono o None se non si legge, variabili, da `xargs`)."""
+def _lanciati_da_find(parole):
+    """I comandi scritti dopo `-exec` e simili di `find`, con la prima cartella di partenza al posto di `{}`: (cartella dove
+    parte, None se è quella di `find`, le parole). Quello che `find` cambia da solo lo legge già `_find`."""
+    if os.path.basename(parole[0]) != "find":
+        return
+    radici, resto = _parti_di_find(parole[1:])
+    radice, i = (radici or ["."])[0], 0
+    while i < len(resto):
+        i += 1
+        if resto[i - 1] in regola.FIND_LANCIA:
+            lanciate = list(itertools.takewhile(lambda parola: parola not in _CHIUDE_EXEC, resto[i:]))
+            yield radice if resto[i - 1].endswith("dir") else None, [parola.replace("{}", radice) for parola in lanciate]
+            i += len(lanciate)
+
+
+def _ha_un_programma_davanti(parole):
+    """Vero se fra le parole c'è un programma che ne lancia un altro; quelli di `PIU_LONTANI`, che sono anche parole comuni
+    (`script`, `watch`), solo se sono la prima."""
+    nomi = [_lanciatore(parola) for parola in parole]
+    return any(nomi[:1]) or any(nome and nome not in regola.PIU_LONTANI for nome in nomi)
+
+
+def _comandi_lanciati(pezzo, vere, dove, variabili, scritto):
+    """I comandi che la lettura di sempre (`vere`) non vede o vede altrove, letti senza i rinvii: quelli dietro `sudo`, `env`,
+    `timeout`, `setsid` e simili (ordine G57e), quelli di `find -exec`, e il comando stesso (ordine K96d: `cp a b 2>/dev/null`
+    scrive in `b`). Con `scritto` il pezzo è un comando della riga e non un testo spezzato: lì `GIT` è `git`, come sul Mac.
+    Dà (parole, cartella dove partono o None se non si legge, variabili, da `xargs`, se c'è un programma davanti: senza, un
+    dubbio conta solo stando nella cartella condivisa)."""
     pulite = _senza_rinvii(pezzo)
     sciolte = _con_i_valori(pulite, variabili)
-    for parole in [pulite] + ([sciolte] if sciolte != pulite else []):
-        if not any(map(_lanciatore, parole)):
-            continue
+    da_leggere = [(dove, parole) for parole in [pulite] + ([sciolte] if sciolte != pulite else [])]
+    while da_leggere:
+        li, parole = da_leggere.pop(0)
         lanciate, cartelle, di_git, da_xargs = _comando_lanciato(parole, variabili)
-        if lanciate and (cartelle or di_git or lanciate != vere):
-            li = dove
-            for cartella in cartelle:
-                li = _cartella(cartella, li, variabili)
-            yield lanciate, li, {**variabili, **di_git}, da_xargs
+        da_un_altro = _ha_un_programma_davanti(parole)
+        gia_letta = parole is pulite and not da_un_altro and vere and regola._nome(vere[0]) in regola.SHELL
+        if not lanciate or gia_letta:  # una shell con i suoi rinvii la legge bene la lettura di sempre
+            continue
+        lanciate[0] = lanciate[0].lower() if scritto else lanciate[0]
+        for cartella in cartelle:
+            li = _cartella(cartella, li, variabili)
+        da_leggere += [(_cartella(da_qui, li, variabili) if da_qui else li, altre)
+                       for da_qui, altre in _lanciati_da_find(lanciate)]
+        if cartelle or di_git or lanciate != vere:
+            yield lanciate, li, {**variabili, **di_git}, da_xargs, da_un_altro
 
 
 def _sequenza(trovato):
@@ -758,12 +867,14 @@ def _graffe(testo, graffe):
 
 
 def _testi(comando, graffe):
-    """Il comando e i comandi dentro `$(…)` e gli accenti gravi; al loro posto resta una parola che non si legge."""
+    """Il comando e i comandi dentro `$(…)` e gli accenti gravi; al loro posto resta una parola che non si legge, con il
+    numero del suo testo in questo elenco (`_SEGNATO`)."""
     testi, prima = [], None
     comando = _ansi_c(regola._senza_testi_incorporati(comando or ""))
     while prima != comando:
         prima = comando
-        comando = _SOSTITUZIONE.sub(lambda t: testi.append(t.group(1) or t.group(2) or "") or SCONOSCIUTO, comando)
+        comando = _SOSTITUZIONE.sub(lambda t: testi.append(t.group(1) or t.group(2) or "")
+                                    or f"{SCONOSCIUTO}_{len(testi)}_", comando)
     return [_graffe(testo, graffe).replace(">|", "> ") for testo in [comando] + testi]
 
 
@@ -936,17 +1047,18 @@ def _luoghi_del_comando(parole, da_xargs, dove, variabili, comando, radice):
             + ([(None, anche_sopra)] if da_xargs else []))
 
 
-def _toccata(luoghi, dove, radice):
-    """Vero se uno dei luoghi è nella cartella condivisa (nel dubbio, se ci si è dentro); None se uno non si legge."""
+def _toccata(luoghi, dove, radice, severo=True):
+    """Vero se uno dei luoghi è nella cartella condivisa (nel dubbio, se ci si è dentro o in una cartella che la contiene);
+    None se uno non si legge. Se non è `severo` il dubbio conta solo stando dentro la cartella condivisa."""
     incerto = False
     for luogo, modo in luoghi:
         incerto = incerto or luogo is None
         dubbio = luogo is None and dove is not None
-        if dubbio and _protetto((dove, True), radice, modo == "git"):
+        if dubbio and _protetto((dove, severo or _dentro(dove, radice)), radice, modo == "git"):
             return True
         if luogo is not None and _protetto(luogo, radice, modo == "git", modo is True):
             return True
-    return None if incerto else False
+    return None if incerto and severo else False
 
 
 @functools.lru_cache(maxsize=64)
@@ -965,8 +1077,8 @@ def _in_arrivo(comando):
 def _tocca_da_li(lanciato, comando, radice, segui_sempre, profondita):
     """Come `_toccata`, per un comando di `_comandi_lanciati`. Se quel comando è una shell si leggono, da quella cartella,
     anche i testi che esegue (`env -C x bash -c '…'`, `sudo --user root bash <<< '…'`)."""
-    parole, dove, variabili, da_xargs = lanciato
-    esito = _toccata(_luoghi_del_comando(parole, da_xargs, dove, variabili, comando, radice), dove, radice)
+    parole, dove, variabili, da_xargs, da_un_altro = lanciato
+    esito = _toccata(_luoghi_del_comando(parole, da_xargs, dove, variabili, comando, radice), dove, radice, da_un_altro)
     if esito:
         return esito
     testi = [*regola._testi_da_eseguire(parole, trap=False), *(_in_arrivo(comando) if regola._legge_l_ingresso(parole) else ())]
@@ -978,13 +1090,29 @@ def _tocca_da_li(lanciato, comando, radice, segui_sempre, profondita):
     return esito
 
 
+def _intero(testo, testi):
+    """Il testo con ogni `$(…)` rimesso al suo posto (`_testi` li tira fuori dal più interno)."""
+    return _SEGNATO.sub(lambda trovato: "$(" + _intero(testi[int(trovato[1])], testi) + ")", testo)
+
+
+def _tocca_dentro(pezzo, testi, cwd, dove, radice, variabili, segui_sempre, profondita):
+    """Vero se uno dei `$(…)` del pezzo tocca la cartella condivisa da `dove`, la cartella dove lo fa partire uno spostamento
+    (ordine K96d): la lettura di sempre li guarda solo da `cwd`. Una cartella che non si legge (None) qui non conta."""
+    segnati = {int(numero) for numero in _SEGNATO.findall(pezzo)} if dove not in (None, cwd) else set()
+    if segnati and profondita >= _IN_FONDO:
+        return True
+    return any(_decidi(_intero(testi[numero], testi), dove, radice, variabili, segui_sempre, profondita + 1)
+               for numero in segnati)
+
+
 def _decidi(comando, cwd, radice, variabili, segui_sempre, profondita=0):
     radice, cwd, variabili = os.path.realpath(radice), os.path.realpath(cwd), dict(variabili)
     graffe, prima = dict(variabili.get(_GRAFFE, {})), variabili.get("OLDPWD", SCONOSCIUTO)
     variabili[_GRAFFE] = graffe
     incerti, nominata = False, False
     buoni, fine = _spostamenti_buoni(comando or "")
-    for n, testo in enumerate(_testi(comando, graffe)):
+    testi = _testi(comando, graffe)
+    for n, testo in enumerate(testi):
         dove, pila, catena = cwd, [], True
         # Si segue solo uno spostamento della regola severa, nello stesso ordine, e solo nella riga principale; se la
         # pulizia ha cambiato l'inizio della riga, nessuno.
@@ -1003,13 +1131,14 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre, profondita=0):
                       and _cd_sicuro(pezzo, contorno, dove, variabili, comando or ""))
             attesi = attesi[1:] if sicuro else attesi
             catena = catena and (sicuro or vuoto)
-            lanciati = list(_comandi_lanciati(pezzo, parole, dove, variabili))
+            lanciati = list(_comandi_lanciati(pezzo, parole, dove, variabili, contorno is not None))
+            dentro = _tocca_dentro(pezzo, testi, cwd, dove, radice, variabili, segui_sempre, profondita)
             if parole and parole[0] in ("cd", "pushd", "popd"):
                 if segui_sempre or sicuro:
                     dove = _sposta(parole, dove, variabili, pila)
             elif parole:
                 luoghi += _luoghi_del_comando(parole, da_xargs, dove, variabili, comando or "", radice)
-            esiti = [_toccata(luoghi, dove, radice)]
+            esiti = [dentro, _toccata(luoghi, dove, radice)]
             esiti += [_tocca_da_li(uno, comando or "", radice, segui_sempre, profondita) for uno in lanciati]
             if True in esiti:
                 return ("blocca", MOTIVO_COMANDO)
