@@ -4,6 +4,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -158,13 +159,14 @@ class UnPocoPerVolta(Base):
         self.assertEqual(self.passo(), [])
         self.assertFalse((self.casa / "runs" / sentinella.STATO).exists())
 
-    def test_col_posto_occupato_o_il_computer_carico_non_aspetta(self):
+    def test_col_posto_occupato_o_il_computer_carico_smette_e_lo_dice_una_volta(self):
+        aspetto = "Sentinella del recinto: aspetto che il computer si liberi ({}); oggi ho guardato 0 fogli, poi riprendo dal prossimo."
         with load_guard.slot("suite", lower=False):
-            self.assertEqual(self.passo(), [])
-        with mock.patch.object(load_guard, "busy_reason", side_effect=[None, "carico alto"]):
-            self.assertEqual(self.passo(), [])
-        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto"):
-            self.assertEqual(self.passo(), [])
+            self.assertEqual(self.passo(), [aspetto.format("sta girando un'altra suite di prove")])
+        with mock.patch.object(load_guard, "busy_reason", side_effect=[None, "carico alto (13.1 su 12)"]):
+            self.assertEqual(self.passo(), [aspetto.format("carico alto (13.1 su 12)")])
+        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto (14.2 su 12)"):
+            self.assertEqual(self.passo(), [])  # il motivo è lo stesso, cambiano solo i numeri: già detto
         self.assertEqual(self.provati, [])
         self.assertEqual(len(self.copie), 2)  # già carico in partenza: nemmeno la copia
         self.passo()
@@ -199,6 +201,127 @@ class UnPocoPerVolta(Base):
             righe = sentinella.passo(self.casa, "20261223", True, manca, self.orologio)
             self.assertEqual(righe, ["Sentinella del recinto: il recinto non si accende (qui non c'è)."])
         self.assertEqual(len(self.partiti), 1)
+
+
+class PrimaINuoviPoiRiprende(Base):
+    """S22f: un foglio nato ieri non aspetta il suo turno in ordine alfabetico, e un giorno corto non riparte dal primo."""
+
+    def setUp(self):
+        super().setUp()
+        for nome in ("test_a.py", "test_b.py", "test_c.py", "test_d.py"):
+            self.foglio(nome)
+        self.orologio = Orologio()
+        self.provati = []
+
+    def prova(self, foglio, _copia):
+        self.provati.append(foglio.removeprefix("tests/test_").removesuffix(".py"))
+        self.orologio.ora += self.orologio.passo
+        return "PermissionError: /bin/ps\n" if "raise" in (self.copia / foglio).read_text(encoding="utf-8") else None
+
+    def giorno(self, oggi, quanti=100):
+        """Un passaggio solo, col tempo per `quanti` fogli; quelli guardati, in ordine."""
+        self.provati.clear()
+        self.orologio.passo = sentinella.SECONDI_PER_GIRO / quanti
+        self.righe = sentinella.passo(self.casa, oggi, True, self.prova, self.orologio)
+        return "".join(self.provati)
+
+    def date_dei_fogli(self):
+        return {foglio.removeprefix("tests/test_").removesuffix(".py"): voce["guardato"]
+                for foglio, voce in self.stato()["fogli"].items()}
+
+    def test_un_foglio_nuovo_che_cade_si_guarda_per_primo_e_l_avviso_lo_nomina(self):
+        self.giorno("20261223")
+        self.foglio("test_z.py", CADE)
+        self.assertEqual(self.giorno("20261224", quanti=1), "z")
+        self.assertIn("tests/test_z.py cade nel recinto", self.righe[0])
+        self.assertIn("cade la prova test_z", notifica_mac.titolo_e_testo(self.partiti[0])[1])
+
+    def test_anche_un_foglio_cambiato_passa_davanti(self):
+        self.giorno("20261223")
+        self.foglio("test_c.py", VERDE + "\n")
+        self.assertEqual(self.giorno("20261224"), "cabd")
+        self.assertEqual(self.giorno("20261225"), "abcd")  # guardato: non è più una novità
+
+    def test_un_foglio_nuovo_si_vede_anche_se_il_primo_giro_non_e_mai_finito(self):
+        self.assertEqual(self.giorno("20261223", quanti=1), "a")
+        self.foglio("test_z.py")
+        self.assertEqual(self.giorno("20261224"), "zbcda")
+
+    def test_fermata_a_meta_riprende_dal_foglio_dopo(self):
+        self.assertEqual(self.giorno("20261223", quanti=2), "ab")
+        self.assertEqual(self.date_dei_fogli(), {"a": "20261223", "b": "20261223", "c": "", "d": ""})
+        self.assertEqual(self.giorno("20261224", quanti=1), "c")
+        self.assertEqual(self.giorno("20261224", quanti=2), "da")
+        self.assertEqual(self.giorno("20261225", quanti=2), "ba")
+        self.assertEqual(self.date_dei_fogli(), {"a": "20261225", "b": "20261225", "c": "20261224", "d": "20261224"})
+
+    def test_ucciso_mentre_guarda_un_foglio_lo_riguarda_e_non_riparte_dal_primo(self):
+        def uccisa(foglio, copia):
+            if foglio == "tests/test_c.py":
+                raise KeyboardInterrupt
+            return self.prova(foglio, copia)
+
+        with self.assertRaises(KeyboardInterrupt):
+            sentinella.passo(self.casa, "20261223", True, uccisa, self.orologio)
+        self.assertEqual(self.giorno("20261223"), "cd")
+
+    def test_un_foglio_tolto_esce_dal_registro(self):
+        self.giorno("20261223")
+        (self.copia / "tests" / "test_b.py").unlink()
+        self.assertEqual(self.giorno("20261224"), "acd")
+        self.assertEqual(set(self.date_dei_fogli()), {"a", "c", "d"})
+
+    def test_il_registro_di_prima_dell_ordine_vale_ancora(self):
+        stato = self.casa / "runs" / sentinella.STATO
+        stato.parent.mkdir(parents=True)
+        vecchio = {"giorno": "20261223", "fatti": ["tests/test_a.py"], "caduti": [], "secondi": 3, "finito": False}
+        stato.write_text(json.dumps(vecchio), encoding="utf-8")
+        self.assertEqual(self.giorno("20261223"), "bcd")
+        self.assertEqual(self.giorno("20261224"), "abcd")
+
+    def test_un_registro_con_i_fogli_rovinati_riparte_da_zero(self):
+        stato = self.casa / "runs" / sentinella.STATO
+        for fogli in ([], {"tests/test_a.py": 3}, {"tests/test_a.py": {"impronta": "x"}},
+                      {"tests/test_a.py": {"impronta": "x", "guardato": "ieri"}},
+                      {"tests/test_a.py": {"impronta": None, "guardato": "20261222"}}):
+            with self.subTest(fogli=fogli):
+                stato.parent.mkdir(parents=True, exist_ok=True)
+                stato.write_text(json.dumps({"giorno": "20261222", "fogli": fogli}), encoding="utf-8")
+                self.assertEqual(self.giorno("20261223"), "abcd")
+
+    def test_con_un_passaggio_corto_al_giorno_il_giro_si_chiude_nei_giorni_promessi(self):
+        for numero in range(60):
+            self.foglio(f"test_n{numero:02}.py")  # con a, b, c, d sono 64: dieci al giorno bastano per sette giorni
+        primo = date(2026, 12, 1)
+        for passato in range(21):
+            self.foglio("test_nuovo.py", VERDE + f"# {passato}\n")  # e ogni giorno un foglio cambia
+            oggi = (primo + timedelta(days=passato)).strftime("%Y%m%d")
+            self.giorno(oggi, quanti=10)
+            self.assertEqual(self.righe, [])
+            limite = (primo + timedelta(days=passato - sentinella.GIORNI_PER_GIRO)).strftime("%Y%m%d")
+            if passato >= sentinella.GIORNI_PER_GIRO:
+                self.assertGreaterEqual(min(self.date_dei_fogli().values()), limite)
+        self.assertEqual(self.partiti, [])
+
+    def test_se_il_giro_non_si_chiude_nei_giorni_promessi_avvisa_una_volta(self):
+        self.giorno("20261201", quanti=1)  # gli altri tre non li ha guardati mai: per loro si conta da oggi
+        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto (13.0 su 12)"):
+            for giorno in range(2, 10):
+                self.giorno(f"202612{giorno:02}")
+                self.assertEqual(len(self.righe), 1, self.righe)  # solo «aspetto»: fino al settimo giorno va bene
+            self.assertEqual(self.partiti, [])
+            for giorno in (10, 11):
+                self.giorno(f"202612{giorno}")
+                self.assertIn("4 fogli di prove aspettano da più di 7 giorni", self.righe[0])
+        titolo, testo = notifica_mac.titolo_e_testo(self.partiti[0])
+        self.assertIn("NON riuscito: guardare tutte le prove", titolo)
+        self.assertIn("Tu: lascia il Mac acceso", testo)
+        self.assertEqual(len(self.partiti), 1)
+
+    def test_un_mac_spento_per_giorni_non_e_un_giro_troppo_lungo(self):
+        self.giorno("20261201")
+        self.assertEqual(self.giorno("20261220"), "abcd")
+        self.assertEqual((len(self.righe), self.partiti), (1, []))
 
 
 class NellaPulizia(unittest.TestCase):
