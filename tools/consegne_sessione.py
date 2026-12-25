@@ -13,6 +13,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from tools import workspace
+
 
 def _read_events(session_dir: Path) -> list[dict]:
     """Legge events.jsonl e restituisce lista di dizionari. Restituisce lista vuota se manca o è rotto."""
@@ -102,13 +104,7 @@ def _get_branch_from_worktree(worktree: Path) -> str | None:
     if not worktree.exists():
         return None
     try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-            cwd=worktree,
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
+        result = workspace.lancia_git(worktree, "rev-parse", "--abbrev-ref", "HEAD", text=True, timeout=5)
         if result.returncode == 0:
             branch = result.stdout.strip()
             if branch and branch != "HEAD":

@@ -62,6 +62,7 @@ from tools import rilancio
 from tools import unioni_stato
 from tools import sessioni_unite
 from tools import static_lookup, static_unico
+from tools import workspace
 from tools.sessioni_scartate import elenco
 from tools.sessione_unica_pagina import elenco_pagina
 
@@ -528,8 +529,7 @@ def llm_call(*, model: str, provider: str | None = None, seconds: float = 0.0, p
 
 def _git(worktree: str, *args: str) -> str:
     try:
-        return subprocess.run(["git", "-C", worktree, *args], capture_output=True, text=True,
-                              timeout=20).stdout
+        return workspace.lancia_git(Path(worktree), *args, text=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return ""
 
@@ -539,10 +539,12 @@ def _diff_info(worktree: str, old: str, new: str) -> dict:
     if not (worktree and old and new) or old == new:
         return {}
     files = []
-    for line in _git(worktree, "diff", "--numstat", old, new).splitlines():
+    # Fra due salvataggi git non entra nei depositi delle sottocartelle: se uno è andato avanti lo dice, in una riga.
+    depositi = ("--ignore-submodules=none", "--submodule=short")
+    for line in _git(worktree, "diff", "--numstat", *depositi, old, new).splitlines():
         added, removed, path = (line.split("\t", 2) + ["", ""])[:3]
         files.append({"path": path, "added": added, "removed": removed})
-    diff = _git(worktree, "diff", old, new)
+    diff = _git(worktree, "diff", *depositi, old, new)
     if len(diff) > DIFF_LIMIT:
         diff = diff[:DIFF_LIMIT] + "\n[… diff tagliato …]"
     return {"files": files, "diff": diff} if files or diff else {}

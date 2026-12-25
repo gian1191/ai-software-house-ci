@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from tools import ambiente_pulito, controlli_pubblici, limite_tempo, load_guard, recinto
+from tools import ambiente_pulito, controlli_pubblici, limite_tempo, load_guard, recinto, workspace
 
 CONTESTO = "Controlli sul nostro computer"
 MAX_DESCRIZIONE = 140
@@ -79,9 +79,13 @@ def bollino(sha: str, verde: bool, frase: str) -> dict:
             "description": frase[:MAX_DESCRIZIONE]}
 
 
-def _repo(progetto: Path, lancia) -> str | None:
-    r = lancia(["git", "-C", str(progetto), "remote", "get-url", "origin"], capture_output=True, text=True, check=False)
-    trovato = _REPO.search((r.stdout or "").strip()) if r.returncode == 0 else None
+def _git(progetto: Path, *args: str) -> str:
+    return workspace.lancia_git(progetto, *args, text=True).stdout.strip()
+
+
+def _repo(progetto: Path) -> str | None:
+    # Dice solo l'indirizzo, senza andare in rete, e conosce quelli abbreviati nella configurazione di git del computer.
+    trovato = _REPO.search(_git(progetto, "ls-remote", "--get-url", "origin"))
     return trovato[1] if trovato else None
 
 
@@ -93,20 +97,18 @@ def main(argv: list[str] | None = None, lancia=None, guardia=load_guard.slot) ->
         print("Uso: python -m tools.controlli_qui <cartella-del-progetto> [--senza-bollino]")
         return 2
     progetto = Path(args[0])
-    git = lancia or subprocess.run
     if not progetto.is_dir():
         print(f"La cartella «{progetto}» non esiste.")
         return 2
-    radice = git(["git", "-C", str(progetto), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False).stdout.strip()
+    radice = _git(progetto, "rev-parse", "--show-toplevel")
     if not senza and (not radice or Path(radice).resolve() != progetto.resolve()):
         print("Questa cartella non è la radice di un progetto git: niente bollino, per non scriverlo sul progetto sbagliato.")
         return 2
-    sporco = git(["git", "-C", str(progetto), "status", "--porcelain"], capture_output=True, text=True, check=False).stdout.strip()
-    if sporco and not senza:
-        print("Ci sono modifiche non salvate nel commit: niente bollino, perché le prove non sarebbero quelle del commit.")
+    if not senza and not workspace.tutto_salvato(progetto):
+        print("Ci sono modifiche non salvate nel commit, o git non sa dirlo: niente bollino, perché le prove non sarebbero quelle del commit.")
         return 2
-    sha = git(["git", "-C", str(progetto), "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
-    repo = _repo(progetto, git)
+    sha = _git(progetto, "rev-parse", "HEAD")
+    repo = _repo(progetto)
     if repo and repo.lower() == REPO_COPIA:
         print("Questo è il progetto pubblico di copia: qui non lavoro.")
         return 2
@@ -123,7 +125,7 @@ def main(argv: list[str] | None = None, lancia=None, guardia=load_guard.slot) ->
     if senza:
         return 0 if verde else 1
     b = bollino(sha, verde, frase)
-    r = git(["gh", "api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={b['state']}",
+    r = (lancia or subprocess.run)(["gh", "api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={b['state']}",
              "-f", f"context={b['context']}", "-f", f"description={b['description']}"],
             capture_output=True, text=True, check=False)
     if r.returncode != 0:
