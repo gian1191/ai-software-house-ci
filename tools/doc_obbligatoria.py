@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 ESTENSIONI = (".py", ".js", ".sh")
 ESCLUSI = ("tests/", "docs/", "runs/", "work/", "tools/hooks/")
@@ -78,8 +79,10 @@ def leggi_segno(messaggio: str) -> str | None:
 
 def _git(argomenti: list[str], cwd: str | None = None) -> str | None:
     """L'uscita di git, o None se non risponde."""
+    from tools import workspace  # solo quando serve: i guardiani di Claude caricano questo modulo a ogni comando
+
     try:
-        esito = subprocess.run(["git", *argomenti], cwd=cwd, capture_output=True, text=True, timeout=30, check=False)
+        esito = workspace.lancia_git(Path(cwd or "."), *argomenti, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return esito.stdout if esito.returncode == 0 else None

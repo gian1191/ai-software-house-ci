@@ -21,8 +21,10 @@ from pathlib import Path
 from unittest import mock
 
 from tests.test_git_annidato import CHIAVE_FINTA, Cantiere, _git, _premessa_possibile
-from tools import (copertura_righe_nuove, file_vietati, land_checks, qa_tools, sonar_copertura, sovrapposizioni, test_mirati,
-                   unione_giudizio, workspace)
+from tools import (archivio_lavoro, consegne_sessione, controlli_qui, copertura_righe_nuove, doc_obbligatoria, file_nuovo_sessione,
+                   file_vietati, land_checks, project_config, pulizia_sessioni_archivia, qa_tools, ricrea_cartella_lavoro,
+                   sintassi_rotta, sonar_copertura, sovrapposizioni, test_mirati, tetto_runs, unione_giudizio, visual_office,
+                   workspace)
 
 RAMO = "ai/lavoro"
 DIFESE = ("core.fsmonitor=", f"core.hooksPath={os.devnull}", "diff.ignoreSubmodules=all")
@@ -189,6 +191,187 @@ class TestAttrezziVicinoAiProgetti(LavoroConSpie):
                     with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(personale)}), self.osserva_git(senza_chiavi=False):
                         self.assertEqual(qa_tools._github_repo(contesto).full_name, "io/p")
                     shutil.rmtree(self.base / "testimone")
+        self.assert_spia_ferma()
+
+
+class TestUltimeParti(LavoroConSpie):
+    """K96g: le undici parti rimaste. Con le difese accese un progetto normale riceve le risposte di prima."""
+
+    def no_di_git(self, *solo: str):
+        """Dentro il blocco git dice di no (a tutto, o solo ai comandi scritti qui)."""
+        vero = workspace.lancia_git
+
+        def lancia(cartella, *args, **opzioni):
+            if not solo or set(solo) & set(args):
+                return subprocess.CompletedProcess(args, 128, *(("", "no") if opzioni.get("text") else (b"", b"no")))
+            return vero(cartella, *args, **opzioni)
+        return mock.patch.object(workspace, "lancia_git", side_effect=lancia)
+
+    def manda_avanti(self, nome: str) -> None:
+        """Un salvataggio in più dentro un deposito di una sottocartella."""
+        _git(self.lavoro / nome, "commit", "-q", "--allow-empty", "-m", "avanti")
+
+    def salva_i_depositi(self) -> None:
+        """Il file cambiato dentro uno dei due depositi torna com'era."""
+        (self.lavoro / "tests/dati1/f.txt").write_text("1\n", encoding="utf-8")
+        _git(self.lavoro / "tests/dati1", "config", "--remove-section", "filter.spia")
+
+    def chiede_di_non_dirlo(self) -> None:
+        """Il progetto chiede a git di non dire niente di quei depositi: qui serve saperlo lo stesso."""
+        (self.progetto / ".gitmodules").write_text("".join(
+            f'[submodule "{n}"]\n\tpath = tests/dati{n}\n\turl = ./{n}\n\tignore = all\n' for n in (0, 1)), encoding="utf-8")
+
+    def test_sintassi_rotta(self):
+        conto, nuovo = self.lavoro / "tools" / "conto.py", self.lavoro / "nuovo.py"
+        for file in (conto, nuovo):
+            file.write_text("x = (\n", encoding="utf-8")
+        percorsi = ["tools/conto.py", "nuovo.py", "../fuori.py", "non-c-e.py"]
+        with self.osserva_git():
+            self.assertEqual(sintassi_rotta.azzera(self.lavoro, percorsi, "HEAD"), ["tools/conto.py", "nuovo.py"])
+        self.assertEqual(conto.read_text(encoding="utf-8"), "x = 1\ny = 2\n")
+        self.assertFalse(nuovo.exists(), "non c'era: si toglie")
+        self.assert_spia_ferma()
+
+    def test_sintassi_rotta_se_git_non_sa_rispondere_non_toglie_niente(self):
+        conto = self.lavoro / "tools" / "conto.py"
+        self.assertEqual(sintassi_rotta.azzera(self.lavoro, ["tools/conto.py"], "origin/non-c-e"), [])
+        for comando in ((), ("checkout",)):
+            with self.subTest(comando), self.no_di_git(*comando):
+                self.assertEqual(sintassi_rotta.azzera(self.lavoro, ["tools/conto.py"], "HEAD"), [])
+        self.assertTrue(conto.is_file())
+
+    def test_ricrea_cartella_lavoro(self):
+        nuova = self.base / "s2"
+        with self.osserva_git():
+            self.assertEqual(ricrea_cartella_lavoro.ricrea(self.progetto, nuova, "ai/pr-9"), "ricreata")
+            self.assertEqual(ricrea_cartella_lavoro.ricrea(self.progetto, nuova, "ai/pr-9"), "presente")
+            self.assertEqual(ricrea_cartella_lavoro.ricrea(self.progetto, self.base / "s3", "ai/non-c-e"), "ramo mancante")
+        self.assertTrue((nuova / "tools" / "conto.py").is_file())
+        self.assert_spia_ferma()
+
+    def test_archivio_lavoro(self):
+        cima = self.cima()
+        (self.lavoro / "nuovo.txt").write_text("non salvato\n", encoding="utf-8")
+        copia, errore = archivio_lavoro.fotografa(self.progetto, self.lavoro, cima)
+        self.assertEqual((copia, "altro repository" in errore), ("", True), "in uno dei due c'è un file cambiato: la copia lo perderebbe")
+        self.assert_spia_ferma()
+        self.salva_i_depositi()
+        self.spia.unlink(missing_ok=True)
+        with self.osserva_git(), mock.patch.object(workspace, "lancia_git", side_effect=workspace.lancia_git) as chiamate:
+            copia, errore = archivio_lavoro.fotografa(self.progetto, self.lavoro, cima)
+        aggiunte = [chiamata.args[1:] for chiamata in chiamate.call_args_list if "add" in chiamata.args]
+        self.assertEqual([sorted(voce for voce in args if voce.startswith(":(")) for args in aggiunte],
+                         [[f":(exclude,literal)tests/dati{n}" for n in (0, 1)]], "nei due depositi «git add» non entra")
+        # Prima della domanda qui sotto: quella è di git senza difese, che leggendo l'indice può far partire la spia da solo.
+        self.assert_spia_ferma()
+        self.assertEqual(errore, "")
+        self.assertEqual(_git(self.progetto, "diff-tree", "-r", "--name-status", cima, copia), "A\tnuovo.txt\n",
+                         "i due depositi fermi al loro posto restano com'erano")
+
+    def test_archivio_lavoro_con_un_deposito_che_non_sa_copiare(self):
+        cima, altro = self.cima(), ("", "nella cartella c'è un altro repository git, che non so copiare")
+        self.salva_i_depositi()
+        self.chiede_di_non_dirlo()
+        _git(self.lavoro, "rm", "-q", "--cached", "tests/dati1")
+        _git(self.lavoro, "commit", "-q", "-m", "senza dati1")
+        senza = self.cima()
+        self.spia.unlink(missing_ok=True)
+        self.assertEqual(archivio_lavoro.fotografa(self.progetto, self.lavoro, senza), altro)
+        self.assert_spia_ferma()
+        nuovo = self.deposito_nascosto("tests/dati2", filtro=True)
+        self.spia.unlink(missing_ok=True)
+        with self.osserva_git():
+            self.assertEqual(archivio_lavoro.fotografa(self.progetto, self.lavoro, cima), altro)
+        self.assert_spia_ferma()
+        shutil.rmtree(nuovo)
+        self.manda_avanti("tests/dati0")
+        self.spia.unlink(missing_ok=True)
+        self.assertEqual(archivio_lavoro.fotografa(self.progetto, self.lavoro, cima), altro, "è andato avanti: la copia lo perderebbe")
+        self.assert_spia_ferma()
+
+    def test_pulizia_sessioni_archivia(self):
+        """Nella patch di un ramo c'è anche un deposito andato avanti: senza, rimessa sulla base non darebbe lo stesso lavoro."""
+        cwd, cima = self.progetto, self.cima()
+        self.chiede_di_non_dirlo()
+        for riga in ("sviluppo", "main"):
+            _git(cwd, "update-ref", f"refs/remotes/origin/{riga}", "main")
+        with self.osserva_git():
+            self.assertEqual(pulizia_sessioni_archivia._salva_patch(cwd, "s1", cima), "")
+            self.assertEqual(pulizia_sessioni_archivia._leggi_ramo(cwd, f"origin/{RAMO}")("tools/conto.py"), "x = 1\ny = 2\n")
+        patch = (cwd / "runs/pulizia-archivio-patch/s1.patch").read_text(encoding="utf-8")
+        self.assertIn("+y = 2", patch)
+        self.assertEqual(patch.count("+Subproject commit"), 2)
+        self.assert_spia_ferma()
+
+    def test_consegne_sessione(self):
+        with self.osserva_git():
+            self.assertEqual(consegne_sessione._get_branch_from_worktree(self.lavoro), "ai-house/s1")
+        self.assert_spia_ferma()
+
+    def test_file_nuovo_sessione(self):
+        with self.osserva_git():
+            nuovi = [creato for percorso, base in (("tools/conto.py", self.partenza), ("a.py", self.partenza), ("a.py", "non-c-e"))
+                     if (creato := file_nuovo_sessione.creato_dalla_sessione(self.lavoro, percorso, base))]
+        self.assertEqual(nuovi, [True], "nuovo è solo il primo; se git non sa dire com'era la base, un file non è nuovo")
+        self.assert_spia_ferma()
+
+    def test_doc_obbligatoria(self):
+        with self.osserva_git():
+            self.assertEqual(doc_obbligatoria._git(["diff", "--name-only", f"{self.partenza}...HEAD", "--", "tools"], str(self.lavoro)),
+                             "tools/conto.py\n")
+            self.assertIsNone(doc_obbligatoria._git(["log", "non-c-e"], str(self.lavoro)))
+        self.assert_spia_ferma()
+        with contextlib.chdir(self.lavoro):
+            self.assertEqual(doc_obbligatoria._git(["rev-parse", "HEAD"]), self.cima() + "\n", "senza cartella vale quella di adesso")
+        with mock.patch.object(workspace, "lancia_git", side_effect=workspace.GitTroppoLungo("troppo lungo")):
+            self.assertIsNone(doc_obbligatoria._git(["log"], str(self.lavoro)))
+
+    def test_visual_office(self):
+        cima = self.cima()
+        with self.osserva_git():
+            visto = visual_office._diff_info(str(self.lavoro), self.partenza, cima)
+        self.assertEqual([file["path"] for file in visto["files"]], ["tests/dati0", "tests/dati1", "tools/conto.py"])
+        self.assertIn("+y = 2", visto["diff"])
+        self.assertEqual(visto["diff"].count("+Subproject commit"), 2)
+        self.assertEqual(visual_office._git(str(self.lavoro / "non-c-e"), "status"), "")
+        self.assert_spia_ferma()
+
+    def test_tutto_salvato(self):
+        with self.osserva_git():
+            self.assertFalse(workspace.tutto_salvato(self.lavoro), "in un deposito di una sottocartella c'è un file cambiato")
+        self.assert_spia_ferma()
+        self.salva_i_depositi()
+        self.assertTrue(workspace.tutto_salvato(self.lavoro))
+        self.assertTrue(tetto_runs.worktree_senza_perdite(self.lavoro, self.progetto))
+        for comando in ("status", "-s"):  # «-s»: l'elenco dei file con il loro modo
+            with self.subTest(comando), self.no_di_git(comando):
+                self.assertFalse(workspace.tutto_salvato(self.lavoro), "git non sa dirlo: non è un sì")
+        with mock.patch.object(workspace, "lancia_git", side_effect=OSError("git non parte")):
+            self.assertFalse(workspace.tutto_salvato(self.lavoro))
+            self.assertFalse(tetto_runs.worktree_senza_perdite(self.lavoro, self.progetto))
+            self.assertEqual(tetto_runs._git(self.lavoro, "status").returncode, 127)
+        (self.lavoro / "nuovo.txt").write_text("x\n", encoding="utf-8")
+        self.assertFalse(workspace.tutto_salvato(self.lavoro))
+        _git(self.lavoro, "config", "status.showUntrackedFiles", "no")
+        self.assertFalse(workspace.tutto_salvato(self.lavoro), "il progetto chiede di non dirlo: qui serve saperlo lo stesso")
+
+    def test_tutto_salvato_con_il_deposito_di_una_sottocartella_rotto(self):
+        """Con un «.git» che non vale git risponde per il deposito di sopra: non è un sì, e non si gira in tondo."""
+        sotto = self.lavoro / "tests/dati1"
+        shutil.rmtree(sotto / ".git")
+        (sotto / ".git").mkdir()
+        self.assertFalse(workspace.tutto_salvato(self.lavoro))
+
+    def test_l_indirizzo_su_github(self):
+        """Anche se è scritto con un nome abbreviato, che sta nella configurazione del computer e non in quella del progetto."""
+        personale = self.base / "gitconfig"
+        personale.write_text('[url "https://github.com/"]\n\tinsteadOf = gh:\n', encoding="utf-8")
+        for indirizzo in ("git@" "github.com:io/p.git", "https://github.com/io/p", "gh:io/p"):
+            with self.subTest(indirizzo), mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(personale)}):
+                _git(self.progetto, "config", "remote.origin.url", indirizzo)
+                with self.osserva_git(senza_chiavi=False):
+                    self.assertEqual((project_config.github_repo(self.progetto), controlli_qui._repo(self.progetto)), ("io/p", "io/p"))
+                shutil.rmtree(self.base / "testimone")
         self.assert_spia_ferma()
 
 

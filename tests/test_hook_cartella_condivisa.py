@@ -1206,6 +1206,127 @@ class LanciatiDaUnAltro(unittest.TestCase):
         self.liberi(("cp $D/a.txt $D/b.txt 2>/dev/null",), cwd="/")  # nessun programma davanti: si legge solo come sempre
 
 
+# Ordine K96d. `@` è la cartella condivisa; ogni forma scrive lì dentro da qualunque cartella parta.
+SCRIVONO_LI = (
+    # il rinvio scritto accanto non è la destinazione
+    "cp a @/tools/x 2>/dev/null", "cp a @/tools/x < /dev/null", "cp a @/tools/x 2>/dev/null || true", "ln -s a @/tools/x 2>/dev/null",
+    "rsync -a a @/tools/x 2>/dev/null", "git -C @ 2>/dev/null commit -m x", "rm -rf @/tools>/dev/null",
+    # `install`
+    "install a @/tools/x", "install -m 755 a @/tools/x", "install a @/tools/x -m 755", "install -Dm 644 a @/tools/x", "install a @/tools/x -S .bak",
+    "install -t @/tools a", "install -t@/tools a", "install -Dt @/tools a", "install --target-directory=@/tools a", "install --target-directory @/tools a",
+    "install -d @/nuova", "install --directory /tmp/a @/nuova", "install -dm755 @/nuova", "install --dir @/nuova",
+    "sudo --user root install a @/tools/x",
+    # `$(…)` dopo uno spostamento parte da lì
+    "cd @ && echo $(git commit -m x)", "cd @ && echo `git commit -m x`", "cd @; X=$(touch tools/x)", 'cd @; X="$(touch tools/x)"',
+    "cd @ && echo $(echo $(git commit -m x))", "cd /usr; cd @; echo $(ls) $(touch x)", "bash -c 'cd @ && echo $(git commit -m x)'",
+    # le variabili di git in un testo dato a una shell
+    "echo 'GIT_DIR=@/.git git commit -m x' | bash", "bash <<< 'GIT_WORK_TREE=@ git checkout .'", "echo 'export GIT_DIR=@/.git; git commit -m x' | bash",
+    "echo 'sudo GIT_DIR=@/.git git commit -m x' | bash",
+    # quello che lancia `find`, `unshare --wd`
+    "find . -name x -exec cp {} @/tools/x \\;", "find . -exec ls {} \\; -exec touch @/tools/x \\;", "find /tmp -exec git -C @ commit -m x \\;",
+    "find . -name x -exec sudo --user root touch @/tools/x {} +", "unshare --wd @ touch x", "unshare -rw @ touch x", "unshare --wd=@ touch x",
+    "flock ~/l script -qc 'git -C @ commit' f",
+)
+# Davanti a un comando, da dentro la cartella condivisa.
+ALTRI_DAVANTI = (
+    "xargs --max-args 1", "xargs --max-procs 4", "xargs --delimiter ,", "xargs --max-a 1", "xargs --arg-file f", "ionice --class 3",
+    "ionice --class 3 --classdata 7", "stdbuf --output L", "stdbuf --o L", "chrt --sched-period 5 1", "arch -arch arm64",
+    "flock /tmp/l", "flock -w 5 /tmp/l", "flock --timeout 5 /tmp/l", "flock -- /tmp/l", "strace -f -o /tmp/s", "strace --output=/tmp/s", "watch", "watch -n 5", "watch -n5 -d",
+    "unshare -r", "sg gruppo", "taskset 1", "taskset -c 0,1", "taskset --cpu-list 0", "script -q /dev/null", "script -q /dev/null --", "sudo --user root flock /tmp/l",
+)
+CON_UN_TESTO = ("flock /tmp/l -c '{}'", "flock /tmp/l --command '{}'", "script -c '{}' /dev/null", "script -qc '{}'", "script --command '{}' f", "script --command='{}' f",
+                "script f -c '{}'", "watch '{}'", "watch -n 5 '{}'", "sg gruppo '{}'", "sg gruppo -c '{}'", "sg - gruppo '{}'", "O=-c; bash $O '{}'", "S=bash; $S -c '{}'", "S=bash; echo '{}' | $S")
+
+
+class FormeRimaste(unittest.TestCase):
+    """Ordine K96d: le forme di comando rimaste dopo G57e."""
+
+    fermati, liberi = LanciatiDaUnAltro.fermati, LanciatiDaUnAltro.liberi
+
+    def test_verso_la_cartella_condivisa(self):
+        for dove in (RADICE_FINTA + "/work/tema", "/tmp"):
+            self.fermati((comando.replace("@", RADICE_FINTA) for comando in SCRIVONO_LI), cwd=dove)
+
+    def test_le_stesse_verso_una_cartella_di_lavoro(self):
+        for dove in (RADICE_FINTA + "/work/tema", "/tmp"):
+            self.liberi((comando.replace("@", RADICE_FINTA + "/work/altro") for comando in SCRIVONO_LI if "WORK_TREE" not in comando), cwd=dove)
+
+    def test_il_rinvio_da_dentro(self):
+        self.fermati(("cp a tools/x > /dev/null", "git>/dev/null commit -m x", "git 2>/dev/null commit -m x", "git -C . 2>/dev/null commit -m x",
+                      "$V</dev/null touch x", 'cp a "$IGNOTA/b" > /dev/null'), cwd=RADICE_FINTA)
+        self.liberi(("cp a /tmp/b > /dev/null", "git 2>/dev/null status", "cat a 2>/dev/null", "bash script.sh > /dev/null"), cwd=RADICE_FINTA)
+
+    def test_un_percorso_che_non_si_legge_non_ferma_chi_e_fuori(self):
+        """`cp $D/a $D/b 2>/dev/null` da una cartella che contiene quella condivisa, o da una di lavoro in una riga che la nomina."""
+        self.liberi(("cp $D/a $D/b 2>/dev/null", "cp $D/script $D/b 2>/dev/null", "X=a; cp $X $D/b 2>/dev/null"), cwd="/casa")
+        self.liberi(("cp $D/a $D/b 2>/dev/null",), cwd=RADICE_FINTA + "/work")
+        self.fermati(("flock /tmp/l rm $D/a",), cwd="/casa")  # con un programma davanti resta la regola di G57e
+        self.liberi((f"ls {RADICE_FINTA}; cp a $D/b 2>/dev/null", f"cp {RADICE_FINTA}/tools/x $D/b 2>/dev/null", f"ls {RADICE_FINTA}; cd $D && X=$(git commit -m x)"))
+
+    def test_davanti_al_comando(self):
+        for davanti in ALTRI_DAVANTI:
+            self.fermati((f"{davanti} git commit -m x", f"{davanti} touch tools/x", f"{davanti} rm -rf tools"), cwd=RADICE_FINTA)
+            self.liberi((f"{davanti} git status", f"{davanti} ls tools"), cwd=RADICE_FINTA)
+            self.liberi((f"{davanti} git commit -m x", f"{davanti} touch tools/x"))
+
+    def test_un_testo_per_una_shell(self):
+        for forma in CON_UN_TESTO:
+            self.fermati((forma.format("touch tools/x"), forma.format("git commit -m x")), cwd=RADICE_FINTA)
+            self.liberi((forma.format("git status"), forma.format("ls tools")), cwd=RADICE_FINTA)
+            self.liberi((forma.format("touch tools/x"),))
+
+    def test_install_da_dentro(self):
+        self.fermati(("install a b", "install -m 755 a tools/b", "install -d tools/nuova", "install -S a b"), cwd=RADICE_FINTA)
+        self.liberi(("install -m 755 tools/x /usr/local/bin/x", "install -d /tmp/a", "install a", "install a tools/b /tmp/c", "npm install x", "pip install -r requirements.txt",
+                     "make install x", "brew install a b"), cwd=RADICE_FINTA)
+        self.liberi((f"install -S {RADICE_FINTA}/a b",))
+
+    def test_il_nome_in_una_variabile_o_in_maiuscole(self):
+        self.fermati(("G=git; $G commit -m x", "R='rm -rf'; $R tools", "GIT commit -m x", "/usr/bin/GIT commit -m x", "BASH -c 'touch x'"), cwd=RADICE_FINTA)
+        self.liberi(("G=git; $G status", "GIT log", 'echo "prima; Touch x"'), cwd=RADICE_FINTA)
+
+    def test_i_testi_fra_parentesi_restano_dove_partono(self):
+        self.liberi((f"cd {RADICE_FINTA} && cd work/tema && echo $(git commit -m x)", f"cd {RADICE_FINTA} && ls; cd /tmp; X=$(touch a)",
+                     f"cd {RADICE_FINTA} && echo $(git status) $(ls)", f"X=$(touch a); cd {RADICE_FINTA}; git status", "echo `` $()"), cwd="/tmp")
+
+    def test_tante_parentesi_una_dentro_l_altra(self):
+        for quante, prova in ((6, self.liberi), (8, self.fermati)):  # troppe: nel dubbio fermo
+            testo = "ls"
+            for n in range(quante):
+                testo = f"cd /tmp/{n}; echo $({testo})"
+            prova((testo,), cwd="/tmp")
+
+    def test_quello_che_lancia_find(self):
+        self.fermati(("find /tmp -exec touch x \\;", "find /tmp -name x -exec git commit -m x ';'"), cwd=RADICE_FINTA)
+        self.liberi(("find /tmp -name x -exec rm {} \\;", "find work/tema -name x -exec rm {} +", "find /tmp -execdir touch x \\;", "find . -exec grep -l x {} +",
+                     "find", "find . -exec", "echo -exec touch x"), cwd=RADICE_FINTA)
+        guardiano._carica_regola()
+        uno_dentro_l_altro = ["find", ".", "-exec"] * 5 + ["ls"]  # quelli di dentro li legge chi legge il primo: non due volte
+        self.assertEqual(list(guardiano._lanciati_da_find(uno_dentro_l_altro)), [(None, uno_dentro_l_altro[3:])])
+        self.liberi(("find . -name x -exec rm {} \\;", "find -name x -exec rm {} +"))
+
+    def test_le_variabili_di_git_non_date(self):
+        self.liberi(("echo 'GIT_DIR=/tmp/z/.git git commit -m x' | bash", f"echo 'GIT_DIR={RADICE_FINTA}/.git git status' | bash",
+                     f"ls {RADICE_FINTA}; echo 'git commit -m x; GIT_DIR=/tmp/z/.git git log' | bash"))
+        self.fermati((f"ls {RADICE_FINTA}; GIT_DIR=$GIT_DIR git commit -m x",))
+
+    def test_senza_comando(self):
+        self.liberi(("flock", "flock -n 9", "watch", "sg", "script", "script -c", "taskset -p 1234", "unshare --wd", "ls | xargs --max-args", "install"), cwd=RADICE_FINTA)
+
+    def test_quanto_ci_mette(self):
+        """Tanti testi dati a una shell nella stessa riga: con i rinvii non si rileggono una volta di più per ogni shell."""
+        guardiano._carica_regola()
+        with mock.patch.object(guardiano, "_in_arrivo", wraps=guardiano._in_arrivo) as letti:
+            self.liberi(("\n".join(f"echo 'ls {n}' | bash 2>&1" for n in range(30)),))
+        self.assertEqual(letti.call_count, 0)
+
+    def test_gli_altri_guardiani_non_cambiano(self):
+        """I due elenchi nuovi li legge solo la cartella condivisa: la regola dei comandi risponde come prima."""
+        guardiano._carica_regola()
+        self.assertEqual(guardiano.regola._senza_prefissi(["xargs", "--max-args", "1", "rm"]), ["1", "rm"])
+        self.assertFalse(set(guardiano.regola.PIU_LONTANI) & {*guardiano.regola.LONTANI, *guardiano.regola.LANCIATORI, *guardiano.comune.LANCIATORI})
+
+
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
         with tempfile.TemporaryDirectory() as tmp:

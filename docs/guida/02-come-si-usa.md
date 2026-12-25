@@ -84,6 +84,10 @@ In un caso la casa si ferma e te lo dice: quando i file del progetto devono pass
 La stessa regola vale per i controlli che la casa fa sul lavoro: quando guarda che cosa è cambiato, e quando rimette a posto
 un file che le avevi detto di non toccare. Se git non le sa rispondere, la casa si ferma e te lo dice. Non tira a indovinare.
 
+E vale in ogni altro momento: quando la casa rifà una cartella di lavoro, quando mette in archivio un lavoro vecchio, quando
+ti mostra le differenze nell'ufficio. Prima di togliere una cartella controlla che sia tutto salvato, anche nei progetti
+dentro le sottocartelle. Se non riesce a saperlo, la cartella resta dov'è.
+
 ## 2. Scrivere un ordine (--task)
 Ogni `--task` apre una sessione nuova. Sintassi:
 ```bash

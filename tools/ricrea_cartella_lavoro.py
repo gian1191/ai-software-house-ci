@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 
-def sana(cartella: Path, ramo: str, esegui) -> bool:
+def sana(cartella: Path, ramo: str, lancia) -> bool:
     """Git risponde nella cartella ed è sul ramo della sessione."""
-    r = esegui(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=cartella, capture_output=True, text=True)
+    r = lancia(cartella, "rev-parse", "--abbrev-ref", "HEAD", text=True)
     return r.returncode == 0 and (getattr(r, "stdout", "") or "").strip() == ramo
 
 
-def ricrea(progetto: Path, cartella: Path, ramo: str, esegui=subprocess.run) -> str:
-    """«presente», «ricreata», «ramo mancante» o «errore»."""
+def ricrea(progetto: Path, cartella: Path, ramo: str, lancia=None) -> str:
+    """«presente», «ricreata», «ramo mancante» o «errore».
+
+    `lancia` è workspace.lancia_git, anche se chi chiama non dice niente: rifacendo la cartella git scrive i file del progetto."""
+    if lancia is None:
+        from tools import workspace  # qui dentro: workspace carica questo modulo
+
+        lancia = workspace.lancia_git
+
     def git(*args: str):
-        return esegui(["git", *args], cwd=progetto, capture_output=True, text=True)
+        return lancia(progetto, *args, text=True)
 
     if (cartella / ".git").exists():
-        if sana(cartella, ramo, esegui):
+        if sana(cartella, ramo, lancia):
             return "presente"
         # Il file .git c'è ma punta a un registro sparito (es. .git/worktrees cancellato) o, peggio, al
         # registro di un'altra sessione (nome riusato): la cartella è rotta o sul ramo sbagliato.

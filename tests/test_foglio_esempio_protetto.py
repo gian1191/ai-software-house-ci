@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 import orchestrator as orch
+from tests.test_collegamento_minimo_pulito import percorsi_mancanti
 from tests.test_hook_cartella_condivisa import CasaFinta, evento_bash
 from tests.test_progetto_importato_foglio import FoglioFinto
 from tools import project_config, workspace
@@ -221,10 +222,11 @@ class ChiPuoCambiareIModelliTest(unittest.TestCase):
 
     def test_il_foglio_dei_permessi_non_li_lascia_aperti(self):
         """Una riga dichiarata resta per sempre: chi la usa, a lavoro finito la toglie."""
+        # Un modello che non c'è più è un nome sbagliato qui sopra; la copia pubblica non porta quelli fuori dal manifesto.
+        self.assertEqual(percorsi_mancanti("\n".join(MODELLI), project_config.HOUSE_DIR), [])
         dichiarati = usa_la_casa._leggi_dichiarati(str(project_config.HOUSE_DIR))
         for modello in MODELLI:
             with self.subTest(modello=modello):
-                self.assertTrue((project_config.HOUSE_DIR / modello).is_file())
                 self.assertIsNotNone(usa_la_casa.decidi("Edit", str(project_config.HOUSE_DIR / modello), dichiarati))
 
     def test_un_comando_che_lo_scrive_nella_casa_viene_fermato_e_le_letture_passano(self):

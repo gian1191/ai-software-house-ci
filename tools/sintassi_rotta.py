@@ -6,8 +6,9 @@ sul file rotto lo peggiorava; riscrivere da zero è più sicuro che rattoppare.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
+
+from tools import workspace
 
 _SINTASSI = re.compile(r"^(\S+\.py):\d+: errore di sintassi", re.MULTILINE)
 
@@ -36,19 +37,20 @@ def ripetuti(storico: list[set[str]], minimo: int = 2) -> list[str]:
 
 
 def azzera(worktree: Path, percorsi: list[str], base: str = "origin/main") -> list[str]:
-    """Rimette da `base` i file che vi esistono, toglie quelli nuovi. Restituisce i percorsi sistemati."""
+    """Rimette da `base` i file che vi esistono, toglie quelli nuovi. Restituisce i percorsi sistemati.
+
+    Se git non sa dire se un file c'era, il file resta com'è: il silenzio non vuol dire «è nuovo»."""
     fatti: list[str] = []
     radice = Path(worktree).resolve()
     for percorso in percorsi:
         destinazione = (radice / percorso).resolve()
         if not destinazione.is_relative_to(radice):
             continue  # percorso fuori dalla cartella di lavoro: mai toccarlo
-        in_base = subprocess.run(["git", "cat-file", "-e", f"{base}:{percorso}"], cwd=radice,
-                                 capture_output=True, check=False).returncode == 0
-        if in_base:
-            esito = subprocess.run(["git", "checkout", base, "--", percorso], cwd=radice,
-                                   capture_output=True, check=False)
-            if esito.returncode == 0:
+        in_base = workspace.lancia_git(radice, "ls-tree", "--name-only", base, "--", percorso)
+        if in_base.returncode != 0:
+            continue
+        if in_base.stdout.strip():
+            if workspace.lancia_git(radice, "checkout", base, "--", percorso).returncode == 0:
                 fatti.append(percorso)
         elif destinazione.is_file():
             destinazione.unlink()
