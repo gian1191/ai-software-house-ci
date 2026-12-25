@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook PreToolUse (Edit, Write, NotebookEdit, Agent): il codice lo scrive la casa; Agent chiede conferma."""
+"""Hook PreToolUse (Edit, Write, NotebookEdit, Agent): il codice lo scrive la casa, il foglio di esempio non si cambia; Agent chiede conferma."""
 import os
 import sys
 
@@ -10,6 +10,11 @@ ESTENSIONI_CODICE = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts"
                      ".html", ".htm")  # B57: confrontate in minuscolo
 CARTELLE_ESCLUSE = ("tests", "tools/hooks", ".claude", "runs", "docs")
 STRUMENTI_AGENTI = ("Agent", "Task")
+# K95h: non è codice, ma da qui nasce il foglio dei progetti. Conta il nome, in ogni cartella e con ogni maiuscola.
+FOGLIO_ESEMPIO = "house-config.example.json"
+MOTIVO_ESEMPIO = ("Da house-config.example.json la casa copia il foglio dei progetti nuovi: una sessione non lo cambia da sola. "
+                  "Leggerlo si può. Se serve cambiarlo, chiedi prima il sì a Titolare: poi il nome va dichiarato in "
+                  ".claude/collegamento-minimo.txt, con la data del suo sì, e tolto a lavoro finito.")
 
 
 def _in_cartella(percorso, cartella):
@@ -28,6 +33,8 @@ def decidi(nome_strumento, percorso, dichiarati):
         return ("chiedi", "Stai per far lavorare altri agenti Claude: serve davvero? Il lavoro va dato alla software house, Claude solo per coordinare.")
 
     nome = os.path.basename(percorso)
+    if nome.lower() == FOGLIO_ESEMPIO:
+        return None if any(d and _dichiarato(percorso, d) for d in dichiarati) else ("blocca", MOTIVO_ESEMPIO)
     if not percorso.lower().endswith(ESTENSIONI_CODICE) or nome.startswith("test_"):
         return None
     if any(_in_cartella(percorso, cartella) for cartella in CARTELLE_ESCLUSE):
