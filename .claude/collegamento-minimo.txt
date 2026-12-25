@@ -820,6 +820,8 @@ tools/load_guard.py
 tools/promozione_passi.py
 tools/stima_coda.py
 tools/fila_casa.py
+tools/mutazioni_tutte.py
+tools/promozione_verifica.py
 docs/architettura/05-qualita-e-rilascio.md
 docs/architettura/promozione-passi.md
 docs/guida/coda-e-blocchi.md

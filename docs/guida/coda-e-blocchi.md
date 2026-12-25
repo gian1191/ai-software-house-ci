@@ -12,5 +12,6 @@ Anche i lavori pesanti (tutte le prove, le ricerche, i video) aspettano il loro 
 - **La fila è una sola per tutto il computer.** Anche se il progetto è copiato in due cartelle, le due copie si vedono e una aspetta l'altra. Unica eccezione: se un programma non può scrivere nella cartella della fila, conta solo i suoi lavori e lo dice.
 - **Ti dice tra quanto parte,** quando lo sa, anche con il Python vecchio del Mac.
 - **L'avviso «In attesa» non si mescola** con quello che scrive il lavoro.
+- **Chi è già in fila non si aspetta da solo,** e la pubblicazione aspetta il suo turno anche a lungo. Se passano troppe ore si ferma e lo dice in parole semplici: basta riprovare più tardi.
 
 Non c'è nessuno da svegliare: l'attesa la fanno i programmi, non Claude.
