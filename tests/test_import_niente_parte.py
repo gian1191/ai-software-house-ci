@@ -549,7 +549,7 @@ class MessoDaParteTest(ConUnProgrammaDentro):
         vero = subprocess.run
 
         def solo_la_prima(comando, *args, **opzioni):
-            if "--list" in comando:
+            if {"--list", "--includes"} <= set(comando):  # la domanda sul foglio; quelle che la porta protetta fa da sé rispondono
                 raise subprocess.TimeoutExpired("git", 10)
             return vero(comando, *args, **opzioni)
 

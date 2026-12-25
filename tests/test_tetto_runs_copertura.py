@@ -32,13 +32,13 @@ class PesoErroriTest(unittest.TestCase):
 
 class GitFallitoTest(unittest.TestCase):
     def test_worktree_registrati_con_git_rotto_e_vuoto(self):
-        with mock.patch.object(tetto_runs.pulizia_automatica, "_run", return_value=_risposta(1)):
+        with mock.patch.object(tetto_runs, "_git", return_value=_risposta(1)):
             self.assertEqual(tetto_runs._worktree_registrati(Path(".")), set())
 
     def test_worktree_registrati_legge_i_percorsi(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = f"worktree {tmp}\nHEAD abc\n"
-            with mock.patch.object(tetto_runs.pulizia_automatica, "_run", return_value=_risposta(0, out)):
+            with mock.patch.object(tetto_runs, "_git", return_value=_risposta(0, out)):
                 self.assertEqual(tetto_runs._worktree_registrati(Path(".")), {Path(tmp).resolve()})
 
     def test_esegui_segnala_git_che_non_riesce_a_togliere(self):
@@ -46,7 +46,7 @@ class GitFallitoTest(unittest.TestCase):
             cartella = Path(tmp) / "wt"
             cartella.mkdir()
             with mock.patch.object(tetto_runs, "_worktree_registrati", return_value={cartella.resolve()}), \
-                    mock.patch.object(tetto_runs.pulizia_automatica, "_run", return_value=_risposta(1, "", "boom")):
+                    mock.patch.object(tetto_runs, "_git", return_value=_risposta(1, "", "boom")):
                 righe = tetto_runs.esegui([("motivo", cartella, 10)], Path(tmp))
             self.assertIn("Non ho potuto togliere wt", righe[0])
             self.assertIn("boom", righe[0])
@@ -56,7 +56,7 @@ class GitFallitoTest(unittest.TestCase):
             cartella = Path(tmp) / "wt"
             cartella.mkdir()
             with mock.patch.object(tetto_runs, "_worktree_registrati", return_value={cartella.resolve()}), \
-                    mock.patch.object(tetto_runs.pulizia_automatica, "_run", return_value=_risposta(1)):
+                    mock.patch.object(tetto_runs, "_git", return_value=_risposta(1)):
                 righe = tetto_runs.esegui([("motivo", cartella, 10)], Path(tmp))
             self.assertIn("git worktree remove non riuscito", righe[0])
 

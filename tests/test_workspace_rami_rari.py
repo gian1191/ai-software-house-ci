@@ -54,7 +54,7 @@ class WorktreeTest(unittest.TestCase):
             with mock.patch.object(ws.ricrea_cartella_lavoro, "sana", return_value=False), \
                     mock.patch.object(ws.ricrea_cartella_lavoro, "ricrea", side_effect=ricrea_davvero) as ricrea:
                 risultato = ws.prepare_worktree(repo, wt, "ai/x", "main")
-            ricrea.assert_called_once_with(repo, wt, "ai/x", ws._come_lancia_git)
+            ricrea.assert_called_once_with(repo, wt, "ai/x", ws.lancia_git)
             self.assertTrue(risultato["reused"])
 
 
