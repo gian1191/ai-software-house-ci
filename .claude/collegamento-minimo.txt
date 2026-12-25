@@ -785,6 +785,15 @@ docs/guida/hook-di-controllo.md
 tests/nel_recinto.py
 tests/test_import_niente_parte.py
 tests/test_import_progetto_storia.py
+# 24/12/2026 · sessione L419, ordine K95h · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/project_config.py
+tools/workspace.py
+tools/hooks/usa_la_casa.py
+docs/architettura/03-moduli-tools.md
+docs/architettura/06-configurazione-e-verifiche.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/02-come-si-usa.md
+docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L423, ordine G57d)
 tools/hooks/main_protetto.py
 docs/architettura/03-moduli-tools.md

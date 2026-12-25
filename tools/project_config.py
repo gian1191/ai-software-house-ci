@@ -6,7 +6,8 @@ che si riesce a dedurre dalla cartella: nome, descrizione, repository e branch g
 test, lint e typecheck, chiave Sonar. Quello che non si deduce resta vuoto (null), così il ciclo
 lo salta invece di usare i valori dell'esempio, che sono di Pianificatore.
 
-La casa ricorda l'impronta dei fogli creati da lei o approvati da Titolare (orchestrator.py --approva).
+La casa ricorda l'impronta dei fogli approvati da Titolare (orchestrator.py --approva) e di quelli creati da lei per un progetto
+che non ne aveva, se l'esempio è quello conosciuto. Un foglio rifatto con --force aspetta il suo sì.
 
 Solo libreria standard: lo usa anche scripts/import_project.sh, senza la .venv.
 
@@ -18,7 +19,6 @@ Uso:
 
 import argparse
 import configparser
-import copy
 import hashlib
 import ipaddress
 import itertools
@@ -40,6 +40,9 @@ from typing import NamedTuple, NoReturn
 
 HOUSE_DIR = Path(__file__).resolve().parent.parent
 EXAMPLE = HOUSE_DIR / "house-config.example.json"
+# K95h: l'impronta dell'esempio vero, che non chiede niente di delicato. Un foglio copiato da un esempio diverso non nasce
+# approvato. Chi cambia l'esempio lo rilegge voce per voce, lo dice nella richiesta e solo dopo scrive qui l'impronta nuova.
+ESEMPIO_CONOSCIUTO = "d5a8b149671d9ed949c3df5be29735b25edc9f19357c51b6d724b943634a627d"
 CONFIG_NAME = "house-config.json"
 APPROVATI = Path("runs", "fogli-approvati.json")  # nella casa: cartella del progetto → impronta del foglio approvato
 sys.path.append(str(HOUSE_DIR / "tools" / "hooks"))
@@ -281,9 +284,9 @@ def description(project: Path) -> str:
             or _readme_description(project))
 
 
-def infer_config(project: Path, repo: str | None = None) -> dict:
-    """La configurazione dell'esempio con le parti del progetto dedotte o azzerate."""
-    config = copy.deepcopy(_read_json(EXAMPLE))
+def infer_config(project: Path, repo: str | None = None, esempio: str | None = None) -> dict:
+    """La configurazione dell'esempio (`esempio`: il suo testo, se è già stato letto) con le parti del progetto dedotte o azzerate."""
+    config = _json(_safe_read(EXAMPLE) if esempio is None else esempio)
     cmds = commands(project)
     branch = base_branch(project)
     repo = repo or github_repo(project)
@@ -313,7 +316,8 @@ def impronta(contenuto: bytes) -> str:
 
 
 def segna_approvato(project: Path, contenuto: bytes, casa: Path) -> None:
-    """La casa ricorda questo foglio: lo ha scritto lei o Titolare ha detto sì. Se il foglio cambia non vale più."""
+    """La casa ricorda questo foglio: Titolare ha detto sì, o lo ha scritto lei dall'esempio conosciuto. Se il foglio cambia
+    non vale più."""
     ricordo = casa / APPROVATI
     ricordo.parent.mkdir(parents=True, exist_ok=True)
     provvisorio = ricordo.with_name(f"{ricordo.name}.{os.getpid()}")
@@ -712,19 +716,23 @@ def controlla(project: Path, pubblica: bool = False) -> None:
 
 
 def ensure_config(project: Path, repo: str | None = None, force: bool = False) -> dict | None:
-    """Scrive <progetto>/house-config.json se manca; restituisce la configurazione scritta, o None."""
+    """Scrive <progetto>/house-config.json se manca; restituisce la configurazione scritta, o None.
+
+    Il foglio nasce approvato solo se il progetto non ne aveva uno e l'esempio è quello conosciuto (K95h)."""
     path = project / CONFIG_NAME
     if path.is_symlink():  # anche verso un file che non esiste: scrivendo nascerebbe là
         copertura_nuovi.ferma(CONFIG_NAME)
     if path.exists() and not force:
         return None
-    config = infer_config(project, repo)
+    esempio = _safe_read(EXAMPLE)  # una lettura sola: si giudica proprio il testo che si copia
+    config = infer_config(project, repo, esempio)
     if copertura_nuovi.e_nuovo(project):  # progetto senza codice: nasce con la copertura al 100%
         copertura_nuovi.applica(project, config)
         copertura_notte.registra(project)
     contenuto = (json.dumps(config, indent=2, ensure_ascii=False) + "\n").encode()
     path.write_bytes(contenuto)
-    segna_approvato(project, contenuto, HOUSE_DIR)
+    if not force and impronta(esempio.encode()) == ESEMPIO_CONOSCIUTO:
+        segna_approvato(project, contenuto, HOUSE_DIR)
     return config
 
 

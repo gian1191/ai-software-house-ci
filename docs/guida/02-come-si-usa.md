@@ -27,7 +27,11 @@ La configurazione `house-config.json` nel progetto viene creata automaticamente 
 **Il tuo sì al foglio di un progetto.** Quel foglio può averlo scritto un altro. Per questo la casa non segue da sola le
 richieste delicate: pubblicare, usare Claude, spegnere un controllo, usare il simulatore. All'avvio ti dice quali sono e ti dà
 una riga da incollare nel Terminale. La riga ti mostra che cosa chiede il foglio: se ti va bene scrivi «sì». Lo fai una
-volta per progetto. Se il foglio cambia, la casa te lo richiede. Se il foglio l'ha creato la casa, il sì c'è già.
+volta per progetto. Se il foglio cambia, la casa te lo richiede. Se il progetto non
+aveva un foglio e lo crea la casa, il sì c'è già: la casa lo copia dal suo foglio di esempio, che non chiede niente di delicato.
+L'esempio è come il modulo in bianco di un ufficio: una sessione di Claude non lo può ritoccare di nascosto. Se un giorno il
+modulo cambia, o se fai rifare da capo il foglio di un progetto con `--force`, la casa aspetta il tuo sì prima di seguire le
+richieste delicate.
 La casa ti chiede il sì solo per cose scritte in quel foglio. Il suo nome, il suo posto su GitHub e la sua chiave di Sonar
 non li presta a un altro progetto. Per pubblicare un progetto, scrivilo nel foglio di quel
 progetto: accenderlo nel foglio della casa non basta. Un progetto senza foglio non pubblica.
