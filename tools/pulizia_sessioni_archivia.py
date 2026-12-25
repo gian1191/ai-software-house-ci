@@ -21,7 +21,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from tools import (percorso_sicuro, pulizia_automatica, pulizia_fila, pulizia_sessioni_inutili, rimetti_non_pronti,
-                   sessione_unica_togli, sessioni_superate, sessioni_unite, spezzatore, spezzatore_tetto, stati_sessione)
+                   sessione_unica_togli, sessioni_superate, sessioni_unite, spezzatore, spezzatore_tetto, stati_sessione,
+                   workspace)
 from tools.fila_casa import nome_ordine
 from tools.percorsi_ordini import cartella_ordini
 from tools.ramo_base import ramo_base, riferimento
@@ -45,8 +46,9 @@ SUPERATA, SCARTATA, IN_FILA, RIMESSA = "superata", "scartata", "in fila", "rimes
 IN_ARCHIVIO = "in archivio"
 
 
-def _git(esegui, cwd: Path, *args: str, **extra):
-    return esegui(["git", *args], cwd=str(cwd), capture_output=True, text=True, **extra)
+def _git(cwd: Path, *args: str, voci: dict[str, str] | None = None):
+    """voci: variabili in più per questo solo git (un indice provvisorio)."""
+    return workspace.lancia_git(cwd, *args, voci=voci, text=True)
 
 
 def _testo(percorso: Path) -> str:
@@ -205,16 +207,15 @@ def intoccabile(info: dict, contesto: dict, vivo) -> bool:
     return bool(info.get("pid") and vivo(info["pid"])) or sessioni_superate.PREFISSO + nome in contesto["aperte"]
 
 
-def cartella_pulita(cwd: Path, nome: str, esegui) -> bool:
+def cartella_pulita(cwd: Path, nome: str) -> bool:
     """Vero se la cartella di lavoro non c'è, oppure è sul ramo della sessione e senza modifiche."""
     lavoro = cwd / "runs" / nome / "worktree"
     if not lavoro.is_dir():
         return True
-    testa = _git(esegui, lavoro, "rev-parse", "--abbrev-ref", "HEAD")
+    testa = _git(lavoro, "rev-parse", "--abbrev-ref", "HEAD")
     if testa.returncode != 0 or testa.stdout.strip() != sessioni_superate.PREFISSO + nome:
         return False
-    stato = _git(esegui, lavoro, "status", "--porcelain")
-    return stato.returncode == 0 and not stato.stdout.strip()
+    return workspace.tutto_salvato(lavoro)
 
 
 # --- registro ---
@@ -253,9 +254,9 @@ def gia_rimessi(runs: Path) -> set[str]:
 
 # --- archivio ---
 
-def _sul_remoto(esegui, cwd: Path, nome: str) -> str:
+def _sul_remoto(cwd: Path, nome: str) -> str:
     rif = f"refs/heads/{ARCHIVIO}{nome}"
-    esito = _git(esegui, cwd, "ls-remote", "origin", rif)
+    esito = _git(cwd, "ls-remote", "origin", rif)
     for riga in esito.stdout.splitlines() if esito.returncode == 0 else []:
         sha, _tab, trovato = riga.partition("\t")
         if trovato.strip() == rif:
@@ -263,71 +264,72 @@ def _sul_remoto(esegui, cwd: Path, nome: str) -> str:
     return ""
 
 
-def _patch_si_applica(esegui, cwd: Path, base: str, sha: str, patch: Path) -> bool:
+def _patch_si_applica(cwd: Path, base: str, sha: str, patch: Path) -> bool:
     """Applica la patch all'albero pulito di `base` (indice temporaneo) e controlla di riottenere l'albero del ramo."""
-    albero = _git(esegui, cwd, "rev-parse", f"{sha}^{{tree}}").stdout.strip()
+    albero = _git(cwd, "rev-parse", f"{sha}^{{tree}}").stdout.strip()
     with tempfile.TemporaryDirectory() as tmp:
-        ambiente = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "indice")}
-        if _git(esegui, cwd, "read-tree", base, env=ambiente).returncode != 0:
+        indice = {"GIT_INDEX_FILE": os.path.join(tmp, "indice")}
+        if _git(cwd, "read-tree", base, voci=indice).returncode != 0:
             return False
-        if patch.stat().st_size and _git(esegui, cwd, "apply", "--cached", "--whitespace=nowarn", str(patch),
-                                         env=ambiente).returncode != 0:
+        if patch.stat().st_size and _git(cwd, "apply", "--cached", "--whitespace=nowarn", str(patch),
+                                         voci=indice).returncode != 0:
             return False
-        rifatto = _git(esegui, cwd, "write-tree", env=ambiente)
+        rifatto = _git(cwd, "write-tree", voci=indice)
     return bool(albero) and rifatto.returncode == 0 and rifatto.stdout.strip() == albero
 
 
-def _salva_patch(esegui, cwd: Path, nome: str, sha: str) -> str:
+def _salva_patch(cwd: Path, nome: str, sha: str) -> str:
     """'' se la patch dal punto di partenza è salvata e si applica; altrimenti perché no."""
-    base = _git(esegui, cwd, "merge-base", riferimento(), sha)
+    base = _git(cwd, "merge-base", riferimento(), sha)
     if base.returncode != 0 or not base.stdout.strip():
         return f"non trovo il punto di partenza da {ramo_base()}"
     cartella = cwd / "runs" / "pulizia-archivio-patch"
     cartella.mkdir(parents=True, exist_ok=True)
     patch = (cartella / f"{nome}.patch").resolve()
-    diff = _git(esegui, cwd, "diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
-                f"--output={patch}", base.stdout.strip(), sha)
+    # «diff-tree» e non «diff»: anche un sottomodulo andato avanti deve stare nella patch, se no non si riapplica.
+    diff = _git(cwd, "diff-tree", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv",
+                "--ignore-submodules=none", "--submodule=short", f"--output={patch}", base.stdout.strip(), sha)
     if diff.returncode != 0 or not patch.is_file():
         return "non riesco a salvare la patch"
-    if not _patch_si_applica(esegui, cwd, base.stdout.strip(), sha, patch):
+    if not _patch_si_applica(cwd, base.stdout.strip(), sha, patch):
         return "la patch non si applica a un albero pulito"
     return ""
 
 
 def archivia(cwd: Path, nome: str, esegui=subprocess.run) -> tuple[str, str]:
     """(sha, '') se ramo e patch sono al sicuro e controllati; ('', perché) altrimenti. Non cancella niente."""
-    if not cartella_pulita(cwd, nome, esegui):
+    if not cartella_pulita(cwd, nome):
         from tools import archivio_lavoro
-        errore = archivio_lavoro.stacca(esegui, cwd, nome)
+        errore = archivio_lavoro.stacca(cwd, nome)
         if errore:
             return "", errore
     _rif, sha = pulizia_sessioni_inutili._punta_a(esegui, cwd, sessioni_superate.PREFISSO + nome)
     if not sha:
         return "", "non trovo il suo ramo"
-    errore = _salva_patch(esegui, cwd, nome, sha)
+    errore = _salva_patch(cwd, nome, sha)
     if errore:
         return "", errore
-    if _git(esegui, cwd, "push", "-q", "origin", f"{sha}:refs/heads/{ARCHIVIO}{nome}").returncode != 0:
+    if _git(cwd, "push", "-q", "origin", f"{sha}:refs/heads/{ARCHIVIO}{nome}").returncode != 0:
         return "", "non riesco a spingere il ramo di archivio"
-    if _sul_remoto(esegui, cwd, nome) != sha:
+    if _sul_remoto(cwd, nome) != sha:
         return "", "il ramo di archivio non risulta su origin"
     return sha, ""
 
 
-def togli(cwd: Path, voce: dict, oggi: str, esegui) -> str:
+def togli(cwd: Path, voce: dict, oggi: str) -> str:
     """Toglie worktree, cartella (nel cestino) e ramo locale. '' se fatto, altrimenti perché no."""
     nome = voce["session"]
     lavoro = cwd / "runs" / nome / "worktree"
-    if not cartella_pulita(cwd, nome, esegui):
+    if not cartella_pulita(cwd, nome):
         return "la cartella di lavoro non è più pulita"
-    if lavoro.is_dir() and _git(esegui, cwd, "worktree", "remove", str(lavoro)).returncode != 0:
+    if lavoro.is_dir() and _git(cwd, "worktree", "remove", str(lavoro)).returncode != 0:
         return "git non toglie la cartella di lavoro"
     if not sessione_unica_togli.sposta_nel_cestino(cwd / "runs", [voce], oggi):
         return "non trovo la cartella della sessione"
-    _git(esegui, cwd, "worktree", "prune")
+    _git(cwd, "worktree", "prune")
     ramo = sessioni_superate.PREFISSO + nome
-    if _git(esegui, cwd, "rev-parse", "--verify", "-q", f"refs/heads/{ramo}").returncode == 0:
-        _git(esegui, cwd, "branch", "-D", ramo)
+    if _git(cwd, "rev-parse", "--verify", "-q", f"refs/heads/{ramo}").returncode == 0:
+        _git(cwd, "branch", "-D", ramo)
     return ""
 
 
@@ -363,28 +365,28 @@ def da_scadere(voci: list[dict], oggi: str, pubblicato, tetto: int = TETTO_RAMI)
     return list(via.items())
 
 
-def _cancella_ramo(esegui, cwd: Path, voce: dict) -> bool:
+def _cancella_ramo(cwd: Path, voce: dict) -> bool:
     """Cancella origin/archivio/<sessione> solo se punta ancora al commit scritto nel registro."""
-    remoto = _sul_remoto(esegui, cwd, voce["sessione"])
+    remoto = _sul_remoto(cwd, voce["sessione"])
     if not remoto:
         return True
     if remoto != voce["commit"]:
         return False
-    return _git(esegui, cwd, "push", "-q", "origin", "--delete",
+    return _git(cwd, "push", "-q", "origin", "--delete",
                 f"refs/heads/{ARCHIVIO}{voce['sessione']}").returncode == 0
 
 
-def scadenze(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+def scadenze(cwd: Path, oggi: str, applica: bool) -> list[str]:
     runs = cwd / "runs"
     voci = leggi_registro(runs)
-    cartella, leggi = cartella_ordini(runs), _leggi_ramo(cwd, "origin/main", esegui)
+    cartella, leggi = cartella_ordini(runs), _leggi_ramo(cwd, "origin/main")
     righe = []
     for nome, perche in da_scadere(voci, oggi, lambda o: ordine_pubblicato(cartella, o, leggi)):
         if not applica:
             righe.append(f"Cancellerei il ramo {ARCHIVIO}{nome}: {perche}.")
             continue
         voce = next(v for v in voci if v["sessione"] == nome)
-        if _cancella_ramo(esegui, cwd, voce):
+        if _cancella_ramo(cwd, voce):
             voce["stato"] = f"ramo cancellato il {oggi}"
             righe.append(f"Cancello il ramo {ARCHIVIO}{nome}: {perche}.")
         else:
@@ -408,9 +410,10 @@ def rami_pr(cwd: Path, esegui, stato: str) -> set[str] | None:
         return None
 
 
-def _leggi_ramo(cwd: Path, rif: str, esegui):
+def _leggi_ramo(cwd: Path, rif: str, _esegui=None):
+    """_esegui non serve più: lo passa ancora archivio_destino_lavoro."""
     def leggi(percorso: str) -> str | None:
-        esito = _git(esegui, cwd, "show", f"{rif}:{percorso}")
+        esito = _git(cwd, "show", f"{rif}:{percorso}")
         return esito.stdout if esito.returncode == 0 else None
     return leggi
 
@@ -431,7 +434,7 @@ def candidate(cwd: Path, contesto: dict, adesso: float, esegui, vivo) -> list[di
         if not pulizia_sessioni_inutili._punta_a(esegui, cwd, sessioni_superate.PREFISSO + nome)[1]:
             continue  # senza ramo in questo repository: non è lavoro da archiviare qui
         voce = classifica(info, contesto, adesso)
-        if voce and voce["azione"] != "rilancia" and not cartella_pulita(cwd, nome, esegui):
+        if voce and voce["azione"] != "rilancia" and not cartella_pulita(cwd, nome):
             voce = dict(voce, motivo=voce["motivo"] + "; salvo prima le modifiche non salvate")
         if voce:
             voci.append(voce)
@@ -462,7 +465,7 @@ def _esegui_voce(cwd: Path, voce: dict, contesto: dict, oggi: str, esegui, spezz
         if resta:
             return resta
         _annota(runs, voce, sha, oggi)
-    errore = togli(cwd, voce, oggi, esegui)
+    errore = togli(cwd, voce, oggi)
     if errore:
         return f"Non tolgo la sessione {nome}: {errore}."
     ordine = voce["ordine"] or "sconosciuto"
@@ -500,7 +503,7 @@ def _contesto(cwd: Path, esegui, sommari, aperte: set[str], unite: set[str]) -> 
             "ordini": ordini_per_sessione(cartella),
             "righe_stato": _testo(cartella / "fila-stato.txt").splitlines(),
             "gia_rimessi": gia_rimessi(runs),
-            "leggi": _leggi_ramo(cwd, riferimento(), esegui)}
+            "leggi": _leggi_ramo(cwd, riferimento())}
 
 
 def passo(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run, sommari=None, adesso: float | None = None,
@@ -509,13 +512,13 @@ def passo(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run, so
     aperte, unite = rami_pr(cwd, esegui, "open"), rami_pr(cwd, esegui, "merged")
     if aperte is None or unite is None:
         return ["Non riesco a leggere le PR con gh: non archivio nessuna sessione."]
-    if _git(esegui, cwd, "fetch", "-q", "origin", "main", ramo_base()).returncode != 0:
+    if _git(cwd, "fetch", "-q", "origin", "main", ramo_base()).returncode != 0:
         return ["git fetch non riuscito: non archivio nessuna sessione."]
     contesto = _contesto(cwd, esegui, sommari, aperte, unite)
     adesso = time.time() if adesso is None else adesso
     righe = [_riga(cwd, v, contesto, oggi, applica, esegui, spezza)
              for v in candidate(cwd, contesto, adesso, esegui, vivo)]
-    righe += scadenze(cwd, oggi, applica, esegui)
+    righe += scadenze(cwd, oggi, applica)
     if applica and righe:
         (registra or (lambda r: pulizia_automatica.registra(cwd, r)))(righe)
     return righe
