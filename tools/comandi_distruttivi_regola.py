@@ -111,6 +111,25 @@ LONTANI = {
     "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n"}, "chrt": set(), "setsid": set(),
     "arch": set(), "busybox": set(), "toybox": set(), "builtin": set(), "coproc": set(), "noglob": set(), "nocorrect": set(),
 }
+# Le opzioni lunghe con il valore staccato (`xargs --max-args 1 …`) dei programmi qui sopra, valide anche accorciate. Le
+# legge solo la cartella condivisa, nella lettura che si aggiunge: per gli altri guardiani non cambia niente (K96d).
+OPZIONI_LUNGHE = {
+    "xargs": ("--arg-file", "--delimiter", "--max-args", "--max-chars", "--max-procs", "--process-slot-var"),
+    "ionice": ("--class", "--classdata"), "stdbuf": ("--input", "--output", "--error"), "arch": ("-arch",),
+    "chrt": ("--sched-runtime", "--sched-deadline", "--sched-period"),
+}
+# Altri programmi che lanciano un comando, solo per la cartella condivisa (K96d): (lettere con un valore, nomi lunghi con un
+# valore, quante parole prima del comando, le opzioni che scelgono la cartella, quelle con il testo di una shell).
+PIU_LONTANI = {
+    "flock": ("wE", ("--timeout", "--wait", "--conflict-exit-code"), 1, (), ()),
+    "script": ("cEIOBTmot", ("--command", "--echo", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format",
+                             "--output-limit"), 1, (), ("c", "--command")),
+    "sg": ("", (), 1, (), ()), "taskset": ("", (), 1, (), ()), "watch": ("nq", ("--interval", "--equexit"), 0, (), ()),
+    "strace": ("abeEIoOpPsSuUX", ("--attach", "--columns", "--env", "--output", "--string-limit", "--trace", "--user"), 0, (), ()),
+    "unshare": ("RwSG", ("--root", "--wd", "--setuid", "--setgid", "--map-user", "--map-group", "--map-users", "--map-groups",
+                         "--propagation", "--setgroups", "--monotonic", "--boottime"), 0, ("w", "--wd"), ()),
+}
+SEMPRE_UN_TESTO = {"sg", "watch"}  # il resto della riga, unito, è un testo per una shell
 PRIMA_UN_NUMERO = {"timeout", "gtimeout", "chrt"}  # prima del comando vogliono la durata o la precedenza
 FIND_LANCIA = {"-exec", "-execdir", "-ok", "-okdir"}
 SU_COMANDO = re.compile(r"-[abd-zA-Z]*c(.*)|--(?:c|session-c)[a-z]*(?:=(.*))?", re.S)

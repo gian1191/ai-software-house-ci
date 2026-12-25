@@ -819,6 +819,11 @@ tools/sovrapposizioni.py
 tools/workspace.py
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 25/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 25/12 ha risposto «Sì, solo per questo lavoro» alla scheda (sessione L432, ordine K96d)
+tools/hooks/cartella_condivisa.py
+tools/comandi_distruttivi_regola.py
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L436, ordine K96g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/archivio_lavoro.py
 tools/consegne_sessione.py
