@@ -910,6 +910,10 @@ class _Ricompone:
         self.pulito = re.sub(r"\\\n|[\"'\\]", "", comando)
         self.nomi_cambiati = NOMI_CAMBIATI.search(self.pulito)
         self.scrivono = {nome for nome, opzione in SCRIVE_CON_OPZIONE.items() if opzione.search(self.pulito)}
+        self.scrive_un_foglio = SCRIVE_UN_FOGLIO.search(self.pulito)
+        ultima = ULTIMA_PAROLA.search(self.pulito)
+        self.riusa_i_nomi = ultima or (PASSANO_I_NOMI.search(self.pulito) and (RIUSA_I_NOMI.search(self.pulito) or self.esegue_anche))
+        self.dice_i_nomi = ultima or DICE_I_NOMI.search(self.pulito)
         self.valori()
         self.cartelle()
 
@@ -1158,15 +1162,19 @@ class _Ricompone:
         """La parola va a un programma che legge, e non è il file dove finisce quello che stampa. Non basta il nome del
         programma se una sua opzione scrive, o se il comando può averlo cambiato."""
         prima = self.comando[max(parola.start() - 200, 0):parola.start()]
+        if self.scrive_un_foglio and ENTRA.search(prima):
+            return False  # `cat x < ricordo > /dev/stdin`: su Linux quella porta scrive nel ricordo
         if FRECCIA.search(prima) or (len(prima) == 200 and not prima.strip(" \t\\\n")) or self.nomi_cambiati:
             return False
-        return self.solo(parola.start(), SOLO_LETTURA) and not any(
-            nome.partition(" ")[0] in self.scrivono for nome in self.programmi(parola.start()))
+        programmi = self.programmi(parola.start())
+        if self.riusa_i_nomi and (self.dice_i_nomi or not programmi <= {"cat", "jq"}):
+            return False  # `ls ricordo > n; cp x $(cat n)`
+        return self.solo(parola.start(), SOLO_LETTURA) and not any(nome.partition(" ")[0] in self.scrivono for nome in programmi)
 
     def con_il_si(self):
         """K95f: il comando con `--approva`, `orchestrator` e `python` accanto alle parole che li scrivono a pezzi. Va chiamata
         per ultima: cambia il contesto."""
-        chiede = CASA_CHE_LAVORA.search(self.pulito) and (FORSE_CHIEDE.search(self.pulito) or "$'" in self.comando)
+        chiede = CHIEDE_IL_SI.search(self.pulito) or (CASA_CHE_LAVORA.search(self.pulito) and (FORSE_CHIEDE.search(self.pulito) or "$'" in self.comando))
         cercati = SI_A_PEZZI[:2] * bool(chiede) + SI_A_PEZZI[2:] * bool(DICE_SI.search(self.pulito))
         if not cercati:
             return self.comando
@@ -1647,7 +1655,7 @@ class _Testo:
 IL_RICORDO = re.compile(rf"(?:runs/)?{NOME_RICORDO}(?:\.json)?")
 # i pezzi della casa che segnano un sì, e l'opzione che lo chiede a Titolare (Python accetta anche il nome accorciato)
 DICE_SI = re.compile(r"\b(?:segna_approvato|approva_foglio|APPROVATI)\b")
-CHIEDE_IL_SI = re.compile(r"(?<![\w-])--a(?:p(?:p(?:r(?:o(?:va?)?)?)?)?)?(?![\w-])")
+CHIEDE_IL_SI = re.compile(r"(?:(?<![\w-])|(?<=[:\w]-))--a(?:p(?:p(?:r(?:o(?:va?)?)?)?)?)?(?![\w-])")
 LANCIA_PYTHON = re.compile(r"(?i)python|pypy|\b(?:uv|coverage|pipenv|poetry)\b")  # per il disco del Mac `PYTHON3` è lo stesso file
 # gli stessi nomi scritti a pezzi (`orch*.py`, `--$A`): che cosa scrivere accanto, quanti segni bastano, le forme intere
 A_PEZZI = re.compile(r"[$*?\[{]")
@@ -1655,16 +1663,33 @@ A_PEZZI = re.compile(r"[$*?\[{]")
 CASA_CHE_LAVORA = re.compile(r"(?i)orch|tor\b|\bor?c?[*?\[{$]")
 FORSE_CHIEDE = re.compile(CHIEDE_IL_SI.pattern + r"|(?<![\w-])-\S{0,20}[$*?\[{(`]|=-")
 SI_A_PEZZI = (("--approva ", 2, [f"--{'approva'[:n]}" for n in range(1, 8)]),
-              ("orchestrator ", 4, ["orchestrator.py", "orchestrator"]), ("python ", 4, ["python", "python3"]))
+              ("orchestrator ", 1, ["orchestrator.py", "orchestrator"]), ("python ", 4, ["python", "python3"]))  # `python3 o* --approva`
 LEGGONO = {"ls", "cat", "head", "tail", "wc", "stat", "du", "diff", "cmp", "jq", "cut", "sort", "uniq", "tr", "test", "[", "[[",
            "echo", "shasum", "sha256sum", "md5", "md5sum", "find", *GREP}
 # le opzioni con cui un programma che legge scrive, o ne lancia un altro
 FANNO_ALTRO = {"find": re.compile(r"-(?:exec|ok|delete|fprint|fls)"), "sort": re.compile(r"--?[A-Za-z]*o"),
-               "uniq": re.compile(r"[^-]|(?:-\Z)"), "rg": re.compile(r"--(?:pre|hostname-bin)\b")}
+               "uniq": re.compile(r"[^-]|(?:-\Z)"), "rg": re.compile(r"--(?:pre|hostname-bin)\b"),
+               "jobs": re.compile(r"-\w*x"), "history": re.compile(r"-\w*[aw]")}  # `jobs -x programma`, `history -w foglio`
 # lo stesso per chi legge un nome scritto a pezzi: `git show --output=…`, `git grep -O…`, `less -o …`, `file -C`, `rg --pre …`
 SCRIVE_CON_OPZIONE = {nome: re.compile(rf"(?<![\w-])(?:{opzioni})") for nome, opzioni in (
     ("git", r"--o(?:u|p|\W)|--ext-|-O"), ("less", r"-\w*[oOk]|--[lL]|\+"), ("file", r"-\w*C|--comp"), ("rg", r"--(?:pre|hostname-bin)\b"))}
 FRECCIA = re.compile(r">[|&]?!?(?:[ \t]|\\\n)*[\"']?\Z")  # `> `, `>| `, e `>! ` di zsh, anche con il nome sulla riga dopo
+ENTRA = re.compile(r"(?<!<)<(?:[ \t]|\\\n)*[\"']?\Z")  # `< foglio`: quello che si legge arriva da una porta, e da lì si può anche scrivere
+SCRIVE_UN_FOGLIO = re.compile(r">(?![ \t]*/dev/null\b|&[ \t]*[\d-])")
+PASSANO_I_NOMI = re.compile(SCRIVE_UN_FOGLIO.pattern + r"|(?<!\|)\|(?!\|)")
+# `sed` esegue quello che legge: `s|…|…|e` con qualunque confine, `e` da solo o dopo un indirizzo (`1 e`), `-f foglio`
+_FINE_DI_SED = r"[gpiImMw0-9]*e[gpiImMw0-9]*(?=[\s;}|&#)<>]|\Z)"
+_INDIRIZZO = r"[0-9,~+$! \t]*"
+_FINO_A = r"\bg?sed\b(?:(?!\bg?sed\b)[^\n])*"
+SED_ESEGUE = (rf"\bg?sed(?:[ \t]+-\S+)*[ \t]{_INDIRIZZO}{_FINE_DI_SED}|{_FINO_A}[ \t]-(?:-f|\w*f)|{_FINO_A}(?:\n(?:(?!\bg?sed\b)[^\n])*){{0,4}}(?:"
+              rf"[^\w\s.-]{_FINE_DI_SED}|(?:[;{{}}\n]|[ \t]--?[\w=]+|[/!][ \t]){_INDIRIZZO}{_FINE_DI_SED}|"
+              rf"(?<![A-Za-z_.-])s(?:(?P<confine>[\w.-])(?:(?:(?!(?P=confine))[^\n]){{0,300}}(?P=confine)){{2}}|[ \t][^\n]{{0,300}}[ \t]){_FINE_DI_SED})")
+# K95a: un comando può riprendere un nome che un altro ha stampato (`$(cat elenco)`, `sh elenco`); `cat` e `jq` stampano il testo, non il
+# nome, ma lo dicono in un errore e con `input_filename`
+RIUSA_I_NOMI = re.compile(r"[$<]\(|`|\b(?:chmod|xargs)\b|(?:/bin/|(?<![\w./-]))(?:ba|z|k|da)?sh(?![\w.-])|(?:^|[;&|\n({])[ \t]*(?:\.|source)[ \t]|"
+                          r"\bprint(?:(?!print)[^\n}>;|])*>|\bawk[ \t]+-\w*f|" + SED_ESEGUE)
+ULTIMA_PAROLA = re.compile(r"\$\{?_(?!\w)")  # `ls ricordo; cp x $_`
+DICE_I_NOMI = re.compile(r"input_|<<<|\bjq\b(?:(?!\bjq\b)[^\n;|&])*[ \t]-(?:-(?:null|arg)|\w*n)|2>(?![ \t]*/dev/null\b)|&>|>&|\|&")
 SOLO_COSI = re.compile(r"\S*python[0-9.]* -m json\.tool(?: [^\s-]\S*)?|sed -n [0-9]+(?:,[0-9]+)?p(?: [^\s-]\S*)?")  # leggono, scritti così
 TESTO_FERMO = re.compile(r"'[^']*'|\"[^\"$`\\]*\"|\$(?:HOME|PWD|CLAUDE_PROJECT_DIR)\b")
 SI_MUOVE = re.compile(r"[$`\\{}#]")  # segni con cui la shell mette altre parole, o apre una nota
@@ -1675,30 +1700,91 @@ CAMBIANO_I_NOMI = {"alias", "builtin", "command", "eval", "source", ".", "export
                    "readarray", "getopts", "getln", "vared", "zmodload", "zstyle", "zformat", "zparseopts", "setopt", "shopt",
                    "emulate", "fc", "r", "coproc", "repeat"}
 PRIMA_DEL_NOME = {"if", "then", "else", "elif", "while", "until", "do", "!", "time", "nocorrect", "noglob"}
+_ESEGUITI = r"(?:PS4|PROMPT4|LESS(?:OPEN|CLOSE)|(?:GIT_)?PAGER|GIT_EXTERNAL_DIFF)"  # valori che la shell o un programma esegue
 _STRADA = r"(?i:f|cd)?(?i:path)"  # `PATH`, e per zsh anche `path`: dove la shell cerca i programmi
 # `path[1]=…`, `functions[cat]=…`, `for PATH in …`, `printf -v PATH …`, `set -A path …`; con `set -a` ogni valore esce dalla shell
-CAMBIA_UN_NOME = re.compile(rf"\w+\[|{_STRADA}\+?=|(?:for|select|foreach) {_STRADA}\b|printf? -\w*v|"
+CAMBIA_UN_NOME = re.compile(rf"\w+\[|(?:{_STRADA}|{_ESEGUITI})\+?=|(?:for|select|foreach) (?:{_STRADA}|{_ESEGUITI})\b|printf? -\w*v|"
+                            r"(?:(?!\w\[).)*\w\[.*[$`]|"  # bash calcola `a[$(…)]` anche fra apici
                             r"set (?:.* )?(?:[-+]\w*[aAk]|(?i:all_?export|keyword)\b)", re.S)
 # le stesse cose cercate in tutto il comando, per quando il nome del ricordo è scritto a pezzi
-NOMI_CAMBIATI = re.compile(rf"(?<![\w$]){_STRADA}\+?=|\b(?:for|select|foreach)[ \t]+{_STRADA}\b|\bprintf?[ \t]+-\w*v|"
+NOMI_CAMBIATI = re.compile(rf"(?<![\w$])(?:{_STRADA}|{_ESEGUITI})\+?=|\b(?:for|select|foreach)[ \t]+(?:{_STRADA}|{_ESEGUITI})\b|"
+                           r"\bprintf?[ \t]+-\w*v|\w\[[^\]\[]*(?:\$\(|`)|"
                            r"(?<![\w$])\w+\[[^\]\n]{0,200}\]\+?=|[\w.-][ \t]*\([ \t]*\)|"
                            r"(?:^|[;&|\n({!]|\b(?:do|then|else|builtin|command|noglob|nocorrect)\b)[ \t]*"
                            r"(?:alias|eval|hash|enable|trap|autoload|functions?|zstyle|zformat|zparseopts|set[ \t]+-A)\b")
 SCRIVONO_NOTE = {"cat", "ls", "wc", "head", "tail", "echo", "cd", "mkdir", "git add", "git status", "git diff", "git log",
                  "gh pr create", "gh pr edit"}
+ELENCA = re.compile(r"\brg\b(?:(?!\brg\b)[^\n;|&])*[ \t]--files(?![\w-])")
+CON_UN_MESSAGGIO = {"git commit", "git push"}
+MESSAGGIO_CERTO = re.compile(r"(?P<apre>\"\$\(cat <<'(?P<fine>\w+)'\n)(?P<testo>(?:(?!(?P=fine)\n|.*\"\$\(cat <<).*\n)*)(?P<chiude>(?P=fine)\n\)\")")
 PARTE_DA_SOLO = re.compile("(?i)hook")  # un foglio che git lancia da sé, anche con `git status`
+FOGLI_DI_GIT = ("hooks", ".git", ".gitconfig", ".config")  # chi scrive qui dentro dice a git che cosa lanciare
+# le parole che `git push` può avere accanto a un messaggio: con altre (`--exec=…`) lancia un programma
+SPINGE = re.compile(r"-[ufqvnd]+|--(?:set-upstream|quiet|verbose|force|force-with-lease(?:=.*)?|tags|follow-tags|dry-run|no-verify|delete)|"
+                    r"(?!-)(?:(?!::).)+")
+OPZIONE_DI_GIT = re.compile(r"--(?:o(?!neline\Z)|e)|-O")  # `git log --output=…`, `--ext-diff`, anche accorciate
+PUO_ESSERE_OPZIONE = re.compile(r"(?:-[^=]*)?[*?\[]")  # un jolly che diventa un'opzione: un foglio può chiamarsi `--exec=…`
+# quello che chiude un blocco stampa tutto quello che c'è nel blocco: `done | xargs …`, `fi > elenco`; gli altri ripetono i nomi già detti
+CHIUDONO_IL_BLOCCO = {"done", "fi", "end"}  # `case` ha una parentesi: ferma già
+RIPETONO = CHIUDONO_IL_BLOCCO | {"set", "jobs", "history"}
 
 
 def _ricordo_libero(comando, cartella):
     """K95f: vero se il comando non scrive il ricordo dei sì e non dice sì al posto di Titolare."""
     testi = _varianti(comando)
     try:
-        letture = [_Ricompone(testo, cartella) for testo in testi]
-        testi |= {testo for lettura in letture for testo in (lettura.con_il_ricordo(), lettura.con_il_si())}
+        letture = {testo: _Ricompone(testo, cartella) for testo in testi}
+        corti = {_senza_messaggi_certi(testo) for testo in testi}
+        testi |= {lettura.con_il_ricordo() for lettura in letture.values()}
+        testi |= {(letture.get(testo) or _Ricompone(testo, cartella)).con_il_si() for testo in corti}
     except _TroppoLungo:
         return False
     return all(_solo_una_nota(testo) or (_nessuno_dice_si(testo) and (
-        _comando_libero(IL_RICORDO.sub(FOGLI, testo)) or _legge_il_ricordo(testo))) for testo in testi)
+        _comando_libero(_senza_il_ricordo(testo)) or _legge_il_ricordo(testo))) for testo in testi)
+
+
+def _senza_il_ricordo(comando):
+    """Il comando con il nome dei fogli delle revisioni al posto del ricordo. `rg --files ricordo` non cerca un testo: stampa il nome."""
+    return IL_RICORDO.sub(FOGLI, ELENCA.sub(r"\g<0> ''", comando))
+
+
+def _senza_messaggi_certi(comando):
+    """K95a: `git commit -m "$(cat <<'EOF' …)"` senza il messaggio, se è un messaggio e basta: per tutte le shell, anche il bash 3.2
+    del Mac, quel testo arriva solo a git o a gh, e nel comando non c'è altro che possa eseguirlo. Per saperlo gli si mette dentro
+    un nome protetto e si chiede alle due letture di K95b."""
+    senza = MESSAGGIO_CERTO.sub('"x"', comando)
+    if senza == comando:
+        return comando
+    altri = _comandi_della_shell(senza) or [(["?"], [], "")]
+    if SI_MUOVE.search(senza) or not all(_non_lo_lancia(grezze, porte) for grezze, porte, _ in altri):
+        return comando
+    segnato = MESSAGGIO_CERTO.sub(lambda m: f"{m['apre']}{FOGLI}\n{m['testo']}{FOGLI}\n{m['chiude']}", comando)
+    return senza if _comando_libero(segnato) else comando
+
+
+def _nome_intero(grezze):
+    """`git push`, `gh pr edit`, `cat`: il programma, con il sottocomando di git e di gh."""
+    return " ".join(grezze[:{"git": 2, "gh": 3}.get("".join(grezze[:1]), 1)])
+
+
+def _non_lo_lancia(grezze, porte):
+    """Accanto a un messaggio: un comando conosciuto, che non scrive fogli e non ha opzioni che scrivono o lanciano altro. Git tiene
+    il messaggio in un suo foglio, e da lì `git push --exec=…` lo può far partire."""
+    nome, parole = _nome_intero(grezze), [re.sub(r"[\"']", "", grezza) for grezza in grezze]
+    if nome not in {"", *SCRIVONO_NOTE, *CON_UN_MESSAGGIO} or _fogli_scritti(porte):
+        return False
+    if nome not in ("cat", "git add") and any(map(PUO_ESSERE_OPZIONE.match, parole)):
+        return False
+    if nome == "git push":
+        return all(map(SPINGE.fullmatch, parole[2:]))
+    return not any(map(OPZIONE_DI_GIT.match, parole))
+
+
+def _verso_git(grezze, porte):
+    """Il comando scrive, o entra, dove git tiene i suoi fogli, anche con un jolly: `cat > .git/h*/…`."""
+    strade = [*(grezze[1:] if grezze[:1] == ["cd"] else []), *_fogli_scritti(porte)]
+    pezzi = {pezzo for strada in strade for pezzo in re.sub(r"[\"']", "", strada).casefold().split("/")}
+    return any("[" in pezzo or fnmatch.fnmatchcase(foglio, pezzo) for foglio in FOGLI_DI_GIT for pezzo in pezzi)
 
 
 def _solo_una_nota(comando):
@@ -1714,7 +1800,7 @@ def _solo_una_nota(comando):
         return False
     comandi = _comandi_della_shell(fuori) or [(["?"], [], "")]
     return not PARTE_DA_SOLO.search(fuori) and all(
-        " ".join(grezze[:{"git": 2, "gh": 3}.get("".join(grezze[:1]), 1)]) in {"", *SCRIVONO_NOTE} for grezze, _, _ in comandi)
+        _nome_intero(grezze) in {"", *SCRIVONO_NOTE} and not _verso_git(grezze, porte) for grezze, porte, _ in comandi)
 
 
 def _nessuno_dice_si(comando):
@@ -1729,42 +1815,74 @@ def _nessuno_dice_si(comando):
 
 def _legge_il_ricordo(comando):
     """Vero se chi nomina il ricordo lo legge soltanto: programmi conosciuti, e niente che la shell metta al posto di altro."""
-    riceve = False  # quello che stampa chi ha letto il ricordo può essere il suo nome: chi lo riceve deve leggere e basta
+    letto = detto = riceve = nomi = False  # quello che stampa chi ha letto il ricordo può essere il suo nome: chi lo riceve deve leggere e basta
     for grezze, porte, dopo in _comandi_della_shell(comando) or [([], [], ")")]:
-        scritti = [*grezze, *(file for _, file, _ in porte)]
-        if dopo in ("(", ")") or any(SI_MUOVE.search(TESTO_FERMO.sub("", grezza)) for grezza in scritti):
-            return False
         parole = [re.sub(r"[\"']", "", grezza) for grezza in grezze] or [""]
-        if _cambia_un_nome(parole):
+        if dopo in ("(", ")") or _la_shell_mette_altro(grezze, porte) or _cambia_un_nome(parole, porte):
             return False
-        riceve = riceve or NOME_RICORDO in re.sub(r"[\"']", "", " ".join(scritti))
-        if riceve and not _lettore(parole, porte):
+        nominato = NOME_RICORDO in " ".join([*parole, *(re.sub(r"[\"']", "", file) for _, file, _ in porte)])
+        ripete = not (riceve or nominato) and letto and parole[0] in RIPETONO  # non riceve niente: si guarda solo dove va quello che ripete
+        riceve = riceve or nominato or ripete
+        nomi = nomi or not _da_il_testo(_chi_stampa(parole, detto), porte, dopo)
+        if riceve and not _lettore(parole, porte, nomi, ripete):
             return False
-        riceve = riceve and dopo in ("|", "|&")
+        letto |= riceve
+        detto |= riceve and nomi
+        riceve, nomi = (stato and dopo in ("|", "|&") for stato in (riceve, nomi))
     return True
 
 
-def _cambia_un_nome(parole):
-    """Dopo questo comando `cat` può essere un altro programma, o il nome del ricordo può servire a un altro comando."""
+def _la_shell_mette_altro(grezze, porte):
+    return any(SI_MUOVE.search(TESTO_FERMO.sub("", grezza)) for grezza in (*grezze, *(file for _, file, _ in porte)))
+
+
+def _chi_stampa(parole, detto):
+    """Alla fine di un blocco esce quello che si è stampato dentro: se nessuno ha detto il nome, il testo del ricordo, come con `cat`."""
+    return ["cat"] if parole[0] in CHIUDONO_IL_BLOCCO and not detto else parole
+
+
+def _cambia_un_nome(parole, porte):
+    """Dopo questo comando `cat` può essere un altro programma, o il nome del ricordo può servire a un altro comando. Dopo
+    `exec > foglio`, o dentro il `> foglio if …` di zsh, tutto quello che si stampa finisce lì."""
+    if _fogli_scritti(porta for porta in porte if {*parole[porta[2]:porta[2] + 1]} & {*APRONO, "foreach"}):
+        return True
     while parole and (parole[0] in PRIMA_DEL_NOME or parole[0][:1] == "-"):
         parole = parole[1:]  # `if read PATH`, `time -p read PATH`
+    if parole[:1] == ["exec"] and _fogli_scritti(porte):
+        return True
     return parole[:1] and (parole[0] in CAMBIANO_I_NOMI or CAMBIA_UN_NOME.match(" ".join(parole)))
 
 
-def _lettore(parole, porte):
+def _lettore(parole, porte, nomi, ripete):
     """Il comando legge e basta: un programma di LEGGONO, senza opzioni che scrivono. Quello che stampa può finire in un altro
-    foglio solo se è il testo del ricordo, non il suo nome: con un elenco di nomi un comando dopo può scriverci."""
-    scritti = [re.sub(r"[\"']", "", file) for segno, file, _ in porte if ">" in segno and not re.fullmatch(r"/dev/null|\d|-", file)]
+    foglio solo se è il testo del ricordo: con `nomi` potrebbe essere il suo nome, e un comando dopo può scriverci."""
+    scritti = _fogli_scritti(porte)
     if any(NOME_RICORDO in file or file[:1] in ("", "!") for file in scritti):
         return False  # per zsh `>! foglio` scrive in `foglio`
-    if scritti and parole[0] not in ("cat", "jq"):
+    if scritti and nomi:
         return False
     if parole[0] == "git":
         return bool(GIT_LETTURA.fullmatch(" ".join(parole)))
     altro = FANNO_ALTRO.get(parole[0])
     if altro and any(map(altro.match, parole[1:])):
         return False
-    return parole[0] in LEGGONO or bool(SOLO_COSI.fullmatch(" ".join(parole)))
+    return parole[0] in LEGGONO or bool(SOLO_COSI.fullmatch(" ".join(parole))) or ripete
+
+
+def _fogli_scritti(porte):
+    return [re.sub(r"[\"']", "", file) for segno, file, _ in porte if ">" in segno and not re.fullmatch(r"/dev/null|\d|-", file)]
+
+
+def _da_il_testo(parole, porte, dopo):
+    """`cat ricordo` e `jq . ricordo` stampano quello che c'è scritto nel ricordo, e solo quello. Non il suo nome (lo direbbe un
+    errore, o `input_filename`), non un testo dato con `<<<`. E se il foglio arriva da una porta (`<`), un'altra ci può scrivere."""
+    segni = "&" * (dopo == "|&") + "".join(segno for segno, file, _ in porte if file != "/dev/null")  # con `|&` passano anche gli errori
+    if re.search(r"<|&|2>", segni):
+        return False
+    if parole[0] != "jq":
+        return parole[0] == "cat"
+    altre = [parola for parola in parole[1:] if not re.fullmatch(r"-[acejrsCMS]+", parola)]
+    return not any(parola[:1] == "-" or "input" in parola for parola in altre) and NOME_RICORDO not in "".join(altre[:1])
 
 
 def da_evento(evento):

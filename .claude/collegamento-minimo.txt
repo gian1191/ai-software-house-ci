@@ -762,6 +762,10 @@ tools/workspace.py
 tools/oracle_posto.py
 docs/GUIDA_SEMPLICE.md
 docs/architettura/07-novita-reverse-e-controlli.md
+# 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 24/12 ha risposto «Sì, solo per questo lavoro» alla scheda (sessione L421, ordine K95a)
+tools/hooks/revisione_protetta.py
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 24/12/2026 · sessione L418, ordine S22c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tests/test_import_niente_parte.py
 tests/test_import_progetto_storia.py
@@ -775,3 +779,7 @@ docs/guida/02-come-si-usa.md
 tests/nel_recinto.py
 tests/test_import_niente_parte.py
 tests/test_import_progetto_storia.py
+# 24/12/2026 · sessione L427, ordine S26 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+.github/workflows/ci.yml
+docs/architettura/03-moduli-tools.md
+docs/guida/portiere-copia-pubblica.md
