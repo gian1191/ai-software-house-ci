@@ -676,6 +676,7 @@ class FullGraphTest(unittest.TestCase):
 
     def test_cycle_with_retry_then_approval(self):
         from langgraph.checkpoint.memory import MemorySaver
+        from tests.recinto_finto import senza_recinto_se_la_casa_e_provvisoria
 
         dev_replies = iter([
             "FILE: a.txt\n<<<<<<< SEARCH\nnon esiste\n=======\nx\n>>>>>>> REPLACE\n",
@@ -726,7 +727,7 @@ class FullGraphTest(unittest.TestCase):
             isolated = mock.patch.dict(os.environ, {"GITHUB_TOKEN": "", "GH_TOKEN": "", "SONAR_TOKEN": ""})
             no_model_classify = mock.patch.object(orch.router, "classify", return_value="semplice")
             try:
-                with isolated, no_model_classify:
+                with isolated, no_model_classify, senza_recinto_se_la_casa_e_provvisoria(orch.HOUSE_DIR):
                     app = orch.build_graph(config).compile(checkpointer=MemorySaver())
                     final = app.invoke(state, {"configurable": {"thread_id": "s-test"}})
             finally:

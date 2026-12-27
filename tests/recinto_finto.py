@@ -6,8 +6,10 @@ non lo lascia partire) la casa si rifiuta di far girare comandi: qui, solo per l
 lascia passare il comando così com'è, così le prove controllano il resto.
 Nei controlli di GitHub questo sostituto non deve servire mai: lo guarda tests/test_recinto_linux.py.
 """
+import contextlib
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests import nel_recinto
@@ -34,3 +36,20 @@ def senza_recinto_dove_manca():
     toppa = mock.patch.object(recinto, "comando", side_effect=_passante)
     toppa.start()
     unittest.addModuleCleanup(toppa.stop)
+
+
+def _in_una_provvisoria_comune(cartella) -> bool:
+    vera = Path(cartella).resolve()
+    comuni = [Path(c).resolve() for c in (*recinto.PROVVISORIE_COMUNI, *recinto.PROVVISORIE_COMUNI_LINUX)]
+    return any(comune == vera or comune in vera.parents for comune in comuni)
+
+
+def senza_recinto_se_la_casa_e_provvisoria(casa):
+    """Da usare con `with`, solo per una prova che fa girare nel recinto un programma della casa.
+
+    Prima di pubblicare, la casa prova i file in una copia dentro la cartella provvisoria in comune. Il recinto chiude
+    quella cartella (K43), e con lei la copia: i programmi della casa lì dentro non si trovano. Lì il comando passa
+    così com'è; in ogni altra cartella il recinto resta quello vero."""
+    if not _in_una_provvisoria_comune(casa):
+        return contextlib.nullcontext()
+    return mock.patch.object(recinto, "comando", side_effect=_passante)
