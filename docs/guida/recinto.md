@@ -54,7 +54,8 @@ nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le 
    Vale anche per le cartelle: una cartella che si chiama `.env` nel recinto si crea ma poi non si apre
    e non si cancella. Metti il segno prima di crearla, se no cadono anche le prove dopo.
    Ogni segno va scritto anche nell'elenco `SEGNATE` di `tests/test_segno_recinto_regola.py`: così, se qualcuno
-   ne toglie uno per sbaglio, la casa se ne accorge subito.
+   ne toglie uno per sbaglio, la casa se ne accorge subito. Se il salto sta in una funzione d'appoggio, le prove che
+   la usano con un nome da chiave vanno scritte in `SALTATE_DA_UN_APPOGGIO`, nello stesso foglio.
 3. **Non contare sul posto in cui gira la prova.** La cartella provvisoria può stare dentro una cartella `work/`,
    e `/tmp` è chiusa anche per la shell zsh.
 
@@ -84,6 +85,12 @@ La bilancia lavora dentro il recinto. Può rispondere tre cose.
 
 **La sentinella.** Ogni giorno la casa prova tutti i fogli di prova nel recinto, pochi per volta e solo quando il Mac
 è libero. Se uno cade e non ha il segno, ti avvisa quel giorno stesso.
+
+- **Prima i fogli nuovi.** Comincia da quelli appena nati o appena cambiati: sono i più a rischio.
+- **Poi riprende da dove era arrivata.** Se ieri il Mac era occupato e si è fermata a metà, oggi riparte dal foglio dopo.
+  Ha un registro con la data in cui ha guardato ogni foglio: `runs/sentinella-recinto.json`.
+- **Un giro intero dura al massimo 7 giorni.** Di solito basta un giorno. Se un foglio aspetta da più di 7 giorni
+  ti arriva un avviso: basta lasciare il Mac acceso e senza altri lavori per qualche ora.
 
 ## I pacchetti del progetto
 

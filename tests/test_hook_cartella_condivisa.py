@@ -521,7 +521,7 @@ class CartelleDiLavoroDellaCasa(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             vera = Path(os.path.realpath(tmp)) / "Ai-Software-House"
             (vera / "tools" / "hooks").mkdir(parents=True)
-            for nome in ("comandi_distruttivi_regola.py", "hooks/cartella_condivisa.py", "hooks/comune.py"):
+            for nome in ("comandi_distruttivi_regola.py", "hooks/cartella_condivisa.py", "hooks/comune.py", "hooks/usa_la_casa.py"):
                 shutil.copy(RADICE / "tools" / nome, vera / "tools" / nome)
             (vera / "tools" / "__init__.py").write_text("", encoding="utf-8")
             (vera / "tools" / "session_sync.sh").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -1325,6 +1325,689 @@ class FormeRimaste(unittest.TestCase):
         guardiano._carica_regola()
         self.assertEqual(guardiano.regola._senza_prefissi(["xargs", "--max-args", "1", "rm"]), ["1", "rm"])
         self.assertFalse(set(guardiano.regola.PIU_LONTANI) & {*guardiano.regola.LONTANI, *guardiano.regola.LANCIATORI, *guardiano.comune.LANCIATORI})
+
+
+# Ordine K98f: i comandi dati da una cartella di lavoro (`work/tema`). Si giudicano e basta: nessuno viene lanciato.
+FILE_DI_TITOLARE = ("orchestrator.py", "house-config.example.json", "templates/progetto_nuovo/claude_settings.json",
+                    "templates/progetto_nuovo/copertura.yml", "docs/avvio-servizi.plist.esempio", "tools/pulizia_tutta.plist.esempio")
+ALTRI_FILE = ("tools/a.py", "tests/test_a.py", "docs/a.md", "templates/office/office.js")
+SCRIVONO_I_MODELLI = (
+    "echo x > orchestrator.py",
+    "echo x >> ./orchestrator.py",
+    "echo x | tee orchestrator.py",
+    "sed -i 's/a/b/' orchestrator.py",
+    "sed -i '' 's/a/b/' orchestrator.py",
+    "sed -i.bak -e 's/a/b/' tools/a.py orchestrator.py",
+    "sed -Ei 's/a/b/' *.py",
+    "sed -n 'w orchestrator.py' /tmp/x",
+    "cp /tmp/orchestrator.py .",
+    "cp /tmp/x orchestrator.py",
+    "cp -t . /tmp/a /tmp/orchestrator.py",
+    "cp -r ../../../copia/. .",
+    "cp -r ~/copia/* .",
+    "rsync -a ~/copia/ ./",
+    "rsync -a /tmp/nonce/ .",
+    "mv /tmp/x orchestrator.py",
+    "mv orchestrator.py /tmp/x",
+    "mv templates /tmp/x",
+    "rm -rf templates",
+    "rm orchestrator.py",
+    "rm -f templates/progetto_nuovo/*",
+    "echo x > templates/progetto_nuovo/nuovo.json",
+    "cp /tmp/x templates/progetto_nuovo",
+    "cp /tmp/x templates/progetto_nuovo/",
+    "cp /tmp/x house-config.example.json",
+    "sed -i s/a/b/ docs/avvio-servizi.plist.esempio",
+    "cd templates && echo x > progetto_nuovo/copertura.yml",
+    "cd templates/progetto_nuovo && sed -i s/a/b/ copertura.yml",
+    'cd "$(git rev-parse --show-toplevel)" && sed -i s/a/b/ orchestrator.py',
+    'cd tools && cd "$(git rev-parse --show-toplevel)" && sed -i s/a/b/ orchestrator.py',
+    'cd tools && cp /tmp/x "$(git rev-parse --show-toplevel)/orchestrator.py"',
+    'for f in tools/a.py orchestrator.py; do sed -i s/a/b/ "$f"; done',
+    "for f in *.py; do sed -i s/a/b/ $f; done",
+    "for f in $(ls *.py); do sed -i s/a/b/ $f; done",
+    "F=orchestrator.py; echo x > $F",
+    "F=orch; echo x > ${F}estrator.py",
+    'F=$(ls orchestrator.py); sed -i s/a/b/ "$F"',
+    "ls orchestrator.py | xargs sed -i s/a/b/",
+    "ls *.py | xargs -I{} cp /tmp/x {}",
+    'echo orchestrator.py | while read f; do echo x > "$f"; done',
+    "find . -name orchestrator.py -exec sed -i s/a/b/ {} +",
+    "find . -name '*.py' -delete",
+    "find templates -type f -exec cp /tmp/x {} \\;",
+    'find . -name \'orch*\' -exec sh -c \'echo x > "$1"\' _ {} \\;',
+    "find . -name '*.yml' | xargs rm",
+    "bash -c 'echo x > orchestrator.py'",
+    "sudo -u io bash -c 'cp /tmp/x orchestrator.py'",
+    "timeout 5 sed -i s/a/b/ orchestrator.py",
+    "env X=1 cp /tmp/x orchestrator.py 2>/dev/null",
+    "X=$(cp /tmp/x orchestrator.py)",
+    'python3 -c "open(\'orchestrator.py\',\'w\').write(\'x\')"',
+    """python3 - <<'E'
+from pathlib import Path
+p = Path('orchestrator.py')
+s = p.read_text()
+p.write_text(s.replace('a', 'b'))
+E""",
+    """python3 - <<'E'
+import re
+def cambia(f, a, b):
+    s = open(f).read()
+    open(f, 'w').write(s.replace(a, b))
+cambia('orchestrator.py', 'a', 'b')
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+for f in ('tools/a.py', 'orchestrator.py'):
+    p = Path(f)
+    p.write_text(p.read_text().replace('a', 'b'))
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+for p in Path('.').glob('*.py'):
+    p.write_text('x')
+E""",
+    """python3 - orchestrator.py <<'E'
+import sys
+open(sys.argv[1], 'w').write('x')
+E""",
+    """python3 - <<'E'
+import shutil, os
+shutil.copy('/tmp/x', os.path.join('templates', 'progetto_nuovo', 'copertura.yml'))
+E""",
+    'python3 -c "import shutil; shutil.copy(\'/tmp/orchestrator.py\', \'.\')"',
+    'python3 -c "import shutil; shutil.rmtree(\'templates\')"',
+    'python3 -c "import subprocess; subprocess.run([\'sed\',\'-i\',\'s/a/b/\',\'orchestrator.py\'])"',
+    'python3 -c "import os; os.system(\'cp /tmp/x orchestrator.py\')"',
+    'python3 -c "import os; os.replace(\'/tmp/x\', \'orchestrator.py\')"',
+    """git apply <<'E'
+--- a/orchestrator.py
++++ b/orchestrator.py
+@@ -1 +1 @@
+-x
++y
+E""",
+    """patch -p1 <<'E'
+--- a/templates/progetto_nuovo/copertura.yml
++++ b/templates/progetto_nuovo/copertura.yml
+E""",
+    "patch orchestrator.py /tmp/x.diff",
+    "git mv -f tools/a.py orchestrator.py",
+    "git rm orchestrator.py",
+    "perl -pi -e 's/a/b/' orchestrator.py",
+    "sort -o orchestrator.py /tmp/x",
+    "curl -so orchestrator.py https://esempio.it/x",
+    "wget -qO orchestrator.py https://esempio.it/x",
+    "ln orchestrator.py /tmp/x",
+    "ln -s ../orchestrator.py tools/o.py",
+    "ln -sf /tmp/x orchestrator.py",
+    "cp -l orchestrator.py /tmp/x",
+    "dd if=/tmp/x of=orchestrator.py",
+    "truncate -s 0 orchestrator.py",
+    "gsed -i s/a/b/ orchestrator.py",
+    "awk -i inplace '{print}' orchestrator.py",
+    "echo x > ORCHESTRATOR.PY",
+    'echo x > "$X/orchestrator.py"; read X',
+    'cp /tmp/x "$1/orchestrator.py"',
+    "cd /non-c-e; echo x > orchestrator.py",
+    "(cd /tmp); echo x > orchestrator.py",
+    "cd /tmp || true; echo x > orchestrator.py",
+    "cd /tmp/non-c-e && true || echo x > orchestrator.py",
+    "echo x > ~/fuori/orchestrator.py",
+    "cd ~/fuori && echo x > orchestrator.py",
+    "echo x > ../../runs/s1/worktree/templates/progetto_nuovo/copertura.yml",
+    "install -m 644 /tmp/x orchestrator.py",
+    "cp --parents templates/progetto_nuovo/copertura.yml .",
+    "echo x >| orchestrator.py",
+    "echo x &> orchestrator.py",
+    'FILE=(orchestrator.py); sed -i s/a/b/ "${FILE[@]}"',
+    "git show HEAD~1:orchestrator.py > orchestrator.py",
+    "tee {orchestrator.py,tools/a.py} < /tmp/x",
+    "D=templates/progetto_nuovo; for f in a b; do cp /tmp/$f $D/$f; done",
+    'eval "echo x > orchestrator.py"',
+    """cat <<E > orchestrator.py
+x
+E""",
+    "{ echo a; echo b; } > orchestrator.py",
+    "cp /tmp/{orchestrator.py,b} .",
+    "mv orchestrator.py{,.bak}",
+    "cp orchestrator.py{.bak,}",
+    """uv run python - <<'E'
+open('orchestrator.py', 'w').write('x')
+E""",
+    'node -e "require(\'fs\').writeFileSync(\'orchestrator.py\', \'x\')"',
+    'ruby -e \'File.write("orchestrator.py", "x")\'',
+    'perl -e \'open(F, ">", "orchestrator.py"); print F 1\'',
+    "git archive HEAD~3 orchestrator.py | tar x",
+    "tar xf /tmp/a.tar templates/progetto_nuovo/copertura.yml",
+    'set -- orchestrator.py; sed -i s/a/b/ "$1"',
+    'cambia() { sed -i "s/a/b/" "$1"; }; cambia orchestrator.py',
+    """cambia() { for f in "$@"; do sed -i "s/a/b/" "$f"; done; }
+cambia tools/a.py orchestrator.py""",
+    "echo x >&orchestrator.py",
+    "echo x >orchestrator.py</dev/null",
+    "echo x >/tmp/a>orchestrator.py",
+    "ls orch* | xargs -I% sh -c 'echo x > orchestrator.py'",
+    'ls orch* | xargs sh -c \'sed -i s/a/b/ "$@"\' _',
+    "echo x > TEMPLATES/progetto_nuovo/x",
+    "cd ~/Ai-Software-House && echo x > work/tema/orchestrator.py",
+    "cd .. && echo x > tema/orchestrator.py",
+    "pushd tools && echo x > ../orchestrator.py",
+    "export F=$PWD/orchestrator.py; sed -i s/a/b/ $F",
+    "W=~/Ai-Software-House/work/tema; cp /tmp/x $W/orchestrator.py",
+    "W=~/Ai-Software-House/work/tema; cd $W; cp /tmp/x orchestrator.py",
+    ": > orchestrator.py",
+    "exec 3> orchestrator.py; echo x >&3",
+    """python3 -c "
+import re, pathlib
+p = pathlib.Path('orchestrator.py')
+t = re.sub('a', 'b', p.read_text())
+p.write_text(t)
+"
+""",
+    """python3 - <<'E'
+import json
+with open('templates/progetto_nuovo/claude_settings.json', 'r+') as f:
+    d = json.load(f)
+    json.dump(d, f)
+E""",
+    """python3 - <<'E'
+ROOT = '../tema/'
+for nome in ['orchestrator.py']:
+    with open(f'{ROOT}{nome}', 'w') as f:
+        f.write('x')
+E""",
+    """python3 - <<'E'
+import os
+os.chdir('templates')
+open('progetto_nuovo/copertura.yml', 'w').write('x')
+E""",
+    """python3 - <<'E'
+import fileinput
+for r in fileinput.input('orchestrator.py', inplace=True): print(r)
+E""",
+    "cp -- /tmp/x orchestrator.py",
+    "cp --target-directory . /tmp/orchestrator.py",
+    "echo x | sponge orchestrator.py",
+    "ed -s orchestrator.py < /tmp/x",
+    "link orchestrator.py /tmp/x",
+    'cp /tmp/x "$(pwd)/orchestrator.py"',
+    'echo x > "${F:-orchestrator.py}"',
+    """bash -c 'ls
+echo x > orchestrator.py'""",
+    "git --strana mv -f tools/a.py orchestrator.py",
+    """python3 - <<'E'
+open('orchestrator.py', 'w').write('x'
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+import os
+p: Path = Path.cwd() / 'orchestrator.py'
+with p.open('w') as f:
+    f.write('x')
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+open(str(Path('orchestrator.py').resolve()), 'w').write('x')
+E""",
+    """python3 - <<'E'
+import subprocess
+subprocess.run(['ls'])
+subprocess.run('echo x > orchestrator.py', shell=True)
+E""",
+    'python3 -c "open(\'orch\' + \'estrator.py\', \'w\').write(\'x\')"',
+    'python3 -c "n = \'estrator\'; open(f\'orch{n}.py\', \'w\').write(\'x\')"',
+    'python3 -c "from pathlib import Path; (Path(\'templates\') / \'progetto_nuovo\' / \'copertura.yml\').write_text(\'x\')"',
+    'python3 -c "from pathlib import Path; (Path.cwd() / (\'orch\' + \'estrator.py\')).write_text(\'x\')"',
+    'python3 -c "from pathlib import Path; [f.unlink() for f in Path().glob(\'orch*\')]"',
+    'python3 -c "from pathlib import Path; [f.unlink() for f in Path(\'templates\').rglob(\'*.yml\')]"',
+    'python3 -c "import glob, os; [os.remove(f) for f in sorted(glob.glob(\'orch*\'))]"',
+    'python3 -c "from pathlib import Path; Path(\'/tmp/x\').rename(\'orch\' + \'estrator.py\')"',
+    'python3 -c "from pathlib import Path; p: Path = Path(\'templates\', \'progetto_nuovo\'); (p / \'copertura.yml\').touch()"',
+    "cp --target-dir=. ~/copia/orchestrator.py",
+    "cp --target-directory . ~/copia/orchestrator.py",
+    "sed -i -- s/a/b/ orchestrator.py",
+    "rm -- orchestrator.py",
+    "mv -- /tmp/x orchestrator.py",
+    "sed -n -e 'w orchestrator.py' tools/a.py",
+    "rsync --remove-source-files orchestrator.py /tmp/",
+    "cd ~/copia && rsync -R orchestrator.py ~/Ai-Software-House/work/tema",
+    'cp ~/copia/orchestrator.py "$(pwd)"',
+    'cp ~/copia/orchestrator.py "$(git rev-parse --show-toplevel)"',
+    "cp ~/copia/orchestrator.py tools/a.py .",
+    'cd tools && echo x > "$(cat radice.txt)/orchestrator.py"',
+    'echo x > "$HOME/Ai-Software-House/work/tema/orchestrator.py"',
+    "find . -maxdepth 1 -type f -name 'orch*' -delete",
+    "find . -name '*.log' -prune -o -name 'orchestrator.py' -exec rm {} +",
+    "cd ~/copia && rsync -R templates/progetto_nuovo/copertura.yml ~/Ai-Software-House/work/tema",
+    "cd ~/copia && env -C ~/Ai-Software-House/work/tema rm orchestrator.py",
+    "find . -path './orch*' -delete",
+    "cp -r ~/copia/docs .",
+    "mv ~/copia/docs .",
+    "rsync -a ~/copia/docs .",
+    """python3 2>/dev/null <<'E'
+open('orch' + 'estrator.py', 'w').write('x')
+E""",
+    "grep -rl x . | xargs sed -i 's/x/y/'",
+    "grep -rl x --include='*.py' . | xargs sed -i 's/x/y/'",
+    "grep -rlZ --exclude-dir=.git -e x . | xargs -0 sed -i 's/x/y/'",
+    "grep -rlE 'x|zzz' . | xargs sed -i 's/x/y/'",
+    "grep -l x *.py | xargs sed -i 's/x/y/'",
+    "grep -rL zzz . | xargs sed -i 's/x/y/'",
+    'grep -rl "$CERCA" . | xargs sed -i \'s/x/y/\'',
+    'grep -rl x . | while read -r f; do sed -i \'s/x/y/\' "$f"; done',
+    "grep -rl x . | grep -v tests | xargs sed -i 's/x/y/'",
+    "grep -rl x . | grep '\\.py$' | xargs sed -i 's/x/y/'",
+    "sed -i 's/x/y/' $(grep -rl x .)",
+    'for f in $(grep -rl x .); do sed -i \'s/x/y/\' "$f"; done',
+    "git grep -l x | xargs sed -i 's/x/y/'",
+    "git grep -l x -- '*.py' | xargs sed -i 's/x/y/'",
+    "sed -i 's/x/y/' $(git grep -l x)",
+    "git ls-files | xargs sed -i 's/x/y/'",
+    "git ls-files '*.esempio' | xargs sed -i 's/x/y/'",
+    "cd tools && git -C .. ls-files '*.py' | sed 's,^,../,' | xargs sed -i 's/x/y/'",
+    "rg -l x | xargs sed -i 's/x/y/'",
+    "rg --files -g '*.yml' | xargs sed -i 's/x/y/'",
+    "fd -e py | xargs sed -i 's/x/y/'",
+    "fd orchestr | xargs rm",
+    'while read -r f; do sed -i \'s/x/y/\' "$f"; done < <(git ls-files \'*.py\')',
+    'while read -r f; do sed -i \'s/x/y/\' "$f"; done <<< "$(git ls-files \'*.py\')"',
+    "xargs sed -i s/x/y/ <<< orchestrator.py",
+    'xargs sed -i s/x/y/ <<< "tools/a.py orchestrator.py"',
+    'FILE=orchestrator.py; xargs sed -i s/x/y/ <<< "$FILE"',
+    """xargs -n1 sed -i s/x/y/ <<'E'
+tools/a.py
+orchestrator.py
+E""",
+    """cat <<'E' | xargs sed -i s/x/y/
+orchestrator.py
+E""",
+    """while read -r f; do sed -i s/x/y/ "$f"; done <<'E'
+tools/a.py
+orchestrator.py
+E""",
+    """while IFS= read -r f; do
+  sed -i s/x/y/ "$f"
+done <<-E
+	orchestrator.py
+	E""",
+    'FILE="orchestrator.py tools/a.py"; for f in $FILE; do sed -i s/x/y/ "$f"; done',
+    """FILE="tools/a.py
+orchestrator.py"
+for f in $FILE; do sed -i s/x/y/ "$f"; done""",
+    'FILE="tools/a.py orchestrator.py"; echo $FILE | xargs sed -i s/x/y/',
+    'FILE="tools/a.py orchestrator.py"; for f in $(echo $FILE); do sed -i s/x/y/ "$f"; done',
+    'FILE="tools/a.py orchestrator.py"; rm -f $FILE',
+    'for f in /tmp/nuovi/orchestrator.py; do cp "$f" "$(basename "$f")"; done',
+    'for f in /tmp/orchestrator.py.bak; do cp "$f" "$(basename "$f" .bak)"; done',
+    'f=templates/progetto_nuovo/altro.yml; cp /tmp/copertura.yml "$(dirname "$f")"',
+    'for f in *.py.bak; do mv "$f" "${f%.bak}"; done',
+    'f=orchestrator.py.nuovo.bak; mv "$f" "${f%%.nuovo*}"',
+    "f=/tmp/orchestrator.py; cp $f ./${f##*/}",
+    'f=a-orchestrator.py; cp $f "${f#*-}"',
+    'f=orchestrator.py.bak; mv "$f" "${f/.bak/}"',
+    """modifica() {
+  python3 - "$1" <<'E'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+open(p, 'w').write(s)
+E
+}
+modifica orchestrator.py""",
+    "sed -i 's/x(/y(/' $(grep -rlE 'x|(z)' .)",
+    "for f in $(grep -rlE 'x|(z)' . | head); do sed -i s/a/b/ $f; done",
+    "git ls-files | grep -vx orchestr | xargs sed -i 's/x/y/'",
+    "git ls-files | grep -vf /tmp/elenco | xargs sed -i 's/x/y/'",
+    'f=orchestrator.py.x.x; mv "$f" "${f%%.x*}"',
+    'f=tools/a/orchestrator.py; cp /tmp/x "${f##*/}"',
+)
+NON_LI_SCRIVONO = (
+    "cat orchestrator.py",
+    "cp orchestrator.py /tmp/x",
+    "cp orchestrator.py /tmp/",
+    "cp -r . /tmp/copia",
+    "cp -r templates /tmp/copia",
+    "sed -n 1,20p orchestrator.py > /tmp/pezzo.txt",
+    "sed -i 's/house-config.json/house-config.example.json/' docs/a.md",
+    "sed -i 's/a/b/' tools/a.py tests/test_a.py",
+    "sed -i s/a/b/ tools/*.py",
+    "grep -n x orchestrator.py | tee /tmp/x",
+    "python3 orchestrator.py --aiuto > /tmp/x 2>&1",
+    "python3 -m unittest tests.test_a 2>&1 | tail -3",
+    ".venv/bin/python -m tools.prove_di_regola",
+    'git add -A && git commit -m "Per: orchestrator.py; rm orchestrator.py > orchestrator.py" && git push -u origin ai/tema',
+    "git checkout -- orchestrator.py",
+    "git restore orchestrator.py",
+    "git merge origin/sviluppo",
+    "git rebase origin/sviluppo",
+    "git diff origin/sviluppo -- orchestrator.py > /tmp/x.diff",
+    "git apply tools/x.diff",
+    "git stash",
+    "find . -name '*.pyc' -delete",
+    "find . -name __pycache__ -type d -exec rm -rf {} +",
+    "find . -path ./work -prune -o -name '*.orig' -delete",
+    "find . -type d -empty -delete",
+    "find tests -name '*.py' | xargs sed -i s/a/b/",
+    "for f in $(find tests -name '*.py'); do sed -i s/a/b/ $f; done",
+    "find . -name '*.py' -exec grep -l x {} +",
+    "find . -name '*.py' -exec python3 -m py_compile {} \\;",
+    "find . -name '*.py' -exec cp {} /tmp/ \\;",
+    "rm -rf ../tema",
+    "rm -rf ~/Ai-Software-House/work/tema",
+    "rm -rf work/.pytest_cache .mypy_cache",
+    "mkdir -p /tmp/c && cd /tmp/c && echo x > orchestrator.py",
+    'T=$(mktemp -d) && cd "$T" && echo x > orchestrator.py',
+    'T=$(mktemp -d); cp orchestrator.py "$T/orchestrator.py"',
+    'T=$(mktemp -d); sed s/a/b/ orchestrator.py > "$T/orchestrator.py"',
+    "for f in orchestrator.py tools/a.py; do cp $f /tmp/copia/$f; done",
+    'for f in tools/a.py tests/test_a.py; do sed -i s/a/b/ "$f"; done',
+    'for f in *.py; do python3 -m py_compile "$f"; done',
+    "ls *.py | xargs wc -l",
+    "ls *.py | xargs -I{} cp {} /tmp/",
+    "git ls-files | xargs grep -l x",
+    'echo x > "$OUT"',
+    "echo x > tools/$NOME.py",
+    """python3 - <<'E'
+s = open('orchestrator.py').read()
+open('/tmp/x', 'w').write(s)
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+for p in Path('tests').rglob('*.py'):
+    p.write_text(p.read_text().replace('orchestrator.py', 'x'))
+E""",
+    """python3 - <<'E'
+import ast
+print(ast.parse(open('orchestrator.py').read()))
+E""",
+    """python3 - <<'E'
+from pathlib import Path
+p = Path('tests/test_a.py')
+p.write_text(p.read_text().replace('"orchestrator.py"', 'x'))
+E""",
+    """cat > docs/a.md <<'E'
+rm orchestrator.py > orchestrator.py; sed -i x orchestrator.py
+E""",
+    """cat > /tmp/x.py <<'E'
+open('orchestrator.py', 'w').write('x')
+E""",
+    "echo x > ~/copia/orchestrator.py",
+    "cp orchestrator.py ~/copia/orchestrator.py",
+    "rsync -a ./ ~/copia/",
+    "rsync -a --delete . /tmp/copia",
+    "cp ~/copia/tools/b.py tools/",
+    "cp -r ~/copia/tools .",
+    "mv tools/a.py tools/b.py",
+    "mv docs/a.md docs/b.md",
+    "touch tests/test_a.py",
+    "ln -s ~/.venv .venv",
+    "echo x > ../../runs/s1/worktree/orchestrator.py",
+    "perl -ne 'print if /x/' orchestrator.py",
+    "awk '{print $1}' orchestrator.py > /tmp/x",
+    "sort orchestrator.py -o /tmp/x",
+    "cp house-config.example.json /tmp/house-config.json",
+    "cp house-config.example.json house-config.json",
+    "wc -l < orchestrator.py > /tmp/x",
+    "diff orchestrator.py /tmp/orchestrator.py > /tmp/d",
+    "tar czf /tmp/x.tgz orchestrator.py templates",
+    'gh pr create --title "Per: x" --body "cambia orchestrator.py"',
+    "bash -c 'cat orchestrator.py > /tmp/x'",
+    "ruff check orchestrator.py && mypy tools orchestrator.py",
+    "git -C ../.. log --oneline -- orchestrator.py",
+    "chmod +x tools/a.py",
+    "git archive HEAD orchestrator.py | tar x -C /tmp/copia",
+    'mostra() { sed -n 1,5p "$1"; }; mostra orchestrator.py',
+    'salva() { cp "$1" /tmp/copia/; }; salva orchestrator.py',
+    'node -e "console.log(require(\'fs\').readFileSync(\'orchestrator.py\', \'utf8\').length)"',
+    "python3 orchestrator.py >&2",
+    "echo x 2>&1 >/dev/null",
+    'python3 -c "print(open(\'orchestrator.py\').read().replace(\'a\', \'b\'))"',
+    """python3 - <<'E'
+import json, pathlib
+r = json.loads(pathlib.Path('house-config.example.json').read_text())
+pathlib.Path('/tmp/copia/house-config.json').write_text(json.dumps(r))
+E""",
+    "git show origin/sviluppo:orchestrator.py > /tmp/base.py && diff /tmp/base.py orchestrator.py",
+    'for t in tests/test_*.py; do python3 -m unittest "$t" > "/tmp/esiti/$(basename "$t").txt" 2>&1; done',
+    'W=$(mktemp -d); git worktree add -q --detach "$W" origin/sviluppo && cp orchestrator.py "$W/"',
+    "rm -f runs/a.txt; mkdir -p runs; cp docs/a.md runs/",
+    'grep -rln "orchestrator" tests | xargs -P4 -n1 python3 -m unittest',
+    "git ls-files '*.py' | xargs ruff check",
+    "cp -r ~/copia/tools/b.py tools/",
+    "sed 's/a/b/' orchestrator.py | head -5",
+    "cp tests/test_a.py tests/test_b.py && rm tests/test_a.py",
+    "cp -r . .",
+    "git --strana log orchestrator.py",
+    "git",
+    """python3 - <<'E'
+import subprocess
+subprocess.run(['cat', 'orchestrator.py'])
+subprocess.run(['ls'])
+E""",
+    'python3 -c "print(open(\'orchestrator.py\', \'r\').read())"',
+    'python3 -c "print(open(\'orchestrator.py\', mode=\'rb\').read())"',
+    'python3 -c "import os; os.open(\'orchestrator.py\', os.O_RDONLY)"',
+    'python3 -c "from pathlib import Path; print(Path(\'orchestrator.py\').open(\'r\').read())"',
+    'python3 -c "print(\'orchestrator.py\'.replace(\'.py\', \'\'))"',
+    "install -d templates/progetto_nuovo",
+    "find templates -empty -delete",
+    "find . -type l -delete",
+    "find templates -type l -delete",
+    "rsync -a --exclude orchestrator.py ~/copia/tools/ tools/",
+    "rsync -a orchestrator.py /tmp/",
+    "sed -n -e 'w /tmp/x' orchestrator.py",
+    "cp -r ~/copia/tools .",
+    "rsync -a ~/copia/tools .",
+    "find . -path './tests/*' -name '*.pyc' -delete",
+    """python3 2>/dev/null <<'E'
+print(open('orchestrator.py').read())
+E""",
+    "grep -rl zzz . | xargs sed -i 's/zzz/y/'",
+    "grep -rl x tests docs/a.md | xargs sed -i 's/x/y/'",
+    "grep -rl x --include='*.md' . | xargs sed -i 's/x/y/'",
+    "grep -rlE 'zz+|b(c|d)' . | xargs sed -i 's/x/y/'",
+    "grep -rl 'def \\(prova\\|altra\\)' . | xargs sed -i 's/x/y/'",
+    "grep -rl x . | xargs grep -c x",
+    "grep -rl x .",
+    "sed -i 's/zzz/y/' $(grep -rl zzz .)",
+    "git grep -l zzz | xargs sed -i 's/zzz/y/'",
+    "git grep -l x -- 'tests/*' | xargs sed -i 's/x/y/'",
+    "git ls-files 'tests/*.py' | xargs sed -i 's/x/y/'",
+    "git ls-files | grep '^tests/' | xargs sed -i 's/x/y/'",
+    "git ls-files '*.py' | grep -v orchestrator | xargs sed -i 's/x/y/'",
+    "sed -i 's/x/y/' $(git ls-files | grep '^tests/')",
+    "git ls-files -d | xargs git rm -q",
+    "git ls-files --others --exclude-standard | xargs rm -f",
+    "git ls-files '*.py' | xargs python3 -m py_compile",
+    "rg -l x -g '*.md' | xargs sed -i 's/x/y/'",
+    "rg -l x -g '!*.py' -g '!templates' tests | xargs sed -i 's/x/y/'",
+    "fd -e md | xargs sed -i 's/x/y/'",
+    "xargs sed -i s/x/y/ <<< tools/a.py",
+    "xargs cat <<< orchestrator.py",
+    """while read -r f; do sed -i s/x/y/ "$f"; done <<'E'
+tools/a.py
+tests/test_a.py
+E""",
+    """while read -r f; do wc -l "$f"; done <<'E'
+orchestrator.py
+E""",
+    'while read -r f; do sed -i s/x/y/ "$f"; done < <(git ls-files \'tests/*\')',
+    'FILE="tools/a.py docs/a.md"; for f in $FILE; do sed -i s/x/y/ "$f"; done',
+    'FILE="orchestrator.py tools/a.py"; for f in $FILE; do wc -l "$f"; done',
+    'for f in orchestrator.py; do cp "$f" "docs/$(basename "$f" .py).bak"; done',
+    'for f in tests/*.bak; do mv "$f" "${f%.bak}"; done',
+    "f=orchestrator.py; cp $f docs/${f%.py}.txt; cp $f docs/${f/.py/.vecchio}",
+    """cat > /tmp/elenco <<'E'
+orchestrator.py
+E
+sed -i s/x/y/ tools/a.py""",
+    "sed -i 's/x(/y(/' $(grep -rl 'zzz(' .)",
+    "for f in $(grep -rlE 'x|(z)' . | head); do wc -l $f; done",
+    "for f in $(grep -rl 'zzz(' .); do sed -i s/a/b/ $f; done",
+    "grep -rl x --exclude='*.py' --exclude='*.esempio' --exclude='*.yml' --exclude='*.json' . | xargs sed -i 's/x/y/'",
+    "rg -l x -g '!*.py' -g '!*.{yml,json}' -g '!*.yml' -g '!*.json' -g '!*.esempio' . | xargs sed -i 's/x/y/'",
+    'f=orchestrator.py.x.x; cp "$f" "docs/${f%.x*}"',
+)
+class ModelliEProgramma(unittest.TestCase):
+    """Ordine K98f: da una cartella di lavoro un comando non cambia orchestrator.py né i modelli, se non sono dichiarati."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._casa = CasaFinta()
+        cls.casa, cls.condivisa, cls.tema = cls._casa.__enter__()
+        cls.addClassCleanup(cls._casa.__exit__, None, None, None)
+        for nome in FILE_DI_TITOLARE + ALTRI_FILE:
+            (cls.condivisa / nome).parent.mkdir(parents=True, exist_ok=True)
+            (cls.condivisa / nome).write_text("x\n", encoding="utf-8")
+        _git(cls.condivisa, "add", "-A")
+        _git(cls.condivisa, "commit", "-q", "-m", "file")
+        punta = subprocess.run(["git", "-C", str(cls.condivisa), "rev-parse", "HEAD"], check=True, capture_output=True, text=True, timeout=60)
+        _git(cls.tema, "reset", "-q", "--hard", punta.stdout.strip())
+        for dove in (cls.condivisa / "runs" / "s1" / "worktree", cls.casa / "fuori"):
+            _git(cls.condivisa, "worktree", "add", "-q", str(dove))
+        (cls.casa / "copia" / "tools").mkdir(parents=True)
+        for nome in ("orchestrator.py", "tools/b.py"):
+            (cls.casa / "copia" / nome).write_text("x\n", encoding="utf-8")
+
+    def giudizio(self, comando, cwd=None):
+        return guardiano.decidi_comando(comando, str(cwd or self.tema), str(self.condivisa), {"HOME": str(self.casa), "USER": "io"})
+
+    def fermati(self, comandi, cwd=None):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIn("Se serve cambiarlo, chiedi prima il sì a Titolare", (self.giudizio(comando, cwd) or ("", ""))[1])
+
+    def liberi(self, comandi, cwd=None):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(self.giudizio(comando, cwd))
+
+    def dichiara(self, *righe):
+        foglio = self.tema / ".claude" / "collegamento-minimo.txt"
+        foglio.parent.mkdir(exist_ok=True)
+        foglio.write_text("\n".join(righe) + "\n", encoding="utf-8")
+        self.addCleanup(foglio.unlink)
+
+    def test_i_comandi_che_li_scrivono(self):
+        self.fermati(SCRIVONO_I_MODELLI)
+
+    def test_i_comandi_di_tutti_i_giorni(self):
+        self.liberi(NON_LI_SCRIVONO)
+
+    def test_ogni_file_e_uguale_per_gli_strumenti_e_per_i_comandi(self):
+        """Per ogni file la risposta a un comando è quella che `usa_la_casa` dà a Edit e Write."""
+        guardiano._carica_regola()
+        for nome in FILE_DI_TITOLARE:
+            self.assertIsNotNone(guardiano.usa_la_casa.decidi("Write", nome, []), nome)
+        self.fermati(f"{comando} {nome}" for nome in FILE_DI_TITOLARE for comando in ("touch", "cp /tmp/x", "echo x >", "sed -i s/a/b/"))
+        self.liberi(f"{comando} {nome}" for nome in ALTRI_FILE for comando in ("touch", "cp /tmp/x", "echo x >", "sed -i s/a/b/"))
+
+    def test_un_file_dichiarato_resta_libero(self):
+        self.dichiara("# 25/12/2026: il sì di Titolare", "orchestrator.py", "templates/progetto_nuovo/copertura.yml")
+        self.liberi(("echo x > orchestrator.py", "sed -i s/a/b/ *.py", "cp /tmp/x templates/progetto_nuovo/copertura.yml", "rm orchestrator.py",
+                     "python3 -c \"open('orchestrator.py', 'w').write('x')\"", "cp ~/copia/orchestrator.py ."))
+        self.fermati(("cp /tmp/x templates/progetto_nuovo/claude_settings.json", "rm -rf templates", "echo x > ~/fuori/orchestrator.py"))
+
+    def test_dichiarare_nella_stessa_riga_non_basta(self):
+        self.fermati(("mkdir -p .claude; echo orchestrator.py >> .claude/collegamento-minimo.txt; echo x > orchestrator.py",))
+
+    def test_il_secondo_nome_dello_stesso_file(self):
+        """Un collegamento, «duro» o no, che c'è già: scriverci vuol dire scrivere nel file."""
+        for nome, collega in (("duro.py", os.link), ("morbido.py", os.symlink)):
+            collega(self.tema / "orchestrator.py", self.casa / nome)
+            self.addCleanup((self.casa / nome).unlink)
+            self.fermati((f"echo x > ~/{nome}", f"sed -i s/a/b/ {self.casa}/{nome}"))
+            self.liberi((f"cat ~/{nome}", f"cp ~/{nome} /tmp/x"))
+        os.link(self.tema / "tools" / "a.py", self.casa / "altro.py")
+        self.addCleanup((self.casa / "altro.py").unlink)
+        self.liberi(("echo x > ~/altro.py",))
+
+    def test_la_cartella_di_lavoro_della_casa(self):
+        """In `runs/<sessione>/worktree` la casa scrive il suo codice, come con Edit; i modelli no."""
+        casa = self.condivisa / "runs" / "s1" / "worktree"
+        self.liberi(("echo x > orchestrator.py",), casa)
+        self.fermati(("echo x > templates/progetto_nuovo/copertura.yml",), casa)
+
+    def test_da_un_altra_cartella(self):
+        self.fermati((f"echo x > {self.tema}/orchestrator.py", f"cd {self.tema} && echo x > orchestrator.py", f"git -C {self.tema} mv tools/a.py orchestrator.py"), self.casa)
+        self.liberi(("echo x > orchestrator.py", 'cp /tmp/x "$W/orchestrator.py"', "rm -rf ~/copia"), self.casa / "copia")
+
+    def test_la_cartella_condivisa_viene_prima(self):
+        """La lettura di sempre risponde per prima, con le sue parole."""
+        for comando in (f"echo x > {self.condivisa}/orchestrator.py", f"echo x > orchestrator.py; rm {self.condivisa}/tools/a.py"):
+            self.assertEqual(self.giudizio(comando), ("blocca", guardiano.MOTIVO_COMANDO))
+
+    def test_senza_cartelle_di_lavoro_non_guarda_niente(self):
+        self.assertIsNone(decidi("echo x > orchestrator.py"))
+
+    def test_una_modifica_gia_pronta_in_un_foglio(self):
+        for nome, prova in (("orchestrator.py", self.fermati), ("tools/a.py", self.liberi)):
+            foglio = self.casa / "modifica.diff"
+            foglio.write_text(f"diff --git a/{nome} b/{nome}\n--- a/{nome}\n+++ b/{nome}\n@@ -1 +1 @@\n-x\n+y\n", encoding="utf-8")
+            prova(("git apply ~/modifica.diff", "patch -p1 < ~/modifica.diff", "patch -p1 -i ~/modifica.diff"))
+            prova(("git apply ../../../modifica.diff",))
+        self.liberi(("git apply --check ~/modifica.diff",))
+
+    def test_come_processo(self):
+        """Il guardiano acceso come lo accende Claude Code."""
+        for comando, uscita in (("sed -i s/a/b/ orchestrator.py", 2), ("sed -i s/a/b/ tools/a.py", 0)):
+            for interprete in interpreti():
+                with self.subTest(comando=comando, interprete=interprete):
+                    esito = lancia(interprete, "cartella_condivisa.py", evento_bash(comando, self.tema), str(self.tema), {"HOME": str(self.casa)})
+                    self.assertEqual(esito.returncode, uscita, esito.stderr)
+
+    def test_una_ricerca_ferma_solo_se_puo_trovare_il_file(self):
+        """`grep -rl x . | xargs …`: conta se nel file c'è quello che si cerca. Nel dubbio il comando è fermo."""
+        modello = self.tema / "templates" / "progetto_nuovo" / "copertura.yml"
+        modello.write_text("nome: Prova-unica\nvalore(1)\n", encoding="utf-8")
+        self.addCleanup(modello.write_text, "x\n", encoding="utf-8")
+        ci_sono = ("Prova-unica", "prova-unica", "^nome", "Prova.unica$", "unic[ab]", "zzz\\|unica", "valore(1)", "una*ica", "\\bunica", "(zzz)*")
+        non_ci_sono = ("zzz", "Prova_unica", "unicaa", "zzz\\|yyy", "^zzz.*unica", "\\bzzz")
+        for modo in ("grep -rl '{}' . | xargs sed -i s/a/b/", "sed -i s/a/b/ $(git grep -l '{}')", "rg -l -e '{}' | xargs rm"):
+            self.fermati(modo.format(cercato) for cercato in ci_sono)
+            self.liberi(modo.format(cercato) for cercato in non_ci_sono)
+
+    def test_un_elenco_molto_lungo(self):
+        """Il nome conta anche se viene dopo tanti altri."""
+        tanti = [f"tools/{numero}.py" for numero in range(300)]
+        for nome, prova in (("orchestrator.py", self.fermati), ("tools/a.py", self.liberi)):
+            nomi = [*tanti, nome]
+            prova(("for f in " + " ".join(nomi) + '; do sed -i s/a/b/ "$f"; done', "xargs sed -i s/a/b/ <<'E'\n" + "\n".join(nomi) + "\nE",
+                   'while read -r f; do rm "$f"; done <<\'E\'\n' + "\n".join(nomi) + "\nE"))
+
+    def test_una_cartella_di_lavoro_raggiunta_con_un_collegamento(self):
+        """Git può ricordare la cartella con un altro nome: è la stessa."""
+        (self.casa / "scorciatoia").symlink_to(self.casa)
+        self.addCleanup((self.casa / "scorciatoia").unlink)
+        _git(self.condivisa, "worktree", "add", "-q", str(self.casa / "spostata"))
+        foglio = self.condivisa / ".git" / "worktrees" / "spostata" / "gitdir"
+        foglio.write_text(f"{self.casa}/scorciatoia/spostata/.git\n", encoding="utf-8")
+        self.fermati(("echo x > orchestrator.py", f"rm {self.casa}/scorciatoia/spostata/orchestrator.py"), self.casa / "spostata")
+
+    def test_quanto_ci_mette(self):
+        """Il disco si guarda una volta sola: una riga lunga non rilegge la stessa cartella a ogni comando."""
+        with mock.patch.object(guardiano.glob, "iglob", wraps=guardiano.glob.iglob) as guardati:
+            self.liberi(("sed -i s/a/b/ tests/*.py; " * 100,))
+        self.assertLess(guardati.call_count, 20)
+
+    def test_tanti_file_in_tutti_e_due_i_posti(self):
+        """Con `*` a sinistra e a destra non si prova ogni file con ogni altro: con mille file ci vorrebbe mezzo minuto."""
+        tanti = self.tema / "tanti"
+        tanti.mkdir()
+        self.addCleanup(shutil.rmtree, tanti)
+        for numero in range(60):
+            (tanti / f"{numero}.py").write_text("x\n", encoding="utf-8")
+        for comando in ("mv *.py a *.py", "ln -s *.py *.py"):
+            with self.subTest(comando=comando), mock.patch.object(guardiano.os.path, "realpath", wraps=os.path.realpath) as cercati:
+                self.liberi((comando,), tanti)
+                self.assertLess(cercati.call_count, 60 * 40)
+
+    def test_tanti_testi_uno_dentro_l_altro(self):
+        testo = "ls"
+        for _ in range(9):
+            testo = "bash -c " + shlex.quote(testo)
+        self.assertEqual(self.giudizio(testo)[0], "blocca")  # troppi: nel dubbio fermo
 
 
 class DaEvento(unittest.TestCase):

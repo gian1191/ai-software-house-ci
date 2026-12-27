@@ -144,6 +144,7 @@ class LandConCopiaFidata(unittest.TestCase):
                                  "LOAD_GUARD_DIR", "LOAD_GUARD_AVVISI", "PYTHONPATH", "GIT_DIR", "GIT_WORK_TREE",
                                  "SEGNO_DIR", "SONAR_SU_SVILUPPO", "SONAR_CORREZIONE"}}
         ambiente["RAMO_BASE"] = "sviluppo"
+        ambiente["LOAD_GUARD_DIR"] = str(self.tmp / "coda")  # non la coda del computer: può avere una suite vera
         ambiente.update(in_piu)
         return subprocess.run(["bash", str(self.casa / "tools" / "session_sync.sh"), "land", TEMA],
                               cwd=cartella or self.casa, env=ambiente, capture_output=True, text=True, timeout=120,

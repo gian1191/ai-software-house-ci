@@ -21,6 +21,9 @@ Dall'ordine K96d la stessa lettura vale per ogni comando, senza i rinvii che ha 
 `PIU_LONTANI`, le opzioni di `OPZIONI_LUNGHE`, quello che lancia `find -exec` e `install`; e un `$(…)` si guarda anche dalla
 cartella dove lo porta uno spostamento (`_tocca_dentro`). Un percorso che non si legge, senza un programma davanti, ferma
 solo chi è nella cartella condivisa.
+Dall'ordine K98f una seconda lettura (`_Modelli`) guarda gli stessi comandi e ferma quelli che cambiano orchestrator.py o un
+modello di `usa_la_casa` in una cartella di lavoro del progetto, se non è dichiarato in `.claude/collegamento-minimo.txt`.
+Risponde solo quando la prima lascia passare. Quando un percorso si legge a metà, conta se la parte scritta nomina il file.
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
@@ -52,12 +55,19 @@ Maiuscole e minuscole non contano per dire se un percorso è nella cartella cond
 tools/comandi_distruttivi_regola.py si carica solo quando arriva un comando: se è rotto, le modifiche ai file
 restano controllate e il comando è fermato con la frase di `comune.fermo` (uscita 2), mai lasciato passare.
 """
+import ast
+import bisect
+import fnmatch
 import functools
+import glob
 import itertools
 import os
 import pwd
 import re
+import shlex
 import sys
+import warnings
+from contextlib import suppress
 
 _QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _QUI)
@@ -65,6 +75,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(_QUI)))
 import comune
 
 regola = None  # tools/comandi_distruttivi_regola.py, caricato da _carica_regola() solo per i comandi
+usa_la_casa = None  # tools/hooks/usa_la_casa.py, caricato insieme: dice quali file sono dei modelli e quali sono dichiarati
 
 MOTIVO = ("Questa è la cartella condivisa: non si modifica. Crea la tua cartella di lavoro con "
           "tools/session_sync.sh start <tema> e lavora lì.")
@@ -155,10 +166,11 @@ def decidi(percorso_relativo, e_worktree_collegato, ha_session_sync):
 
 
 def _carica_regola():
-    global regola
+    global regola, usa_la_casa
     if regola is None:
+        from tools.hooks import usa_la_casa as elenco
         from tools import comandi_distruttivi_regola
-        regola = comandi_distruttivi_regola
+        regola, usa_la_casa = comandi_distruttivi_regola, elenco
     return regola
 
 
@@ -1027,7 +1039,15 @@ def decidi_comando(comando, cwd, radice, variabili):
         _carica_regola()
         comando = comando or ""
         letture = dict.fromkeys((comando, comando.replace("&>", " >")))
-        return next(filter(None, (_decidi(testo, cwd, radice, variabili, segui) for testo in letture for segui in (False, True))), None)
+        disco = _Disco(radice)
+        trovati = []
+        for testo, segui in itertools.product(letture, (False, True)):
+            modelli = _Modelli(disco, comando)
+            risposta = _decidi(testo, cwd, radice, {**variabili, _MODELLI: modelli}, segui)
+            if risposta:
+                return risposta
+            trovati += [("blocca", modelli.trovato)] if modelli.trovato else []
+        return next(iter(trovati), None)
     except SystemExit as uscita:
         raise RuntimeError("la regola dei comandi è uscita da sola") from uscita
 
@@ -1105,6 +1125,977 @@ def _tocca_dentro(pezzo, testi, cwd, dove, radice, variabili, segui_sempre, prof
                for numero in segnati)
 
 
+# Ordine K98f: orchestrator.py e i modelli dei progetti nuovi in ogni cartella di lavoro. È una lettura a parte: guarda gli
+# stessi comandi di quella di sempre, conta solo dopo di lei e solo per quei file, quindi può solo fermare.
+PROGRAMMA = "orchestrator.py"
+MOTIVO_PROGRAMMA = "È il programma principale della casa: "
+MOTIVO_COPIA = " Se invece lavori su una copia fuori dal progetto, scrivi il suo percorso per intero."
+_MODELLI = " modelli"  # nelle variabili: la lettura di quest'ordine
+_IGNOTO = "\0"  # nei percorsi: un pezzo che non si legge
+_PROVVISORIA = "/tmp/provvisoria-di-mktemp"
+_POSTO = "\1"  # al posto di `{}` nei comandi di `find -exec`
+_ARGOMENTO = re.compile(r"\"?(?:\{\}|\$(?:[0-9@*]|\{[0-9@*]\}))\"?")  # quello che una shell riceve da `find` o da `xargs`
+_FOGLIO_GRANDE = 4_000_000  # lettere
+_TANTI = 64  # quanti valori si guardano al massimo per una parola
+_PROTETTI = (PROGRAMMA, "house-config.example.json", "templates/progetto_nuovo", "templates/progetto_nuovo/*",
+             "*.plist.esempio", "*/*.plist.esempio")
+_PEZZO_VARIABILE = re.compile(r"(\$__non_si_legge_\d+_|\$__g\d+g|\$\w+|\$[@*])")
+_FUNZIONE = re.compile(r"(?<![\w-])([\w-]+)\s*\(\)\s*\{")
+_ESCE = re.compile(r">+[|&]?([^<>]*)")
+_ALTRI_LINGUAGGI = ("node", "deno", "bun", "ruby", "perl")
+_ALTRI_SCRIVONO = re.compile(r"\b(?:write|append|copy|rename|unlink|truncate|rm|cp|mv)\w*\s*\(|\bopen\b[^;]*['\"][+]?[>wa]|\bunlink\b")
+_LANCIA_PYTHON = ("uv", "poetry", "pipenv")
+_ASSEGNA_O_AGGIUNGE = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.S)
+_DICHIARANO = {"export", "local", "declare", "readonly", "typeset"}
+_NON_LETTI = re.compile(r"\$[\w@*#?!-]*|`")
+_JOLLY = re.compile(r"[*?\[]")
+_CD_INTERO = re.compile(r"\s*(?:cd|pushd)\s+(?:--\s+)?(?:[\w./~${}@,:+-]|\"[^\"`]*\"|'[^']*')+\s*", re.ASCII)
+_RICORRE = re.compile(r"(?:^| )(?:-[a-zA-Z]*[rR]|--r)")
+_IN_CATENA = ("&&", "|", "(")
+_CONDOTTA = ("|", "|&")
+_SED_SCRIVE = re.compile(r"(?:^|[\s;/}\d$])w\s*([^\s;}]+)")
+_CERCA_NOMI = {"-name": False, "-iname": False, "-path": True, "-ipath": True, "-wholename": True, "-iwholename": True}
+_PATCH_NOMI = re.compile(r"^(?:\+\+\+|---|\*\*\*|rename (?:from|to)|copy to|Index:|diff --git \S+) +([^\t\n]+)", re.M)
+_APRE_UN_TESTO = re.compile(r"(?<!<)<<-?[ \t]*\\?['\"]?([A-Za-z_]\w*)")
+_TESTO_SULLA_RIGA = re.compile(r"<<<\s*(\"[^\"]*\"|'[^']*'|[^\s;&|()]+)")
+_ELENCO_DA_UN_COMANDO = re.compile(r"(?:<\s*<|<<<\s*\"?\$)\(([^()]*)\)")
+_LEGGE_UN_ELENCO = re.compile(r"\b(?:xargs|read|done)\b")
+_TOGLIE = re.compile(r"(\w+)(##?|%%?)([^$`]*)", re.S)  # `${f%.bak}`, `${f##*/}`
+_CAMBIA = re.compile(r"(\w+)//?([^/*?\[\\$`]+)/?([^$`]*)", re.S)  # `${f/.bak/}`
+_CERCANO = {  # le ricerche che danno un elenco di file: le loro opzioni, come in `_CON_LE_LORO_OPZIONI`
+    "grep": ("efmABCdD", ("--regexp", "--file", "--max-count", "--exclude", "--exclude-dir", "--include", "--exclude-from",
+                          "--after-context", "--before-context", "--context"), ""),
+    "rg": ("efgmABCEMTtjr", ("--regexp", "--file", "--glob", "--iglob", "--max-count", "--type", "--type-not"), ""),
+    "fd": ("eEtd", ("--extension", "--exclude", "--type", "--max-depth"), ""),
+    "ls-files": ("xX", ("--exclude", "--exclude-from"), ""),
+}
+_SOLO_I_NOMI = {"l", "L", "--files-with-matches", "--files-without-match", "--name-only", "--files"}
+_QUASI_TUTTI = {"v", "L", "f", "--invert-match", "--files-without-match", "--file"}  # il testo cercato non dice quali file escono
+_NON_SALVATI = {"d", "o", "m", "--deleted", "--others", "--modified"}  # `git ls-files`: non un file di Titolare com'è salvato
+_SI_LEGGE_MALE = re.compile(r"\(\?|\)\\?[*?{]|\\[xuUNpPcQ0-9]")
+_PUO_MANCARE = re.compile(r"\[[^\]]*\]\\?[*?+{]?|\\?.\\?[*?{]|\\[a-zA-Z<>]", re.S)
+_SCRITTO_COM_E = re.compile(r"[\w ,:;=/'\"-]+")
+_LEGGE_DA = re.compile(r"(?<!<)<\s*([^\s<>&|;()]+)")
+_CON_LE_LORO_OPZIONI = {  # (lettere con un valore, opzioni lunghe con un valore, lettere con il valore solo attaccato)
+    "cp": ("tS", ("--target-directory", "--suffix"), ""),
+    "mv": ("tS", ("--target-directory", "--suffix"), ""),
+    "ln": ("tS", ("--target-directory", "--suffix"), ""),
+    "install": ("tmogfB", ("--target-directory", "--suffix", "--mode", "--owner", "--group", "--strip-program"), ""),
+    "rsync": ("efTBM", ("--exclude", "--include", "--filter", "--exclude-from", "--include-from", "--files-from", "--rsh", "--chmod",
+                        "--log-file", "--temp-dir", "--backup-dir", "--suffix", "--link-dest", "--out-format"), ""),
+    "sed": ("efl", ("--expression", "--file", "--line-length"), "i"),
+    "perl": ("eE", (), "iIMmFl0CDx"), "ruby": ("eIr", (), "iFKTWx0"),
+    "sort": ("oktST", ("--output", "--key", "--field-separator", "--buffer-size", "--temporary-directory"), ""),
+    "curl": ("oHdXuAbcDeEFKmPQrTUwxyYzC", ("--output",), ""), "wget": ("OoaiPtTwQUe", ("--output-document",), ""),
+    "awk": ("vfFi", ("--include", "--file", "--assign", "--field-separator"), ""),
+    "patch": ("odipYBDFgrVz", ("--output", "--directory", "--input", "--strip"), ""),
+}
+_USCITA = {"sort": ("o", "--output"), "curl": ("o", "--output"), "wget": ("O", "--output-document"), "patch": ("o", "--output")}
+_COPIANO = ("cp", "mv", "ln", "install", "rsync")
+_TUTTI_SCRITTI = ("sponge", "ed", "ex", "link")
+_DI_GNU = {*_CON_LE_LORO_OPZIONI, "rm", "tee", "touch", "truncate", "unlink", "chmod", "chown", "chgrp", "dd", "find"}
+_PY_OPZIONE_C = re.compile(r"-[bBdEhiIOPqsSuvx]*c")
+_PY_MODULI = {"os", "shutil", "io", "codecs"}
+_PY_SUL_PERCORSO = {"write_text", "write_bytes", "unlink", "touch", "rmdir", "chmod", "rename", "replace", "symlink_to", "hardlink_to"}
+_PY_CON_ARGOMENTI = {"remove": (0,), "unlink": (0,), "rmtree": (0,), "truncate": (0,), "chmod": (0,), "rename": (0, 1),
+                     "replace": (0, 1), "move": (0, 1), "link": (0, 1), "symlink": (0, 1), "copy": (1,), "copy2": (1,),
+                     "copyfile": (1,), "copytree": (1,)}
+_PY_LANCIA = {"run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput"}
+_PY_UGUALI = {"str", "abspath", "realpath", "expanduser", "fspath", "resolve", "absolute", "sorted", "list", "set", "tuple"}
+_PY_UNISCE = {"Path", "PurePath", "PosixPath", "join", "joinpath", "glob", "iglob", "rglob"}
+
+
+def _opzioni_di(parola, corte, lunghe, attaccate):
+    """Le opzioni scritte in una parola, come (nome, valore): nell'ultima il valore è None quando è la parola dopo."""
+    if parola.startswith("--"):
+        scritta, uguale, valore = parola.partition("=")
+        intera = next((lunga for lunga in lunghe if lunga == scritta or len(scritta) > 4 and lunga.startswith(scritta)), None)
+        return [(intera or scritta, None if intera and not uguale else valore)]
+    unite = re.fullmatch(rf"-([^{corte}{attaccate}]*)(?:([{corte}{attaccate}])(.*))?", parola, re.S)
+    semplici, ultima, valore = unite.groups() if unite else ("", None, "")
+    return [(lettera, "") for lettera in semplici] + ([(ultima, valore or (None if ultima in corte else ""))] if ultima else [])
+
+
+def _letta(nome, argomenti):
+    """([(opzione, valore)], le altre parole) di un comando di `_CON_LE_LORO_OPZIONI` o di `_CERCANO`, con le lettere unite (`-rt x`)."""
+    sue = _CON_LE_LORO_OPZIONI.get(nome) or _CERCANO[nome]
+    opzioni, altri, i = [], [], 0
+    while i < len(argomenti):
+        parola, i = argomenti[i], i + 1
+        if parola == "--":
+            return opzioni, altri + argomenti[i:]
+        if not parola.startswith("-") or parola == "-":
+            altri.append(parola)
+            continue
+        trovate = _opzioni_di(parola, *sue)
+        if trovate and trovate[-1][1] is None:
+            trovate[-1], i = (trovate[-1][0], "".join(argomenti[i:i + 1])), i + 1
+        opzioni += trovate
+    return opzioni, altri
+
+
+def _senza_programma(nome, opzioni, altri):
+    """I file di `sed`, `perl`, `ruby` e `awk`: tutte le parole, tranne il testo del programma se non sta in un'opzione."""
+    altri = altri[1:] if altri[:1] == [""] else altri  # `sed -i ''` del Mac
+    dato = {"sed": ("e", "f", "--expression", "--file"), "awk": ("f", "--file")}.get(nome, ("e", "E"))
+    return altri if any(opzione in dato for opzione, _ in opzioni) else altri[1:]
+
+
+def _scritti_da(nome, argomenti):
+    """Le parole dei file che il comando scrive, esclusi quelli che copiano, spostano o cancellano."""
+    if nome in _TUTTI_SCRITTI:
+        return _argomenti(argomenti)
+    if nome not in _CON_LE_LORO_OPZIONI:
+        trovati = None if nome in ("rm", "rmdir", "find") else _bersagli([nome, *argomenti])
+        return trovati[0] if trovati else []
+    opzioni, altri = _letta(nome, argomenti)
+    scritti = [valore for opzione, valore in opzioni if opzione in _USCITA.get(nome, ())]
+    if nome == "patch":
+        return scritti + altri[:1]
+    if nome == "sed":
+        programma = [valore for opzione, valore in opzioni if opzione in ("e", "--expression")] or [p for p in altri if p][:1]
+        scritti += [file for testo in programma for file in _SED_SCRIVE.findall(testo)]
+    sul_posto = any(opzione in ("i", "--in-place") if nome != "awk" else valore == "inplace" for opzione, valore in opzioni)
+    return scritti + (_senza_programma(nome, opzioni, altri) if sul_posto else [])
+
+
+def _uscite(pezzo):
+    """Come `_redirezioni`, ma tutte quelle di una parola (`>a>b`), senza quello che è attaccato dopo (`>a<b`), e con `>& file`."""
+    parole = [trovata.group() for trovata in regola.PAROLA.finditer(pezzo)]
+    for n, parola in enumerate(parole):
+        coperta = _COPERTI.sub(lambda coperto: "_" * len(coperto.group()), parola)
+        for uscita in _ESCE.finditer(coperta):
+            attaccata = parola[uscita.start(1):uscita.end(1)]
+            bersaglio = attaccata or ("" if coperta[uscita.end():] else "".join(parole[n + 1:n + 2]))
+            if not ("&" in uscita.group() and re.fullmatch(r"\d*-?", bersaglio)):
+                yield regola.PEZZO_DI_PAROLA.sub(regola._senza_apice, bersaglio)
+
+
+def _elenchi(comando):
+    """Gli elenchi scritti nella riga per `xargs` o per un ciclo con `read`: le parole di `<<E` e di `<<< …`, e i comandi di
+    `< <(…)` e di `<<< "$(…)"`."""
+    righe, parole, letta, dove = comando.split("\n"), [], 0, {}
+    for n, riga in enumerate(righe):
+        dove.setdefault(riga.strip(" \t'\""), []).append(n)
+    for n, riga in enumerate(righe, 1):
+        for fine in _APRE_UN_TESTO.findall(riga) if _LEGGE_UN_ELENCO.search(riga) else ():
+            posti = dove.get(fine, [])
+            arriva = (posti[bisect.bisect_left(posti, n):] or [len(righe)])[0]
+            parole += righe[max(n, letta):arriva]  # una riga si legge una volta sola
+            letta = max(letta, arriva)
+    per_lui = [trovato for schema in (_TESTO_SULLA_RIGA, _ELENCO_DA_UN_COMANDO) for trovato in schema.finditer(comando)
+               if _LEGGE_UN_ELENCO.search(comando[comando.rfind("\n", 0, trovato.start()) + 1:trovato.start()])]
+    parole += [trovato[1].strip("\"'") for trovato in per_lui if trovato.re is _TESTO_SULLA_RIGA]
+    return list(dict.fromkeys(" ".join(parole).split())), [trovato[1] for trovato in per_lui if trovato.re is _ELENCO_DA_UN_COMANDO]
+
+
+def _tolto(valore, segno, schema):
+    """`${X%schema}`, `${X%%…}`, `${X#…}`, `${X##…}`: il valore senza il pezzo in fondo o in testa che somiglia allo schema."""
+    schema, tagli = schema.replace('"', "").replace("'", ""), range(len(valore) + 1)
+    if segno[0] == "%":
+        tagli = tagli if segno == "%%" else reversed(tagli)
+        return next((valore[:n] for n in tagli if fnmatch.fnmatchcase(valore[n:], schema)), valore)
+    tagli = tagli if segno == "#" else reversed(tagli)
+    return next((valore[n:] for n in tagli if fnmatch.fnmatchcase(valore[:n], schema)), valore)
+
+
+def _puo_trovare(schemi, testo):
+    """Vero se una ricerca di `schemi` può trovare qualcosa in `testo` (già in minuscolo): guarda solo i pezzi che ci devono
+    essere per forza, senza lanciare la ricerca. Nel dubbio è vero."""
+    for schema in schemi or [""]:
+        for uno in re.split(r"\\?\||\n", "" if _SI_LEGGE_MALE.search(schema) else schema):
+            if all(pezzo in testo for pezzo in _SCRITTO_COM_E.findall(_PUO_MANCARE.sub(_IGNOTO, uno).casefold())):
+                return True
+    return False
+
+
+class _Ricerca:
+    """Che cosa può elencare una ricerca: `grep -rl x .`, `git grep -l x`, `rg -l x`, `git ls-files '*.py'`, `fd x`."""
+
+    def __init__(self, nome, argomenti):
+        self.nome, (opzioni, altri) = nome, _letta(nome, argomenti)
+        scritte = {opzione for opzione, _ in opzioni}
+        self.elenca = not scritte & _NON_SALVATI if nome == "ls-files" else nome == "fd" or bool(scritte & _SOLO_I_NOMI)
+        self.al_contrario = bool(scritte & {"v", "--invert-match"})
+        self.precisa = not scritte & {"x", "w", "f", "--line-regexp", "--word-regexp", "--file"}
+        self.cercati = [valore for opzione, valore in opzioni if opzione in ("e", "--regexp") and nome != "fd"]
+        if not self.cercati and nome != "ls-files" and "--files" not in scritte:
+            self.cercati, altri = altri[:1], altri[1:]
+        self.dove, self.quasi_tutti = altri, bool(scritte & _QUASI_TUTTI)
+        nomi = [(valore.lstrip("!"), opzione in ("--exclude", "E") or valore.startswith("!")) for opzione, valore in opzioni
+                if opzione in ("--include", "--exclude", "E", "g", "--glob")]
+        self.solo = [schema for schema, fuori in nomi if not fuori]
+        self.tranne = [schema for schema, fuori in nomi if fuori]
+        if nome == "fd":
+            self.solo += ["*." + valore for opzione, valore in opzioni if opzione in ("e", "--extension")]
+
+    def nome_giusto(self, relativo):
+        """Vero se il file passa i filtri sul nome (`--include`, `--exclude`, `-g`, `fd -e py`)."""
+        def uno_di(schemi):
+            return any(_somiglia(nome, schema) for schema in schemi for nome in (relativo, os.path.basename(relativo)))
+        return (not self.solo or uno_di(self.solo)) and not uno_di(self.tranne)
+
+    def filtra(self, elencati):
+        """I file che restano dopo `… | grep x` o `… | grep -v x`. Con `-v` si toglie solo un nome scritto com'è."""
+        if self.dove or self.elenca:
+            return elencati
+        if not self.al_contrario:
+            return [file for file in elencati if self.quasi_tutti or _puo_trovare(self.cercati, file.casefold())]
+        semplici = [cercato for cercato in self.cercati if self.precisa and re.fullmatch(r"[\w .-]+", cercato)]
+        return [file for file in elencati if not any(cercato in os.path.basename(file) for cercato in semplici)]
+
+
+def _cartelle_di_lavoro(radice):
+    """Le cartelle di lavoro (worktree) del progetto `radice`, dalla più interna: le legge nei fogli di git, senza lanciarlo."""
+    trovate = []
+    for foglio in glob.glob(os.path.join(glob.escape(radice), ".git", "worktrees", "*", "gitdir")):
+        with suppress(OSError, UnicodeError), open(foglio, encoding="utf-8") as aperto:
+            trovate.append(os.path.dirname(os.path.realpath(os.path.join(os.path.dirname(foglio), aperto.read().strip()))))
+    return sorted(trovate, key=len, reverse=True)
+
+
+def _somiglia(nome, schema):
+    return fnmatch.fnmatchcase(nome.casefold(), schema.casefold().replace("[^", "[!"))
+
+
+def _cerca_il_file(gruppo, scritto, e_cartella):
+    """Vero se `find` con le condizioni di `gruppo` (quelle fra due `-o`) può trovare `scritto`, il percorso come lo dice lui."""
+    if "-prune" in gruppo or "-empty" in gruppo:
+        return False
+    for i, parola in enumerate(gruppo[:-1]):
+        negata = gruppo[i - 1:i] in (["!"], ["-not"])
+        if parola in _CERCA_NOMI:
+            trovato = _somiglia(scritto if _CERCA_NOMI[parola] else os.path.basename(scritto), gruppo[i + 1])
+        elif parola == "-type":
+            trovato = ("d" if e_cartella else "f") in gruppo[i + 1]
+        else:
+            continue
+        if trovato == negata:
+            return False
+    return True
+
+
+class _PythonLetto:
+    """I percorsi che un programma Python scrive, letti dal suo testo senza lanciarlo; `_IGNOTO` dove non si leggono."""
+
+    def __init__(self, codice):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # `"\$"` in un programma di altri: l'avviso non interessa
+            self.albero = ast.parse(codice)
+        self.nomi, self.cartelle = {}, []  # i valori dei nomi, e dove va `os.chdir`
+        self.scritti, self.copie, self.lanciati = [], [], []
+        coppie = [coppia for nodo in ast.walk(self.albero) for coppia in self._assegnati(nodo)]
+        for _ in range(3):  # un nome può venire da un altro nome
+            for nome, valore in coppie:
+                self.nomi[nome] = list(dict.fromkeys(self.nomi.get(nome, []) + self.valori(valore)))[:_TANTI]
+            for nome in self.nomi:
+                self.nomi[nome] = [valore for valore in self.nomi[nome] if valore != _IGNOTO] or [_IGNOTO]
+
+    @staticmethod
+    def _assegnati(nodo):
+        if isinstance(nodo, ast.Assign):
+            bersagli, valore = nodo.targets, nodo.value
+        elif isinstance(nodo, (ast.AnnAssign, ast.NamedExpr)):
+            bersagli, valore = [nodo.target], nodo.value
+        elif isinstance(nodo, (ast.For, ast.comprehension)):
+            bersagli, valore = [nodo.target], nodo.iter
+        else:
+            return []
+        return [(bersaglio.id, valore) for bersaglio in bersagli if isinstance(bersaglio, ast.Name) and valore is not None]
+
+    def _uniti(self, parti, fra=""):
+        scelte = itertools.product(*(self.valori(parte) for parte in parti))
+        return [os.path.join(*scelta) if fra else "".join(scelta) for scelta in itertools.islice(scelte, _TANTI)]
+
+    def valori(self, nodo):
+        """I testi che l'espressione può valere."""
+        if isinstance(nodo, ast.Constant):
+            return [nodo.value] if isinstance(nodo.value, str) else [_IGNOTO]
+        if isinstance(nodo, ast.Name):
+            return self.nomi.get(nodo.id, [_IGNOTO])
+        if isinstance(nodo, (ast.List, ast.Tuple, ast.Set)):
+            return [valore for elemento in nodo.elts for valore in self.valori(elemento)][:_TANTI] or [_IGNOTO]
+        if isinstance(nodo, ast.JoinedStr):
+            return self._uniti([parte.value if isinstance(parte, ast.FormattedValue) else parte for parte in nodo.values])
+        if isinstance(nodo, ast.BinOp) and isinstance(nodo.op, (ast.Add, ast.Div)):
+            return self._uniti([nodo.left, nodo.right], "/" if isinstance(nodo.op, ast.Div) else "")
+        return self._di_chiamata(nodo) if isinstance(nodo, ast.Call) else [_IGNOTO]
+
+    def _di_chiamata(self, nodo):
+        nome, di_chi = self._chi(nodo)
+        if nome in ("getcwd", "cwd") or nome in ("Path", "PurePath") and not nodo.args:
+            return ["."]
+        if nome in _PY_UGUALI:
+            return self.valori(nodo.args[0] if nodo.args else di_chi)
+        if nome in _PY_UNISCE:
+            da_un_percorso = nome in ("joinpath", "glob", "rglob") and not (isinstance(di_chi, ast.Name) and di_chi.id == "glob")
+            parti = [di_chi, *nodo.args] if da_un_percorso else nodo.args
+            parti = [*parti[:-1], ast.Constant("**"), *parti[-1:]] if nome == "rglob" else parti
+            return self._uniti(parti, "/") if parti else [_IGNOTO]
+        return [_IGNOTO]
+
+    @staticmethod
+    def _chi(nodo):
+        """(nome della funzione, quello che le sta davanti) di una chiamata."""
+        if isinstance(nodo.func, ast.Attribute):
+            return nodo.func.attr, nodo.func.value
+        return (nodo.func.id, None) if isinstance(nodo.func, ast.Name) else ("", None)
+
+    @staticmethod
+    def _da_modulo(di_chi):
+        """Vero per `open(…)` e `os.open(…)`, dove il percorso è il primo argomento; falso per `p.open(…)`."""
+        return di_chi is None or isinstance(di_chi, ast.Name) and di_chi.id in _PY_MODULI
+
+    def _apre(self, nodo, di_chi):
+        """I percorsi aperti per scrivere da `open(…)`, `p.open(…)` e `os.open(…)`."""
+        argomenti = nodo.args if self._da_modulo(di_chi) else [di_chi, *nodo.args]
+        modo = next((chiave.value for chiave in nodo.keywords if chiave.arg == "mode"), argomenti[1] if len(argomenti) > 1 else None)
+        if not argomenti or modo is None:
+            return []
+        letto = modo.value if isinstance(modo, ast.Constant) else ast.unparse(modo)
+        sola_lettura = letto in ("os.O_RDONLY", 0) or isinstance(modo, ast.Constant) and not re.search("[wax+]", str(letto))
+        return [] if sola_lettura else self.valori(argomenti[0])
+
+    def _lancia(self, primo):
+        """Il comando di `subprocess.run(…)` e simili: un testo, o l'elenco delle sue parole."""
+        return [self.valori(parte)[0] for parte in primo.elts] if isinstance(primo, (ast.List, ast.Tuple)) else self.valori(primo)[0]
+
+    def _chiamata(self, nodo):
+        """Aggiunge quello che scrive, copia o lancia una chiamata."""
+        nome, di_chi = self._chi(nodo)
+        primi = [valore for argomento in nodo.args[:1] for valore in self.valori(argomento)]
+        if nome == "chdir":
+            self.cartelle += primi
+        elif nome == "open":
+            self.scritti += self._apre(nodo, di_chi)
+        elif nome in _PY_LANCIA:
+            self.lanciati += map(self._lancia, nodo.args[:1])
+        elif nome == "input" and any(chiave.arg == "inplace" for chiave in nodo.keywords):
+            self.scritti += primi or [_IGNOTO]
+        elif nome in _PY_CON_ARGOMENTI and self._da_modulo(di_chi):
+            self.scritti += [v for posto in _PY_CON_ARGOMENTI[nome] for arg in nodo.args[posto:posto + 1] for v in self.valori(arg)]
+            self.copie += [(primi, self.valori(verso)) for verso in nodo.args[1:2]]
+        elif di_chi is not None and nome in _PY_SUL_PERCORSO and not (nome == "replace" and len(nodo.args) != 1):
+            self.scritti += self.valori(di_chi) + (primi if nome in ("rename", "replace") else [])
+
+    def scrive(self):
+        """(i percorsi scritti, le copie come (da dove, verso dove), i comandi lanciati come testi o elenchi di parole)."""
+        self.scritti, self.copie, self.lanciati = [], [], []
+        for nodo in ast.walk(self.albero):
+            if isinstance(nodo, ast.Call):
+                self._chiamata(nodo)
+        return self.scritti, self.copie, self.lanciati
+
+    def testi(self):
+        return [nodo.value for nodo in ast.walk(self.albero) if isinstance(nodo, ast.Constant) and isinstance(nodo.value, str)]
+
+
+class _Disco:
+    """I file di Titolare nelle cartelle di lavoro del progetto, guardati sul disco una volta sola per comando."""
+
+    def __init__(self, radice):
+        self.radice = os.path.realpath(radice)
+        self.cartelle = _cartelle_di_lavoro(self.radice)
+        self.parametri = {}  # `$1`, `$@` di una funzione della riga: la prima lettura li trova dove è chiamata, le altre li usano
+        self._visti, self._giudicati, self._testi = {}, {}, {}
+
+    def nostra(self, percorso):
+        return next((cartella for cartella in self.cartelle if _dentro(percorso, cartella)), None)
+
+    def esistenti(self, cartella):
+        if cartella not in self._visti:
+            self._visti[cartella] = [trovato for schema in _PROTETTI for trovato in glob.glob(os.path.join(glob.escape(cartella), schema))]
+        return self._visti[cartella]
+
+    def _primo_nome(self, percorso):
+        """Il file di Titolare che ha anche il nome `percorso` (un collegamento «duro»), oppure `percorso`."""
+        try:
+            stato = os.stat(percorso)
+        except (OSError, ValueError):
+            return percorso
+        if stato.st_nlink < 2 or not os.path.isfile(percorso):
+            return percorso
+        return next((altro for cartella in self.cartelle for altro in self.esistenti(cartella) if os.path.samefile(altro, percorso)), percorso)
+
+    def motivo(self, percorso):
+        """`_giudica`, una volta sola per ogni percorso."""
+        if percorso not in self._giudicati:
+            self._giudicati[percorso] = self._giudica(percorso)
+        return self._giudicati[percorso]
+
+    def _giudica(self, percorso):
+        """Il motivo per cui il file non si cambia; None se non è uno di quelli, o se è dichiarato, come per Edit e Write."""
+        percorso = self._primo_nome(percorso)
+        cartella = self.nostra(percorso)
+        if cartella is None:
+            return None
+        relativo = os.sep.join(percorso.split(os.sep)[cartella.count(os.sep) + 1:])
+        for nome in (relativo, relativo + "/"):
+            motivo = MOTIVO_PROGRAMMA + usa_la_casa.COME_CAMBIARLO if nome.casefold() == PROGRAMMA else usa_la_casa._modello(nome)
+            if motivo:
+                davanti = os.path.relpath(cartella, self.radice) + "/" if _dentro(cartella, self.radice) else ""
+                fermo = usa_la_casa.decidi("Write", davanti + nome, usa_la_casa._leggi_dichiarati(cartella))
+                return fermo and f"Questo comando può cambiare {relativo}. {motivo}{MOTIVO_COPIA}"
+        return None
+
+    def sotto(self, percorso):
+        """Il motivo di un file che sta dentro `percorso`; togliere una cartella di lavoro intera non conta."""
+        if any(_dentro(cartella, percorso) for cartella in self.cartelle):
+            return None
+        cartella = self.nostra(percorso)
+        dentro = [file for file in self.esistenti(cartella) if _dentro(file, percorso)] if cartella else []
+        return next(filter(None, map(self.motivo, dentro)), None)
+
+    def contenuto(self, file):
+        """Il testo del file in minuscolo; niente se non si legge."""
+        if file not in self._testi:
+            with suppress(OSError), open(file, encoding="utf-8", errors="replace") as aperto:
+                self._testi[file] = aperto.read(_FOGLIO_GRANDE).casefold()
+        return self._testi.get(file)
+
+    def con_i_jolly(self, intero):
+        """I file che ci sono e che somigliano a `intero` (`*`, `?`, `[…]`), solo se può toccare una cartella di lavoro."""
+        jolly = _JOLLY.search(intero)
+        if intero in self._visti:
+            return self._visti[intero]
+        testa = os.path.realpath(intero[:jolly.start()].rpartition("/")[0] or "/") if jolly else ""
+        if not any(_dentro(testa, cartella) or _dentro(cartella, testa) for cartella in self.cartelle if jolly):
+            return []
+        self._visti[intero] = [os.path.realpath(file) for file in glob.iglob(intero.replace("[^", "[!"), recursive=True)]
+        return self._visti[intero]
+
+
+class _Modelli:
+    """La lettura dell'ordine K98f. Per ogni pezzo della riga `guarda` chiede quali file scrive; in `trovato` resta il motivo
+    del primo file di Titolare che non è dichiarato. Un percorso letto a metà conta solo se la parte scritta lo nomina."""
+
+    def __init__(self, disco, comando):
+        self.disco, self.comando = disco, comando
+        self.funzioni = set(_FUNZIONE.findall(comando))
+        self.noti = dict(disco.parametri)  # i valori possibili delle variabili della riga
+        self.andata = {}  # per ogni testo aperto: vero se si è di certo in un'altra cartella (`cd x && …`)
+        self.condotta = []  # i file di Titolare nominati a sinistra di `|`
+        self.da_ricerca = False  # vero se sono i nomi che escono da una ricerca
+        self.parole_date, self.comandi_dati = _elenchi(comando)  # quello che leggono `xargs` e i cicli con `read`
+        self.fuori = []  # il comando che apre un `$(…)` rimasto nella riga
+        self.elenco = ""  # il nome di `X=(…)`, quando le sue parole arrivano nel pezzo dopo
+        self.letti = set()  # i testi dati a una shell già letti, con la cartella
+        self.riletto = {}  # per ogni testo aperto: l'ultimo pezzo, se è una shell con il suo testo
+        self.trovato = None
+        self.ancora = {}  # la cartella di adesso, quando la lettura di sempre non la sa
+        self.dove, self.variabili, self.testi, self.testo, self.decidi = None, {}, [], "", None
+
+    # Quali percorsi
+
+    def _del_testo(self, testo):
+        """Quello che può scrivere un `$(…)`: le sue parole, i file che trova `find`, la cartella di `pwd` e di `git rev-parse`."""
+        valori, elencati = [], []
+        for pezzo in _taglia(testo)[0]:
+            parole = regola._parole_vere(pezzo)
+            if parole[:1] == ["mktemp"]:
+                return [_PROVVISORIA]
+            if parole[:1] == ["pwd"] and self.dove:
+                return [self.dove]
+            if parole == ["git", "rev-parse", "--show-toplevel"] and self.dove:
+                return [self.disco.nostra(self.dove) or self.disco.radice]
+            if parole[:1] in (["basename"], ["dirname"]):
+                return [getattr(os.path, parole[0])(valore).removesuffix("".join(parole[2:3])) for valore in self._tutti(parole[1:2])]
+            elencati = self._filtrati(parole, elencati) + self._elencati(parole)
+            valori += self._trovati_da_find(parole[1:]) if parole[:1] == ["find"] else self._tutti(p for p in parole[1:] if not p.startswith("-"))
+        return (elencati + valori)[:_TANTI] + [_IGNOTO]
+
+    def _scelte(self, segno):
+        """I valori che può avere `$NOME`, `${…}` o un `$(…)`."""
+        trovato, nome = _SEGNATO.fullmatch(segno), segno[1:]
+        if trovato:
+            return self._del_testo(self.testi[int(trovato[1])]) if int(trovato[1]) < len(self.testi) else [_IGNOTO]
+        graffa = self.variabili.get(_GRAFFE, {}).get(nome)
+        if graffa is not None and "[" in graffa:  # tutto un elenco: `"${FILE[@]}"`
+            return self.noti.get(graffa.partition("[")[0], [_IGNOTO])
+        nome = graffa if graffa is not None and graffa.isidentifier() else nome
+        if nome in self.noti:
+            return self.noti[nome]
+        if graffa is not None and nome != graffa:
+            return self._accorciati(graffa) or [_graffa(graffa, self.variabili)]
+        if nome in self.variabili:
+            return [self.variabili[nome]]
+        return ["" if _non_data("$" + nome, self.variabili, self.comando) else _IGNOTO]
+
+    def _accorciati(self, graffa):
+        """I valori di `${f%.bak}`, `${f##*/}` e `${f/.bak/}`, quando si sanno quelli di `f`."""
+        toglie, cambia = _TOGLIE.fullmatch(graffa), _CAMBIA.fullmatch(graffa)
+        valori = [valore for valore in self.noti.get((toglie or cambia or [None] * 2)[1], ()) if len(valore) < 300]
+        if toglie:
+            return [_tolto(valore, *toglie.groups()[1:]) for valore in valori]
+        return [valore.replace(cambia[2], cambia[3]) for valore in valori]
+
+    def divisi(self, parola):
+        """Come `valori`, e in più ogni nome di una variabile che ne contiene tanti (`for f in $FILE`)."""
+        valori = self.valori(parola)
+        return valori + [pezzo for valore in valori if "$" in parola and len(valore.split()) > 1 for pezzo in valore.split()]
+
+    def valori(self, parola):
+        """I testi che la parola può valere, con `_IGNOTO` al posto di quello che non si legge."""
+        scelte = [self._scelte(pezzo) if n % 2 else [pezzo] for n, pezzo in enumerate(_PEZZO_VARIABILE.split(parola))]
+        uniti = ("".join(scelta) for scelta in itertools.islice(itertools.product(*scelte), _TANTI))
+        return [_NON_LETTI.sub(_IGNOTO, _espandi(unito, self.variabili))[:4096] for unito in uniti]
+
+    def _a_meta(self, valore, dove):
+        """I percorsi possibili di un valore letto a metà: uno nella cartella scritta prima, e quelli nominati dalla parte scritta
+        (`$X/orchestrator.py`, `orch$X`). `$X` e `$X.py` da soli non nominano niente."""
+        prima, barra, _ = valore.partition(_IGNOTO)[0].rpartition("/")
+        base = os.path.join(dove, prima or barra)
+        pezzi = [pezzo for pezzo in valore[len(prima + barra):].split("/") if pezzo != ".."]
+        interi = [os.path.join(base, "ignoto")] if barra else []
+        if any(re.match(r"[^.]", pezzo.replace(_IGNOTO, "")) for pezzo in pezzi):
+            basi = [base]
+            if pezzi[0] == _IGNOTO and not barra:
+                nostra = self.disco.nostra(dove) or dove
+                basi, pezzi = [nostra, os.path.join(nostra, "templates"), self.disco.radice], pezzi[1:]
+            interi += [os.path.join(una, "/".join(pezzi).replace(_IGNOTO, "*")) for una in basi]
+        return interi
+
+    def percorsi(self, valore, dove):
+        """I percorsi veri a cui può portare il valore, da `dove`; niente se è vuoto o se non si sa dove si è."""
+        if not valore or dove is None and not valore.startswith("/"):
+            return []
+        interi = self._a_meta(valore, dove or "/") if _IGNOTO in valore else [os.path.join(dove or "/", valore)]
+        return [percorso for intero in interi for percorso in (os.path.realpath(intero), *self.disco.con_i_jolly(intero))]
+
+    def _uno(self, valori, dove, controllo):
+        return next(filter(None, (controllo(percorso) for valore in valori for percorso in self.percorsi(valore, dove))), None)
+
+    def _parole(self, parole, dove, controllo=None):
+        return self._uno((valore for parola in parole for valore in self.divisi(parola)), dove, controllo or self.disco.motivo)
+
+    # Che cosa fa il comando
+
+    def _nomi_in_arrivo(self, sorgente, dentro, dove):
+        """I nomi che la sorgente prende nella cartella `dentro`: con `*`, se i file non ci sono ancora, quelli possibili."""
+        nome = os.path.basename(sorgente.rstrip("/"))
+        if not _JOLLY.search(nome):
+            return [nome]
+        veri = [os.path.basename(file) for file in glob.glob(os.path.join(dove or "/", sorgente))] if _IGNOTO not in sorgente else []
+        return veri or [os.path.basename(file) for cartella in self.disco.cartelle for file in self.disco.esistenti(cartella)
+                        if os.path.dirname(file) == dentro and _somiglia(os.path.basename(file), nome)]
+
+    def _albero(self, sorgente, arrivo, dove, sostituisce):
+        """Il motivo di un file che sta sotto `arrivo` e che arriva da una cartella copiata intera, se lì c'è (o non si sa)."""
+        partenza = os.path.join(dove or "/", sorgente)
+        if _IGNOTO not in sorgente and os.path.realpath(partenza) == arrivo:
+            return None
+        toccate = [cartella for cartella in self.disco.cartelle if _dentro(cartella, arrivo) or _dentro(arrivo, cartella)]
+        arrivano = [file for cartella in toccate for file in self.disco.esistenti(cartella) if _dentro(file, arrivo)]
+        if not sostituisce and _IGNOTO not in sorgente and os.path.exists(partenza):
+            arrivano = [file for file in arrivano if os.path.exists(os.path.join(partenza, os.path.relpath(file, arrivo)))]
+        return next(filter(None, map(self.disco.motivo, arrivano)), None)
+
+    def _arrivi(self, sorgente, meta, arrivo, dove, modo):
+        """Dove può finire `sorgente` copiata in `meta`, che vale `arrivo`: al suo posto, o dentro se è una cartella."""
+        cartella = os.path.isdir(arrivo)
+        arrivi = [arrivo] if sorgente.endswith(("/", "/.")) or sorgente in (".", "..") or not cartella else []
+        if cartella or not os.path.exists(arrivo) and ("dentro" in modo or meta.endswith("/")):
+            nomi = [sorgente.strip("/")] if "strada" in modo else self._nomi_in_arrivo(sorgente, arrivo, dove)
+            arrivi += [os.path.join(arrivo, nome) for nome in nomi if nome not in ("", ".", "..") and _IGNOTO not in nome]
+        return arrivi
+
+    def copia(self, sorgenti, metas, dove, modo=()):
+        """Il motivo se una copia di `sorgenti` arriva su un file di Titolare. In `modo`: `dentro` se la meta è di certo una
+        cartella, `intere` se copia le cartelle, `cancella` se toglie quello che nella sorgente non c'è, `strada` se rifà il percorso."""
+        for meta, sorgente in itertools.product(metas, filter(None, sorgenti)):
+            for arrivo in self.percorsi(meta, dove):
+                arrivi = self._arrivi(sorgente, meta, arrivo, dove, modo)
+                motivi = [self.disco.motivo(os.path.realpath(uno)) for uno in arrivi]
+                motivi += [self._albero(sorgente, uno, dove, "cancella" in modo) for uno in arrivi if "intere" in modo]
+                if any(motivi):
+                    return next(filter(None, motivi))
+        return None
+
+    @staticmethod
+    def _modo(nome, tante, scritte):
+        """Il `modo` di `copia` per `cp`, `mv`, `install` e `rsync` con le opzioni `scritte`; `tante` se le sorgenti sono più di una."""
+        ci_sono = {
+            "dentro": tante or scritte & {"t", "--target-directory"},
+            "intere": nome in ("mv", "rsync") or scritte & {"r", "R", "a", "--recursive", "--archive"},
+            "cancella": any(opzione.startswith("--delete") for opzione in scritte),
+            "strada": scritte & {"--parents", "--relative"} or nome == "rsync" and "R" in scritte,
+        }
+        return {modo for modo, vero in ci_sono.items() if vero}
+
+    def _secondo_nome(self, altri, metas, dove):
+        """Il motivo di un file di Titolare a cui si dà un altro nome: `ln -s` lo legge anche dalla cartella del nome nuovo."""
+        cartelle = dict.fromkeys(os.path.dirname(verso) for meta in metas for verso in self.percorsi(meta, dove))
+        return self._parole(altri, dove) or next(filter(None, (self._parole(altri, cartella) for cartella in cartelle)), None)
+
+    def _copiano(self, nome, argomenti, dove):
+        """`cp`, `mv`, `ln`, `install` e `rsync`. Chi dà un secondo nome a un file di Titolare, con `ln` o `cp -l`, è fermo lì:
+        dopo si potrebbe scrivere nel secondo nome."""
+        opzioni, altri = _letta(nome, argomenti)
+        scritte = {opzione for opzione, _ in opzioni}
+        meta = next((valore for opzione, valore in opzioni if opzione in ("t", "--target-directory")), None)
+        if meta is None and (len(altri) > 1 or nome == "ln"):
+            altri, meta = (altri[:-1], altri[-1]) if len(altri) > 1 else (altri, ".")
+        if meta is None or nome == "install" and scritte & {"d", "--directory"}:
+            return None
+        metas, motivo = self.valori(meta), None
+        if nome == "ln" or nome == "cp" and scritte & {"l", "s", "--link", "--symbolic-link"}:
+            motivo = self._secondo_nome(altri, metas, dove)
+        elif nome == "mv" or "--remove-source-files" in scritte:
+            motivo = self._parole(altri, dove) or self._parole(altri, dove, self.disco.sotto)
+        sorgenti = [valore for parola in altri for valore in self.valori(parola)]
+        return motivo or self.copia(sorgenti, metas, dove, self._modo(nome, len(altri) > 1, scritte))
+
+    @staticmethod
+    def _come_lo_dice(scritta, radice, file):
+        """`file` come lo scrive `find` partito da `scritta`, che vale `radice`."""
+        detto = os.path.normpath(os.path.join(scritta, os.path.relpath(file, radice)))
+        return "./" + detto if scritta.startswith(".") and not detto.startswith("..") else detto
+
+    def _trovati_da_find(self, argomenti, dove=None):
+        """I file di Titolare che `find` con questi argomenti può trovare."""
+        dove = dove or self.dove
+        radici, resto = _parti_di_find(argomenti)
+        gruppi = [list(gruppo) for e_o, gruppo in itertools.groupby(resto, lambda parola: parola in ("-o", "-or", ",")) if not e_o] or [[]]
+        con_nomi = any(parola in _CERCA_NOMI for parola in resto)
+        scritte = [valore for parola in radici or ["."] for valore in self.valori(parola)]
+        raggiunti = [(self._come_lo_dice(scritta, radice, file), file) for scritta in scritte
+                     for radice in self.percorsi(scritta, dove) for file in self._raggiunti(radice, con_nomi)]
+        return [file for detto, file in raggiunti if any(_cerca_il_file(gruppo, detto, os.path.isdir(file)) for gruppo in gruppi)]
+
+    def _raggiunti(self, radice, anche_da_sopra):
+        """I file di Titolare dentro `radice` e le cartelle che li contengono; con `anche_da_sopra` anche se `radice` contiene
+        un'intera cartella di lavoro."""
+        raggiunti = []
+        for cartella in self.disco.cartelle:
+            if _dentro(radice, cartella) or anche_da_sopra and _dentro(cartella, radice):
+                for file in self.disco.esistenti(cartella):
+                    raggiunti += [file, os.path.dirname(file), os.path.dirname(os.path.dirname(file))]
+        return [file for file in dict.fromkeys(raggiunti) if _dentro(file, radice) and self.disco.nostra(file) not in (None, file)]
+
+    def _find(self, argomenti, dove):
+        """`find` che cancella quello che trova, o che lo dà a un comando che lo scrive."""
+        lanciati = [parole for _, parole in _lanciati_da_find(["find", *(p.replace("{}", _POSTO) for p in argomenti)]) if parole]
+        for file in self._trovati_da_find(argomenti, dove) if lanciati or "-delete" in argomenti else ():
+            motivi = [self.disco.motivo(file)] if "-delete" in argomenti and not os.path.isdir(file) else []
+            motivi += [self._con_il_file(parole, file, dove) for parole in lanciati]
+            if any(motivi):
+                return next(filter(None, motivi))
+        return None
+
+    def dentro(self, testo, dove):
+        """Il motivo di un testo dato a una shell, letto da `dove`; poi si torna al pezzo di prima."""
+        qui = self.dove, self.variabili, self.testi, self.testo, self.decidi, self.condotta
+        testo = _intero(testo, self.testi)
+        if (testo, dove) not in self.letti:
+            self.letti.add((testo, dove))
+            self.decidi(testo, dove)
+        self.dove, self.variabili, self.testi, self.testo, self.decidi, self.condotta = qui
+        return self.trovato
+
+    def _con_i_testi(self, argomenti, dove):
+        """Il testo di `bash -c '…'` letto da capo, da `dove`. Con un a capo o con `<<E` si prende com'è scritto nella riga: la
+        regola dei comandi cambia il primo in uno spazio e toglie il secondo."""
+        dati = {" ".join(testo.split()): testo for testo in regola._testo_di_c(argomenti)}
+        parole = regola._parole_vere(self.testo) if "\n" in self.testo else []
+        for n, parola in enumerate(parole):
+            if regola._nome(parola) in regola.SHELL:
+                for testo in regola._testo_di_c(parole[n + 1:n + regola.TANTE_OPZIONI]):
+                    unito = " ".join(testo.split())
+                    dati.update({unito: testo} if unito in dati or "<<" in testo else {})
+        for testo in dati.values():
+            self.dentro(testo, dove)
+        return self.trovato
+
+    def _con_il_file(self, parole, file, dove):
+        """Il comando di `find -exec` o di `xargs` con `file` al posto di `{}` (o in fondo); per una shell, nel suo testo."""
+        if regola._nome(parole[0]) in regola.SHELL:
+            for testo in regola._testo_di_c(parole[1:]):
+                self.dentro(_ARGOMENTO.sub(lambda _: shlex.quote(file), testo.replace(_POSTO, "{}")), dove)
+            return self.trovato
+        messe = [parola.replace(_POSTO, "{}").replace("{}", file) for parola in parole]
+        return self.comando_scrive(messe if messe != parole else [*parole, file], dove)
+
+    def _git(self, parole, dove):
+        """`git mv`, `git rm`, `git apply` e `git am`. Chi riprende un file già salvato (`checkout`, `restore`) passa."""
+        posto = _posto_comando(parole)
+        if posto is None:  # un'opzione che non si conosce: nel dubbio il comando è il primo che si riconosce
+            posto = next((n for n, parola in enumerate(parole) if parola in ("mv", "rm", "apply", "am")), len(parole))
+        if posto >= len(parole):
+            return None
+        dove, comando, resto = self._dove_git(parole[:posto], dove), parole[posto], parole[posto + 1:]
+        if comando in ("mv", "rm"):
+            return self.comando_scrive([comando, *resto], dove)
+        return self._patch(resto, dove) if comando in ("apply", "am") and _git_scrive(comando, resto) else None
+
+    def _dove_git(self, davanti, dove):
+        """La cartella da cui lavora git, con le opzioni scritte `davanti` al comando (`git -C x`)."""
+        for parola, dopo in zip(davanti, davanti[1:]):
+            dove = _cartella(dopo, dove, self.variabili) if parola == "-C" else dove
+        return dove
+
+    def _patch(self, parole, dove):
+        """I file nominati da una modifica già pronta: nel testo della riga, o nei fogli dati al comando."""
+        testi = [self.testo]
+        for valore in (valore for parola in [*parole, *_LEGGE_DA.findall(self.testo)] for valore in self.valori(parola)):
+            for percorso in self.percorsi(valore, dove):
+                with suppress(OSError), open(percorso, encoding="utf-8", errors="replace") as foglio:
+                    testi.append(foglio.read(_FOGLIO_GRANDE))
+        nomi = [nome.strip().split("/") for testo in testi for nome in _PATCH_NOMI.findall(testo)]
+        accorciati = dict.fromkeys("/".join(nome[n:]) for nome in nomi for n in range(min(len(nome), 4)))
+        return self._uno(accorciati, dove, self.disco.motivo) or self._uno(accorciati, dove and self.disco.nostra(dove), self.disco.motivo)
+
+    def _tar(self, argomenti, dove):
+        """`tar x` che tira fuori un file nominato, anche da `git archive … |`. Quello che c'è in un archivio non si legge."""
+        if not re.match(r"-?[a-zA-Z]*x", argomenti[0] if argomenti else "") and not {"-x", "--extract", "--get"} & {*argomenti}:
+            return None
+        posto = next((n for n, parola in enumerate(argomenti) if parola in ("-C", "--directory")), len(argomenti))
+        verso = _cartella(argomenti[posto + 1], dove, self.variabili) if posto + 1 < len(argomenti) else dove
+        arrivati = [os.path.relpath(file, self.dove) for file in self.condotta] if self.dove else []
+        return self._parole([p for p in argomenti[1:posto] + argomenti[posto + 2:] if not p.startswith("-")] + arrivati, verso)
+
+    def _python(self, argomenti, dove):
+        """Un programma Python scritto nella riga (`-c`, o dato con `<<E`): i file che scrive. Se non si legge dove scrive, conta
+        che nomini uno dei file di Titolare."""
+        posto = next((n for n, parola in enumerate(argomenti) if _PY_OPZIONE_C.fullmatch(parola)), None)
+        if posto is not None:
+            codici, dopo = argomenti[posto + 1:posto + 2], argomenti[posto + 2:]
+        elif "-" in argomenti or all(parola.startswith("-") or regola.REDIREZIONE.match(parola) for parola in argomenti):
+            codici, dopo = _in_arrivo(self.testo), argomenti
+        else:
+            return None
+        return next(filter(None, (self._codice(codice, dopo, dove) for codice in codici)), None)
+
+    def _codice(self, codice, argomenti, dove):
+        try:
+            letto = _PythonLetto(codice)
+            scritti, copie, lanciati = letto.scrive()
+        except (SyntaxError, ValueError, RecursionError):
+            testi = [testo for coppia in _PY_TESTO.findall(codice) for testo in coppia] if _PY_CAMBIA.search(codice) else []
+            return self._uno(testi, dove, self.disco.motivo)
+        for lanciato in lanciati:
+            if isinstance(lanciato, str):
+                self.dentro(lanciato, dove)
+            elif lanciato and self.comando_scrive(lanciato, dove):
+                return self.comando_scrive(lanciato, dove)
+        scritti += [os.path.join(cartella, uno) for cartella in letto.cartelle for uno in scritti]
+        nominati = [testo for testo in [*letto.testi(), *self._tutti(argomenti)] if len(testo) < 300 and not _JOLLY.search(testo)] if _IGNOTO in scritti else []
+        return (self.trovato or self._uno(scritti, dove, self.disco.motivo) or self._uno(scritti, dove, self.disco.sotto)
+                or next(filter(None, (self.copia(da, verso, dove, {"intere"}) for da, verso in copie)), None)
+                or self._uno(nominati, dove, self.disco.motivo))
+
+    def comando_scrive(self, parole, dove):
+        """Il motivo del primo file di Titolare che il comando cambia, lanciato nella cartella `dove`; altrimenti None."""
+        nome, argomenti = os.path.basename(parole[0]).lower(), parole[1:]
+        if nome in regola.SHELL:
+            return self._con_i_testi(argomenti, dove)
+        nome = nome[1:] if nome[:1] == "g" and nome[1:] in _DI_GNU else nome
+        if nome == "git":
+            return self._git(["git", *argomenti], dove)
+        if nome.startswith("python"):
+            return self._python(argomenti, dove)
+        if nome in _LANCIA_PYTHON and argomenti[:1] == ["run"] and len(argomenti) > 1:
+            return self.comando_scrive(argomenti[1:], dove)
+        if nome == "tar":
+            return self._tar(argomenti, dove)
+        if nome == "find":
+            return self._find(argomenti, dove)
+        if nome in _COPIANO:
+            return self._copiano(nome, argomenti, dove)
+        return self._altri_comandi(nome, argomenti, dove)
+
+    def _altri_comandi(self, nome, argomenti, dove):
+        """Il motivo per i comandi che si leggono dalle loro parole: `rm`, `tee`, `sed -i`, `node -e` e simili."""
+        scritti = _argomenti(argomenti) if nome == "rm" else _scritti_da(nome, argomenti)
+        motivo = self._parole(scritti, dove) or (self._parole(scritti, dove, self.disco.sotto) if nome == "rm" and _RICORRE.search(" ".join(argomenti)) else None)
+        if motivo is None and nome in _ALTRI_LINGUAGGI:
+            testi = [testo for codice in argomenti if _ALTRI_SCRIVONO.search(codice) for coppia in _PY_TESTO.findall(codice) for testo in coppia]
+            motivo = self._uno(testi, dove, self.disco.motivo)
+        return motivo or (self._patch(argomenti, dove) if nome == "patch" else None)
+
+    # La riga, un pezzo alla volta
+
+    def _annota(self, grezze, vere, contorno):
+        """Le variabili di `for X in …`, di `read X`, di `X=…` e di `X=(…)`, con tutti i valori che si leggono."""
+        prima, dopo = contorno or ("", "")
+        if self.elenco and prima == "(":
+            self.noti[self.elenco] = self._tutti(grezze)
+        self.elenco = grezze[-1].rstrip("+=") if grezze and grezze[-1].endswith("=") and dopo == "(" else ""
+        if vere[:1] == ["for"] and vere[2:3] == ["in"]:
+            self.noti[vere[1]] = self._tutti(vere[3:])
+        elif vere[:2] == ["set", "--"]:
+            self.noti.update(self._numerati(vere[2:]))
+        elif vere[:1] == ["read"]:
+            letti = [*self.condotta, *self._dati(), *self.parole_date[:_TANTI]] or [_IGNOTO]
+            self.noti.update((nome, letti) for nome in vere[1:] if not nome.startswith("-"))
+        elif vere and vere[0] in self.funzioni:
+            for posto, valori in self._numerati(vere[1:]).items():
+                self.disco.parametri[posto] = [*self.disco.parametri.get(posto, []), *valori][:_TANTI]
+        self._assegna(grezze, contorno is None)
+
+    def _tutti(self, parole):
+        """I valori delle parole; se sono troppi, prima quelli che sono file di Titolare."""
+        valori = [valore for parola in parole for valore in self.divisi(parola)]
+        if len(valori) > _TANTI:
+            valori.sort(key=lambda valore: self._uno([valore], self.dove, self.disco.motivo) is None)
+        return valori[:_TANTI]
+
+    def _numerati(self, parole):
+        """`$1`, `$2`…, `$@` e `$*` quando valgono `parole`."""
+        tutti = self._tutti(parole)
+        return {**{str(posto): self.valori(parola) for posto, parola in enumerate(parole[:9], 1)}, "@": tutti, "*": tutti}
+
+    def _assegna(self, grezze, spezzato):
+        """`X=…` e `X+=…` in testa al pezzo, anche dopo `export` e simili. Un pezzo `spezzato` dentro le virgolette aggiunge e basta."""
+        for parola in grezze:
+            trovata = _ASSEGNA_O_AGGIUNGE.fullmatch(parola)
+            if trovata:
+                nome, aggiunge, valore = trovata.groups()
+                prima = self.noti.get(nome, []) if spezzato else []
+                self.noti[nome] = prima + self.valori(f"${nome}" * bool(aggiunge) + valore)
+            elif parola not in _DICHIARANO | regola.PRIMA and not parola.startswith("-"):
+                return
+
+    def _si_sposta(self, pezzo, contorno, parole, segue, profondita):
+        """Uno spostamento. Restando dove si era, dopo `cd x && …` il resto della catena parte solo da `x`: lo guarda la lettura che
+        segue i `cd`. Seguendoli, vale anche una cartella che solo questa lettura sa leggere (`cd "$(git rev-parse …)"`)."""
+        valori = self.valori(_cd_bersaglio(parole[1:]))
+        cartelle = self.percorsi(valori[0], self.dove) if len(valori) == 1 and _IGNOTO not in valori[0] and valori[0].strip("-") else []
+        if segue:
+            self.ancora[profondita] = cartelle[0] if cartelle else None
+        elif cartelle and contorno and contorno[0] in _PRIMA_BUONA and contorno[1] == "&&" and _CD_INTERO.fullmatch(pezzo):
+            letta = _cartella(_cd_bersaglio(parole[1:]), self.dove, self.variabili) or cartelle[0] == _PROVVISORIA
+            self.andata[profondita] = bool(letta) and not self.variabili.get("CDPATH") and not _cd_ridefinito(self.comando, self.variabili)
+
+    def _ricerca(self, parole, dove):
+        """(la ricerca che il comando fa, la cartella da cui parte, se la fa git); None al posto della ricerca se non cerca."""
+        nome, resto, di_git = regola._nome(parole[0]) if parole else "", parole[1:], False
+        if nome == "git":
+            posto = _posto_comando(parole) or len(parole)
+            dove, di_git = self._dove_git(parole[:posto], dove), True
+            nome, resto = "".join(parole[posto:posto + 1]), parole[posto + 1:]
+        nome = {"egrep": "grep", "fgrep": "grep", "fdfind": "fd"}.get(nome, nome)
+        return _Ricerca(nome, resto) if nome in _CERCANO else None, dove, di_git
+
+    def _elencati(self, parole):
+        """I file di Titolare che può elencare una ricerca: solo quelli dove il testo cercato c'è, o può esserci."""
+        ricerca, dove, di_git = self._ricerca(parole, self.dove)
+        if ricerca is None or not ricerca.elenca or dove is None:
+            return []
+        scritti = [valore for parola in ricerca.dove for valore in self.divisi(parola)]
+        radici = [percorso for scritto in scritti or ["."] for percorso in self.percorsi(scritto, dove)]
+        trovati = []
+        for file in (file for cartella in self.disco.cartelle for file in self.disco.esistenti(cartella)):
+            relativo = os.path.relpath(file, dove)
+            nominato = any(_dentro(file, radice) for radice in radici) or di_git and any(_somiglia(relativo, uno) for uno in scritti)
+            if nominato and os.path.isfile(file) and ricerca.nome_giusto(relativo) and self.disco.motivo(file):
+                trovati.append(file)
+        return trovati if ricerca.quasi_tutti else [file for file in trovati if self._ha(file, ricerca)]
+
+    def _ha(self, file, ricerca):
+        """Vero se quello che si cerca può essere nel file (per `fd`, nel suo nome), o se il file non si legge."""
+        testo = os.path.basename(file).casefold() if ricerca.nome == "fd" else self.disco.contenuto(file)
+        return testo is None or _puo_trovare([valore for parola in ricerca.cercati for valore in self.valori(parola)], testo)
+
+    def _dati(self):
+        """I file di Titolare negli elenchi scritti nella riga per `xargs` e per i cicli con `read`."""
+        valori = [*self.parole_date, *(valore for testo in self.comandi_dati for valore in self._del_testo(testo) if valore != _IGNOTO)]
+        return self._sono_suoi(valore for parola in valori for valore in self.divisi(parola))
+
+    def _sono_suoi(self, valori):
+        return [percorso for valore in valori for percorso in self.percorsi(valore, self.dove) if self.disco.motivo(percorso)]
+
+    def _nominati(self, parole):
+        """I file di Titolare che il comando nomina o trova: quello che può mandare avanti con `|`."""
+        if parole and regola._nome(parole[0]) == "find":
+            return self._trovati_da_find(parole[1:])
+        return self._elencati(parole) or self._sono_suoi(v for parola in parole[1:] if not parola.startswith("-") for v in self.divisi(parola))
+
+    def _manda_avanti(self, parole, dopo):
+        """Tiene il conto dei file che passano da un `|` all'altro, anche dopo un `grep` che ne toglie."""
+        self.condotta = self._filtrati(parole, self.condotta) if self.da_ricerca else self.condotta
+        if dopo in _CONDOTTA:
+            self.da_ricerca = self.da_ricerca if self.condotta else self._da_nomi(parole)
+            self.condotta = self.condotta + self._nominati(parole)
+
+    def _da_nomi(self, parole):
+        """Vero se il comando scrive nomi di file, e non quello che c'è dentro."""
+        ricerca = self._ricerca(parole, self.dove)[0]
+        return ricerca.elenca if ricerca else "".join(parole[:1]) in ("find", "ls")
+
+    def _filtrati(self, parole, file):
+        """I file che restano dopo il comando, se è un `grep` che legge quello che gli arriva."""
+        ricerca = self._ricerca(parole, self.dove)[0]
+        return ricerca.filtra(file) if ricerca else file
+
+    @staticmethod
+    def _da_guardare(comandi):
+        """I comandi del pezzo, senza quelli che lancia `find`: li legge `_find`, con i file che trova."""
+        con_find = next((n for n, uno in enumerate(comandi) if os.path.basename(uno[0][0]) == "find"), len(comandi))
+        return [uno for n, uno in enumerate(comandi) if n <= con_find or os.path.basename(uno[0][0]) == "find"]
+
+    def _altrove(self, pezzo, contorno, parole, segue, profondita):
+        """Segue `cd` e catene; vero se il pezzo parte di certo da un'altra cartella, che guarda la lettura che segue i `cd`."""
+        self.andata[profondita] = self.andata.get(profondita, False) and (contorno is None or contorno[0] in _IN_CATENA)
+        if parole[:1] in (["cd"], ["pushd"]):
+            self._si_sposta(pezzo, contorno, parole, segue, profondita)
+        return any(self.andata.get(n) for n in range(profondita + 1))
+
+    def _lanciati(self, comandi):
+        """I comandi del pezzo: `xargs` dà a ognuno dei suoi i file nominati a sinistra di `|`."""
+        for parole, qui, _, da_xargs, *_ in self._da_guardare(comandi):
+            qui = qui or self.dove
+            arrivati = [*self.condotta, *self._dati()] if da_xargs else []
+            self.trovato = self.trovato or next(filter(None, (self._con_il_file(parole, file, qui) for file in arrivati)), None)
+            self.trovato = self.trovato or self.comando_scrive(parole, qui)
+
+    def guarda(self, pezzo, contorno, comandi, posto):
+        """Un pezzo della riga: `comandi` sono il comando e quelli di `_comandi_lanciati`, `posto` dice dove si è."""
+        dove, self.variabili, self.testi, self.testo, segue, profondita, self.decidi = posto
+        if contorno is None and pezzo in self.riletto.get(profondita, ""):
+            return  # un pezzo di `bash -c '…'` spezzato dentro gli apici: il testo intero si legge a parte
+        prima, dopo = contorno or (None, None)
+        grezze, parole = regola._parole_vere(pezzo), _comando_vero(_senza_rinvii(pezzo), self.variabili)[0]
+        self.riletto[profondita] = pezzo if "eval" in grezze or parole and regola._nome(parole[0]) in regola.SHELL else ""
+        if prima == "":
+            self.ancora[profondita] = None
+        self.dove = dove or self.ancora.get(profondita)
+        self.condotta = self.condotta if prima in (None, *_CONDOTTA) else []
+        self._annota(grezze, parole, contorno)
+        if self._altrove(pezzo, contorno, parole, segue, profondita):
+            return
+        for testo in regola._testi_di_eval_e_trap(grezze, False) if "eval" in grezze else ():
+            self.dentro(testo, self.dove)
+        self.trovato = self.trovato or self._parole(_uscite(pezzo), self.dove)
+        self._lanciati([(parole, None, None, comandi[0][3])] * bool(parole) + comandi[1:])
+        self._manda_avanti(parole, dopo)
+        self._nelle_tonde(parole, contorno)
+
+    def _nelle_tonde(self, parole, contorno):
+        """Un `$(…)` che ha altre parentesi dentro resta nella riga: i file che elenca vanno al comando che lo apre."""
+        if contorno is None:
+            return
+        for file in self._elencati(parole) if self.fuori and contorno[0] == "$(" else ():
+            if self.fuori[::2] == ["for", "in"]:
+                self.noti[self.fuori[1]] = [*self.noti.get(self.fuori[1], []), file]
+            self.trovato = self.trovato or self.comando_scrive([*self.fuori, file], self.dove)
+        self.fuori = parole if contorno[1] == "$(" else []
+
+
+def _guarda_i_modelli(pezzo, contorno, comandi, posto, radice):
+    """Fa guardare il pezzo alla lettura dei modelli (ordine K98f): lei trova, la risposta di `_decidi` non cambia."""
+    _, variabili, _, _, segui_sempre, profondita = posto
+    modelli = variabili[_MODELLI]
+    if modelli.trovato or not modelli.disco.cartelle:
+        return
+
+    def dentro(testo, dove):
+        if profondita >= _IN_FONDO:
+            modelli.trovato = MOTIVO_COMANDO
+        elif dove:
+            _decidi(testo, dove, radice, variabili, segui_sempre, profondita + 1)
+    modelli.guarda(pezzo, contorno, comandi, (*posto, dentro))
+
+
 def _decidi(comando, cwd, radice, variabili, segui_sempre, profondita=0):
     radice, cwd, variabili = os.path.realpath(radice), os.path.realpath(cwd), dict(variabili)
     graffe, prima = dict(variabili.get(_GRAFFE, {})), variabili.get("OLDPWD", SCONOSCIUTO)
@@ -1132,6 +2123,8 @@ def _decidi(comando, cwd, radice, variabili, segui_sempre, profondita=0):
             attesi = attesi[1:] if sicuro else attesi
             catena = catena and (sicuro or vuoto)
             lanciati = list(_comandi_lanciati(pezzo, parole, dove, variabili, contorno is not None))
+            posto = (dove, variabili, testi, comando, segui_sempre, profondita)
+            _guarda_i_modelli(pezzo, contorno, [(parole, None, None, da_xargs), *lanciati], posto, radice)
             dentro = _tocca_dentro(pezzo, testi, cwd, dove, radice, variabili, segui_sempre, profondita)
             if parole and parole[0] in ("cd", "pushd", "popd"):
                 if segui_sempre or sicuro:

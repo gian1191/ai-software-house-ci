@@ -18,9 +18,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tools import prove_senza_suite
+from tools import load_guard, prove_senza_suite
 
-ATTESA_MASSIMA = 3600  # secondi per le prove
 SUITE_INTERA = ["-m", "unittest", "discover", "-s", "tests"]
 FALLIREBBE = "fallirebbe quando la casa pubblica"
 
@@ -75,8 +74,15 @@ def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.
             return blocco
         if not argomenti:
             return None
-        prove = esegui([sys.executable, "-m", "tools.load_guard", "run", "suite", "--", sys.executable, *argomenti],
-                       cwd=tmp, capture_output=True, text=True, timeout=ATTESA_MASSIMA)
+        # La coda è una sola per tutto il computer: il tempo delle prove lo limita lei da quando partono; qui si
+        # aggiunge il tempo passato in fila (S19c).
+        limite = load_guard.MAX_WAIT + load_guard.secondi_massimi("suite")
+        try:
+            prove = esegui([sys.executable, "-m", "tools.load_guard", "run", "suite", "--", sys.executable, *argomenti],
+                           cwd=tmp, capture_output=True, text=True, timeout=limite)
+        except subprocess.TimeoutExpired:
+            return (f"le prove non sono finite in {limite // 60} minuti (attesa in fila compresa): forse il computer "
+                    "è occupato da un'altra suite; riprova quando è libero")
         if prove.returncode != 0:
             return f"le prove falliscono sui file da promuovere: {_coda(prove.stdout + prove.stderr)}"
     return None
