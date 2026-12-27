@@ -17,6 +17,8 @@ RADICE = Path(__file__).resolve().parent.parent
 CASA = Path("/casa/finta")
 REGISTRI = Path("/registri/finti")
 UFFICIO, UNIONI, PULIZIA = servizi_elenco.SERVIZI
+ACCESI = ["ai-software-house-office.service", "ai-software-house-unioni-automatiche.timer",
+          "ai-software-house-pulizia.timer"]
 
 
 def oggi(script: str) -> str:
@@ -129,21 +131,32 @@ class Registri(unittest.TestCase):
 
 
 class RigaDiComando(unittest.TestCase):
+    """Dove scrivere non arriva mai da fuori: è il posto del gestore dentro la cartella (finta) dell'utente."""
+
+    def setUp(self):
+        temporanea = tempfile.TemporaryDirectory()
+        self.addCleanup(temporanea.cleanup)
+        self.utente = Path(temporanea.name).resolve() / "utente"
+        self.fuori = Path(temporanea.name).resolve() / "fuori"
+        for cartella in (self.utente, self.fuori):
+            cartella.mkdir()
+        self.posti = {gestore: self.utente / posto for gestore, posto in servizi_elenco.POSTI.items()}
+
     def lancia(self, *argomenti: str) -> tuple[int, str, str]:
         uscita, errori = io.StringIO(), io.StringIO()
         with mock.patch.object(sistema, "cartella_registri", return_value=REGISTRI), \
+                mock.patch.object(Path, "home", return_value=self.utente), \
                 contextlib.redirect_stdout(uscita), contextlib.redirect_stderr(errori):
             codice = servizi_elenco.main(list(argomenti))
         return codice, uscita.getvalue(), errori.getvalue()
 
-    def cartella(self) -> Path:
-        temporanea = tempfile.TemporaryDirectory()
-        self.addCleanup(temporanea.cleanup)
-        return Path(temporanea.name) / "dove"
+    def test_i_posti_dei_gestori(self):
+        self.assertEqual(servizi_elenco.POSTI, {"launchd": Path("Library/LaunchAgents"),  # solo-mac: ok (posto atteso)
+                                                "systemd": Path(".config/systemd/user")})
 
     def test_scrive_per_launchd(self):
-        dove = self.cartella()
-        codice, uscita, _ = self.lancia("scrivi", "launchd", str(CASA), str(dove))
+        dove = self.posti["launchd"]
+        codice, uscita, _ = self.lancia("scrivi", "launchd", str(CASA))
         self.assertEqual(codice, 0)
         nomi = [s.nome for s in servizi_elenco.SERVIZI]
         self.assertEqual(uscita.splitlines(), [f"{n}\t{dove / (n + '.plist')}" for n in nomi])
@@ -151,19 +164,58 @@ class RigaDiComando(unittest.TestCase):
         self.assertEqual(plistlib.loads((dove / f"{nomi[0]}.plist").read_bytes()), mac(UFFICIO))
 
     def test_scrive_per_systemd(self):
-        dove = self.cartella()
-        codice, uscita, _ = self.lancia("scrivi", "systemd", str(CASA), str(dove))
+        dove = self.posti["systemd"]
+        codice, uscita, _ = self.lancia("scrivi", "systemd", str(CASA))
         self.assertEqual(codice, 0)
-        accesi = ["ai-software-house-office.service", "ai-software-house-unioni-automatiche.timer",
-                  "ai-software-house-pulizia.timer"]
-        self.assertEqual(uscita.splitlines(), [f"{n}\t{dove / n}" for n in accesi])
+        self.assertEqual(uscita.splitlines(), [f"{n}\t{dove / n}" for n in ACCESI])
         self.assertEqual(len(list(dove.iterdir())), 5)
 
+    def test_nomi_dice_gli_stessi_nomi_senza_scrivere(self):
+        for gestore in servizi_elenco.POSTI:
+            with self.subTest(gestore=gestore):
+                codice, soli_nomi, _ = self.lancia("nomi", gestore)
+                self.assertEqual(codice, 0)
+                self.assertFalse(self.posti[gestore].exists())
+                self.assertEqual(self.lancia("scrivi", gestore, str(CASA))[:2], (0, soli_nomi))
+
     def test_richiesta_sbagliata(self):
-        for argomenti in ((), ("scrivi", "cron", "a", "b"), ("leggi", "launchd", "a", "b")):
-            codice, uscita, errori = self.lancia(*argomenti)
-            self.assertEqual((codice, uscita), (2, ""))
-            self.assertIn("Uso:", errori)
+        # la forma di prima, con la cartella dove scrivere, non si accetta più
+        for argomenti in ((), ("scrivi",), ("scrivi", "cron", "a"), ("leggi", "launchd", "a"), ("scrivi", "launchd"),
+                          ("scrivi", "launchd", "a", str(self.fuori)), ("nomi", "cron"), ("nomi", "systemd", "a")):
+            with self.subTest(argomenti=argomenti):
+                codice, uscita, errori = self.lancia(*argomenti)
+                self.assertEqual((codice, uscita), (2, ""))
+                self.assertIn("Uso:", errori)
+        self.assertEqual(list(self.fuori.iterdir()), [])
+
+    def test_un_posto_che_porta_fuori_dalla_cartella_dell_utente_si_rifiuta(self):
+        # la cartella del gestore è un rimando verso fuori: non si scrive e non si dicono nemmeno i nomi
+        self.posti["systemd"].parent.mkdir(parents=True)
+        self.posti["systemd"].symlink_to(self.fuori, target_is_directory=True)
+        for argomenti in (("scrivi", "systemd", str(CASA)), ("nomi", "systemd")):
+            with self.subTest(argomenti=argomenti):
+                codice, uscita, errori = self.lancia(*argomenti)
+                self.assertEqual((codice, uscita), (1, ""))
+                self.assertIn("fuori dalla cartella dell'utente", errori)
+        self.assertEqual(list(self.fuori.iterdir()), [])
+
+    def test_un_file_che_e_un_rimando_verso_fuori_non_si_scrive_e_non_si_scrive_nessun_altro(self):
+        bersaglio = self.fuori / "bersaglio.txt"
+        bersaglio.write_text("intatto", encoding="utf-8")
+        dove = self.posti["systemd"]
+        dove.mkdir(parents=True)
+        (dove / ACCESI[-1]).symlink_to(bersaglio)  # l'ultimo: se si scrivesse man mano, i primi sarebbero già scritti
+        codice, uscita, errori = self.lancia("scrivi", "systemd", str(CASA))
+        self.assertEqual((codice, uscita), (1, ""))
+        self.assertIn("fuori dalla cartella dell'utente", errori)
+        self.assertEqual(bersaglio.read_text(encoding="utf-8"), "intatto")
+        self.assertEqual([p.name for p in dove.iterdir()], [ACCESI[-1]])
+
+    def test_scrivi_in_una_cartella_data_dal_codice(self):
+        dove = self.utente / "altrove"
+        with mock.patch.object(sistema, "cartella_registri", return_value=REGISTRI):
+            self.assertEqual(servizi_elenco.scrivi("systemd", CASA, dove), servizi_elenco.nomi("systemd", dove))
+        self.assertEqual(len(list(dove.iterdir())), 5)
 
     def test_avvio_come_programma(self):
         with mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["servizi_elenco"]), \

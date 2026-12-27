@@ -34,6 +34,7 @@ class Progetto(Ambiente):
         super().__init__(test)
         self.script = self.copia(SCRIPT)
         self.copia("tools/servizi_elenco.py")
+        self.copia("tools/percorso_sicuro.py")
         self.casa = self.script.parent.parent
         (self.casa / "tools" / "__init__.py").write_text("", encoding="utf-8")
         self.sportello = self.casa / "tools" / "sistema.py"
@@ -55,7 +56,8 @@ class Progetto(Ambiente):
 class SulMac(unittest.TestCase):
     def setUp(self):
         self.a = Progetto(self, "launchd")
-        self.fogli = self.a.home / "Library" / "LaunchAgents"  # solo-mac: ok (cartella finta)
+        # il foglio dei servizi dice i percorsi veri: sul Mac la cartella provvisoria sta dietro un rimando
+        self.fogli = self.a.home.resolve() / "Library" / "LaunchAgents"  # solo-mac: ok (cartella finta)
         self.file = [self.fogli / f"{n}.plist" for n in NOMI_MAC]
 
     def test_installa(self):

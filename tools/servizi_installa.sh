@@ -30,17 +30,13 @@ gestore="$("$python" -m tools.sistema gestore)" || muori "Non riesco a chiedere 
 [[ "$gestore" == launchd || "$gestore" == systemd ]] ||
   muori "Non posso farlo: qui non c'è un programma che tenga accesi i servizi. Serve un Mac (launchd) oppure un Linux con systemd (il comando systemctl)."
 
-if [[ "$gestore" == launchd ]]; then
-  dove="$HOME/Library/LaunchAgents"  # solo-mac: ok (ramo del Mac)
+# Solo «installa» scrive i file: agli altri bastano i nomi. Dove stanno lo decide tools/servizi_elenco.py
+# (il posto fisso del gestore, dentro la cartella dell'utente): da qui non gli si passa nessuna cartella.
+if [[ "$comando" == installa ]]; then
+  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa")" || muori "Non riesco a preparare i file dei servizi."
 else
-  dove="$HOME/.config/systemd/user"
+  elenco="$("$python" -m tools.servizi_elenco nomi "$gestore")" || muori "Non riesco a leggere l'elenco dei servizi."
 fi
-appoggio="$(mktemp -d)" || muori "Non riesco a creare una cartella di appoggio."
-trap 'rm -rf "$appoggio"' EXIT
-# Solo «installa» scrive nella cartella vera: per gli altri i file servono a sapere i nomi.
-scrivi_in="$appoggio"
-[[ "$comando" != installa ]] || scrivi_in="$dove"
-elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa" "$scrivi_in")" || muori "Non riesco a preparare i file dei servizi."
 
 dominio="gui/$(id -u)"
 errori=0
@@ -58,13 +54,13 @@ installa_systemd() {
 
 togli_launchd() {
   launchctl bootout "$dominio/$nome" >/dev/null 2>&1 || true  # solo-mac: ok (ramo del Mac)
-  rm -f "$dove/$nome.plist"
+  rm -f "$file"
 }
 
 togli_systemd() {
   systemctl --user disable --now "$nome" >/dev/null 2>&1 || true
-  rm -f "$dove/$nome"
-  [[ "$nome" != *.timer ]] || rm -f "$dove/${nome%.timer}.service"
+  rm -f "$file"
+  [[ "$file" != *.timer ]] || rm -f "${file%.timer}.service"
 }
 
 dillo() {

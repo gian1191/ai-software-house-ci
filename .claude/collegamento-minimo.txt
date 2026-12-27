@@ -860,6 +860,9 @@ docs/architettura/06-configurazione-e-verifiche.md
 docs/architettura/pulizia-sessioni-archivio.md
 docs/guida/02-come-si-usa.md
 # 25/12/2026 · sessione L440, ordine K98c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L443, ordine K98f)
+# 25/12/2026 · sessione L443, ordine K98f · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L443, ordine K98f)
 # tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md

@@ -4,7 +4,11 @@ Ordine O04a. I valori vengono da tools/office_service.sh, tools/unioni-automatic
 tools/pulizia_tutta.plist.esempio. Qui si scrivono solo dei testi: non si accende e non si spegne niente (quello lo fa
 tools/servizi_installa.sh).
 
-    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> <cartella dove scrivere>
+    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa>
+    python -m tools.servizi_elenco nomi <launchd|systemd>
+
+Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
+dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
 """
 from __future__ import annotations
 
@@ -13,11 +17,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import sistema
+from tools import percorso_sicuro, sistema
 
 # Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
 AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
-USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> <cartella>"
+USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> | nomi <launchd|systemd>"
+# Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
+POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
+         "systemd": Path(".config") / "systemd" / "user"}
 
 
 @dataclass(frozen=True)
@@ -116,28 +123,51 @@ def testo_systemd(servizio: Servizio, casa: Path, registri: Path | None = None) 
     return file
 
 
-def scrivi(gestore: str, casa: Path, cartella: Path) -> list[tuple[str, Path]]:
-    """Scrive i file per il gestore e dice, per ogni servizio, il nome da accendere e il suo file principale."""
+def cartella_del_gestore(gestore: str, casa_utente: Path | None = None) -> Path:
+    """Il posto fisso dei file del gestore. Se un rimando lo porta fuori dalla cartella dell'utente: ValueError."""
+    utente = Path(casa_utente) if casa_utente is not None else Path.home()
+    posto = POSTI["launchd"] if gestore == "launchd" else POSTI["systemd"]  # mai un pezzo di percorso preso da fuori
+    return percorso_sicuro.dentro(utente / posto, utente)
+
+
+def _file(servizio: Servizio, gestore: str, casa: Path) -> dict[str, str]:
+    if gestore == "launchd":
+        return {f"{servizio.nome}.plist": testo_launchd(servizio, casa)}
+    return testo_systemd(servizio, casa)
+
+
+def nomi(gestore: str, cartella: Path) -> list[tuple[str, Path]]:
+    """Per ogni servizio il nome da accendere e il suo file principale (con un timer si accende il timer)."""
+    if gestore == "launchd":
+        return [(servizio.nome, cartella / f"{servizio.nome}.plist") for servizio in SERVIZI]
+    principali = [f"{servizio.unita}.{'timer' if servizio.ogni_minuti else 'service'}" for servizio in SERVIZI]
+    return [(nome, cartella / nome) for nome in principali]
+
+
+def scrivi(gestore: str, casa: Path, cartella: Path | None = None) -> list[tuple[str, Path]]:
+    """Scrive i file per il gestore nel suo posto (o in `cartella`) e dice, per ogni servizio, il nome da accendere e
+    il suo file principale. Prima controlla tutti i percorsi: se uno porta fuori dalla cartella non scrive niente."""
+    cartella = cartella_del_gestore(gestore) if cartella is None else Path(cartella)
     cartella.mkdir(parents=True, exist_ok=True)
-    accesi: list[tuple[str, Path]] = []
-    for servizio in SERVIZI:
-        if gestore == "launchd":
-            file = {f"{servizio.nome}.plist": testo_launchd(servizio, casa)}
-        else:
-            file = testo_systemd(servizio, casa)
-        for nome, testo in file.items():
-            (cartella / nome).write_text(testo, encoding="utf-8")
-        principale = list(file)[-1]  # con un timer si accende il timer
-        accesi.append((servizio.nome if gestore == "launchd" else principale, cartella / principale))
-    return accesi
+    da_scrivere = [(percorso_sicuro.dentro(cartella / nome, cartella), testo)
+                   for servizio in SERVIZI for nome, testo in _file(servizio, gestore, casa).items()]
+    for file, testo in da_scrivere:
+        file.write_text(testo, encoding="utf-8")
+    return nomi(gestore, cartella)
 
 
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
-    if len(argomenti) != 4 or argomenti[0] != "scrivi" or argomenti[1] not in ("launchd", "systemd"):
+    cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
+    if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
         print(USO, file=sys.stderr)
         return 2
-    for nome, file in scrivi(argomenti[1], Path(argomenti[2]), Path(argomenti[3])):
+    try:
+        elenco = scrivi(gestore, Path(resto[0])) if cosa == "scrivi" else nomi(gestore, cartella_del_gestore(gestore))
+    except ValueError:
+        print("Non scrivo i file dei servizi: il loro posto porta fuori dalla cartella dell'utente.", file=sys.stderr)
+        return 1
+    for nome, file in elenco:
         print(f"{nome}\t{file}")
     return 0
 
