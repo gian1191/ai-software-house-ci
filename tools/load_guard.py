@@ -24,6 +24,7 @@ LOAD_GUARD_MAX_LOAD (default: 1,5 x numero di core) e LOAD_GUARD_MIN_FREE (% di 
 from __future__ import annotations
 
 import fcntl
+import functools
 import os
 import re
 import shlex
@@ -47,6 +48,7 @@ CHECK_EVERY = 5      # secondi tra un controllo e l'altro mentre si aspetta
 SAY_EVERY = 60       # un messaggio al minuto, non uno ogni controllo
 MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso (e un altro ogni altrettanto)
 MEMINFO = "/proc/meminfo"  # dove Linux dice quanta memoria resta
+TASKPOLICY = "/usr/sbin/taskpolicy"  # sul Mac mette un lavoro in secondo piano
 ARGOMENTO = r"^[\w ./:=@,+%-]{1,4000}$"  # l'unico tipo di argomento che la coda accetta
 DISCO_PIENO = "poco spazio su disco"  # inizio del motivo quando il guaio è il disco: aspettare non serve
 
@@ -159,13 +161,29 @@ def secondi_massimi(kind: str) -> int:
     return 5400 if kind == "suite" else 1800
 
 
+@functools.lru_cache(maxsize=None)
+def _secondo_piano_permesso(programma: str) -> bool:
+    """Vero se `programma` (taskpolicy) può mettere un lavoro in secondo piano; se no lo dice, una volta sola.
+
+    Lo si chiede con un comando che non fa niente: dentro la stanza chiusa di Claude il Mac rifiuta e il comando non
+    parte. Provare con il lavoro vero e guardarne l'errore vorrebbe dire rischiare di lanciarlo due volte (S19d)."""
+    try:
+        permesso = subprocess.run([programma, "-b", "/usr/bin/true"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        permesso = False
+    if not permesso:
+        print("⚠️ qui il Mac non permette di mettere il lavoro in secondo piano: parte lo stesso", file=sys.stderr, flush=True)
+    return permesso
+
+
 def niced_argv(argv: list[str], kind: str = "pesante") -> list[str]:
-    """Il comando con priorità bassa: su macOS anche taskpolicy -b (CPU e disco in secondo piano)."""
+    """Il comando con priorità bassa: su macOS anche taskpolicy -b (CPU e disco in secondo piano), se è permesso."""
     if _off():
         return list(argv)
     prefix = ["nice", "-n", str(NICE.get(kind, 10))]
-    if sys.platform == "darwin" and Path("/usr/sbin/taskpolicy").exists():
-        prefix = ["/usr/sbin/taskpolicy", "-b", *prefix]
+    if sys.platform == "darwin" and Path(TASKPOLICY).exists() and _secondo_piano_permesso(TASKPOLICY):
+        prefix = [TASKPOLICY, "-b", *prefix]
     return [*prefix, *argv]
 
 

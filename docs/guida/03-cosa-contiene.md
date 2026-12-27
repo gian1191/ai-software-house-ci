@@ -38,6 +38,8 @@ Sono piccoli guardiani che Claude Code consulta prima di agire o prima di chiude
 
 Quando il Mac è occupato, i lavori pesanti aspettano il loro turno: una ricerca alla volta, al massimo due sviluppi, una suite di test alla volta. La casa ricorda quanto sono durati i lavori precedenti e scrive «parte tra circa N min» invece di «è in coda» (appena ha visto almeno due lavori dello stesso tipo finire).
 
+Prima di far partire un lavoro pesante, la fila chiede al Mac di tenerlo in secondo piano, così il computer resta veloce. In qualche posto chiuso, come la stanza in cui lavora Claude, il Mac non lo permette: la fila lo dice in una riga e il lavoro parte lo stesso.
+
 ## Revisione firmata e unione in main
 
 Per pubblicare in main non basta più un file scritto a mano: serve la revisione del Revisore, firmata e legata al cambiamento di quel momento (se il codice cambia dopo, va rifatta). Il Revisore raccoglie le prove, le fa leggere a Claude e salva la revisione; si lancia con `python -m tools.revisore_cli <tema> --richiesta "..."`.

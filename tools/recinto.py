@@ -15,20 +15,23 @@ quello a cui nessuno ha pensato resta chiuso da solo. Dentro il recinto il codic
 
 `chiuso(cmd, worktree)` è il modo di usarlo: un gestore di contesto che crea la cartella provvisoria
 del comando, dà il comando avvolto nel recinto, pronto per `subprocess.run`, e alla fine butta la
-cartella. La regola «una provvisoria nuova per comando» non dipende dal Mac: il recinto per Linux
-(ordine O05) la riusa così com'è. Sul Mac il recinto è il programma PROGRAMMA_MAC (già nel sistema, gratuito). Dove il
-recinto non c'è, `comando` alza `RecintoMancante`: la casa si ferma, non prosegue senza.
-Il profilo del Mac sta in `_profilo_mac`; il recinto per Linux (ordine O05) si aggiunge accanto,
-senza cambiare chi usa `comando`.
+cartella. La regola «una provvisoria nuova per comando» non dipende dal Mac: il recinto di Linux
+(ordine O05) la riusa così com'è. Sul Mac il recinto è il programma PROGRAMMA_MAC (già nel sistema, gratuito),
+su Linux è PROGRAMMA_LINUX (`bwrap`, bubblewrap: libero e gratuito). Dove il recinto non c'è, o il sistema
+non lo lascia partire, `comando` alza `RecintoMancante`: la casa si ferma, non prosegue senza.
+Il profilo del Mac sta in `_profilo_mac`, la stanza di Linux in `_stanza_linux`: le regole sono le stesse,
+e chi usa `comando` non vede la differenza.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -41,6 +44,8 @@ from typing import Iterator
 from tools import ambiente_pulito, cache_controlli, sistema
 
 PROGRAMMA_MAC = "/usr/bin/sandbox-exec"  # solo-mac: ok (scelto con sistema.nome; Linux = ordine O05)
+# bubblewrap: sempre da qui, mai dal PATH (lì potrebbe essercene uno finto).
+PROGRAMMA_LINUX = "/usr/bin/bwrap"
 
 # Cartelle dell'utente con le chiavi: mai leggibili dal codice dei modelli, e mai riaperte
 # nemmeno se una loro sottocartella sta nel PATH.
@@ -270,20 +275,21 @@ def chiuso(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.pl
     # Il numero del gruppo dei programmi del comando: accanto alla provvisoria, dove il recinto non scrive.
     segno_gruppo = provvisoria.with_name(provvisoria.name + ".gruppo")
     consegnato = False
-    try:
-        casa_finta = provvisoria / "casa"
-        casa_finta.mkdir()
-        argv = comando(cmd, worktree, piattaforma=piattaforma, provvisoria=provvisoria, scorta=scorta,
-                       percorso=percorso)
-        consegnato = True
-        yield Chiuso([*_lanciatore(segno_gruppo), *argv], provvisoria, casa_finta)
-    finally:
+    with _solo_nel_lavoro(worktree, piattaforma):  # O05, solo su Linux: se ne va per ultimo, a programmi spenti
         try:
-            if consegnato:  # G37: finito il comando, niente di quello che ha acceso resta acceso
-                spegni_rimasti((_vero(worktree), provvisoria), _gruppi(segno_gruppo), inizio)
+            casa_finta = provvisoria / "casa"
+            casa_finta.mkdir()
+            argv = comando(cmd, worktree, piattaforma=piattaforma, provvisoria=provvisoria, scorta=scorta,
+                           percorso=percorso)
+            consegnato = True
+            yield Chiuso([*_lanciatore(segno_gruppo), *argv], provvisoria, casa_finta)
         finally:
-            segno_gruppo.unlink(missing_ok=True)
-            shutil.rmtree(provvisoria, ignore_errors=True)
+            try:
+                if consegnato:  # G37: finito il comando, niente di quello che ha acceso resta acceso
+                    spegni_rimasti((_vero(worktree), provvisoria), _gruppi(segno_gruppo), inizio)
+            finally:
+                segno_gruppo.unlink(missing_ok=True)
+                shutil.rmtree(provvisoria, ignore_errors=True)
 
 
 # --- G37: finito il comando, il recinto spegne tutto quello che il comando ha acceso ---------------
@@ -499,13 +505,23 @@ def comando(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.p
         _controlla_lavoro(Path(scorta))  # la scorta non può aprire la casa, la cartella personale o le chiavi
     provvisoria = _vero(provvisoria)
     argv = ["/usr/bin/env", *(f"{nome}={provvisoria}" for nome in ("TMPDIR", "TMP", "TEMP")), *argv]
-    if sistema.nome(piattaforma) == "mac":
+    computer = sistema.nome(piattaforma)
+    if computer == "mac":
         if not _ha_sandbox_exec():
             raise RecintoMancante(f"recinto mancante: {PROGRAMMA_MAC} non c'è, il codice dei modelli non si fa girare")
         profilo = _profilo_mac(Path(worktree), provvisoria, scorta=scorta, percorso=percorso)
         return [PROGRAMMA_MAC, "-p", profilo, *argv]
-    raise RecintoMancante(f"recinto mancante: su questo computer ({sistema.nome(piattaforma)}) il recinto non c'è "
-                          "ancora (arriva con l'ordine O05), il codice dei modelli non si fa girare")
+    if computer == "linux":
+        manca = _manca_su_linux()
+        if manca is not None:
+            raise RecintoMancante(f"recinto mancante: {manca}, il codice dei modelli non si fa girare")
+        stanza = _stanza_linux(Path(worktree), provvisoria, scorta=scorta, percorso=percorso)
+        if sum(len(mossa) + 1 for mossa in stanza) > MOSSE_LINUX_BYTE or len(stanza) + len(argv) > MOSSE_LINUX_PAROLE:
+            raise LavoroNonAmmesso("recinto rifiutato: nel lavoro ci sono troppi file con un nome da chiave "
+                                   "(.env, .pem, .key, .p12) per chiuderli tutti; il codice dei modelli non si fa girare")
+        return [PROGRAMMA_LINUX, *stanza, "--", *argv]
+    raise RecintoMancante(f"recinto mancante: su questo computer ({computer}) il recinto non c'è, "
+                          "il codice dei modelli non si fa girare")
 
 
 def _controlla_lavoro(worktree: Path, casa: Path | None = None) -> None:
@@ -582,7 +598,8 @@ def _cartelle_strumenti(percorso: str, case: list[Path]) -> list[Path]:
     return [cartella for cartella, _ in _strumenti_del_path(percorso, case)]
 
 
-def _strumenti_del_path(percorso: str, case: list[Path]) -> list[tuple[Path, bool]]:
+def _strumenti_del_path(percorso: str, case: list[Path],
+                        di_sistema: tuple[str, ...] = CARTELLE_DI_SISTEMA) -> list[tuple[Path, bool]]:
     """Le cartelle degli strumenti che stanno nel PATH: le sole che si riaprono, in sola lettura (K42, K41).
 
     L'elenco non è scritto a mano: si calcola dal PATH del comando. Per ogni voce si riapre la
@@ -596,10 +613,11 @@ def _strumenti_del_path(percorso: str, case: list[Path]) -> list[tuple[Path, boo
     /Users), mai la cartella personale intera, mai MAI_RIAPERTE. Le voci che stanno già nelle
     cartelle di sistema (/usr/bin, /bin) non si ripetono.
     Accanto a ogni cartella c'è un sì quando è stata riaperta intera per un «bin» profondo nella
-    cartella personale: lì dentro il profilo richiude i nomi delle chiavi (G41)."""
+    cartella personale: lì dentro il profilo richiude i nomi delle chiavi (G41).
+    `di_sistema` sono le cartelle di sistema del computer: quelle del Mac, o quelle di Linux (O05)."""
     candidate = [(_vero(voce), True) for voce in percorso.split(os.pathsep) if voce.startswith(os.sep)]
     candidate += [(_vero(python), False) for python in (sys.prefix, sys.base_prefix)]
-    sistema = [Path(c) for c in CARTELLE_DI_SISTEMA]
+    sistema = [Path(c) for c in di_sistema]
     trovate: dict[Path, bool] = {}
     for cartella, del_path in candidate:
         if any(cartella == c or cartella in c.parents for c in case):
@@ -745,6 +763,481 @@ def _profilo_mac(worktree: Path, provvisoria: Path | str, casa_utente: Path | No
         *_chiavi_accanto_ai_programmi([cartella for cartella, profonda in del_path if profonda]),
     ]
     return "\n".join(righe) + "\n"
+
+
+# --- O05: il recinto di Linux --------------------------------------------------------------------
+# Sul Mac il recinto è un elenco di regole sui nomi. Su Linux è una stanza costruita da zero da `bwrap`:
+# dentro c'è solo quello che ci viene messo, il resto del computer non esiste. Le regole sono le stesse
+# del Mac e si leggono nello stesso ordine: una mossa che viene dopo copre quella che c'era prima.
+# Quello che sul Mac è un divieto per nome (i `.env`, i file delle chiavi) qui è un tappo, messo sopra
+# ogni file e ogni cartella con quel nome che c'è nel momento in cui il comando parte.
+
+# Come nasce la stanza: niente rete (nemmeno i servizi accesi sul computer), non si vedono i programmi
+# di fuori né la loro memoria in comune, nessun potere, non si costruisce un'altra stanza da dentro,
+# il nome del computer è finto, niente terminale di chi chiama, e se chi l'ha lanciata muore si spegne.
+STANZA_LINUX = ("--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-net", "--unshare-uts",
+                "--unshare-cgroup-try", "--disable-userns", "--cap-drop", "ALL", "--hostname", "recinto",
+                "--new-session", "--die-with-parent")
+# Le cartelle di sistema che si leggono (mai scrivono): i programmi di base e le loro librerie.
+CARTELLE_DI_SISTEMA_LINUX = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+# Di /etc si leggono solo queste voci: dove sono le librerie, quale programma risponde a un nome (awk, editor),
+# i certificati pubblici, il fuso orario, i tipi dei file. Non l'elenco degli utenti, non il nome del computer
+# né il suo numero, non le impostazioni dei servizi (lì a volte ci sono chiavi).
+IMPOSTAZIONI_LINUX = Path("/etc")
+IMPOSTAZIONI_LINUX_APERTE = ("ld.so.cache", "ld.so.conf", "ld.so.conf.d", "alternatives", "ssl", "ca-certificates",
+                             "ca-certificates.conf", "pki", "localtime", "timezone", "mime.types")
+# Dentro le cartelle di sistema aperte: le chiavi private dei certificati e i dati dei servizi installati a mano.
+CHIUSE_NEL_SISTEMA_LINUX = ("/etc/ssl/private", "/etc/pki/tls/private", "/usr/local/var")
+# Le cartelle provvisorie in comune con il resto del computer (K43), come PROVVISORIE_COMUNI sul Mac.
+# (I nomi sono composti da pezzi per lo stesso motivo: qui nessuno ci scrive.)
+PROVVISORIE_COMUNI_LINUX = tuple(os.sep + pezzo for pezzo in ("tmp", "var/tmp"))
+# La memoria in comune fra i programmi del comando (i semafori di Python): nuova, vuota e piccola.
+MEMORIA_DEL_COMANDO = "/dev/shm"
+MEMORIA_DEL_COMANDO_BYTE = 64 * 1024 * 1024
+# Le mosse si passano a `bwrap` come parole del comando, e Linux ne accetta fino a due milioni di lettere,
+# ambiente compreso. Ogni file chiuso per nome è una mossa in più: oltre questo peso il recinto rifiuta
+# (qualche migliaio di file con un nome da chiave), invece di partire lasciandone aperto qualcuno.
+# `bwrap` poi ha un limite suo, più stretto: 9.000 parole in tutto (provato: a 9.005 si ferma con
+# «Exceeded maximum number of arguments 9000»). Un file chiuso sono 3 parole, una cartella 6.
+MOSSE_LINUX_BYTE = 1_000_000
+MOSSE_LINUX_PAROLE = 8_000
+# Una cartella con un percorso più lungo di così si chiude tutta, senza guardarci dentro: Linux non apre
+# i percorsi oltre le 4.096 lettere, e `bwrap` deve poterci arrivare per metterci il tappo.
+PERCORSO_LINUX_BYTE = 2_000
+# Quanto aspetta un comando che trova il suo lavoro occupato da un altro comando nel recinto, e ogni quanto riprova.
+ATTESA_DEL_LAVORO_SECONDI = 3600
+PASSO_DELL_ATTESA_SECONDI = 0.2
+# Quanti collegamenti in fila si seguono al massimo (due che si rimandano l'un l'altro non finiscono mai).
+PASSI_DI_COLLEGAMENTO = 40
+# Una cartella svuotata si attraversa (dentro si riapre il lavoro) ma non si elenca: come sul Mac,
+# «si vede che c'è, non cosa contiene».
+SOLO_PASSAGGIO = "0111"
+SOLA_LETTURA = "0555"
+# Come comincia il foglio `.git` di una copia di lavoro: dopo c'è il posto della macchina di git vera.
+FOGLIO_DI_GIT = "gitdir:"
+# I nomi dei file con le chiavi (NOMI_CON_CHIAVI) come li legge Linux. Senza guardare le maiuscole: il disco
+# del Mac non le distingue e lì `TELEGRAM.ENV` è già chiuso, quello di Linux le distingue (K83).
+_NOMI_CON_CHIAVI_LINUX = "|".join(re.findall(r'#"([^"]*)"', NOMI_CON_CHIAVI))
+# Per fare in fretta: solo le voci con un nome così possono essere chiuse da una regola sui nomi.
+_FORSE_UNA_CHIAVE = re.compile(r"^(\.env|credentials|(\.npmrc|\.netrc|\.ssh|\.aws|gh)$)|\.(env|pem|key|p12)$",
+                               re.IGNORECASE)
+_LINUX_PARTE: set[str] = set()  # i programmi del recinto già provati su questo computer (solo quelli che partono)
+
+
+def _sistema_linux(cartelle=CARTELLE_DI_SISTEMA_LINUX, impostazioni: Path = IMPOSTAZIONI_LINUX) -> list[str]:
+    """Le mosse che mettono nella stanza il sistema: programmi e librerie in sola lettura, le poche voci
+    di /etc, i programmi accesi dentro la stanza (/proc) e i soli dispositivi innocui (/dev)."""
+    mosse: list[str] = []
+    for cartella in cartelle:
+        if os.path.islink(cartella):  # su Ubuntu /bin è un rinvio a usr/bin: si rifà uguale
+            mosse += ["--symlink", os.readlink(cartella), cartella]
+        elif os.path.isdir(cartella):
+            mosse += ["--ro-bind", cartella, cartella]
+    for nome in IMPOSTAZIONI_LINUX_APERTE:
+        mosse += ["--ro-bind-try", str(impostazioni / nome), str(impostazioni / nome)]
+    return [*mosse, "--proc", "/proc", "--dev", "/dev",
+            "--perms", "1777", "--size", str(MEMORIA_DEL_COMANDO_BYTE), "--tmpfs", MEMORIA_DEL_COMANDO]
+
+
+def _manca_su_linux(esegui=subprocess.run) -> str | None:
+    """Perché su questo Linux il recinto non può partire; None se parte.
+
+    Non basta che `bwrap` ci sia: su Ubuntu 24.04 AppArmor non lascia costruire la stanza a un utente
+    normale finché non gli si dà il permesso (docs/guida/recinto.md). Per questo si prova a chiuderne una
+    vuota: se non parte, la casa si ferma con il motivo scritto invece di far cadere ogni comando."""
+    if PROGRAMMA_LINUX in _LINUX_PARTE:
+        return None
+    if not os.path.exists(PROGRAMMA_LINUX):
+        return f"{PROGRAMMA_LINUX} non c'è (si installa con: sudo apt-get install bubblewrap)"
+    prova = [PROGRAMMA_LINUX, *STANZA_LINUX, *_sistema_linux(), "--remount-ro", "/", "--", "/bin/sh", "-c", ":"]
+    try:
+        esito = esegui(prova, capture_output=True, text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as errore:
+        return f"{PROGRAMMA_LINUX} non parte ({errore})"
+    if esito.returncode != 0:
+        motivo = (esito.stderr.strip().splitlines() or [f"uscita {esito.returncode}"])[-1]
+        return (f"{PROGRAMMA_LINUX} c'è ma il sistema non gli lascia chiudere la stanza ({motivo}); "
+                "su Ubuntu di solito manca il permesso di AppArmor: vedi docs/guida/recinto.md")
+    _LINUX_PARTE.add(PROGRAMMA_LINUX)
+    return None
+
+
+def _tappo() -> Path:
+    """Il file vuoto e chiuso a tutti che il recinto di Linux mette sopra ogni file da non leggere.
+
+    Sta accanto alle provvisorie, dove nessun lavoro arriva; nella stanza è di sola lettura, quindi da
+    dentro non si riapre nemmeno cambiandogli i permessi."""
+    tappo = cartella_provvisorie() / ".chiuso"
+    tappo.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.close(os.open(tappo, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0))
+    except FileExistsError:
+        pass  # c'è già, anche se lo ha appena creato un altro comando partito insieme
+    os.chmod(tappo, 0)
+    return tappo
+
+
+class _Stanza:
+    """Le mosse con cui `bwrap` costruisce la stanza, in fila. Tiene a mente che cosa si vede dentro:
+    per ogni percorso decide l'ultima mossa che lo copre, come nel profilo del Mac vince l'ultima regola."""
+
+    def __init__(self) -> None:
+        self.mosse: list[str] = []
+        self.posti: list[tuple[Path, bool]] = []  # (dove, si vede quello che c'è sul disco)
+        self.radici: list[Path] = []  # le cartelle aperte dove cercare i nomi delle chiavi
+        self.svuotate: list[Path] = []
+        self.collegati: set[Path] = set()
+        self._ultima_mossa: dict[Path, int] = {}  # per ogni posto, il numero della sua ultima mossa
+        self._contate = 0
+
+    def apri(self, cartella: Path, scrivibile: bool = False) -> None:
+        """La cartella vera, al suo posto: di sola lettura, o anche da scrivere."""
+        self.mosse += ["--bind" if scrivibile else "--ro-bind", str(cartella), str(cartella)]
+        self.posti.append((cartella, True))
+        self.radici.append(cartella)
+
+    def svuota(self, cartella: Path, permessi: str = SOLO_PASSAGGIO) -> None:
+        """Una cartella vuota al posto di quella vera. Dentro si può riaprire altro con le mosse dopo."""
+        self.mosse += ["--perms", permessi, "--tmpfs", str(cartella)]
+        self.posti.append((cartella, False))
+        self.svuotate.append(cartella)
+
+    def collega(self, percorso: Path | str) -> None:
+        """Rifà nella stanza i collegamenti che portano a `percorso`, quando arrivano a qualcosa che si vede.
+
+        Sul Mac il recinto guarda solo dove un collegamento arriva. Qui la stanza nasce vuota: se il
+        collegamento sta in una cartella chiusa (un Python messo nella cartella personale, con il nome corto
+        che porta alla versione vera) dentro non c'è, e il programma non si trova. Si rifà solo il nome:
+        un collegamento non apre niente che non sia già aperto."""
+        if not self.si_vede(_vero(percorso)):
+            return
+        for dove, porta in _collegamenti_verso(percorso):
+            if not self.si_vede(dove) and dove not in self.collegati:
+                self.mosse += ["--symlink", porta, str(dove)]
+                self.collegati.add(dove)
+
+    def tappa(self, file: Path) -> None:
+        """Un tappo sopra un file: resta il nome, il contenuto non si legge."""
+        self.mosse += ["--ro-bind", str(_tappo()), str(file)]
+        self.posti.append((file, False))
+
+    def _ultimo(self, percorso: Path) -> int:
+        """Il numero dell'ultima mossa che copre il percorso (-1: nessuna, nella stanza non c'è)."""
+        # Con migliaia di tappi rileggere ogni volta tutta la fila costa minuti: si tiene il conto per posto.
+        for i in range(self._contate, len(self.posti)):
+            self._ultima_mossa[self.posti[i][0]] = i
+        self._contate = len(self.posti)
+        return max((self._ultima_mossa.get(posto, -1) for posto in (percorso, *percorso.parents)), default=-1)
+
+    def si_vede(self, percorso: Path) -> bool:
+        ultimo = self._ultimo(percorso)
+        return ultimo >= 0 and self.posti[ultimo][1]
+
+    def _sta_sopra(self, percorso: Path) -> bool:
+        """Il percorso è una cartella di passaggio verso qualcosa che si vede."""
+        return any(aperto and percorso in posto.parents and self.si_vede(posto) for posto, aperto in self.posti)
+
+    def nascondi(self, percorso: Path) -> None:
+        """Chiude un posto se nella stanza c'è: una cartella si svuota, un file prende il tappo.
+        Un collegamento non si copre: si chiude il posto vero a cui porta (chi chiama passa anche quello)."""
+        tipo = _tipo(percorso)
+        if self.si_vede(percorso) and tipo != "collegamento":
+            if tipo == "cartella":
+                self.svuota(percorso)
+            elif tipo == "file":
+                self.tappa(percorso)
+        elif self._sta_sopra(percorso):
+            self.svuota(percorso)
+
+    def chiudi_i_nomi(self, chiuso) -> None:
+        """Mette un tappo su ogni file e svuota ogni cartella che `chiuso` (una regola sui nomi) vieta,
+        cercando in tutto quello che nella stanza si vede. I collegamenti non si seguono.
+        Se un posto vietato non si riesce a chiudere, il recinto rifiuta: mai partire lasciandolo aperto."""
+        coperti = {str(posto) for posto, _ in self.posti}
+        for radice in dict.fromkeys(r for r in self.radici if self.si_vede(r)):
+            for voce in _voci_chiuse(radice, coperti, chiuso):
+                self.nascondi(voce)
+                if self.si_vede(voce):
+                    raise LavoroNonAmmesso(f"recinto rifiutato: non riesco a chiudere {str(voce)[:200]}; "
+                                           "il codice dei modelli non si fa girare")
+
+    def fine(self) -> list[str]:
+        """Tutte le mosse. In fondo: le cartelle svuotate, /dev e la radice diventano di sola lettura,
+        così si scrive solo nel lavoro e nella provvisoria."""
+        svuotate = set(self.svuotate)
+        ferme = [cartella for i, (cartella, aperto) in enumerate(self.posti)
+                 if not aperto and cartella in svuotate and self._ultimo(cartella) == i]
+        return [*self.mosse, *(pezzo for cartella in ferme for pezzo in ("--remount-ro", str(cartella))),
+                "--remount-ro", "/dev", "--remount-ro", "/"]
+
+
+def _tipo(percorso: Path) -> str:
+    """Che cosa c'è in quel posto: «cartella», «file», «collegamento», «altro»; vuoto se non c'è o non si può guardare."""
+    try:
+        modo = os.lstat(percorso).st_mode
+    except (OSError, ValueError):
+        return ""
+    if stat.S_ISLNK(modo):
+        return "collegamento"
+    return "cartella" if stat.S_ISDIR(modo) else "file" if stat.S_ISREG(modo) else "altro"
+
+
+def _collegamenti_verso(percorso: Path | str) -> list[tuple[Path, str]]:
+    """I collegamenti che si attraversano per arrivare a `percorso`, in fila: (dove sta, dove porta)."""
+    trovati: list[tuple[Path, str]] = []
+    attuale: Path | None = Path(os.path.abspath(percorso))
+    while attuale is not None and len(trovati) < PASSI_DI_COLLEGAMENTO:
+        arrivo, attuale = attuale, None
+        for pezzo in [*reversed(arrivo.parents), arrivo]:
+            if pezzo.is_symlink():
+                porta = os.readlink(pezzo)
+                trovati.append((pezzo, porta))
+                attuale = Path(os.path.normpath(pezzo.parent / porta / arrivo.relative_to(pezzo)))
+                break
+    return trovati
+
+
+def _voci_di(cartella: str) -> list[os.DirEntry] | None:
+    """Le voci di una cartella. Vuoto se non c'è più o non è una cartella. None se non si può guardare
+    tutta: mancano i permessi, il percorso è troppo lungo, o di una voce non si riesce a sapere che cos'è."""
+    try:
+        if not stat.S_ISDIR(os.lstat(cartella).st_mode):
+            return []
+        if len(os.fsencode(cartella)) > PERCORSO_LINUX_BYTE or not os.access(cartella, os.R_OK | os.X_OK):
+            return None
+        voci = list(os.scandir(cartella))
+        for voce in voci:
+            voce.is_dir(follow_symlinks=False)  # dove il disco non dice il tipo, lo chiede adesso: se non può, si sa qui
+        return voci
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError:
+        return None
+
+
+def _voci_chiuse(radice: Path, coperti: set[str], chiuso) -> Iterator[Path]:
+    """I file e le cartelle sotto `radice` che la regola `chiuso` vieta. Non entra in quelle chiuse,
+    in quelle già coperte da un'altra mossa e nei collegamenti.
+
+    Una cartella che non si può guardare è vietata tutta. Nel lavoro le cartelle sono del comando: uno le
+    chiude (`chmod 000`), o le mette così in fondo che il percorso non si legge più, e la ricerca non vede
+    le chiavi che ci sono dentro; il comando dopo se le riapre e le legge. Così invece trova una cartella vuota."""
+    da_guardare = [str(radice)]
+    while da_guardare:
+        cartella_ora = da_guardare.pop()
+        voci = _voci_di(cartella_ora)
+        if voci is None:
+            yield Path(cartella_ora)
+            continue
+        for voce in voci:
+            cartella = voce.is_dir(follow_symlinks=False)
+            if voce.path in coperti or not (cartella or voce.is_file(follow_symlinks=False)):
+                continue
+            if _FORSE_UNA_CHIAVE.search(voce.name) and chiuso(voce.path):
+                yield Path(voce.path)
+            elif cartella:
+                da_guardare.append(voce.path)
+
+
+def _regola_dei_nomi(conosciute: list[Path], del_path: list[tuple[Path, bool]], lavoro: Path):
+    """Le regole sui nomi del profilo del Mac, per Linux: dice se un percorso è chiuso. Nello stesso ordine:
+    i file delle chiavi nelle cartelle della casa (K44), meno i certificati pubblici degli strumenti della casa
+    e delle librerie Python del lavoro; poi, senza eccezioni, i nomi con le chiavi (K83) e quelli accanto ai
+    programmi riaperti nella cartella personale (G41). Mai guardando le maiuscole."""
+    strumenti = [cartella for cartella, _ in del_path]
+    profonde = [cartella for cartella, profonda in del_path if profonda]
+    nella_casa = [s for s in strumenti if any(s == c or c in s.parents for c in conosciute)]
+    estensioni = "|".join(ESTENSIONI_DELLE_CHIAVI)
+    certificati = "|".join(CERTIFICATI_DELLE_LIBRERIE)
+
+    def sotto(cartelle, coda: str) -> list[str]:
+        return [f"^{re.escape(str(c))}/(.*/)?{coda}" for c in cartelle]
+
+    def insieme(regole: list[str]):
+        return re.compile("|".join(regole) or r"(?!)", re.IGNORECASE | re.DOTALL)  # il punto vale anche per un «a capo»
+
+    della_casa = insieme(sotto(conosciute, rf"[^/]*\.({estensioni})$"))
+    riaperte = insieme([*sotto(nella_casa, rf"[^/]*\.({estensioni})$"),
+                        *sotto([lavoro], rf"{re.escape(LIBRERIE_PYTHON)}/(.*/)?[^/]*\.({certificati})$")])
+    sempre = insieme([_NOMI_CON_CHIAVI_LINUX,
+                      *sotto(profonde, f"({'|'.join(NOMI_CHIUSI_ACCANTO_AI_PROGRAMMI)})$"),
+                      *sotto(profonde, f"({'|'.join(CARTELLE_CHIUSE_ACCANTO_AI_PROGRAMMI)})$")])
+
+    def chiuso(percorso: str) -> bool:
+        return bool(sempre.search(percorso) or (della_casa.search(percorso) and not riaperte.search(percorso)))
+    return chiuso
+
+
+def _git_del_lavoro(stanza: _Stanza, lavoro: Path) -> None:
+    """La macchina di git del lavoro resta della casa: niente ganci piantati da dentro. Se c'è, è di sola
+    lettura. Se manca, al suo posto c'è una cartella vuota e ferma (un segnaposto che `chiuso` toglie alla
+    fine): così da dentro non ne nasce una nuova, che la casa poi userebbe fuori dal recinto."""
+    git = lavoro / ".git"
+    if git.is_symlink():
+        raise LavoroNonAmmesso(f"recinto rifiutato: la macchina di git del lavoro ({git}) è un collegamento; "
+                               "il codice dei modelli gira solo in una cartella di lavoro a parte")
+    if git.exists():
+        stanza.apri(git)
+        progetto = _git_del_progetto(lavoro)
+        if progetto is not None and not stanza.si_vede(progetto):
+            stanza.apri(progetto)
+    else:
+        stanza.svuota(git, SOLA_LETTURA)
+
+
+def _git_del_progetto(lavoro: Path) -> Path | None:
+    """Per una copia di lavoro fatta con `git worktree` (così le fa la casa): la macchina di git vera sta nel
+    progetto, e nel lavoro `.git` è solo un foglio che dice dove. Dà la cartella `.git` del progetto, da aprire
+    in sola lettura: senza, nella stanza git non sa dire che cosa è cambiato e i controlli della casa si fermano.
+
+    Del foglio non ci si fida da solo (sta nel lavoro): la cartella si apre solo se è lei a rimandare a questo
+    lavoro, con il suo foglio `gitdir` che git scrive quando crea la copia. Chi non può già scrivere lì dentro
+    non può farla aprire. Si apre solo `.git`: i file del progetto restano fuori dalla stanza."""
+    foglio = lavoro / ".git"
+    try:
+        if not foglio.is_file():
+            return None
+        riga = foglio.read_text(encoding="utf-8")[:4096].strip()
+        if not riga.startswith(FOGLIO_DI_GIT):
+            return None
+        sua = _vero(lavoro / riga[len(FOGLIO_DI_GIT):].strip())
+        ritorno = _vero(sua / (sua / "gitdir").read_text(encoding="utf-8")[:4096].strip())
+        progetto = _vero(sua / (sua / "commondir").read_text(encoding="utf-8")[:4096].strip())
+    except (OSError, ValueError):
+        return None
+    vera = progetto.name == ".git" and sua.parent == progetto / "worktrees" and (progetto / "objects").is_dir()
+    return progetto if vera and ritorno == foglio else None
+
+
+def _personale_e_strumenti(stanza: _Stanza, case: list[Path], strumenti: list[Path]) -> None:
+    """Le parti chiuse del sistema e la cartella personale, tutta chiusa (K42); poi si riaprono, in sola
+    lettura, gli strumenti del PATH."""
+    for chiusa in CHIUSE_NEL_SISTEMA_LINUX:
+        if os.path.isdir(chiusa):
+            stanza.svuota(Path(chiusa))
+    for casa_personale in case:
+        if casa_personale != Path(casa_personale.anchor) and casa_personale.is_dir():
+            stanza.svuota(casa_personale)
+    for strumento in strumenti:
+        stanza.apri(strumento)
+
+
+def _codice_della_casa(stanza: _Stanza, casa: Path, altre: list[Path]) -> None:
+    """Le parti private delle altre cartelle della casa (K48), poi il codice della casa e le sue parti private."""
+    for privata in (c / nome for c in altre for nome in CASA_PRIVATA):
+        stanza.nascondi(privata)
+        stanza.nascondi(_vero(privata))
+    if casa.is_dir():
+        stanza.apri(casa)
+    for privata in (casa / nome for nome in CASA_PRIVATA):
+        stanza.nascondi(privata)
+        stanza.nascondi(_vero(privata))
+
+
+def _stanza_linux(worktree: Path, provvisoria: Path | str, casa_utente: Path | None = None,
+                  casa: Path | None = None, scorta: Path | str | None = None,
+                  percorso: str | None = None) -> list[str]:
+    """Le mosse di `bwrap` per il recinto di Linux: le stesse regole di `_profilo_mac`, nello stesso ordine.
+    La stanza nasce vuota («tutto vietato», K41) e ci entra solo quello che serve per lavorare."""
+    lavoro = _vero(worktree)
+    if not os.access(lavoro, os.R_OK | os.W_OK | os.X_OK):
+        raise LavoroNonAmmesso(f"recinto rifiutato: la cartella del lavoro ({lavoro}) non c'è o non si può aprire "
+                               "e scrivere; il codice dei modelli non si fa girare")
+    case = [_vero(casa_utente)] if casa_utente is not None else _case_utente()
+    conosciute = case_della_casa(casa, case)  # K48: con la casa data, si parte da lei
+    casa = _vero(casa) if casa is not None else casa_della_casa()
+    conosciute = list(dict.fromkeys([casa, *conosciute]))
+    chiavi = fogli_con_chiavi(*case)
+    percorso = os.environ.get("PATH", "") if percorso is None else percorso
+    del_path = [(cartella, profonda) for cartella, profonda in _strumenti_del_path(
+        percorso, case, CARTELLE_DI_SISTEMA_LINUX)
+        if cartella.is_dir() and not any(cartella == c or c in cartella.parents for c in chiavi)]
+    stanza = _Stanza()
+    stanza.mosse += [*STANZA_LINUX, *_sistema_linux()]
+    stanza.posti += [(Path(cartella), True) for cartella in CARTELLE_DI_SISTEMA_LINUX if os.path.isdir(cartella)]
+    _personale_e_strumenti(stanza, case, sorted(cartella for cartella, _ in del_path))
+    _codice_della_casa(stanza, casa, conosciute[1:])
+    # Le cartelle provvisorie in comune: chiuse (K43), anche se la casa o uno strumento stanno lì.
+    for comune in PROVVISORIE_COMUNI_LINUX:
+        stanza.nascondi(_vero(comune))
+    # La memoria dei controlli (mypy) si legge soltanto.
+    cache = _vero(cache_controlli.cartella_cache("mypy").parent)
+    if cache.is_dir():
+        stanza.apri(cache)
+    # Si scrive solo nel lavoro e nella provvisoria di questo comando.
+    stanza.apri(lavoro, scrivibile=True)
+    stanza.apri(_vero(provvisoria), scrivibile=True)
+    # La scorta dei pacchetti scaricati dalla casa: si legge e basta (K40).
+    if scorta is not None and _vero(scorta).exists():
+        stanza.apri(_vero(scorta))
+    _git_del_lavoro(stanza, lavoro)
+    # Le chiavi dell'utente, poi i nomi delle chiavi: mai, nemmeno dentro le cartelle aperte.
+    for chiave in chiavi:
+        stanza.nascondi(chiave)
+    stanza.chiudi_i_nomi(_regola_dei_nomi(conosciute, del_path, lavoro))
+    # Per ultimi, quando si sa che cosa si vede: i nomi corti (collegamenti) che portano agli strumenti aperti.
+    for nome in (*(voce for voce in percorso.split(os.pathsep) if voce.startswith(os.sep)), sys.executable):
+        stanza.collega(nome)
+    return stanza.fine()
+
+
+def _cartella_vuota(cartella: Path) -> bool:
+    """Vero per una cartella vera (non un collegamento) senza niente dentro; falso anche se non si può guardare."""
+    try:
+        return cartella.is_dir() and not cartella.is_symlink() and not any(cartella.iterdir())
+    except OSError:
+        return False
+
+
+@contextmanager
+def _solo_nel_lavoro(worktree: Path | str, piattaforma: str) -> Iterator[None]:
+    """Su Linux, finché un comando gira nel recinto, nel suo lavoro non ne parte un altro: il secondo aspetta.
+
+    I file con un nome da chiave si chiudono con un tappo messo alla partenza, guardando che cosa c'è nel
+    lavoro in quel momento. Se intanto un altro comando sposta le cartelle, il tappo finisce nel posto
+    sbagliato e la chiave resta scoperta. Per questo ogni comando tiene per sé un lucchetto sulla cartella
+    del lavoro, dalla ricerca fino a quando i suoi programmi sono spenti. Chi aspetta più di
+    ATTESA_DEL_LAVORO_SECONDI viene rifiutato (sul Mac non serve: lì la regola guarda il nome quando il file si apre).
+
+    Qui si toglie anche il segnaposto di git: se il lavoro non ha la sua macchina di git, la stanza ci mette
+    una cartella `.git` vuota e ferma (vedi `_git_del_lavoro`), che resta sul disco."""
+    lavoro = _vero(worktree)
+    if sistema.nome(piattaforma) != "linux" or not lavoro.is_dir():
+        yield
+        return
+    try:
+        lucchetto = os.open(lavoro, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as errore:
+        raise LavoroNonAmmesso(f"recinto rifiutato: la cartella del lavoro ({lavoro}) non si può aprire "
+                               f"({errore.strerror}); il codice dei modelli non si fa girare") from errore
+    try:
+        _aspetta_il_lavoro(lucchetto, lavoro)
+        git = lavoro / ".git"
+        segnaposto = not os.path.lexists(git) or _cartella_vuota(git)
+        try:
+            yield
+        finally:
+            if segnaposto:
+                try:
+                    os.rmdir(git)
+                except OSError:
+                    pass  # il segnaposto non c'è (il recinto non è partito): va bene così
+    finally:
+        os.close(lucchetto)  # chiuso il foglio, il lucchetto si apre
+
+
+def _aspetta_il_lavoro(lucchetto: int, lavoro: Path) -> None:
+    """Prende il lucchetto del lavoro, aspettando se un altro comando lo tiene; oltre il tempo massimo rifiuta."""
+    fine = time.monotonic() + ATTESA_DEL_LAVORO_SECONDI
+    while True:
+        try:
+            fcntl.flock(lucchetto, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= fine:
+                raise LavoroNonAmmesso(f"recinto rifiutato: nel lavoro ({lavoro}) gira ancora un altro comando; "
+                                       "nel recinto di Linux ne gira uno alla volta") from None
+            time.sleep(PASSO_DELL_ATTESA_SECONDI)
 
 
 USO = "Uso: python -m tools.recinto --lavoro <cartella di lavoro> -- <comando> [argomenti...]"

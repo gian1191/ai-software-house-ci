@@ -5,7 +5,7 @@ tools/api_reale_moduli.py
 tools/main_rosso.py
 tools/ordine_semplice.py
 tools/mypy_autofix.py
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/blocchi_dell_ordine.py
 tests/test_blocchi_dell_ordine.py
 tools/ripiego_search.py
@@ -104,7 +104,7 @@ tools/git_cruscotto_gh.py
 tools/promuovi.py
 tools/verde_pubblico_prova.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L07, ordine S05)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/ordine_semplice.py
 tools/router.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L08, ordini K17, K09, K06)
@@ -116,7 +116,7 @@ tools/workspace.py
 # 7/12/2026: Titolare ha scelto «Sì, cambia anche quel file» nella scheda del thread (sessione L08, ordine K06: il blocco dei lavori troppo lunghi sta in revisore_revisiona.py)
 tools/revisore_revisiona.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L52, ordine S08)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/squad_pm.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L06, ordine U02)
 templates/office/index.html
@@ -233,14 +233,14 @@ tools/mutazioni_tutte.py
 tools/mutazioni_importanti.txt
 tools/mutazioni_base.json
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L150, ordine B35: le pulizie non cancellano lavoro non ancora su GitHub)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/pulizia_automatica.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L180, ordine B74: l'elenco dei guardiani è sempre giusto)
 tools/guardiani_elenco.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 ha detto sì nella scheda (sessione L190, ordine B85: l'attrezzo degli errori finti li prova tutti e conta giusto)
 tools/mutazioni_tutte.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L186, ordini B80 e B81: la pulizia a mano non butta file non salvati né lavoro tolto da GitHub)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/pulizia_automatica.py
 tools/workspace.py
 # 9/12/2026: Titolare ha detto sì («Sì, tutto», scheda di scelta) a cambiare CLAUDE.md e le tre pagine, ordini B72 e B73 (sessione L179)
@@ -250,7 +250,7 @@ docs/architettura/01-panoramica.md
 docs/guida/02-come-si-usa.md
 tests/test_claude_ramo_base.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K04: i controlli li fa una copia fidata)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/land_automatico.py
 tools/land_checks.py
 tools/session_sync.sh
@@ -490,7 +490,7 @@ docs/archivio/sonarcloud.properties
 tools/limite_tempo.py
 tools/controlli_qui.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L202, ordine B99)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/file_nuovo_sessione.py
 tools/file_vietati.py
 tools/workspace.py
@@ -610,12 +610,12 @@ tools/hooks/main_protetto.py
 tools/skills.py
 tools/frontend_controlli.py
 model_gateway.py
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 README.md
 docs/architettura/02-agenti-e-modelli.md
 docs/guida/02-come-si-usa.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L375, ordine G87a)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/project_config.py
 README.md
 docs/architettura/03-moduli-tools.md
@@ -643,7 +643,7 @@ tools/hooks/revisione_protetta.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L366, ordine G92b)
 tools/limite_tempo.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L385, ordine G74d)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 tools/project_config.py
@@ -721,7 +721,7 @@ tools/hooks/main_protetto.py
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L397, ordine G74f)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/workspace.py
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
@@ -750,7 +750,7 @@ docs/architettura/03-moduli-tools.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L414, ordine G74a)
-orchestrator.py
+# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
@@ -869,5 +869,16 @@ docs/architettura/non-peggiorare.md
 docs/guida/recinto.md
 # 25/12/2026 · sessione L300, ordine G77 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/hooks/main_protetto.py
+# 27/12/2026 · sessione L446, ordine K98h · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L445, ordine S19d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/load_guard.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/03-cosa-contiene.md
+# 27/12/2026 · sessione L41, ordine O05 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/recinto.py
+tools/pubblico_giro.py
+.github/workflows/ci.yml
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/recinto.md
