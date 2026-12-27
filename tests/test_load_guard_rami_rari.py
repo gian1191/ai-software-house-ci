@@ -31,7 +31,8 @@ class Occupato(unittest.TestCase):
 
     def test_su_mac_usa_taskpolicy(self):
         with mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "0"}), mock.patch.object(load_guard.sys, "platform", "darwin"), \
-                mock.patch.object(load_guard.Path, "exists", return_value=True):
+                mock.patch.object(load_guard.Path, "exists", return_value=True), \
+                mock.patch.object(load_guard, "_secondo_piano_permesso", return_value=True):
             self.assertEqual(load_guard.niced_argv(["ls"])[:2], ["/usr/sbin/taskpolicy", "-b"])
 
 
