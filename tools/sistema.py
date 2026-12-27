@@ -39,3 +39,17 @@ def gestore_servizi(piattaforma: str = sys.platform) -> str:
     if sistema == "linux" and ha("systemctl"):
         return "systemd"
     return "nessuno"
+
+
+def main(argomenti: list[str] | None = None) -> int:
+    """Per gli script di shell: `python -m tools.sistema gestore` oppure `python -m tools.sistema registri`."""
+    argomenti = sys.argv[1:] if argomenti is None else argomenti
+    if argomenti not in (["gestore"], ["registri"]):
+        print("Uso: python -m tools.sistema gestore | registri", file=sys.stderr)
+        return 2
+    print(gestore_servizi() if argomenti == ["gestore"] else cartella_registri())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
