@@ -29,3 +29,28 @@ Un solo comando, uguale sui due computer:
 Se il computer non ha modo di tenerli accesi, il comando lo dice e si ferma. Su Oracle le due chiavi di Telegram vanno
 scritte nel file `~/.config/ai-software-house/ambiente.env`, altrimenti dai servizi non arrivano avvisi.
 I vecchi comandi del Mac continuano a funzionare. Le unioni automatiche per ora sono pensate per il Mac.
+
+## La copia della casa su Oracle
+
+La casa su Oracle è una copia di quella sul Mac. Ha le stesse cose, ma **dorme**: non lavora finché non lo decidi tu.
+E non ha **nessuna chiave**: le password restano sul Mac.
+
+Si tiene aggiornata da sola:
+
+- **Il codice.** Ogni 10 minuti Oracle guarda se c'è un lavoro nuovo già pubblicato e lo prende. Anche le regole che
+  fermano i comandi pericolosi sono sempre le ultime.
+- **I lavori fatti, gli schemi di n8n e le tue skill.** Li manda il Mac, ogni pochi minuti, dentro la tua rete privata.
+- **I programmi** non si aggiornano da soli: ti arriva un avviso quando uno è vecchio, e decidi tu.
+
+Per sapere se è tutto a posto scrivi: `python -m tools.specchio_casa stato`.
+Leggi «Clone aggiornato alle…» oppure che cosa è rimasto indietro.
+
+Quando arriva un avviso:
+
+- **«Lo specchio è FERMO»**: in un file c'è qualcosa che sembra una chiave. Quel file non è partito. Guardalo: se la chiave
+  è finta scrivi `python -m tools.specchio_casa visto <file>`, se è vera toglila dal file.
+- **«La casa risulta accesa in due posti»**: su Oracle si è acceso qualcosa che deve dormire. Va spento.
+- **«Oracle non risponde»**: la macchina è spenta o la rete non va.
+
+Se togli un file dal Mac, su Oracle resta: la copia non cancella mai niente.
+Un lavoro ancora a metà non viaggia: arriva quando è finito.

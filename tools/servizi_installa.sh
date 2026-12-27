@@ -5,12 +5,21 @@
 #   tools/servizi_installa.sh installa   # scrive i file e accende
 #   tools/servizi_installa.sh togli      # spegne e toglie i suoi file
 #   tools/servizi_installa.sh stato      # esce 0 solo se sono accesi tutti e tre
+#
+# Con «clone» in fondo (ordine O20) vale solo per il servizio che tiene aggiornata la copia su Oracle: gli altri tre
+# restano spenti finché lì la casa dorme.
 set -uo pipefail
 
 comando="${1:-}"
+gruppo="${2:-casa}"
 case "$comando" in
   installa|togli|stato) ;;
-  *) echo "Uso: $0 installa | togli | stato" >&2; exit 2 ;;
+  *) echo "Uso: $0 installa | togli | stato [clone]" >&2; exit 2 ;;
+esac
+case "$gruppo" in
+  casa) quali=() ;;
+  clone) quali=(clone) ;;
+  *) echo "Uso: $0 installa | togli | stato [clone]" >&2; exit 2 ;;
 esac
 
 muori() { echo "$1" >&2; exit 1; }
@@ -30,12 +39,15 @@ gestore="$("$python" -m tools.sistema gestore)" || muori "Non riesco a chiedere 
 [[ "$gestore" == launchd || "$gestore" == systemd ]] ||
   muori "Non posso farlo: qui non c'è un programma che tenga accesi i servizi. Serve un Mac (launchd) oppure un Linux con systemd (il comando systemctl)."
 
+[[ "$gruppo:$gestore" != clone:launchd ]] ||
+  muori "Sul Mac non serve: la copia la tiene aggiornata la pulizia della casa."
+
 # Solo «installa» scrive i file: agli altri bastano i nomi. Dove stanno lo decide tools/servizi_elenco.py
 # (il posto fisso del gestore, dentro la cartella dell'utente): da qui non gli si passa nessuna cartella.
 if [[ "$comando" == installa ]]; then
-  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa")" || muori "Non riesco a preparare i file dei servizi."
+  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa" ${quali[@]+"${quali[@]}"})" || muori "Non riesco a preparare i file dei servizi."
 else
-  elenco="$("$python" -m tools.servizi_elenco nomi "$gestore")" || muori "Non riesco a leggere l'elenco dei servizi."
+  elenco="$("$python" -m tools.servizi_elenco nomi "$gestore" ${quali[@]+"${quali[@]}"})" || muori "Non riesco a leggere l'elenco dei servizi."
 fi
 
 dominio="gui/$(id -u)"
@@ -89,7 +101,7 @@ if [[ "$comando:$gestore" == installa:systemd ]]; then
     echo "Non sono riuscito a far partire i servizi anche senza nessuno collegato. Lancia a mano: sudo loginctl enable-linger $utente" >&2
 fi
 if [[ "$comando" == installa ]]; then
-  echo "Fatto. I registri sono in $("$python" -m tools.sistema registri). Controlla con: $0 stato"
+  echo "Fatto. I registri sono in $("$python" -m tools.sistema registri). Controlla con: $0 stato${quali[*]:+ ${quali[*]}}"
 elif [[ "$comando" == togli ]]; then
   echo "Servizi tolti."
 fi

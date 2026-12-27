@@ -146,6 +146,29 @@ class SuLinux(unittest.TestCase):
         self.assertEqual(esito.stdout.splitlines()[2], f"{ACCESI[2]}: spento")
 
 
+class SoloIlClone(unittest.TestCase):
+    """O20: su Oracle si accende solo chi tiene aggiornata la copia; i tre servizi della casa restano spenti."""
+
+    def test_installa_stato_e_togli(self):
+        a = Progetto(self, "systemd")
+        esito = a.fai("installa", "clone")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("stato clone", esito.stdout)
+        accendi = [r for r in a.di("systemctl") if " enable " in r]
+        self.assertEqual(accendi, ["systemctl --user enable --now ai-software-house-allinea.timer"])
+        self.assertEqual(a.fai("stato", "clone").stdout, "ai-software-house-allinea.timer: acceso\n")
+        self.assertEqual(a.fai("togli", "clone").returncode, 0)
+        self.assertEqual(list((a.home / ".config" / "systemd" / "user").iterdir()), [])
+
+    def test_sul_mac_non_serve_e_una_parola_sbagliata_si_dice(self):
+        a = Progetto(self, "launchd")
+        self.assertIn("Sul Mac non serve", a.fai("installa", "clone").stderr)
+        self.assertEqual(a.di("launchctl"), [])  # solo-mac: ok (comando finto)
+        esito = a.fai("installa", "tutto")
+        self.assertEqual(esito.returncode, 2)
+        self.assertIn("[clone]", esito.stderr)
+
+
 class QualeCasaEQuandoSiFerma(unittest.TestCase):
     def test_da_una_cartella_di_lavoro_installa_la_casa_vera(self):
         a = Progetto(self, "systemd")

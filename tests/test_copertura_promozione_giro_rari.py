@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from tests.senza_chiave_sonar import setUpModule  # noqa: F401
 from tools import promozione_giro as pg
 
 

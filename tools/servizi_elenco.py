@@ -4,8 +4,11 @@ Ordine O04a. I valori vengono da tools/office_service.sh, tools/unioni-automatic
 tools/pulizia_tutta.plist.esempio. Qui si scrivono solo dei testi: non si accende e non si spegne niente (quello lo fa
 tools/servizi_installa.sh).
 
-    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa>
-    python -m tools.servizi_elenco nomi <launchd|systemd>
+    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> [clone]
+    python -m tools.servizi_elenco nomi <launchd|systemd> [clone]
+
+Con «clone» (ordine O20) si parla del solo servizio che tiene aggiornata la copia su Oracle: sta acceso mentre gli altri
+tre, che fanno lavorare la casa, lì sono spenti.
 
 Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
 dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
@@ -21,7 +24,7 @@ from tools import percorso_sicuro, sistema
 
 # Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
 AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
-USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> | nomi <launchd|systemd>"
+USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone] | nomi <launchd|systemd> [clone]"
 # Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
 POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
          "systemd": Path(".config") / "systemd" / "user"}
@@ -43,7 +46,7 @@ class Servizio:
         return [parte.replace("{casa}", str(casa)) for parte in self.comando]
 
     def ambiente(self, gestore: str) -> dict[str, str]:
-        percorsi = self.percorsi_mac if gestore == "launchd" else self.percorsi_linux
+        percorsi = self.percorsi_mac if gestore == "launchd" else self.percorsi_linux.replace("{utente}", str(Path.home()))
         return dict(self.variabili) | ({"PATH": percorsi} if percorsi else {})
 
     @property
@@ -63,6 +66,12 @@ SERVIZI = (
              percorsi_mac="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",  # solo-mac: ok (PATH del Mac)
              percorsi_linux="/usr/local/bin:/usr/bin:/bin"),
 )
+
+# O20: la copia su Oracle segue main da sola. Non fa lavorare la casa: per questo non sta con gli altri tre.
+ALLINEA = Servizio("com.ai-software-house.allinea", "allinea", ("{casa}/.venv/bin/python", "-m", "tools.allinea_copia"),
+                   "ai-software-house-allinea.log", ogni_minuti=10,
+                   percorsi_linux="{utente}/.local/bin:/usr/local/bin:/usr/bin:/bin")
+GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,)}
 
 
 def _registro(servizio: Servizio, registri: Path | None) -> str:
@@ -136,34 +145,39 @@ def _file(servizio: Servizio, gestore: str, casa: Path) -> dict[str, str]:
     return testo_systemd(servizio, casa)
 
 
-def nomi(gestore: str, cartella: Path) -> list[tuple[str, Path]]:
+def nomi(gestore: str, cartella: Path, servizi: tuple[Servizio, ...] = SERVIZI) -> list[tuple[str, Path]]:
     """Per ogni servizio il nome da accendere e il suo file principale (con un timer si accende il timer)."""
     if gestore == "launchd":
-        return [(servizio.nome, cartella / f"{servizio.nome}.plist") for servizio in SERVIZI]
-    principali = [f"{servizio.unita}.{'timer' if servizio.ogni_minuti else 'service'}" for servizio in SERVIZI]
+        return [(servizio.nome, cartella / f"{servizio.nome}.plist") for servizio in servizi]
+    principali = [f"{servizio.unita}.{'timer' if servizio.ogni_minuti else 'service'}" for servizio in servizi]
     return [(nome, cartella / nome) for nome in principali]
 
 
-def scrivi(gestore: str, casa: Path, cartella: Path | None = None) -> list[tuple[str, Path]]:
+def scrivi(gestore: str, casa: Path, cartella: Path | None = None,
+           servizi: tuple[Servizio, ...] = SERVIZI) -> list[tuple[str, Path]]:
     """Scrive i file per il gestore nel suo posto (o in `cartella`) e dice, per ogni servizio, il nome da accendere e
     il suo file principale. Prima controlla tutti i percorsi: se uno porta fuori dalla cartella non scrive niente."""
     cartella = cartella_del_gestore(gestore) if cartella is None else Path(cartella)
     cartella.mkdir(parents=True, exist_ok=True)
     da_scrivere = [(percorso_sicuro.dentro(cartella / nome, cartella), testo)
-                   for servizio in SERVIZI for nome, testo in _file(servizio, gestore, casa).items()]
+                   for servizio in servizi for nome, testo in _file(servizio, gestore, casa).items()]
     for file, testo in da_scrivere:
         file.write_text(testo, encoding="utf-8")
-    return nomi(gestore, cartella)
+    return nomi(gestore, cartella, servizi)
 
 
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
+    gruppo = "clone" if argomenti[-1:] == ["clone"] else "casa"
+    argomenti = argomenti[:-1] if gruppo == "clone" else argomenti
     cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
     if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
         print(USO, file=sys.stderr)
         return 2
     try:
-        elenco = scrivi(gestore, Path(resto[0])) if cosa == "scrivi" else nomi(gestore, cartella_del_gestore(gestore))
+        servizi = GRUPPI[gruppo]
+        elenco = (scrivi(gestore, Path(resto[0]), servizi=servizi) if cosa == "scrivi"
+                  else nomi(gestore, cartella_del_gestore(gestore), servizi))
     except ValueError:
         print("Non scrivo i file dei servizi: il loro posto porta fuori dalla cartella dell'utente.", file=sys.stderr)
         return 1

@@ -2,7 +2,9 @@ import unittest
 import tempfile
 import json
 from pathlib import Path
+from unittest import mock
 
+from tools import revisione_firma
 from tools.revisione_firma import scrivi, verifica
 
 
@@ -117,6 +119,34 @@ class TestRevisioneFirmaFile(unittest.TestCase):
         
         self.assertFalse(ok)
         self.assertIn("rotto", motivo.lower())
+
+    # S28: chi apre il file ricontrolla da sé che stia dentro la cartella delle revisioni
+    def _firmata_fuori(self) -> Path:
+        """Una revisione firmata bene, ma scritta fuori dalla cartella delle revisioni."""
+        scrivi(self.radice, self.tema, self.commit, self.impronta, self.esito_approvato, self.chiave)
+        fuori = Path(self.radice) / "fuori.json"
+        self._percorso_file().rename(fuori)
+        return fuori
+
+    def test_file_fuori_dalla_cartella_non_si_apre(self):
+        fuori = self._firmata_fuori()
+        collegamento = self._percorso_file("collegata")
+        collegamento.symlink_to(fuori)
+        cartella = Path(self.radice) / "runs/revisioni"
+        for percorso in (fuori, cartella / ".." / ".." / "fuori.json", collegamento, cartella / "con\0zero.json", cartella):
+            with self.subTest(percorso=str(percorso)):
+                self.assertIsNone(revisione_firma._leggi(self.radice, percorso))
+
+    def test_file_dentro_la_cartella_si_legge_come_prima(self):
+        scrivi(self.radice, self.tema, self.commit, self.impronta, self.esito_approvato, self.chiave)
+        dati = revisione_firma._leggi(self.radice, self._percorso_file())
+        self.assertEqual(dati, json.loads(self._percorso_file().read_text(encoding="utf-8")))
+
+    def test_percorso_sbagliato_e_un_no_anche_se_la_firma_e_buona(self):
+        fuori = self._firmata_fuori()
+        with mock.patch.object(revisione_firma, "_file_del_tema", return_value=fuori):
+            esito = verifica(self.radice, self.tema, self.commit, self.impronta, self.chiave)
+        self.assertEqual(esito, (False, revisione_firma.ROTTO))
 
 
 if __name__ == "__main__":

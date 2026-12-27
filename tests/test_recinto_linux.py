@@ -149,9 +149,11 @@ class StanzaTest(unittest.TestCase):
 
     def test_la_cartella_personale_vera_e_chiusa_anche_senza_dirla(self):
         with mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"):
-            mosse = recinto._stanza_linux(self.lavoro, self.provvisoria, percorso="/usr/bin:/bin")
+            # la casa è quella finta: in quella vera, dentro il recinto del Mac, i nomi da chiave non si possono guardare
+            mosse = recinto._stanza_linux(self.lavoro, self.provvisoria, casa=self.casa, percorso="/usr/bin:/bin")
         for casa_personale in recinto._case_utente():
             if casa_personale != Path(casa_personale.anchor) and casa_personale.is_dir():
+                self.assertIn(("--tmpfs", str(casa_personale)), in_fila(mosse))
                 self.assertFalse(si_legge(mosse, casa_personale / ".ssh" / "id_rsa"), casa_personale)
 
     def test_una_cartella_personale_che_e_la_radice_non_svuota_tutto(self):
@@ -571,12 +573,17 @@ class PezziDellaStanzaTest(unittest.TestCase):
         self.assertEqual(list(recinto._voci_chiuse(self.tmp, set(), lambda percorso: False)), [])  # controprova
 
     def test_una_cartella_troppo_in_fondo_si_chiude_tutta(self):
-        lunga = self.tmp
-        while len(os.fsencode(lunga)) <= recinto.PERCORSO_LINUX_BYTE:
-            lunga = lunga / ("d" * 200)
-        lunga.mkdir(parents=True)
-        (lunga / "dentro").mkdir()
-        self.assertEqual(list(recinto._voci_chiuse(self.tmp, set(), lambda percorso: False)), [lunga])
+        # Il disco del Mac non accetta percorsi oltre 1.024 lettere: con un limite corto la prova gira su ogni computer.
+        # Il limite vero vuole un percorso oltre 2.000 lettere: si prova in più su Linux, dove il recinto lavora davvero.
+        corto = len(os.fsencode(self.tmp)) + 300
+        for limite in (corto, recinto.PERCORSO_LINUX_BYTE) if sys.platform.startswith("linux") else (corto,):
+            with self.subTest(limite=limite), mock.patch.object(recinto, "PERCORSO_LINUX_BYTE", limite):
+                cima = self.tmp / str(limite)
+                lunga = cima
+                while len(os.fsencode(lunga)) <= limite:
+                    lunga = lunga / ("d" * 200)
+                (lunga / "dentro").mkdir(parents=True)
+                self.assertEqual(list(recinto._voci_chiuse(cima, set(), lambda percorso: False)), [lunga])
         self.assertLess(recinto.PERCORSO_LINUX_BYTE + 300, 4096)  # `bwrap` ci deve arrivare, con il suo pezzo davanti
 
     def test_le_voci_di_una_cartella(self):

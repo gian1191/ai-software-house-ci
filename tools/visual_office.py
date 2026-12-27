@@ -38,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 from array import array
@@ -54,6 +55,7 @@ from tools import ufficio_pr_stato
 from tools import ufficio_pubblicazione
 from tools import ufficio_pr_stato
 from tools import notifiche_http
+from tools import percorso_sicuro
 from tools import fila_casa
 from tools import fila_vista
 from tools import revisore_stato
@@ -168,11 +170,26 @@ def enabled() -> bool:
 
 
 def safe_session(name) -> str | None:
-    """Il nome della sessione diventa una cartella di runs/: niente percorsi."""
+    """Il nome della sessione diventa una cartella di runs/: niente percorsi, niente caratteri di controllo (Cc) né
+    mezzi caratteri (Cs), che il disco non accetta."""
     name = str(name or "").strip()
     if not name or "/" in name or "\\" in name or name.startswith("."):
         return None
+    if any(unicodedata.category(c) in ("Cc", "Cs") for c in name):
+        return None
     return name
+
+
+def cartella_sessione(runs_dir: Path, name) -> Path | None:
+    """La cartella runs/<sessione>, con il percorso vero già risolto; None se il nome non va bene o se la cartella
+    (per esempio perché è un collegamento) porta fuori da runs/. Chi legge o scrive per nome passa da qui (S28)."""
+    session = safe_session(name)
+    if not session:
+        return None
+    try:
+        return percorso_sicuro.dentro(runs_dir / session, runs_dir)
+    except (OSError, ValueError):
+        return None
 
 
 FILES_SKIP_DIRS = {"llm", ".git", "node_modules", "__pycache__", "pulito", "venv", "dist", "build", "coverage"}  # registri interni, cache e dipendenze
@@ -285,8 +302,8 @@ def session_files(runs_dir: Path, session: str) -> list[dict]:
     """File definitivi (vedi is_deliverable) di runs/<sessione>/ e del progetto (runs/<sessione>/worktree/),
     senza file di lavoro, registri interni, cache, dipendenze e file nascosti. I collegamenti simbolici si
     ignorano, così nulla esce dalla cartella della sessione."""
-    base = safe_session(session) and (runs_dir / session)
-    if not base or not base.is_dir() or base.is_symlink():
+    base = cartella_sessione(runs_dir, session)
+    if not base or not base.is_dir() or (runs_dir / str(session).strip()).is_symlink():
         return []
     found = _scan_files(base, "", skip_project=True)
     project = base / PROJECT_DIR
@@ -297,7 +314,8 @@ def session_files(runs_dir: Path, session: str) -> list[dict]:
 
 def resolve_session_file(runs_dir: Path, session: str, rel: str) -> Path | None:
     """Il file chiesto, solo se sta davvero dentro runs/<sessione>/ e tra quelli elencati."""
-    if not safe_session(session) or not rel or "\\" in rel or "\0" in rel:
+    base = cartella_sessione(runs_dir, session)
+    if not base or not rel or "\\" in rel or "\0" in rel:
         return None
     parts = Path(rel).parts
     if Path(rel).is_absolute() or ".." in parts or len(parts) > FILES_DEPTH:
@@ -306,7 +324,6 @@ def resolve_session_file(runs_dir: Path, session: str, rel: str) -> Path | None:
         return None
     if not is_deliverable(Path(rel).as_posix()):
         return None
-    base = (runs_dir / session).resolve()
     candidate = base.joinpath(*parts)
     try:
         if any(p.is_symlink() for p in [candidate, *candidate.parents] if base in p.parents or p == candidate):
@@ -319,19 +336,19 @@ def resolve_session_file(runs_dir: Path, session: str, rel: str) -> Path | None:
 
 def append_event(runs_dir: Path, event: dict) -> bool:
     """Aggiunge una riga a runs/<sessione>/events.jsonl. Non solleva mai: l'ufficio non deve
-    fermare il ciclo."""
-    session = safe_session(event.get("session"))
-    if not session:
+    fermare il ciclo. Il nome della sessione può arrivare dalla pagina: si scrive solo dentro runs/."""
+    folder = cartella_sessione(runs_dir, event.get("session"))
+    if not folder:
         return False
-    line = json.dumps(event, ensure_ascii=False, default=str) + "\n"
     try:
+        line = json.dumps(event, ensure_ascii=False, default=str) + "\n"
         with _write_lock:
-            folder = runs_dir / session
+            registro = percorso_sicuro.dentro(folder / EVENTS_FILE, runs_dir)
             folder.mkdir(parents=True, exist_ok=True)
-            with open(folder / EVENTS_FILE, "a", encoding="utf-8") as handle:
+            with open(registro, "a", encoding="utf-8") as handle:
                 handle.write(line)
         return True
-    except OSError:
+    except (OSError, ValueError, TypeError, RecursionError):  # disco, testo o dati che non si possono scrivere
         return False
 
 
@@ -483,19 +500,19 @@ def _strip_images(messages: list) -> list:
 def save_prompt(messages: list, response=None, tool_calls=None, model: str = "") -> str | None:
     """Salva in runs/<sessione>/llm/ il prompt completo e la risposta di una chiamata.
     Restituisce il percorso relativo alla cartella della sessione."""
-    session = safe_session(_session.get("session"))
-    if not (_active and session and messages):
+    base = cartella_sessione(RUNS_DIR, _session.get("session"))
+    if not (_active and base and messages):
         return None
     _session["llm_seq"] = _session.get("llm_seq", 0) + 1
     name = f"{time.strftime('%Y%m%d-%H%M%S')}-{_session['llm_seq']:04d}.json"
     record = {"model": model, "node": _node.get(), "messages": _strip_images(messages),
               "response": response, "tool_calls": tool_calls}
     try:
-        folder = RUNS_DIR / session / "llm"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(json.dumps(record, ensure_ascii=False, default=str, indent=1), encoding="utf-8")
+        file = percorso_sicuro.dentro(base / "llm" / name, base)  # anche «llm» può essere un collegamento
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(record, ensure_ascii=False, default=str, indent=1), encoding="utf-8")
         return f"llm/{name}"
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -888,24 +905,35 @@ class Office:
 
     # --- lettura dei file -------------------------------------------------------------
 
+    def _registro(self, path: Path) -> Path:
+        """Il percorso vero del registro di una sessione. ValueError se un collegamento lo porta fuori da runs/ (S28)."""
+        return percorso_sicuro.dentro(path, self.runs_dir)
+
+    def _dati_nuovi(self, path: Path) -> tuple[int, bytes] | None:
+        """(da dove, byte) di quello che si è aggiunto al registro dall'ultima volta; None se non c'è niente da leggere."""
+        try:
+            size = path.stat().st_size
+            offset = self.offsets.get(path, 0)
+            if size < offset:
+                offset = 0  # file ricreato
+            if size == offset:
+                return None
+            with open(self._registro(path), "rb") as handle:
+                handle.seek(offset)
+                return offset, handle.read(size - offset)
+        except (OSError, ValueError):
+            return None
+
     def scan(self) -> int:
         """Legge le righe nuove di tutti gli events.jsonl. Restituisce quante ne ha aggiunte."""
         added = 0
         with self.scan_lock:
             self.forget_removed()
             for path in sorted(self.runs_dir.glob(f"*/{EVENTS_FILE}")):
-                try:
-                    size = path.stat().st_size
-                except OSError:
+                nuovi = self._dati_nuovi(path)
+                if nuovi is None:
                     continue
-                offset = self.offsets.get(path, 0)
-                if size < offset:
-                    offset = 0  # file ricreato
-                if size == offset:
-                    continue
-                with open(path, "rb") as handle:
-                    handle.seek(offset)
-                    data = handle.read(size - offset)
+                offset, data = nuovi
                 complete = data.rfind(b"\n") + 1   # una riga a metà si legge al giro dopo
                 self.offsets[path] = offset + complete
                 position = offset
@@ -931,7 +959,7 @@ class Office:
 
     def _read_line(self, session: str, position: int) -> dict | None:
         try:
-            with open(self.files[session], "rb") as handle:
+            with open(self._registro(self.files[session]), "rb") as handle:
                 handle.seek(position)
                 return json.loads(handle.readline())
         except (OSError, ValueError, KeyError):
@@ -1126,8 +1154,8 @@ class Office:
         if not path:
             return None
         try:
-            raw = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            raw = self._registro(path).read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
             return None
         if fmt != "txt":
             return raw
@@ -1270,7 +1298,7 @@ class Office:
     # --- screenshot del QA -----------------------------------------------------------
 
     def latest_screenshot(self, session: str | None = None) -> Path | None:
-        if session is not None and not safe_session(session):
+        if session is not None and not cartella_sessione(self.runs_dir, session):
             return None
         pattern = f"{session}/screens/*.png" if session else "*/screens/*.png"
         shots = [p for p in self.runs_dir.glob(pattern) if p.is_file()]

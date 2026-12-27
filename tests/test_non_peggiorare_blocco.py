@@ -8,6 +8,7 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
+from tests import senza_chiave_sonar
 from tools import promozione_giro, promuovi, sonar_copertura
 
 
@@ -17,6 +18,7 @@ _EMERGENZA = mock.patch.object(promuovi, "emergenza_recente", return_value=True)
 
 
 def setUpModule():
+    senza_chiave_sonar.setUpModule()
     _EMERGENZA.start()
 
 

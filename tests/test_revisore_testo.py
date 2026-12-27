@@ -221,7 +221,7 @@ class TestNomiTraVirgolette(unittest.TestCase):
 
     def test_codici_rotti_non_rompono(self):
         from tools.revisore_testo import _percorso
-        self.assertEqual(_percorso('diff --git "a/x\\303.js" "b/x\\303.js"'), "x�.js")
+        self.assertEqual(_percorso('diff --git "a/x\\303.js" "b/x\\303.js"'), "x\ufffd.js")  # scritto in codice: Sonar avvisa se trova il carattere vero
 
 
 class TestMessaggiConFiltro(unittest.TestCase):
