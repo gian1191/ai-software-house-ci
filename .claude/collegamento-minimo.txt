@@ -911,3 +911,11 @@ docs/guida/recinto.md
 docs/architettura/03-moduli-tools.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L458, ordine S28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/revisione_firma.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L458, ordine S28)
+tools/sonar_conteggio.py
+tools/visual_office.py
+tools/promozione_giro.py
+docs/architettura/promozione-pubblica.md
+docs/architettura/04-ufficio-virtuale.md
+docs/guida/promozione-pubblica.md

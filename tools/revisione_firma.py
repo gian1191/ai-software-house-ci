@@ -7,6 +7,8 @@ import os
 import re
 from pathlib import Path
 
+from tools import percorso_sicuro
+
 CARTELLA = "runs/revisioni"
 CHIAVE_PREDEFINITA = "~/.config/ai-house/revisore.key"
 
@@ -136,10 +138,14 @@ def scrivi(radice: str, tema: str, commit: str, impronta_diff: str, esito: dict,
     return percorso_file
 
 
-def _leggi(percorso_file: Path) -> dict | None:
-    """I dati del file se hanno la forma giusta (testi dove servono testi, esito dizionario), altrimenti None."""
+def _leggi(radice: str, percorso_file: Path) -> dict | None:
+    """I dati del file se hanno la forma giusta (testi dove servono testi, esito dizionario), altrimenti None.
+
+    Si apre solo un file che sta davvero dentro la cartella delle revisioni: si guarda il percorso vero, proprio qui
+    dove il file si apre (S28). Un file fuori vale come rotto."""
     try:
-        dati = json.loads(percorso_file.read_text(encoding="utf-8"))
+        file = percorso_sicuro.dentro(percorso_file, os.path.join(radice, CARTELLA))
+        dati = json.loads(file.read_text(encoding="utf-8"))
     except (ValueError, OSError):
         return None
     if not isinstance(dati, dict) or not isinstance(dati.get("esito"), dict):
@@ -186,7 +192,7 @@ def _verifica(radice: str, tema: str, commit: str, impronta_diff: str, chiave: b
     if not percorso_file.exists():
         return (False, f"manca la revisione del Revisore per '{tema}': lancia python -m tools.revisore {tema}")
 
-    dati = _leggi(percorso_file)
+    dati = _leggi(radice, percorso_file)
     if dati is None:
         return (False, ROTTO)
 
