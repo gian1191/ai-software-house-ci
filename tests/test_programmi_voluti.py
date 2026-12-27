@@ -25,6 +25,10 @@ class Vecchi(unittest.TestCase):
         righe = pv.vecchi(risponde(node="v24.18.0\n", gh="gh version 2.108.0 (2026-12-01)\n"), VERSIONI)
         self.assertEqual(righe, ["Node.js è vecchio: qui c'è 24.18.0, serve almeno 24.24.0"])
 
+    def test_il_numero_si_trova_in_mezzo_alle_parole(self):
+        for testo, atteso in (("gh 2 version 2.108.0 (2026-12-16)", (2, 108, 0)), ("fine. v24.24.0.", (24, 24, 0)), ("1..2", ()), ("", ())):
+            self.assertEqual(pv._numeri(testo), atteso, testo)
+
     def test_uguale_o_piu_nuovo_va_bene_e_i_numeri_non_sono_parole(self):
         self.assertEqual(pv.vecchi(risponde(node="v24.100.1", gh="gh version 3.0.0"), VERSIONI), [])
 

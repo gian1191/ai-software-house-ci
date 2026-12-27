@@ -30,7 +30,7 @@ ESEMPIO = r"(?!\.(?:example|sample|template|esempio)(?:/|$))"
 NOMI = re.compile(pubblico_scanner.NOMI_VIETATI + r"|(?i:(^|/)(\.env" + ESEMPIO + r"[^/]*|[^/]+\.env" + ESEMPIO + r"([^a-z0-9/][^/]*)?"
                   r"|[^/]+\.(pem|p12|pfx|key|jks|keystore|ppk|kdbx)([^a-z0-9/][^/]*)?|id_(rsa|dsa|ecdsa|ed25519)[^/]*"
                   r"|\.git-credentials[^/]*|\.oci|\.ssh|\.aws|\.gnupg)(/|$))")
-NOME_DI_CHIAVE = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|WEBHOOK|DATABASE_URL|AUTH$")
+NOME_DI_CHIAVE = re.compile(r"KEY|TOKEN|SECRET|PASS|PWD|WEBHOOK|DATABASE_URL|(?:AUTH$)")
 RIGA_DI_CHIAVE = re.compile(r"\s*(?:export\s+)?([A-Za-z0-9_]+)\s*=\s*(.*)")
 MINIMO = 8  # un valore più corto somiglia a troppe parole comuni
 OPACHI = re.compile(pubblico_scanner.OPACHI)
@@ -75,7 +75,7 @@ def _valori_del_foglio(testo: str) -> Iterator[tuple[str, str | None]]:
         intero = voce.group(2).strip()
         fra_virgolette = re.match(r"([\"'])(.*?)\1", intero)
         yield voce.group(1), intero.strip("\"'")
-        yield voce.group(1), fra_virgolette.group(2) if fra_virgolette else re.split(r"\s+#", intero, maxsplit=1)[0]
+        yield voce.group(1), fra_virgolette.group(2) if fra_virgolette else re.split(r"\s#", intero, maxsplit=1)[0].rstrip()
 
 
 def valori_veri(file: Iterable[Path]) -> set[str]:

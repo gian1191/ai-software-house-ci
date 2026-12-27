@@ -59,8 +59,12 @@ def _uscita(comando, esegui) -> str:
 
 
 def _numeri(testo: str) -> tuple[int, ...]:
-    trovata = re.search(r"\d+(?:\.\d+)+", testo)
-    return tuple(int(pezzo) for pezzo in trovata.group().split(".")) if trovata else ()
+    """Il primo numero di versione del testo: almeno due numeri uniti da un punto."""
+    for gruppo in re.findall(r"[0-9.]+", testo):
+        pezzi = gruppo.strip(".").split(".")
+        if len(pezzi) > 1 and all(pezzi):
+            return tuple(map(int, pezzi))
+    return ()
 
 
 def vecchi(esegui=subprocess.run, versioni=None) -> list[str]:
