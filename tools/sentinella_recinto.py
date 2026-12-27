@@ -8,33 +8,47 @@ La chiama la pulizia della casa (tools/pulizia_tutta.py), che passa ogni pochi m
 fermarla, ogni passaggio prova pochi fogli (SECONDI_PER_GIRO) e il giro intero si completa nella giornata. Ogni foglio
 prende il posto «suite» di tools/load_guard.py; se è occupato, o se il computer è carico, si smette e si riprova dopo.
 Si prova la copia pubblica di sviluppo, la stessa che usa la misura. Dove il recinto non c'è (cloud, Linux) non fa niente.
+
+In che ordine (S22f): prima i fogli nuovi o cambiati, poi quelli guardati da più tempo. Il registro ricorda di ogni foglio
+l'impronta e il giorno in cui è stato guardato, così un giorno con poco tempo non fa ripartire dal primo in ordine
+alfabetico. Se alla fine di una giornata un foglio aspetta da più di GIORNI_PER_GIRO giorni, arriva un avviso.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
-from tools import ambiente_pulito, load_guard, misura_rotta, recinto, sistema, sonar_copertura
+from tools import ambiente_pulito, load_guard, misura_rotta, notifica_esito, recinto, sistema, sonar_copertura, telegram_testi
 
 RAMO = "origin/sviluppo"
-STATO = "sentinella-recinto.json"  # in runs/ della casa: il giorno, i fogli già provati, quelli caduti, i secondi, se il giro è finito
+# In runs/ della casa. Del giorno: i fogli già provati, quelli caduti, i secondi, se il giro è finito, le attese già dette.
+# Per sempre: `fogli` (di ognuno l'impronta e il giorno in cui è stato guardato, vuoto se mai) e `iniziato`, il primo giorno.
+STATO = "sentinella-recinto.json"
+GIORNI_PER_GIRO = 7  # in quanti giorni, al massimo, ogni foglio va riguardato: lo dice anche docs/guida/recinto.md
 SECONDI_PER_GIRO = 120  # dopo questi secondi non comincia un altro foglio
 ATTESA_FOGLIO = 1800  # un foglio che non finisce non deve fermare la pulizia per sempre
 SENZA_PROVE = 5  # unittest esce così se nel foglio non c'è nessuna prova
 
 
+def _nuovo(oggi: str) -> dict:
+    return {"giorno": oggi, "fatti": [], "caduti": [], "secondi": 0, "finito": False, "attese": [], "iniziato": oggi, "fogli": {}}
+
+
 def _leggi(stato: Path, oggi: str) -> dict:
-    """Lo stato di oggi; un giorno nuovo, o un foglio di stato che manca o è rovinato, riparte da zero."""
-    nuovo = {"giorno": oggi, "fatti": [], "caduti": [], "secondi": 0, "finito": False}
+    """Lo stato dell'ultimo giorno in cui la sentinella è passata; se manca o è rovinato si riparte da zero, da oggi."""
     try:
-        dati = json.loads(stato.read_text(encoding="utf-8"))
-        return {**nuovo, **dati} if dati["giorno"] == oggi else nuovo
-    except (OSError, ValueError, KeyError, TypeError):
-        return nuovo
+        dati = {**_nuovo(oggi), **json.loads(stato.read_text(encoding="utf-8"))}
+        for giorno in (dati["giorno"], dati["iniziato"], *(voce["guardato"] or oggi for voce in dati["fogli"].values())):
+            date.fromisoformat(giorno)
+        return dati if all(isinstance(voce["impronta"], str) for voce in dati["fogli"].values()) else _nuovo(oggi)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return _nuovo(oggi)
 
 
 def _scrivi(stato: Path, dati: dict) -> None:
@@ -68,25 +82,67 @@ def _lancia(foglio: str, copia: Path, esegui) -> str | None:
         return None if codice in (0, SENZA_PROVE) else registro.read_text(encoding="utf-8", errors="replace")
 
 
-def _un_foglio(foglio: str, copia: Path, prova) -> tuple[bool, str | None]:
-    """(provato, uscita se è caduto). Non aspetta mai in coda: se il posto è preso o il computer è carico, falso."""
+def _un_foglio(foglio: str, copia: Path, prova) -> tuple[str | None, str | None]:
+    """(perché non si può provare adesso, uscita se è caduto). Non aspetta mai in coda: ci riprova il passaggio dopo."""
     posto = load_guard._try_take("suite")
     if posto is None:
-        return False, None
+        return "sta girando un'altra suite di prove", None
     try:
-        if load_guard.busy_reason():
-            return False, None
-        return True, prova(foglio, copia)
+        if occupato := load_guard.busy_reason():
+            return occupato, None
+        return None, prova(foglio, copia)
     finally:
         posto.kind = "sentinella"  # le durate corte di qui non devono falsare la stima della coda delle suite vere
         posto.release()
+
+
+def _aspetta(cwd: Path, dati: dict, motivo: str) -> list[str]:
+    """La riga che dice che si aspetta e perché: una volta al giorno per lo stesso motivo, il passaggio è ogni pochi minuti."""
+    genere = motivo.split(" (")[0]  # fra parentesi ci sono i numeri del momento, che cambiano sempre
+    if genere in dati["attese"]:
+        return []
+    dati["attese"].append(genere)
+    _scrivi(cwd / "runs" / STATO, dati)
+    return [f"Sentinella del recinto: aspetto che il computer si liberi ({motivo}); oggi ho guardato {len(dati['fatti'])} "
+            "fogli, poi riprendo dal prossimo."]
+
+
+def _giro_lungo(cwd: Path, dati: dict) -> list[str]:
+    """Alla fine di una giornata: se un foglio aspetta da più di GIORNI_PER_GIRO giorni lo dice, con un avviso solo.
+
+    Si conta fino all'ultimo giorno in cui la sentinella è passata: un computer rimasto spento non è un giro che non si chiude."""
+    fine = date.fromisoformat(dati["giorno"])
+    giorni = [(fine - date.fromisoformat(voce["guardato"] or dati["iniziato"])).days for voce in dati["fogli"].values()]
+    vecchi = [quanti for quanti in giorni if quanti > GIORNI_PER_GIRO]
+    if not vecchi:
+        return []
+    perche = f"{len(vecchi)} fogli di prove aspettano da più di {GIORNI_PER_GIRO} giorni, il Mac è sempre occupato"
+    titolo, testo = telegram_testi.tre_righe("NON riuscito: guardare tutte le prove nella stanza chiusa", f"Perché: {perche}",
+                                             "lascia il Mac acceso e senza altri lavori per qualche ora")
+    notifica_esito.manda_una_volta("sentinella del recinto: giro troppo lungo", titolo, testo,
+                                   cwd / "runs" / misura_rotta.REGISTRO)
+    return [f"Sentinella del recinto: {perche} (il più vecchio da {max(vecchi)})."]
+
+
+def _in_fila(copia: Path, dati: dict) -> dict[str, str]:
+    """I fogli da guardare oggi, nell'ordine giusto, con la loro impronta: prima i nuovi e i cambiati, poi i più vecchi.
+
+    La prima volta di tutte nessun foglio è «nuovo»: si segnano tutti come mai guardati, così uno che nasce domani si vede."""
+    impronte = {f"tests/{f.name}": hashlib.sha256(f.read_bytes()).hexdigest()[:16] for f in sorted((copia / "tests").glob("test_*.py"))}
+    noti = {foglio: voce for foglio, voce in dati["fogli"].items() if foglio in impronte} or {
+        foglio: {"impronta": impronta, "guardato": ""} for foglio, impronta in impronte.items()}
+    dati["fogli"] = noti
+    diversi = [foglio for foglio, impronta in impronte.items() if foglio not in noti or noti[foglio]["impronta"] != impronta]
+    uguali = sorted(impronte.keys() - set(diversi), key=lambda foglio: (noti[foglio]["guardato"], foglio))
+    return {foglio: impronte[foglio] for foglio in diversi + uguali if foglio not in dati["fatti"]}
 
 
 def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
     """Prova i fogli che mancano finché c'è tempo; le righe da scrivere nel registro della pulizia."""
     righe = []
     inizio = orologio()
-    da_fare = [f"tests/{f.name}" for f in sorted((copia / "tests").glob("test_*.py")) if f"tests/{f.name}" not in dati["fatti"]]
+    impronte = _in_fila(copia, dati)
+    da_fare = list(impronte)
     if not da_fare and dati["fatti"]:  # l'ultimo foglio che mancava non c'è più: il giro è finito lo stesso
         dati["finito"] = True
         _scrivi(cwd / "runs" / STATO, dati)
@@ -94,11 +150,13 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
         partenza = orologio()
         if partenza - inizio >= SECONDI_PER_GIRO:
             break
-        provato, uscita = _un_foglio(foglio, copia, prova)
-        if not provato:
+        attesa, uscita = _un_foglio(foglio, copia, prova)
+        if attesa:
+            righe += _aspetta(cwd, dati, attesa)
             break
         dati["finito"] = foglio == da_fare[-1]
         dati["fatti"].append(foglio)
+        dati["fogli"][foglio] = {"impronta": impronte[foglio], "guardato": dati["giorno"]}
         dati["secondi"] += round(orologio() - partenza, 1)
         if uscita is not None:
             errore = misura_rotta.primo_errore(uscita)
@@ -119,11 +177,18 @@ def passo(cwd: Path, oggi: str, applica: bool = False, prova=prova_nel_recinto, 
     if not applica or sistema.nome() != "mac" or os.environ.get("LOAD_GUARD_OFF") == "1":
         return []
     dati = _leggi(cwd / "runs" / STATO, oggi)
-    if dati["finito"] or load_guard.busy_reason():
-        return []
+    righe = []
+    if dati["giorno"] != oggi:
+        righe = _giro_lungo(cwd, dati)
+        dati = {**_nuovo(oggi), "iniziato": dati["iniziato"], "fogli": dati["fogli"]}
+        _scrivi(cwd / "runs" / STATO, dati)
+    if dati["finito"]:
+        return righe
+    if occupato := load_guard.busy_reason():
+        return righe + _aspetta(cwd, dati, occupato)
     try:
         with sonar_copertura.copia_pubblica(cwd, RAMO, RAMO) as copia:
-            return _giro(cwd, copia, dati, prova, orologio)
+            return righe + _giro(cwd, copia, dati, prova, orologio)
     except recinto.RecintoMancante as errore:
         misura_rotta.avvisa([], f"recinto: {errore}", misura_rotta.DILLO, cwd / "runs" / misura_rotta.REGISTRO)
-        return [f"Sentinella del recinto: il recinto non si accende ({errore})."]
+        return [*righe, f"Sentinella del recinto: il recinto non si accende ({errore})."]

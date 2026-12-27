@@ -97,6 +97,17 @@ class LimiteTempoTest(unittest.TestCase):
     def test_codice_di_uscita(self):
         self.assertEqual(limite_tempo.esegui_con_limite([sys.executable, "-c", "raise SystemExit(3)"], 20), 3)
 
+    def test_il_comando_parte_in_una_sessione_sua(self):
+        # G92d: `_gruppi_di_prima` e `_scegli` si fidano di questo. Lo dice il comando stesso, poi finisce da solo:
+        # nessun tempo da rispettare, e gli altri programmi accesi non contano.
+        chi_sono = "import os,sys; open(sys.argv[1],'w').write(f'{os.getpid()} {os.getsid(0)}')"
+        with tempfile.TemporaryDirectory() as cartella:
+            risposta = Path(cartella) / "risposta"
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", chi_sono, str(risposta)], 60)
+            self.assertEqual(codice, 0)
+            numero, sessione = risposta.read_text().split()
+        self.assertEqual(sessione, numero, "il comando sta nella sessione di chi lo ha lanciato")
+
     def test_scaduto(self):
         inizio = time.time()
         with _conta_solo_il_lavoro():

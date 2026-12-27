@@ -110,8 +110,6 @@ class Avanzamento:
                     scrivi(f"    * {nome} ({len(self.file)} di {self.totale})")
         if testo.rstrip().endswith(("... FAIL", "... ERROR")):
             scrivi(f"    X {testo.strip()}")
-
-    def uscita(self, testo: str) -> None:
         if testo.startswith(("⏳", "⚠️")):  # la coda di load_guard: altrimenti l'attesa resta muta
             scrivi(f"    {testo.strip()}")
 
@@ -139,7 +137,7 @@ def lancia_prove(cmd: list[str], cwd: str, timeout: float, battito: float = BATT
     inizio = time.monotonic()
     with subprocess.Popen([*cmd, "-v"], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, errors="replace") as processo:
-        lettori = [threading.Thread(target=_leggi, args=(processo.stdout, uscita, conto.uscita), daemon=True),
+        lettori = [threading.Thread(target=_leggi, args=(processo.stdout, uscita, lambda riga: None), daemon=True),
                    threading.Thread(target=_leggi, args=(processo.stderr, errori, conto.riga), daemon=True)]
         for lettore in lettori:
             lettore.start()
