@@ -140,7 +140,7 @@ MOTIVO_PUBBLICO = ("Mai cambiare chi può vedere il progetto: la sua visibilità
                    "pubbliche; e mai aggiungere una chiave, un indirizzo di posta o una persona al suo account. È una scelta che "
                    "fa solo Titolare, dal sito di GitHub. Leggere resta libero. Un progetto nuovo nasce solo privato, e va scritto "
                    "(gh repo create --private, oppure -F private=true).")
-MOTIVO_TOKEN = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget, http o codice di un altro "
+MOTIVO_CHIAVE = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget, http o codice di un altro "
                 "linguaggio che scrivono su api.github.com, e mai gh auth token dentro un comando (la chiave di GitHub non si passa a mano).")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
              "Per portare main in sviluppo c'è tools/promozione_allinea.py; altrimenti parti da un ramo tuo.")
@@ -702,9 +702,9 @@ def _github_senza_gh(parole):
         return None
     nome = os.path.basename(parole[0]).lower()
     if nome == "gh" and [p for p in parole[1:] if not p.startswith("-")][:2] == ["auth", "token"]:
-        return MOTIVO_TOKEN
+        return MOTIVO_CHIAVE
     verso_github = any("github" in _indirizzo_api(p).lower() for p in parole[1:])
-    return MOTIVO_TOKEN if nome in _SCRITTURE_WEB and verso_github and _SCRITTURE_WEB[nome](parole[1:]) else None
+    return MOTIVO_CHIAVE if nome in _SCRITTURE_WEB and verso_github and _SCRITTURE_WEB[nome](parole[1:]) else None
 
 
 def _chiede_la_chiave(comando):
@@ -2778,7 +2778,7 @@ _SCRIVE_NEL_CODICE = re.compile(r"[\"'](?:PATCH|PUT|POST|DELETE)[\"']|\b(?:PATCH
 def _codice_a_github(nome, argomenti, testi):
     """K99a: un altro linguaggio che scrive su api.github.com senza passare da gh (`python3 -c`, `node -e`, un testo `<<E`)."""
     codice = "\n".join((*argomenti, *testi)) if _INTERPRETE.fullmatch(nome) or _ALTRI_LINGUAGGI.fullmatch(nome) else ""
-    return MOTIVO_TOKEN if _API_NEL_CODICE.search(codice) and _SCRIVE_NEL_CODICE.search(codice) else None
+    return MOTIVO_CHIAVE if _API_NEL_CODICE.search(codice) and _SCRIVE_NEL_CODICE.search(codice) else None
 
 
 def _motivo_dall_ingresso(nome, argomenti, segmento):
@@ -2789,7 +2789,7 @@ def _motivo_dall_ingresso(nome, argomenti, segmento):
     riceve = segmento["da_pipe"] or segmento["ingressi"] or segmento["letti"] or segmento["testo_incorporato"]
     legge = {"--ignore-stdin", "-I", "GET", "HEAD"} & set(argomenti)
     scrive = nome in ("http", "https", "xh", "xhs") and riceve and not legge
-    return MOTIVO_TOKEN if scrive and any("github" in _indirizzo_api(p).lower() for p in argomenti) else None
+    return MOTIVO_CHIAVE if scrive and any("github" in _indirizzo_api(p).lower() for p in argomenti) else None
 
 
 def _bersagli(nome, argomenti):
@@ -5044,7 +5044,7 @@ def _decidi_una_lettura(comando, ramo_corrente, ramo_di, dove=None):
         if risultato:
             return risultato
     if _chiede_la_chiave(comando or ""):
-        return ("blocca", MOTIVO_TOKEN)
+        return ("blocca", MOTIVO_CHIAVE)
     return (_decidi(comando or "", _stato_nuovo(comando, ramo_corrente, ramo_di, dove), 0) or _virgolette(comando or "")
             or _rete_di_sicurezza(comando or "", ramo_corrente, ramo_di)
             or (None if libera else _invio_da_allargare(comando)))

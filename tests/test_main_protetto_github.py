@@ -145,13 +145,13 @@ class TestGruppo4SenzaGh(Base):
                       "wget --post-data='{}' https://api.github.com/graphql",
                       "http DELETE https://api.github.com/repos/a/b",
                       "http PATCH api.github.com/repos/a/b default_branch=x",
-                      "http api.github.com/repos/a/b default_branch=x"), mp.MOTIVO_TOKEN)
+                      "http api.github.com/repos/a/b default_branch=x"), mp.MOTIVO_CHIAVE)
 
     def test_gh_auth_token_sempre_fermo(self):
         self.fermati(("curl -H \"Authorization: token $(gh auth token)\" https://api.github.com/user",
                       "T=$(gh auth token)", "gh auth token", "echo `gh auth token`", "gh auth token --hostname x",
                       "gh  auth   token", "/usr/local/bin/gh auth token", "printf %s \"$(g''h auth token)\""),
-                     mp.MOTIVO_TOKEN)
+                     mp.MOTIVO_CHIAVE)
 
     def test_letture_libere(self):
         self.liberi(("curl https://example.com", "curl -X POST https://example.com -d x",
@@ -276,7 +276,7 @@ class TestChiVedeIlProgetto(Base):
     def test_http_con_il_testo_attaccato(self):
         self.fermati(("http --raw='{\"private\":false}' api.github.com/repos/a/b",
                       "http PATCH api.github.com/repos/a/b private:=false",
-                      "curl -X PATCH https://api.github.com/repos/a/b -d '{\"private\":false}'"), mp.MOTIVO_TOKEN)
+                      "curl -X PATCH https://api.github.com/repos/a/b -d '{\"private\":false}'"), mp.MOTIVO_CHIAVE)
 
     def test_leggere_e_togliere_restano_liberi(self):
         self.liberi(("gh repo view a/b --json visibility,isPrivate", "gh repo list --visibility public", "gh repo edit --help",
@@ -486,7 +486,7 @@ class TestChiVedeIlProgettoAltreForme(Base):
                       "python3 -c \"import requests; requests.request('PATCH', 'https://api.github.com/repos/a/b')\"",
                       "node -e \"fetch('https://api.github.com/repos/a/b', {method: 'PATCH', body: '{}'})\"",
                       "python3 <<'E'\nimport requests\nrequests.put('https://api.github.com/repos/a/b/collaborators/x')\nE"),
-                     mp.MOTIVO_TOKEN)
+                     mp.MOTIVO_CHIAVE)
         self.liberi(("python3 -c \"import requests; print(requests.get('https://api.github.com/repos/a/b').json())\"",
                      "python3 -c \"import requests; requests.post('https://esempio.it/x', json={})\"",
                      "curl -s https://api.github.com/repos/a/b | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"private\"])'"))
@@ -496,8 +496,8 @@ class TestChiVedeIlProgettoAltreForme(Base):
         self.fermati([f"{c} {indirizzo}" for c in (
             "curl --reques PATCH", "curl --req=PATCH", "curl --dat x", "curl --js x", "curl --upl f", "curl --expand-data x",
             "wget --meth=PATCH", "wget --me PATCH", "wget --post-d=x", "wget --body-d=x", "wget --exe x",
-            "wget --conf f", "echo '{}' | http", "cat f | xh")], mp.MOTIVO_TOKEN)
-        self.fermati((f"http {indirizzo} < f.json", f"http {indirizzo} <<< '{{}}'"), mp.MOTIVO_TOKEN)
+            "wget --conf f", "echo '{}' | http", "cat f | xh")], mp.MOTIVO_CHIAVE)
+        self.fermati((f"http {indirizzo} < f.json", f"http {indirizzo} <<< '{{}}'"), mp.MOTIVO_CHIAVE)
         self.liberi((f"http {indirizzo}", f"echo x | http --ignore-stdin {indirizzo}", f"echo x | http GET {indirizzo}",
                      "echo '{}' | http esempio.it/x", f"curl --retry 3 {indirizzo}", f"wget --metalink-over-http {indirizzo}"))
 

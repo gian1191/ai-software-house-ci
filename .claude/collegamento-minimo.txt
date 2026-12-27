@@ -897,7 +897,7 @@ docs/guida/03-cosa-contiene.md
 tools/sentinella_recinto.py
 docs/architettura/non-peggiorare.md
 docs/guida/recinto.md
-# 27/12/2026 · sessione L449, ordine K99a · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# 27/12/2026 · sessione L449, ordine K99a · Titolare il 27/12 alle 17:08, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
 # tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L449, ordine K99a)
 # 27/12/2026 · sessione L450, ordine K99b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 docs/architettura/03-moduli-tools.md
