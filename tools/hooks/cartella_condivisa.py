@@ -1140,7 +1140,6 @@ _TANTI = 64  # quanti valori si guardano al massimo per una parola
 _PROTETTI = (PROGRAMMA, "house-config.example.json", "templates/progetto_nuovo", "templates/progetto_nuovo/*",
              "*.plist.esempio", "*/*.plist.esempio")
 _PEZZO_VARIABILE = re.compile(r"(\$__non_si_legge_\d+_|\$__g\d+g|\$\w+|\$[@*])")
-_FUNZIONE = re.compile(r"(?<![\w-])([\w-]+)\s*\(\)\s*\{")
 _ESCE = re.compile(r">+[|&]?([^<>]*)")
 _ALTRI_LINGUAGGI = ("node", "deno", "bun", "ruby", "perl")
 _ALTRI_SCRIVONO = re.compile(r"\b(?:write|append|copy|rename|unlink|truncate|rm|cp|mv)\w*\s*\(|\bopen\b[^;]*['\"][+]?[>wa]|\bunlink\b")
@@ -1161,7 +1160,7 @@ _TESTO_SULLA_RIGA = re.compile(r"<<<\s*(\"[^\"]*\"|'[^']*'|[^\s;&|()]+)")
 _ELENCO_DA_UN_COMANDO = re.compile(r"(?:<\s*<|<<<\s*\"?\$)\(([^()]*)\)")
 _LEGGE_UN_ELENCO = re.compile(r"\b(?:xargs|read|done)\b")
 _TOGLIE = re.compile(r"(\w+)(##?|%%?)([^$`]*)", re.S)  # `${f%.bak}`, `${f##*/}`
-_CAMBIA = re.compile(r"(\w+)//?([^/*?\[\\$`]+)/?([^$`]*)", re.S)  # `${f/.bak/}`
+_NON_SI_CAMBIA = "/*?[\\$`"  # in `${f/.bak/}`: dove finisce il pezzo da cambiare
 _CERCANO = {  # le ricerche che danno un elenco di file: le loro opzioni, come in `_CON_LE_LORO_OPZIONI`
     "grep": ("efmABCdD", ("--regexp", "--file", "--max-count", "--exclude", "--exclude-dir", "--include", "--exclude-from",
                           "--after-context", "--before-context", "--context"), ""),
@@ -1299,6 +1298,40 @@ def _tolto(valore, segno, schema):
         return next((valore[:n] for n in tagli if fnmatch.fnmatchcase(valore[n:], schema)), valore)
     tagli = tagli if segno == "#" else reversed(tagli)
     return next((valore[n:] for n in tagli if fnmatch.fnmatchcase(valore[:n], schema)), valore)
+
+
+def _nome_prima(comando, fine):
+    """Il nome scritto subito prima del posto `fine`, saltando gli spazi; vuoto se non c'è."""
+    while fine and comando[fine - 1].isspace():
+        fine -= 1
+    inizio = fine
+    while inizio and (comando[inizio - 1].isalnum() or comando[inizio - 1] in "_-"):
+        inizio -= 1
+    return comando[inizio:fine]
+
+
+def _funzioni(comando):
+    """I nomi delle funzioni che la riga definisce (`nome() {`), letti un segno alla volta: il tempo cresce come la riga."""
+    nomi, posto = set(), comando.find("()")
+    while posto >= 0:
+        dopo = posto + 2
+        while comando[dopo:dopo + 1].isspace():
+            dopo += 1
+        if comando[dopo:dopo + 1] == "{":
+            nomi.add(_nome_prima(comando, posto))
+        posto = comando.find("()", dopo)
+    return nomi - {""}
+
+
+def _cambio(graffa):
+    """(nome, pezzo da cambiare, pezzo nuovo) di `${f/.bak/}` e `${f//a/b}`; None se la graffa non è scritta così."""
+    nome, _, resto = graffa.partition("/")
+    resto = resto[1:] if resto.startswith("/") else resto
+    lungo = next((n for n, segno in enumerate(resto) if segno in _NON_SI_CAMBIA), len(resto))
+    vecchio, nuovo = resto[:lungo], resto[lungo:]
+    if not lungo or not nome or not all(segno.isalnum() or segno == "_" for segno in nome) or "$" in nuovo or "`" in nuovo:
+        return None
+    return nome, vecchio, nuovo[1:] if nuovo.startswith("/") else nuovo
 
 
 def _cartella_di(valore):
@@ -1587,7 +1620,7 @@ class _Modelli:
 
     def __init__(self, disco, comando):
         self.disco, self.comando = disco, comando
-        self.funzioni = set(_FUNZIONE.findall(comando))
+        self.funzioni = _funzioni(comando)
         self.con_graffe = _DA_ALLARGARE.search(comando) is not None
         self.noti = dict(disco.parametri)  # i valori possibili delle variabili della riga
         self.andata = {}  # per ogni testo aperto: vero se si è di certo in un'altra cartella (`cd x && …`)
@@ -1669,11 +1702,11 @@ class _Modelli:
 
     def _accorciati(self, graffa):
         """I valori di `${f%.bak}`, `${f##*/}` e `${f/.bak/}`, quando si sanno quelli di `f`."""
-        toglie, cambia = _TOGLIE.fullmatch(graffa), _CAMBIA.fullmatch(graffa)
-        valori = [valore for valore in self.noti.get((toglie or cambia or [None] * 2)[1], ()) if len(valore) < 300]
+        toglie, cambia = _TOGLIE.fullmatch(graffa), _cambio(graffa)
+        valori = [valore for valore in self.noti.get(toglie[1] if toglie else (cambia or [None])[0], ()) if len(valore) < 300]
         if toglie:
             return [_tolto(valore, *toglie.groups()[1:]) for valore in valori]
-        return [valore.replace(cambia[2], cambia[3]) for valore in valori]
+        return [valore.replace(cambia[1], cambia[2]) for valore in valori]
 
     def divisi(self, parola):
         """Come `valori`, e in più ogni nome di una variabile che ne contiene tanti (`for f in $FILE`)."""

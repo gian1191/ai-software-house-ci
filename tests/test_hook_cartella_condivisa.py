@@ -2018,6 +2018,18 @@ class ModelliEProgramma(unittest.TestCase):
         for valore, suffisso, nome in (("x.bak", ".bak", "x"), (".bak", ".bak", ".bak"), ("a/x.bak/", ".bak", "x"), ("x.bak", ".py", "x.bak")):
             self.assertEqual(guardiano._nome_di(valore, suffisso), nome, valore)
 
+    def test_le_funzioni_e_i_cambi_si_leggono_un_segno_alla_volta(self):
+        """`nome() {` e `${f/.bak/}` si leggono senza una ricerca che su una riga lunghissima può diventare lenta."""
+        for riga, nomi in (("cambia() { x; }", {"cambia"}), ("a-b ()\n{ :; }; c(){ :; }", {"a-b", "c"}), ("echo () x; f( ) { :; }", set()),
+                           ("(){ :; }", set()), ("x=$(pwd); y() {", {"y"}), ("a()(){", set()), ("", set()), (" (){ x ", set())):
+            self.assertEqual(guardiano._funzioni(riga), nomi, riga)
+        for graffa, letto in (("f/.bak/", ("f", ".bak", "")), ("f//a/b", ("f", "a", "b")), ("f/.py/.vecchio", ("f", ".py", ".vecchio")),
+                              ("f/a", ("f", "a", "")), ("nome_1/a/b", ("nome_1", "a", "b")), ("f/a*b/c", ("f", "a", "*b/c")), ("f/", None), ("f///a", None), ("f-x/a/b", None),
+                              ("f/a/$b", None), ("f/a/`b`", None), ("/a/b", None), ("f%.bak", None)):
+            self.assertEqual(guardiano._cambio(graffa), letto, graffa)
+        self.assertEqual(guardiano._funzioni(("()" + " " * 300) * 2000 + "a" * 300_000), set())  # una riga lunghissima
+        self.assertIsNone(guardiano._cambio("f/" + "a" * 300_000 + "$"))
+
     def test_le_graffe_da_allargare_sono_quelle_della_lettura_di_sempre(self):
         """La domanda veloce «in questa riga ci sono graffe da allargare?» risponde come la regola che le allarga."""
         for testo in ("a{b,c}", "{1..3}", "x{1,2}", "'{a,b}'", "{,}", "{a}", "{}", "{a,'b'}", "{a b,c}", "{..}", "{a..}", "${X}", "a{1,{2,3}}", "{a,b", "a,b}"):
