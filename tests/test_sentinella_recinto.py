@@ -203,8 +203,8 @@ class UnPocoPerVolta(Base):
         self.assertEqual(len(self.partiti), 1)
 
 
-class PrimaINuoviPoiRiprende(Base):
-    """S22f: un foglio nato ieri non aspetta il suo turno in ordine alfabetico, e un giorno corto non riparte dal primo."""
+class AGiorni(Base):
+    """Quattro fogli e un orologio finto: ogni chiamata a `giorno` è un passaggio della sentinella."""
 
     def setUp(self):
         super().setUp()
@@ -228,6 +228,10 @@ class PrimaINuoviPoiRiprende(Base):
     def date_dei_fogli(self):
         return {foglio.removeprefix("tests/test_").removesuffix(".py"): voce["guardato"]
                 for foglio, voce in self.stato()["fogli"].items()}
+
+
+class PrimaINuoviPoiRiprende(AGiorni):
+    """S22f: un foglio nato ieri non aspetta il suo turno in ordine alfabetico, e un giorno corto non riparte dal primo."""
 
     def test_un_foglio_nuovo_che_cade_si_guarda_per_primo_e_l_avviso_lo_nomina(self):
         self.giorno("20261223")
@@ -322,6 +326,159 @@ class PrimaINuoviPoiRiprende(Base):
         self.giorno("20261201")
         self.assertEqual(self.giorno("20261220"), "abcd")
         self.assertEqual((len(self.righe), self.partiti), (1, []))
+
+
+class UnAvvisoPerOgniFoglioCaduto(AGiorni):
+    """S22g: due fogli fermati dallo stesso tipo di errore sono due guasti; tanti fogli caduti insieme sono un avviso solo."""
+
+    def prova(self, foglio, _copia):
+        super().prova(foglio, _copia)
+        testo = (self.copia / foglio).read_text(encoding="utf-8")
+        return f"PermissionError: [Errno 1] Operation not permitted: '/casa/{foglio}'\n" if "raise" in testo else None
+
+    def avvisi(self):
+        return [notifica_mac.titolo_e_testo(comando)[1] for comando in self.partiti]
+
+    def test_un_foglio_nuovo_che_cade_come_un_altro_di_ieri_avvisa_con_il_suo_nome(self):
+        self.foglio("test_b.py", CADE)
+        self.giorno("20261223")
+        self.assertIn("cade la prova test_b (", self.avvisi()[0])
+        self.foglio("test_z.py", CADE)
+        self.assertEqual(self.giorno("20261224", quanti=1), "z")
+        self.assertEqual(len(self.partiti), 2)
+        self.assertIn("cade la prova test_z (PermissionError", self.avvisi()[1])
+        self.giorno("20261224")  # b è ancora rotto, ma è già stato detto
+        self.assertEqual(len(self.partiti), 2)
+
+    def test_lo_stesso_foglio_rotto_per_giorni_e_un_avviso_solo(self):
+        self.foglio("test_b.py", CADE)
+        for giorno in range(1, 21):
+            self.giorno(f"202612{giorno:02}")
+            self.assertEqual(self.stato()["caduti"], ["tests/test_b.py"])
+        self.assertEqual(len(self.partiti), 1)
+
+    def test_se_torna_dopo_piu_di_sette_giorni_di_silenzio_avvisa_di_nuovo(self):
+        for giorno, testo in (("01", CADE), ("02", VERDE), ("08", CADE), ("09", VERDE), ("16", CADE)):
+            self.foglio("test_b.py", testo)
+            self.giorno(f"202612{giorno}")
+        self.assertEqual(len(self.partiti), 2)  # il giorno 1 e il 16; l'8 sono passati sette giorni giusti
+        self.foglio("test_b.py", VERDE)
+        self.foglio("test_c.py", CADE)
+        self.giorno("20261230")
+        self.assertEqual(list(self.stato()["segnalati"].values()), ["20261230"])  # quello scaduto non resta nel registro
+
+    def test_dieci_fogli_nuovi_caduti_insieme_sono_un_avviso_anche_in_piu_passaggi(self):
+        self.giorno("20261223")
+        for numero in range(10):
+            self.foglio(f"test_n{numero}.py", CADE)
+        self.giorno("20261224", quanti=4)
+        self.giorno("20261224", quanti=4)
+        self.assertEqual(self.partiti, [])  # ne mancano ancora due
+        self.giorno("20261224", quanti=4)
+        self.giorno("20261224")
+        self.assertEqual(len(self.partiti), 1)
+        self.assertIn("cadono 10 prove: test_n0, test_n1, test_n2, test_n3, test_n4 e altre 5 (la prima: Perm", self.avvisi()[0])
+
+    def test_dieci_fogli_vecchi_caduti_insieme_sono_un_avviso_a_fine_giro(self):
+        for numero in range(10):
+            self.foglio(f"test_n{numero}.py", CADE)
+        self.giorno("20261223", quanti=9)
+        self.assertEqual(self.partiti, [])
+        self.giorno("20261223", quanti=9)
+        self.assertEqual(len(self.partiti), 1)
+        self.assertIn("cadono 10 prove", self.avvisi()[0])
+
+    def test_i_nuovi_si_dicono_subito_i_vecchi_a_fine_giro(self):
+        self.giorno("20261223")
+        self.foglio("test_z.py", CADE)
+        vecchia = self.prova
+        self.prova = lambda foglio, copia: vecchia(foglio, copia) or ("OSError: x\n" if foglio == "tests/test_a.py" else None)
+        self.giorno("20261224", quanti=2)
+        self.assertEqual(self.provati, ["z", "a"])
+        self.assertEqual(len(self.partiti), 1)
+        self.assertNotIn("test_a", self.avvisi()[0])
+        self.giorno("20261224")
+        self.assertIn("cade la prova test_a (OSError", self.avvisi()[1])
+
+    def test_se_il_giro_non_finisce_lo_dice_il_giorno_dopo_anche_col_mac_occupato(self):
+        self.foglio("test_a.py", CADE)
+        self.giorno("20261223", quanti=2)
+        self.assertEqual(self.partiti, [])
+        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto (13.0 su 12)"):
+            self.giorno("20261224")
+        self.assertIn("cade la prova test_a (", self.avvisi()[0])
+        self.giorno("20261224")
+        self.assertEqual(len(self.partiti), 1)
+
+    def test_chi_aspetta_l_avviso_passa_al_giorno_dopo_e_i_nuovi_stanno_davanti(self):
+        for nome in "abcdef":
+            self.foglio(f"test_{nome}.py", CADE)
+        with mock.patch.object(notifica_mac, "manda", return_value=False):
+            self.giorno("20261223")
+            self.foglio("test_z.py", CADE)
+            self.giorno("20261224", quanti=1)
+        with mock.patch.object(load_guard, "busy_reason", return_value="carico alto (13.0 su 12)"):
+            self.giorno("20261225")
+        self.assertIn("cadono 7 prove: test_z, test_a, test_b, test_c, test_d e altre 2 (", self.avvisi()[0])
+
+    def test_un_avviso_che_non_parte_si_riprova(self):
+        self.foglio("test_b.py", CADE)
+        with mock.patch.object(notifica_mac, "manda", return_value=False):
+            self.giorno("20261223")
+        self.assertEqual(self.stato()["segnalati"], {})
+        self.assertEqual(self.giorno("20261223"), "")  # il giro è finito: riprova solo l'avviso
+        self.assertEqual(len(self.partiti), 1)
+        self.giorno("20261223")
+        self.assertEqual(len(self.partiti), 1)
+
+    def test_un_foglio_riparato_prima_dell_avviso_non_si_dice_piu(self):
+        self.foglio("test_b.py", CADE)
+        with mock.patch.object(notifica_mac, "manda", return_value=False):
+            self.giorno("20261223")
+            self.foglio("test_b.py", VERDE)
+            self.giorno("20261224")
+        self.giorno("20261224")
+        self.assertEqual(self.partiti, [])
+
+    def test_un_foglio_che_fa_morire_la_pulizia_alla_terza_conta_come_caduto_e_non_blocca_gli_altri(self):
+        self.giorno("20261223")
+        self.foglio("test_n.py")
+        vecchia = self.prova
+
+        def uccide(foglio, copia):
+            vecchia(foglio, copia)
+            if foglio == "tests/test_n.py":
+                raise KeyboardInterrupt
+
+        self.prova = uccide
+        for giorno in ("20261224", "20261225"):  # il conto passa anche al giorno dopo
+            with self.assertRaises(KeyboardInterrupt):
+                self.giorno(giorno)
+        self.assertEqual(self.giorno("20261225"), "abcd")
+        self.assertEqual(len(self.partiti), 1)
+        self.assertIn("cade la prova test_n (la pulizia si è fermata 2 volte", self.avvisi()[0])
+
+    def test_se_manca_il_recinto_o_il_posto_e_preso_il_foglio_non_c_entra(self):
+        vecchia = self.prova
+        self.prova = mock.Mock(side_effect=recinto.RecintoMancante("qui non c'è"))
+        for _ in range(4):
+            self.giorno("20261223")
+        with load_guard.slot("suite", lower=False):
+            for _ in range(4):
+                self.giorno("20261223")
+        self.prova = vecchia
+        self.assertEqual(self.giorno("20261223"), "abcd")
+        self.assertEqual((self.stato()["caduti"], self.stato()["in_corso"]), ([], {}))
+
+    def test_un_registro_con_gli_avvisi_rovinati_riparte_da_zero(self):
+        stato = self.casa / "runs" / sentinella.STATO
+        self.foglio("test_b.py", CADE)
+        for rovinato in ({"segnalati": {"x": "ieri"}}, {"segnalati": []}, {"da_dire": {"x": {"errore": "e"}}},
+                         {"da_dire": {"x": {"errore": 1, "causa": "c"}}}, {"in_corso": {"tests/test_a.py": "due"}}):
+            with self.subTest(rovinato=rovinato):
+                stato.parent.mkdir(parents=True, exist_ok=True)
+                stato.write_text(json.dumps({"giorno": "20261222", **rovinato}), encoding="utf-8")
+                self.assertEqual(self.giorno("20261223"), "abcd")
 
 
 class NellaPulizia(unittest.TestCase):
