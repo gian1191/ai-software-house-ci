@@ -833,6 +833,16 @@ docs/architettura/06-configurazione-e-verifiche.md
 docs/architettura/copertura-nuovi-progetti.md
 docs/guida/02-come-si-usa.md
 docs/guida/hook-di-controllo.md
+# 25/12/2026 · sessione L402, ordine S19c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/load_guard.py
+tools/promozione_passi.py
+tools/stima_coda.py
+tools/fila_casa.py
+tools/mutazioni_tutte.py
+tools/promozione_verifica.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/promozione-passi.md
+docs/guida/coda-e-blocchi.md
 # 25/12/2026 · sessione L436, ordine K96g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/archivio_lavoro.py
 tools/consegne_sessione.py

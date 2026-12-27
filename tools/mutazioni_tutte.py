@@ -176,10 +176,11 @@ def comando(modulo: str, prove: list[str]) -> list[str]:
 
 def lancia(argv: list[str], copia: Path, limite: float) -> str:
     """«verdi», «rosse» o «tempo» (niente .pyc: una mutazione della stessa lunghezza userebbe il codice vecchio).
-    Node, quando c'è, non usa la memoria dei programmi già letti lasciata nella cartella provvisoria (G14)."""
+    Node, quando c'è, non usa la memoria dei programmi già letti lasciata nella cartella provvisoria (G14).
+    Il posto «suite» lo tiene già chi lancia: le prove non rifanno la coda, o aspetterebbero sé stesse (S19c)."""
     try:
         esito = subprocess.run(argv, cwd=copia, capture_output=True, check=False, timeout=limite,
-                               env=ambiente_pulito.per_node({**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}))
+                               env=ambiente_pulito.per_node({**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "LOAD_GUARD_OFF": "1"}))
     except subprocess.TimeoutExpired:
         return "tempo"
     except OSError:
