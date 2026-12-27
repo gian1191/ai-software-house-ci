@@ -480,6 +480,9 @@ class N8n(unittest.TestCase):
         tutto = " ".join(" ".join(c) for c in self.comandi)
         self.assertIn("export:workflow --backup", tutto)
         self.assertNotIn("credentials", tutto)
+        self.assertTrue(sc.DENTRO_N8N.startswith("/home/"))  # è di tutti: gli schemi passano dalla cartella dell'utente del contenitore
+        self.assertEqual([c[-1] for c in self.comandi[:2]], [sc.DENTRO_N8N] * 2)
+        self.assertEqual(self.comandi[4][-3:], ["rm", "-rf", sc.DENTRO_N8N])  # alla fine nel contenitore non resta niente
 
     def test_se_n8n_non_risponde_resta_la_copia_di_prima(self):
         sc.prendi_n8n(self.casa, self.docker, "docker")

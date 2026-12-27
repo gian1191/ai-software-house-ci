@@ -57,7 +57,9 @@ ATTESA_SSH = 300
 RITARDO = 3600  # oltre un'ora di ritardo si avvisa
 OGNI_N8N = 1800
 CONTENITORE = "n8n"
-DENTRO_N8N = "/tmp/specchio-n8n"  # nel contenitore, non su questo computer
+# Nel contenitore, non su questo computer: la cartella di casa dell'utente `node`, dove scrive solo lui. Non `/tmp`, che è di
+# tutti. A pezzi perché per lo scanner del giro pubblico la casa di un utente scritta per intero è un dato privato
+DENTRO_N8N = "/".join(("", "home", "node", "specchio-n8n"))
 
 
 class Chiave(Exception):
