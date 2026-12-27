@@ -1,0 +1,176 @@
+"""Il foglio unico dei servizi che devono stare accesi, tradotto per launchd (Mac) e per systemd (Linux).
+
+Ordine O04a. I valori vengono da tools/office_service.sh, tools/unioni-automatiche-installa.sh e
+tools/pulizia_tutta.plist.esempio. Qui si scrivono solo dei testi: non si accende e non si spegne niente (quello lo fa
+tools/servizi_installa.sh).
+
+    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa>
+    python -m tools.servizi_elenco nomi <launchd|systemd>
+
+Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
+dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
+"""
+from __future__ import annotations
+
+import plistlib
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from tools import percorso_sicuro, sistema
+
+# Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
+AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
+USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> | nomi <launchd|systemd>"
+# Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
+POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
+         "systemd": Path(".config") / "systemd" / "user"}
+
+
+@dataclass(frozen=True)
+class Servizio:
+    nome: str                       # il nome per launchd
+    corto: str                      # la fine del nome dei file per systemd
+    comando: tuple[str, ...]        # «{casa}» diventa la cartella del progetto
+    registro: str                   # nome del file nella cartella dei registri
+    ogni_minuti: int | None = None  # None: sempre acceso
+    variabili: tuple[tuple[str, str], ...] = ()
+    percorsi_mac: str = ""          # PATH, solo per chi ne ha bisogno
+    percorsi_linux: str = ""
+    attesa: int = 0                 # secondi prima di ripartire, per chi è sempre acceso
+
+    def argomenti(self, casa: Path) -> list[str]:
+        return [parte.replace("{casa}", str(casa)) for parte in self.comando]
+
+    def ambiente(self, gestore: str) -> dict[str, str]:
+        percorsi = self.percorsi_mac if gestore == "launchd" else self.percorsi_linux
+        return dict(self.variabili) | ({"PATH": percorsi} if percorsi else {})
+
+    @property
+    def unita(self) -> str:
+        return f"ai-software-house-{self.corto}"
+
+
+SERVIZI = (
+    Servizio("com.ai-software-house.office", "office",
+             ("{casa}/.venv/bin/python", "-m", "tools.visual_office", "--wait-port"),
+             "ai-software-house-office.log", variabili=(("PYTHONUNBUFFERED", "1"),), attesa=10),
+    Servizio("com.ai-software-house.unioni-automatiche", "unioni-automatiche",
+             ("/bin/bash", "{casa}/tools/unioni_automatiche.sh"), "ai-software-house-unioni.log", ogni_minuti=25),
+    Servizio("com.ai-software-house.pulizia", "pulizia",
+             ("{casa}/.venv/bin/python", "-m", "tools.pulizia_tutta", "--esegui", "--cwd", "{casa}"),
+             "ai-software-house-pulizia.log", ogni_minuti=10,
+             percorsi_mac="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",  # solo-mac: ok (PATH del Mac)
+             percorsi_linux="/usr/local/bin:/usr/bin:/bin"),
+)
+
+
+def _registro(servizio: Servizio, registri: Path | None) -> str:
+    return str((registri or sistema.cartella_registri()) / servizio.registro)
+
+
+def testo_launchd(servizio: Servizio, casa: Path, registri: Path | None = None) -> str:
+    """Il foglio di launchd (XML) di un servizio."""
+    foglio: dict = {"Label": servizio.nome, "ProgramArguments": servizio.argomenti(casa)}
+    if ambiente := servizio.ambiente("launchd"):
+        foglio["EnvironmentVariables"] = ambiente
+    foglio |= {"WorkingDirectory": str(casa), "RunAtLoad": True}
+    if servizio.ogni_minuti:
+        foglio["StartInterval"] = servizio.ogni_minuti * 60
+    else:
+        foglio |= {"KeepAlive": True, "ThrottleInterval": servizio.attesa}
+    foglio["StandardOutPath"] = foglio["StandardErrorPath"] = _registro(servizio, registri)
+    return plistlib.dumps(foglio, sort_keys=False).decode("utf-8")
+
+
+def _fisso(testo: str) -> str:
+    """systemd legge «%» come inizio di un segnaposto: raddoppiato vale un «%» vero."""
+    return testo.replace("%", "%%")
+
+
+def _virgolette(testo: str) -> str:
+    """Per ExecStart ed Environment, le sole righe in cui systemd toglie le virgolette."""
+    return '"' + _fisso(testo).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _servizio_systemd(servizio: Servizio, casa: Path, registri: Path | None) -> str:
+    registro = "append:" + _fisso(_registro(servizio, registri))
+    comando = " ".join(_virgolette(parte).replace("$", "$$") for parte in servizio.argomenti(casa))
+    righe = ["[Unit]", f"Description={servizio.nome}", "", "[Service]",
+             "Type=oneshot" if servizio.ogni_minuti else "Type=simple",
+             f"WorkingDirectory={_fisso(str(casa))}",
+             *(f"Environment={_virgolette(f'{k}={v}')}" for k, v in servizio.ambiente("systemd").items()),
+             f"EnvironmentFile={AMBIENTE_LINUX}",
+             f"ExecStart={comando}",
+             f"StandardOutput={registro}", f"StandardError={registro}"]
+    if not servizio.ogni_minuti:
+        righe += ["Restart=always", f"RestartSec={servizio.attesa}", "", "[Install]", "WantedBy=default.target"]
+    return "\n".join(righe) + "\n"
+
+
+def _timer_systemd(servizio: Servizio) -> str:
+    righe = ["[Unit]", f"Description={servizio.nome} ogni {servizio.ogni_minuti} minuti", "",
+             "[Timer]", "OnActiveSec=10s", f"OnUnitActiveSec={servizio.ogni_minuti}min", "",
+             "[Install]", "WantedBy=timers.target"]
+    return "\n".join(righe) + "\n"
+
+
+def testo_systemd(servizio: Servizio, casa: Path, registri: Path | None = None) -> dict[str, str]:
+    """I file di systemd (modalità utente) di un servizio: nome del file → testo. Il primo è il `.service`."""
+    file = {f"{servizio.unita}.service": _servizio_systemd(servizio, casa, registri)}
+    if servizio.ogni_minuti:
+        file[f"{servizio.unita}.timer"] = _timer_systemd(servizio)
+    return file
+
+
+def cartella_del_gestore(gestore: str, casa_utente: Path | None = None) -> Path:
+    """Il posto fisso dei file del gestore. Se un rimando lo porta fuori dalla cartella dell'utente: ValueError."""
+    utente = Path(casa_utente) if casa_utente is not None else Path.home()
+    posto = POSTI["launchd"] if gestore == "launchd" else POSTI["systemd"]  # mai un pezzo di percorso preso da fuori
+    return percorso_sicuro.dentro(utente / posto, utente)
+
+
+def _file(servizio: Servizio, gestore: str, casa: Path) -> dict[str, str]:
+    if gestore == "launchd":
+        return {f"{servizio.nome}.plist": testo_launchd(servizio, casa)}
+    return testo_systemd(servizio, casa)
+
+
+def nomi(gestore: str, cartella: Path) -> list[tuple[str, Path]]:
+    """Per ogni servizio il nome da accendere e il suo file principale (con un timer si accende il timer)."""
+    if gestore == "launchd":
+        return [(servizio.nome, cartella / f"{servizio.nome}.plist") for servizio in SERVIZI]
+    principali = [f"{servizio.unita}.{'timer' if servizio.ogni_minuti else 'service'}" for servizio in SERVIZI]
+    return [(nome, cartella / nome) for nome in principali]
+
+
+def scrivi(gestore: str, casa: Path, cartella: Path | None = None) -> list[tuple[str, Path]]:
+    """Scrive i file per il gestore nel suo posto (o in `cartella`) e dice, per ogni servizio, il nome da accendere e
+    il suo file principale. Prima controlla tutti i percorsi: se uno porta fuori dalla cartella non scrive niente."""
+    cartella = cartella_del_gestore(gestore) if cartella is None else Path(cartella)
+    cartella.mkdir(parents=True, exist_ok=True)
+    da_scrivere = [(percorso_sicuro.dentro(cartella / nome, cartella), testo)
+                   for servizio in SERVIZI for nome, testo in _file(servizio, gestore, casa).items()]
+    for file, testo in da_scrivere:
+        file.write_text(testo, encoding="utf-8")
+    return nomi(gestore, cartella)
+
+
+def main(argomenti: list[str] | None = None) -> int:
+    argomenti = sys.argv[1:] if argomenti is None else argomenti
+    cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
+    if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
+        print(USO, file=sys.stderr)
+        return 2
+    try:
+        elenco = scrivi(gestore, Path(resto[0])) if cosa == "scrivi" else nomi(gestore, cartella_del_gestore(gestore))
+    except ValueError:
+        print("Non scrivo i file dei servizi: il loro posto porta fuori dalla cartella dell'utente.", file=sys.stderr)
+        return 1
+    for nome, file in elenco:
+        print(f"{nome}\t{file}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

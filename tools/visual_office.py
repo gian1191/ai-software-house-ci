@@ -1736,11 +1736,8 @@ def make_handler(office: Office, templates: Path):
 
 def mac_notify(title: str, text: str) -> None:
     """Notifica del Mac (Centro notifiche). Non blocca e non solleva mai."""
-    script = f"display notification {json.dumps(summarize(text, 200))} with title {json.dumps(title[:80])}"
-    try:
-        notifica_mac.manda(["osascript", "-e", script], subprocess.Popen, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        pass
+    notifica_mac.manda_ovunque(title[:80], summarize(text, 200), subprocess.Popen,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def serve(host: str = HOST, port: int = PORT, runs_dir: Path | None = None,

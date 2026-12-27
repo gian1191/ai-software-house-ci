@@ -4,7 +4,7 @@ Qui c'è la lista dei punti della casa che parlano «la lingua del Mac» e che s
 Il numero può solo scendere: un lavoro nuovo che ne aggiunge uno fa diventare rosse le prove.
 Un punto già messo dietro una scelta di sistema si segna con il commento `# solo-mac: ok` sulla stessa riga.
 
-Totale: 30 file.
+Totale: 29 file.
 
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 70, 76
 - `start_house.py`: righe 36
@@ -24,7 +24,7 @@ Totale: 30 file.
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 165, 166, 187, 199
 - `tools/notifica_esito.py`: righe 26
-- `tools/notifica_mac.py`: righe 4, 30, 44, 117
+- `tools/notifica_mac.py`: righe 4, 31, 45, 159
 - `tools/office_service.sh`: righe 13, 14, 23, 42, 43, 47, 57
 - `tools/percorso_gh.py`: righe 1, 5
 - `tools/pulizia_automatica.py`: righe 16
@@ -35,4 +35,3 @@ Totale: 30 file.
 - `tools/trova_eseguibile.py`: righe 19
 - `tools/unioni-automatiche-installa.sh`: righe 5, 6, 9, 19, 20
 - `tools/unioni_automatiche.sh`: righe 13, 15
-- `tools/visual_office.py`: righe 1739
