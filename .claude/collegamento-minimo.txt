@@ -863,3 +863,7 @@ docs/guida/02-come-si-usa.md
 tools/hooks/main_protetto.py
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
+# 25/12/2026 · sessione L434, ordine S22f · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/sentinella_recinto.py
+docs/architettura/non-peggiorare.md
+docs/guida/recinto.md

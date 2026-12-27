@@ -8,6 +8,9 @@ fare, leggere un file con un nome da chiave (`.env`, `.key`…). Quello che si v
 Leggendo il codice però non si vede tutto: la cosa vera può stare in una funzione d'appoggio, o la legge il programma
 provato (S22b). Per questo i segni che ci sono stanno anche scritti qui sotto, in SEGNATE: toglierne uno solo, o
 aggiungerne uno senza scriverlo, fa la prova rossa.
+
+Un salto può stare anche in una funzione d'appoggio (S22f): chi la chiama con un nome da chiave nel recinto si salta, ma
+nel suo testo non si vede. Queste prove stanno in SALTATE_DA_UN_APPOGGIO: una nuova che si salta così va scritta anche lì.
 """
 # prova-di-regola
 import ast
@@ -77,6 +80,62 @@ test_sonar_copertura_ambiente.py: SoloIlTokenDiSonar.foglio_leggibile (chiavi)
 test_visual_office.py: OfficeSessionsTest.test_process_alive_rejects_reused_pid (ps)
 """.splitlines()
 
+# Chi nel recinto si salta, o può saltarsi, per colpa di una funzione d'appoggio.
+SALTATE_DA_UN_APPOGGIO = """\
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.chiave_messa_da_parte
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.chiave_rinominata
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_alla_fine_non_resta_nessun_file_provvisorio
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_entrata_con_un_cambio_di_nome
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_entrata_mentre_si_uniscono_due_rami
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_fuori_dalla_parte_scaricata_lo_dice_in_italiano
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_mai_messa_da_parte_fuori_dalla_parte_scaricata_lo_dice_in_italiano
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_messa_da_parte_con_l_opzione
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_messa_da_parte_in_un_progetto_senza_salvataggi
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_messa_da_parte_non_viene_salvata
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_nel_primo_salvataggio_anche_con_showroot_spento
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_nel_salvataggio_attuale_fuori_dai_rami
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_riaccesa_da_una_sottocartella_con_l_opzione
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_riaccesa_da_una_sottocartella_non_viene_salvata
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_segnata_da_saltare_lo_dice_in_italiano
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_solo_nel_salvataggio_attuale_di_un_altro_worktree
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_solo_sul_disco_non_viene_salvata_dallo_script
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_chiave_su_un_altro_ramo
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_con_chiavi_nella_storia_non_consiglia_di_spingere_alla_cieca
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_con_cinque_posti_esatti_nessun_altri
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_con_l_opzione_distingue_cosa_parte
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_con_l_opzione_spinge_e_avvisa
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_con_tante_etichette_la_riga_resta_corta
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_consiglia_di_ignorare_la_chiave_non_salvata
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_dice_i_posti_giusti_con_rami_uniti_alberi_e_nomi_strani
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_env_ancora_salvato_niente_repository_nuovo
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_env_nei_salvataggi_vecchi_niente_spinta
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_file_salvato_che_prende_un_nome_da_chiave_con_l_opzione
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_file_salvato_che_prende_un_nome_da_chiave_non_viene_salvato
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_head_staccato_con_l_opzione_dice_che_non_puo_spingere
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_il_consiglio_non_nasconde_il_lavoro_con_una_chiave_nella_storia
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_il_messaggio_dice_come_proseguire
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_l_errore_dice_dove_sta_ogni_file
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_la_riga_corta_non_nasconde_cosa_parte
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_mille_etichette_con_una_chiave_restano_veloci
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_niente_avviso_sui_grafts
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_nome_p12
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_non_posso_spingere_elenca_i_file
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_ogni_tipo_di_file_delle_chiavi
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_opzione_scritta_in_fondo
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_salvataggio_nascosto_da_un_graft_conta_quello_vero
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_salvataggio_sostituito_sul_computer_conta_quello_vero
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_senza_github_avvisa_e_dice_il_ramo
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_senza_github_non_spinge_e_non_si_ferma
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_storia_pulita_spinge_come_oggi
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_tag_annotato_che_punta_a_un_albero
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_tag_che_punta_dritto_a_un_albero
+test_import_progetto_storia.py: TestImportConChiaveNellaStoria.test_tag_di_un_tag_che_punta_a_un_albero
+test_import_solo_dentro.py: ImportazioneVeraTest.test_l_aggancio_dell_elenco_non_parte_in_nessun_passo
+test_import_un_deposito_solo.py: GitNonEntraTest.con_il_nome_di_un_file_da_non_salvare
+test_sonar_copertura_ambiente.py: SoloIlTokenDiSonar.test_le_altre_chiavi_non_entrano_nell_ambiente
+test_sonar_copertura_ambiente.py: SoloIlTokenDiSonar.test_vale_il_primo_foglio_che_ha_il_token
+""".splitlines()
+
 
 def _segni(nodo) -> set[str]:
     """Le cose scritte nei segni messi sopra la classe o la prova."""
@@ -127,6 +186,51 @@ def _cosa_vuole(prova) -> set[str]:
     return vuole
 
 
+def _funzioni(albero: ast.Module) -> list[tuple[str, ast.FunctionDef]]:
+    """Le funzioni del foglio, con il nome della loro classe (vuoto se stanno fuori)."""
+    dentro = [(classe.name, n) for classe in albero.body if isinstance(classe, ast.ClassDef)
+              for n in classe.body if isinstance(n, ast.FunctionDef)]
+    return dentro + [("", n) for n in albero.body if isinstance(n, ast.FunctionDef)]
+
+
+def _salta_da_sola(funzione) -> bool:
+    return any(isinstance(nodo, ast.Call) and ast.unparse(nodo.func).endswith("salta_con_una_chiave")
+               and not any(k.arg == "vietate" for k in nodo.keywords) for nodo in ast.walk(funzione))
+
+
+def _nomina(funzione) -> set[str]:
+    """I nomi che la funzione usa: `self.dentro(…)`, ma anche `self.prepara` passata a un'altra senza chiamarla."""
+    return {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(funzione) if isinstance(n, (ast.Attribute, ast.Name))}
+
+
+def _ha_un_nome_da_chiave(funzione) -> bool:
+    return any(isinstance(n, ast.Constant) and isinstance(n.value, str) and nel_recinto.NOME_DA_CHIAVE.search(n.value)
+               for n in ast.walk(funzione))
+
+
+def _fino_in_fondo(nomi: set[str], usa: dict[str, set[str]]) -> set[str]:
+    """`nomi`, più chi li usa, più chi usa questi… (`usa`: di ogni funzione, i nomi che usa)."""
+    while nuovi := {nome for nome, usati in usa.items() if usati & nomi} - nomi:
+        nomi = nomi | nuovi
+    return nomi
+
+
+def saltate_da_un_appoggio(foglio: Path) -> list[str]:
+    """Le funzioni che non hanno il salto ma usano una funzione d'appoggio che ce l'ha, con un nome da chiave scritto qui o
+    già nell'appoggio. Si guarda dentro un foglio solo; chi chiama l'appoggio con `getattr` non si vede."""
+    funzioni = _funzioni(ast.parse(foglio.read_text(encoding="utf-8")))
+    aiuti = [n for _, n in funzioni if not n.name.startswith("test")]
+    usa = {n.name: _nomina(n) for n in aiuti}
+    appoggi = _fino_in_fondo({n.name for n in aiuti if _salta_da_sola(n)}, usa)
+    sempre = _fino_in_fondo({n.name for n in aiuti if n.name in appoggi and _ha_un_nome_da_chiave(n)}, usa)
+    trovate = []
+    for classe, n in funzioni:
+        nomi = _nomina(n)
+        if not _salta_da_sola(n) and (nomi & sempre or (nomi & appoggi and _ha_un_nome_da_chiave(n))):
+            trovate.append(f"{foglio.name}: {classe}.{n.name}")
+    return trovate
+
+
 def segnate(foglio: Path) -> list[str]:
     """Le classi e le prove del foglio che hanno il segno, o che si saltano da sole con un nome da chiave."""
     trovate = []
@@ -134,8 +238,7 @@ def segnate(foglio: Path) -> list[str]:
         trovate += [f"{foglio.name}: {classe.name} ({cosa})" for cosa in _segni(classe)]
         for prova in (n for n in classe.body if isinstance(n, ast.FunctionDef)):
             cose = _segni(prova)
-            if any(isinstance(nodo, ast.Call) and ast.unparse(nodo.func).endswith("salta_con_una_chiave")
-                   and not any(k.arg == "vietate" for k in nodo.keywords) for nodo in ast.walk(prova)):
+            if _salta_da_sola(prova):
                 cose |= {"chiavi"}  # con `vietate=` è la prova del segno stesso, non un segno
             trovate += [f"{foglio.name}: {classe.name}.{prova.name} ({cosa})" for cosa in cose]
     return trovate
@@ -167,6 +270,29 @@ class SegnoDelRecinto(unittest.TestCase):
                                                   "(tests/test_segno_recinto_regola.py). Un segno tolto per sbaglio va "
                                                   "rimesso: senza, la prova cade nel recinto. Un segno nuovo, o una "
                                                   "prova che cambia nome, va scritto anche in SEGNATE")
+
+    def test_i_salti_di_una_funzione_d_appoggio_sono_quelli_dichiarati(self):
+        trovate = sorted(voce for foglio in FOGLI.glob("test_*.py") for voce in saltate_da_un_appoggio(foglio))
+        self.assertEqual(trovate, sorted(SALTATE_DA_UN_APPOGGIO), "queste prove usano una funzione d'appoggio che nel recinto "
+                         "le salta per un nome da chiave: lì non controllano niente. Se il nome non conta, usane uno neutro; "
+                         "se conta, scrivi la prova in SALTATE_DA_UN_APPOGGIO (tests/test_segno_recinto_regola.py)")
+
+    def test_un_salto_in_una_funzione_d_appoggio_si_vede(self):
+        appoggi = ("class T(unittest.TestCase):\n    def dentro(self, nome):\n        nel_recinto.salta_con_una_chiave(nome)\n\n"
+                   "    def normale(self, nome):\n        self.dentro(nome)\n\n"
+                   "    def pronta(self):\n        self.normale('.env')\n\n    def test_a(self):\n        {}\n")
+        for corpo in ("self.dentro('.env')", "self.normale('sotto/x.key')", "[self.dentro(n) for n in ('a', '.env')]"):
+            with self.subTest(corpo=corpo):
+                self.assertEqual(self.trovate_in(appoggi.format(corpo), saltate_da_un_appoggio),
+                                 ["test_x.py: T.pronta", "test_x.py: T.test_a"])
+        for corpo in ("self.pronta()", "self.prova(self.pronta)"):  # il nome da chiave è già nell'appoggio
+            with self.subTest(corpo=corpo):
+                self.assertIn("test_x.py: T.test_a", self.trovate_in(appoggi.format(corpo), saltate_da_un_appoggio))
+        for innocuo in ("self.dentro('sotto')", "self.altro('.env')", "salta_con_una_chiave('.env'); self.dentro('.env')"):
+            with self.subTest(innocuo=innocuo):  # l'ultima è già in SEGNATE
+                self.assertNotIn("test_x.py: T.test_a", self.trovate_in(appoggi.format(innocuo), saltate_da_un_appoggio))
+        fuori = "def dentro(nome):\n    salta_con_una_chiave(nome)\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        dentro('.env')\n"
+        self.assertEqual(self.trovate_in(fuori, saltate_da_un_appoggio), ["test_x.py: T.test_a"])
 
     def test_un_segno_tolto_non_passa(self):
         testo = ("class T(unittest.TestCase):\n    @serve_fuori_dal_recinto('ps')\n    def test_a(self):\n        aiuto()\n\n"
