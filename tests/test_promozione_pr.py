@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as R
 
+from tests.senza_chiave_sonar import setUpModule  # noqa: F401
 from tools import promozione_giro, promozione_pr
 
 

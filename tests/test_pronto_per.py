@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import pronto_per, servizi_elenco, sistema
+from tools import programmi_voluti, pronto_per, servizi_elenco, sistema
 
 SEGRETO = "valore-segretissimo-12345"
 AMBIENTE = {nome: SEGRETO for nome in pronto_per.CHIAVI}
@@ -185,11 +185,12 @@ class Principale(unittest.TestCase):
         with mock.patch.object(sistema, "nome", return_value="mac"), mock.patch.object(sistema, "ha", return_value=True), \
                 mock.patch.object(Path, "is_file", return_value=False), mock.patch.object(Path, "exists", return_value=True), \
                 mock.patch.dict(os.environ, AMBIENTE, clear=True), \
+                mock.patch.object(programmi_voluti, "avvisi", return_value=["Node.js è vecchio"]), \
                 mock.patch.dict(sys.modules), contextlib.redirect_stdout(uscita), \
                 self.assertRaises(SystemExit) as fine:
             sys.modules.pop("tools.pronto_per", None)
             runpy.run_module("tools.pronto_per", run_name="__main__")
-        self.assertEqual((fine.exception.code, uscita.getvalue()), (0, "Questo computer è pronto\n"))
+        self.assertEqual((fine.exception.code, uscita.getvalue()), (0, "Questo computer è pronto\nAvviso: Node.js è vecchio\n"))
 
 
 if __name__ == "__main__":

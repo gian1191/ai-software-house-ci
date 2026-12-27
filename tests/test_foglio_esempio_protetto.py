@@ -221,13 +221,14 @@ class ChiPuoCambiareIModelliTest(unittest.TestCase):
                     self.assertIsNone(self.modifica(modello, cartella))
 
     def test_il_foglio_dei_permessi_non_li_lascia_aperti(self):
-        """Una riga dichiarata resta per sempre: chi la usa, a lavoro finito la toglie."""
+        """Una riga accesa vale per sempre: chi la usa, a lavoro finito la spegne con «# » davanti."""
         # Un modello che non c'è più è un nome sbagliato qui sopra; la copia pubblica non porta quelli fuori dal manifesto.
         self.assertEqual(percorsi_mancanti("\n".join(MODELLI), project_config.HOUSE_DIR), [])
         dichiarati = usa_la_casa._leggi_dichiarati(str(project_config.HOUSE_DIR))
         for modello in MODELLI:
             with self.subTest(modello=modello):
                 self.assertIsNotNone(usa_la_casa.decidi("Edit", str(project_config.HOUSE_DIR / modello), dichiarati))
+        self.assertIn("a lavoro finito la riga si spegne", usa_la_casa.COME_CAMBIARLO)
 
     def test_un_comando_che_lo_scrive_nella_casa_viene_fermato_e_le_letture_passano(self):
         """I comandi si giudicano soltanto: nessuno parte."""

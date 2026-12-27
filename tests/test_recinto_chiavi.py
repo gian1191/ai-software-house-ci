@@ -65,8 +65,8 @@ def impostazioni_altrove(base: Path):
         yield utente, vera
 
 
-PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
-                "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
+PERCHE_SALTO = ("questa prova vuole il recinto vero del Mac (sandbox-exec); quello di Linux ha le sue, "
+                "in tests/test_recinto_linux.py")
 
 
 def _regole_di_lettura(profilo: str) -> list[tuple[str, str, str]]:
@@ -83,13 +83,17 @@ def _regole_di_lettura(profilo: str) -> list[tuple[str, str, str]]:
 
 
 def leggibile(profilo: str, percorso: Path) -> bool:
-    """Come il Mac legge il profilo: si parte da «tutto vietato» e vince l'ultima regola che combacia."""
-    testo = str(percorso)
+    """Come il Mac legge il profilo: si parte da «tutto vietato» e vince l'ultima regola che combacia.
+
+    Senza guardare le maiuscole, come il disco del Mac: lì `TELEGRAM.ENV` e `telegram.env` sono lo stesso file
+    (K83, O05). Il recinto di Linux fa lo stesso con la sua regola dei nomi (tests/test_recinto_linux.py)."""
+    testo = str(percorso).lower()
     esito = False
-    for azione, tipo, valore in _regole_di_lettura(profilo):
+    for azione, tipo, vero in _regole_di_lettura(profilo):
+        valore = vero.lower()
         combacia = ((tipo == "subpath" and (testo == valore or testo.startswith(valore.rstrip("/") + "/")))
                     or (tipo == "literal" and testo == valore)
-                    or (tipo == "regex" and re.search(valore, testo)))
+                    or (tipo == "regex" and re.search(vero, str(percorso), re.IGNORECASE)))
         if combacia:
             esito = azione == "allow"
     return esito
@@ -107,6 +111,13 @@ class LettoreDelProfiloTest(unittest.TestCase):
         self.assertFalse(leggibile(profilo, Path("/a/z.x")))
         self.assertFalse(leggibile(profilo, Path("/altro")))
         self.assertFalse(leggibile(profilo, Path("/ab")))
+
+    def test_le_maiuscole_non_contano_come_sul_disco_del_mac(self):
+        profilo = ('(deny default)\n(allow file-read* (subpath "/Lavoro"))\n(deny file-read* (literal "/Lavoro/Chiuso"))\n'
+                   '(deny file-read* (regex #"\\.env$"))\n')
+        self.assertTrue(leggibile(profilo, Path("/lavoro/Prova.TXT")))
+        self.assertFalse(leggibile(profilo, Path("/LAVORO/chiuso")))
+        self.assertFalse(leggibile(profilo, Path("/lavoro/TELEGRAM.ENV")))
 
     def test_una_regola_si_legge_comunque_sia_scritta(self):
         # G99b: con due spazi o andando a capo a metà la regola vale lo stesso, per il Mac e per queste prove
@@ -170,6 +181,15 @@ class ProfiloChiaviTest(unittest.TestCase):
             with self.subTest(nome=nome):
                 self.assertTrue(leggibile(profilo, self.lavoro / nome))
                 self.assertTrue(leggibile(profilo, self.lavoro / "sotto" / nome))
+
+    def test_k83_con_le_maiuscole_i_nomi_delle_chiavi_restano_chiusi(self):
+        # O05: il Mac non guarda le maiuscole; su Linux la stessa regola si applica senza guardarle.
+        profilo = self.profilo()
+        for nome in ("TELEGRAM.ENV", ".Env.local", ".ENV", "Qualcosa.Env"):
+            with self.subTest(nome=nome):
+                self.assertFalse(leggibile(profilo, self.lavoro / nome))
+                self.assertFalse(leggibile(profilo, self.lavoro / "sotto" / nome))
+        self.assertTrue(leggibile(profilo, self.lavoro / "JEST.ENV.JS"))
 
     def test_k83_la_regola_sono_due_regole_semplici(self):
         self.assertEqual(recinto.NOMI_CON_CHIAVI, '(regex #"/\\.env(\\.[^/]*)?$") (regex #"\\.env$")')
