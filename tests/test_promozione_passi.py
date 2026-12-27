@@ -77,7 +77,7 @@ class Prove(unittest.TestCase):
 
     def test_avanzamento_coda_e_fallimenti(self):
         codice = ("import sys,time\n"
-                  "print('⏳ In attesa', flush=True)\n"
+                  "print('⏳ In attesa', file=sys.stderr, flush=True)\n"
                   "time.sleep(0.3)\n"
                   "print('test_x (test_a.A.test_x) ... ok', file=sys.stderr, flush=True)\n"
                   "print('test_y (test_a.A.test_y) ... FAIL', file=sys.stderr, flush=True)\n"
