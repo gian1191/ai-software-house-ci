@@ -1,9 +1,9 @@
-tools/pr_aperte.py
-tools/workspace.py
-tools/ordine_nomi_file.py
+# tools/pr_aperte.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/ordine_nomi_file.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/api_reale_moduli.py
 tools/main_rosso.py
-tools/ordine_semplice.py
+# tools/ordine_semplice.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/mypy_autofix.py
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/blocchi_dell_ordine.py
@@ -11,7 +11,7 @@ tests/test_blocchi_dell_ordine.py
 tools/ripiego_search.py
 tests/test_ripiego_search.py
 tests/test_riscrittura_sicura_perse.py
-tools/riscrittura_sicura.py
+# tools/riscrittura_sicura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/api_reale_moduli.py
 tests/test_api_reale_costanti.py
 tools/log_tetto.py
@@ -22,45 +22,45 @@ tools/pulizia_automatica.py
 tests/test_registro_pulizia_tetto.py
 tools/pulizia_tutta.py
 tests/test_pulizia_tutta_tetto.py
-tools/promozione_elenco.py
-tools/promuovi.py
+# tools/promozione_elenco.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/promuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/promozione_pr.py
-tools/sonar_copertura.py
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/promozione_giro.py
-tools/tetto_pr.py
+# tools/tetto_pr.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/tetto_pr_fila.py
 tools/pulizia_superate.py
 tools/pr_da_rilavorare.py
 tools/qa_tools.py
-tools/doc_prima_della_pr.py
-tools/session_sync.sh
+# tools/doc_prima_della_pr.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 4/12: Titolare ha detto «sì» a fare a mano, senza la casa, «mai la suite intera in land e promozione»
-tools/prove_senza_suite.py
+# tools/prove_senza_suite.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_prove_senza_suite.py
-tools/promozione_verifica.py
-tools/test_mirati_land.py
+# tools/promozione_verifica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/test_mirati_land.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 4/12: Titolare ha scritto «aggiungi anche quello e si accendi l'hook e collega»
-tools/project_config.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 4/12: Titolare autorizza a mano il modulo dei controlli sul repo copia
-tools/promozione_pubblica.py
+# tools/promozione_pubblica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 4/12: Titolare ha scritto nel thread «Sì: autorizzo a mano tools/controlli_pubblici.py, tools/qa_tools.py, runs/cotti-ordini/allinea-pr.sh e ~/.house-notify/pubblico-giro/giro.py»
-tools/controlli_pubblici.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/qa_tools.py
 # 6/12: Titolare ha scritto nel thread «sì» a fare a mano le notifiche cliccabili (terminal-notifier)
-tools/notifica_cliccabile.py
-tools/notifica_mac.py
+# tools/notifica_cliccabile.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/notifica_mac.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_notifica_cliccabile.py
 # 6/12: Titolare ha scritto nel thread «sì» a fare a mano i messaggi Telegram semplici (tre righe)
-tools/telegram_testi.py
+# tools/telegram_testi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_telegram_testi.py
-tools/notifica_esito.py
+# tools/notifica_esito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_notifica_esito.py
 # 7/12: Titolare ha scritto «Vai» alla proposta di scrivere a mano tools/land_automatico.py con le prove in un file nuovo
-tools/land_automatico.py
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_land_automatico.py
 # 7/12: Titolare ha scritto nel thread «Sì a mano» al controllo più forte contro le cancellazioni (usi_simboli, non_rompere e prove)
-tools/usi_simboli.py
-tools/non_rompere.py
+# tools/usi_simboli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/non_rompere.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_usi_simboli.py
 tests/test_non_rompere.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S01, sessione L01)
@@ -70,20 +70,20 @@ tests/test_office_ux_ruoli_css.py
 agenti/
 tools/agenti.py
 tests/test_agenti.py
-.claude/agents/
+# .claude/agents/ · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L04, ordini K01 e K02)
-tools/ambiente_pulito.py
-tools/controlli_pubblici.py
-tools/exit_criteria.py
-tools/land_automatico.py
-tools/land_checks.py
-tools/non_rompere.py
-tools/revisore_controlli.py
-tools/session_sync.sh
-tools/sync_skills_globali.py
-tools/workspace.py
+# tools/ambiente_pulito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/exit_criteria.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/non_rompere.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_controlli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sync_skills_globali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L03, ordini S03 e C17)
-tools/fila_precedenza.py
+# tools/fila_precedenza.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/fila_prossimo.py
 tools/pagella.py
 # 7/12: Titolare ha scritto «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine U01, sessione L02)
@@ -91,30 +91,30 @@ templates/office/claude_sala.js
 templates/office/diagnosi.js
 templates/office/fila_casa.js
 # 7/12: Titolare ha scelto «Sì, aggiungila e unisci» sulla scheda «Mandare anche la cartella degli agenti nel progetto pubblico e in main?»
-tools/produzione_manifesto.txt
+# tools/produzione_manifesto.txt · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (ordine S06, sessione L49)
-tools/controlli_pubblici.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L20, ordini X01, O01, O02)
 tools/ordine_dipendenze.py
-tools/sistema.py
+# tools/sistema.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/solo_mac_elenco.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L51, ordini K18, K19, S07)
-tools/controlli_pubblici.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/git_cruscotto_gh.py
-tools/promuovi.py
-tools/verde_pubblico_prova.py
+# tools/promuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/verde_pubblico_prova.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha detto «Sì, scrivila» a questa riga (sessione L07, ordine S05)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
-tools/ordine_semplice.py
+# tools/ordine_semplice.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/router.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L08, ordini K17, K09, K06)
 tools/qa_tools.py
-tools/qa_verdetto.py
-tools/revisore_testo.py
-tools/uscita_protetta.py
-tools/workspace.py
+# tools/qa_verdetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_testo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/uscita_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scelto «Sì, cambia anche quel file» nella scheda del thread (sessione L08, ordine K06: il blocco dei lavori troppo lunghi sta in revisore_revisiona.py)
-tools/revisore_revisiona.py
+# tools/revisore_revisiona.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L52, ordine S08)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/squad_pm.py
@@ -124,18 +124,18 @@ tools/static_unico.py
 tools/visual_office.py
 tools/nrt_fila_pagina.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L37, ordini C05, C06, C08)
-tools/load_guard.py
+# tools/load_guard.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/pr_da_rilavorare.py
 tools/rifacimento_solo_doc.py
 tools/servizi_fila.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivila» nella scheda (sessione L54, ordini K25, K26, K27)
-tools/controlli_pubblici.py
-tools/land_automatico.py
-tools/promuovi.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/promuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L56, ordini K30, K31, K32, K33)
-tools/controlli_pubblici.py
-tools/land_automatico.py
-tools/workspace.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/land-automatico.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L55, ordini U26, U27, U25)
 templates/office/diagnosi.js
@@ -155,22 +155,22 @@ tools/visual_office.py
 
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L60, ordine C25: testi delle guide e dei commenti rimasti indietro)
 tools/static_unico.py
-tools/verde_pubblico_prova.py
+# tools/verde_pubblico_prova.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L63, ordini C28, C29, C30)
 tools/rifacimento_solo_doc.py
 tools/rilavora_senza_esito.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» e ha scelto «Sì, scrivili» sulla scheda (sessione L32, ordine K03)
-tools/recinto.py
-tools/exit_criteria.py
-tools/revisore_controlli.py
-tools/safe_shell.py
-tools/workspace.py
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/exit_criteria.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_controlli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/safe_shell.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L45, ordine C13: prove che non si rompono per caso)
 tools/prove_ballerine.py
-tools/prove_senza_suite.py
+# tools/prove_senza_suite.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L64, ordini K36, K37, K38, K39)
-tools/controlli_pubblici.py
-tools/land_automatico.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L50, ordine C18)
 tools/controlli_qui.py
 
@@ -183,27 +183,27 @@ templates/office/pacco_riprova.js
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L72, ordine K53)
 tools/controlli_qui.py
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L77, ordine S10: prove di regola di nuovo verdi)
-tools/land_automatico.py
-tools/recinto.py
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L78, ordini C39-C42)
 tools/prove_ballerine.py
-tools/prove_senza_suite.py
+# tools/prove_senza_suite.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L79, ordini C43, C44, C45, C46)
 docs/architettura/prove-ballerine.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L85, ordini K57, C59: main e sviluppo non si cancellano, comunque sia scritto il nome)
-tools/land_automatico.py
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/pr_chiudi.py
 tools/pulizia_automatica.py
 tools/pulizia_rami_remoti.py
 tools/pulizia_sessioni_inutili.py
-tools/rami_protetti.py
+# tools/rami_protetti.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/sessioni_superate_giro.py
 tools/unione_pr.py
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L68, ordine K40)
-tools/recinto.py
-tools/scarico_pacchetti.py
-tools/workspace.py
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/scarico_pacchetti.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12: Titolare ha scritto nel thread «sì» a fare a mano gli ordini C47, C48, C49 e C50, senza passare dalla casa
 docs/architettura/prove-ballerine.md
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L95, ordine S13: Sonar torna verde sugli 8 punti)
@@ -212,22 +212,22 @@ templates/office/pacco_riprova.js
 tools/ordine_dipendenze.py
 tools/prove_ballerine.py
 tools/router.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L87, ordini K58, K59: il guardiano riconosce forme corte, mirror, prune e gh api)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L117, ordini B01 e B02: il guardiano della revisione parte davvero, la firma copre anche il verdetto)
-tools/hooks/revisione_land.py
-tools/percorsi.py
-tools/revisione_firma.py
-tools/revisione_land_firmata.py
+# tools/hooks/revisione_land.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/percorsi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisione_firma.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisione_land_firmata.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L111, ordine S16: un solo Sonar per invio)
-.github/workflows/ci.yml
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L140, ordine B33: non unire lavori bocciati o vuoti)
-tools/unione_giudizio.py
-tools/revisore_revisiona.py
+# tools/unione_giudizio.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_revisiona.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L141, ordine C82: il Revisore legge il voto di Sonar)
-tools/revisore_controlli.py
-tools/revisore_sonar_gate.py
+# tools/revisore_controlli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_sonar_gate.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ha detto sì nella scheda (sessione L171, ordine B64: tutti gli errori finti di un file)
 tools/mutazioni_tutte.py
 tools/mutazioni_importanti.txt
@@ -242,7 +242,7 @@ tools/mutazioni_tutte.py
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L186, ordini B80 e B81: la pulizia a mano non butta file non salvati né lavoro tolto da GitHub)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 tools/pulizia_automatica.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare ha detto sì («Sì, tutto», scheda di scelta) a cambiare CLAUDE.md e le tre pagine, ordini B72 e B73 (sessione L179)
 CLAUDE.md
 README.md
@@ -251,30 +251,30 @@ docs/guida/02-come-si-usa.md
 tests/test_claude_ramo_base.py
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K04: i controlli li fa una copia fidata)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
-tools/land_automatico.py
-tools/land_checks.py
-tools/session_sync.sh
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; l'8/12 ore 21:16 ha risposto «Sì» all'elenco di file (sessione L09, ordine K07)
-tools/promuovi.py
-tools/session_sync.sh
+# tools/promuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 7/12/2026: Titolare ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e alla richiesta per questa riga ha risposto «sì» (sessione L89, ordini K43, K62: cartella provvisoria privata nel recinto, Node senza memoria dei programmi già letti)
-tools/ambiente_pulito.py
+# tools/ambiente_pulito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/controlli_qui.py
-tools/copertura_js.py
-tools/exit_criteria.py
-tools/recinto.py
-tools/revisore_controlli.py
-tools/safe_shell.py
-tools/workspace.py
+# tools/copertura_js.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/exit_criteria.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisore_controlli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/safe_shell.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 15:17 ha risposto «sì» a questa riga (sessione L193, ordine B89: la pagina dell'ufficio non esegue mai codice arrivato dentro un evento)
 templates/office/index.html
 templates/office/office.js
 tools/visual_office.py
 # 9/12/2026: Titolare il 9/12/2026 alle 16:31 ha scelto «Sì, aggiungi la riga» sulla scheda «Posso aggiungere nel foglio dei permessi la riga per la PR 884 (G21)?» (sessione L222, ordine G21: righe nuove misurate nella copia pubblica)
-tools/sonar_copertura.py
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L192, ordine B88: il giro dei rami locali usa il Revisore della casa)
-tools/rami_locali.py
-tools/rami_locali_pubblica.sh
+# tools/rami_locali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/rami_locali_pubblica.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L10, ordini U03, U06, U07: l'ufficio risponde in fretta, manda i file schiacciati e dice quando sbaglia)
 tools/cache_breve.py
 tools/risposta_compressa.py
@@ -282,37 +282,37 @@ tools/visual_office.py
 # 13/12/2026: Titolare alle 17:39 ha risposto «Sì, tieni la correzione» alla scheda del thread del file (richiesta 905, sessione L10, ordini U03 e U07: se il server sbaglia la riga in alto dell'ufficio non scrive più «Nessuna sessione»)
 templates/office/claude_striscia.js
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L213, ordine G11)
-tools/titoli_pubblici.py
+# tools/titoli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 9/12/2026: Titolare ha risposto «Sì» nel thread, il 9/12 alle 20:50, alla regola dei lavori riservati da aggiungere in CLAUDE.md (sessione L213, ordine G11)
 CLAUDE.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 9/12 alle 20:49 ha risposto «Sì» a questa riga (sessione L93, ordine S12: in sviluppo si entra solo con il verde della copia pubblica, e lo dice un comando)
 tools/unione_pr.py
 tools/verde_per_unire.py
 # 13/12/2026: Titolare il 13/12 alle 12:40, nel thread «Correggere la PR 903 modifiche di Claude», ha risposto «Sì e aggiorna claude da terminale» alla domanda «Vuoi che aggiunga le cartelle `mods/` e `.claude-plugin/` all'elenco dei file che vanno in `main` e nel progetto pubblico?» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaVayaqvHWogZkJXQUzrfBwE; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: due righe nuove nell'elenco, `mods/` e `.claude-plugin/`)
-tools/produzione_manifesto.txt
+# tools/produzione_manifesto.txt · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 13/12 alle 12:10, nel thread «Riordinare gli ordini ux in un file unico», ha scritto «si voglio le regole anche in claude e nel momento in cui installerò altre mod voglio che vengano portate anche come regole in cloud» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaTfFoU3suzLiyWg8ugfbTR9; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: capitolo «Modifiche di Claude nel cloud», che richiama `mods/regole-cloud.md`)
 CLAUDE.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L191, ordini B86 e B87)
-tools/workspace.py
-tools/uscita_protetta.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/uscita_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 8/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L112, ordini K74 e K75)
-tools/dati_privati.py
-tools/pubblico_giro.py
-tools/pubblico_scanner.py
+# tools/dati_privati.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/pubblico_scanner.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/sentinella_sviluppo.py
 docs/guida/portiere-copia-pubblica.md
 # 9/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L69, ordini K42, K41, K45)
-tools/recinto.py
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L105, ordine C68)
 tools/controllo_canale_notifiche.py
 tools/mutazioni_critici.py
-tools/notifica_cliccabile.py
+# tools/notifica_cliccabile.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 13/12 alle 12:40, nel thread «Correggere la PR 903 modifiche di Claude», ha risposto «Sì e aggiorna claude da terminale» alla domanda «Vuoi che aggiunga le cartelle `mods/` e `.claude-plugin/` all'elenco dei file che vanno in `main` e nel progetto pubblico?» (messaggio cmsg_0112nNEhWs3nJt3kt7NsUVxaVayaqvHWogZkJXQUzrfBwE; lavoro fatto nel thread «Chiudere le modifiche di Claude 903»: due righe nuove nell'elenco, `mods/` e `.claude-plugin/`)
-tools/produzione_manifesto.txt
+# tools/produzione_manifesto.txt · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: sessione L34, ordini K10 e K24
 tools/verde_ufficiale.py
 tools/sviluppo_rosso.py
-tools/revisore_testo.py
+# tools/revisore_testo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L94, ordine K65)
 tools/rea_tool.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L134, ordine C79)
@@ -320,292 +320,292 @@ tools/cartella_neutra.py
 docs/architettura/03-moduli-tools.md
 docs/guida/cartella-condivisa-nome.md
 # 13/12/2026: sessione L217, ordine G15
-tools/riferimento_git.py
-tools/copertura_righe_nuove.py
-tools/hooks/registro_novita.py
+# tools/riferimento_git.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/copertura_righe_nuove.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/registro_novita.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: sessione L243, ordine K80
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L244, ordine C91)
 tools/allinea_pr.py
 # 13/12/2026: sessione L248, ordine K84
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L185, ordine B79)
 tools/mutazioni_pubbliche.py
 # 14/12/2026: Titolare alle 10:09 ha scelto «Sì, anche ogni notte» sulla scheda del thread del file «Permettere a B79 un giro di GitHub che parte a mano e anche ogni notte alle 2:17?» (richiesta 920, sessione L185, ordine B79)
-.github/workflows/mutazioni.yml
+# .github/workflows/mutazioni.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L200, ordine B97
 scripts/import_project.sh
 # 14/12/2026: sessione L216, ordine G14
-tools/ambiente_pulito.py
-tools/copertura_js.py
+# tools/ambiente_pulito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/copertura_js.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/mutazioni_tutte.py
-tools/hooks/copertura_totale.py
+# tools/hooks/copertura_totale.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L245, ordine K81
-tools/pubblico_giro.py
-tools/titoli_pubblici.py
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/titoli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L246, ordine K83
-tools/recinto.py
-skills/hook-di-sicurezza.md
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# skills/hook-di-sicurezza.md · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L253, ordine K88
-tools/riferimento_git.py
+# tools/riferimento_git.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L249, ordine K85
 tools/mutazioni_pubbliche.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L218, ordini G16 e G17)
-tools/session_sync.sh
-tools/land_checks.py
-tools/prove_di_regola.py
-tools/workspace.py
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/prove_di_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/mypy_casa.ini
 CLAUDE.md
 # 14/12/2026: sessione L250, ordine K86
 scripts/import_project.sh
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L121, ordini B12 e B13)
 tools/pr_bozze_ferme.py
-tools/land_senza_rifare.py
-tools/session_sync.sh
+# tools/land_senza_rifare.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L259, ordine C93)
 tools/pulizia_rami_locali.py
 # 14/12/2026: sessione L227, ordini G27 e G28
-tools/revisore_controlli.py
+# tools/revisore_controlli.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L136, ordini B32 e B34)
-tools/session_sync.sh
-tools/land_senza_rifare.py
-tools/revisione_land_firmata.py
-tools/hooks/revisione_land.py
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_senza_rifare.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/revisione_land_firmata.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/revisione_land.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L92, ordini K63 e K64)
 tools/pulizia_runs.py
-tools/scarico_pacchetti.py
-tools/workspace.py
+# tools/scarico_pacchetti.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L234, ordini G37 e G41)
-tools/recinto.py
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L267, ordine K94)
-tools/scarico_pacchetti.py
+# tools/scarico_pacchetti.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L262, ordine C95)
-tools/notifica_mac.py
-tools/promozione_pubblica.py
-tools/pubblico_giro.py
+# tools/notifica_mac.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/promozione_pubblica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L118, ordini B03, K77, B31, B04)
-.claude/settings.json
-tools/hooks/comune.py
-tools/hooks/revisione_protetta.py
-tools/hooks/revisione_land.py
-tools/hooks/main_protetto.py
-tools/hooks/comandi_distruttivi_hook.py
-tools/hooks/cartella_condivisa.py
-tools/comandi_distruttivi_regola.py
-tools/hooks/settings.esempio.json
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/comune.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/revisione_land.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/comandi_distruttivi_hook.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/comandi_distruttivi_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/settings.esempio.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L199, ordine B96
 start_house.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L265, ordine G47; il sì viene dal thread del 7/12 («crea le sessioni per effettuare questi ordini tu senza passare dalla casa»)
-tools/land_checks.py
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L271, ordine B05)
 tools/untrusted.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L83, ordine K54)
 tools/prove_ballerine.py
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L165, ordine B57)
-tools/hooks/copertura_totale.py
-tools/hooks/documentazione.py
-tools/hooks/dati_privati.py
-tools/hooks/usa_la_casa.py
-tools/hooks/copertura_notte.py
+# tools/hooks/copertura_totale.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/documentazione.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/dati_privati.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/usa_la_casa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/copertura_notte.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L84, ordini K56 e K55)
 tools/controlli_qui.py
-tools/limite_tempo.py
+# tools/limite_tempo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L88, ordini K60 e K61; sì di Titolare per tools/ramo_base.py il 14/12, «sì L88» sul thread della sessione)
-tools/ramo_base.py
+# tools/ramo_base.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: sessione L33, ordini K05 e K08; il sì viene dal thread del 7/12 («crea le sessioni per effettuare questi ordini tu senza passare dalla casa»)
-tools/install_git_hooks.sh
-tools/session_sync.sh
-tools/sync_skills_globali.py
-.claude/settings.json
-tools/hooks/land_verde_pubblico.py
-tools/hooks/sonar_falsi_positivi.py
-tools/git-hooks/pre-push
-.github/workflows/allarme_rami.yml
+# tools/install_git_hooks.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sync_skills_globali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/land_verde_pubblico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/sonar_falsi_positivi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/git-hooks/pre-push · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# .github/workflows/allarme_rami.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 14/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L236, ordine G40)
-tools/pubblico_giro.py
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/sentinella_sviluppo.py
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L242, ordine K79)
 tools/rea_tool.py
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L268, ordine K95)
-tools/session_sync.sh
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L183, ordine B77)
-tools/hooks/cartella_condivisa.py
-.claude/settings.json
-tools/hooks/settings.esempio.json
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/settings.esempio.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 15/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L96, ordini K66, K67 e K68)
-tools/hooks/main_protetto.py
-tools/git-hooks/pre-push
-tools/session_sync.sh
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/git-hooks/pre-push · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L282, ordine G56)
-tools/hooks/cartella_condivisa.py
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L97, ordini K70, K69 e K71)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L281, ordine G55)
-tools/land_automatico.py
+# tools/land_automatico.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e il 20/12 alle 15:14 ha scritto «sì» nel thread della sessione per questa riga (sessione L258, ordine K92)
 scripts/import_project.sh
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L284, ordine G58)
-tools/session_sync.sh
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 20/12 alle 19:11 ha scritto nel thread del file «Deve funzionare in tutte le sessioni» e alle 19:21 ha scelto sulla scheda «Un ramo a parte nel progetto privato» (sessione L294, ordine G70)
 tools/chiedi_cervello.py
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L303, ordine G80)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L304, ordine G81)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L304, ordine G82)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 20/12/2026: Titolare il 20/12 alle 19:21 ha scelto sulla scheda «Un ramo a parte nel progetto privato» e alle 23:25 ha scritto «vai» nel thread della sessione per queste righe (sessione L294, ordine G70, punti 5 e 10)
-tools/ramo_cervello.py
-tools/ramo_base.py
-tools/hooks/main_protetto.py
-tools/promuovi.py
-tools/pubblico_giro.py
+# tools/ramo_cervello.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/ramo_base.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/promuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/pulizia_tutta.py
-tools/session_sync.sh
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G85)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G86)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L273, ordine K98)
 tools/untrusted.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L307, ordine G89)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L70, ordini K44, K48, K46)
-tools/recinto.py
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/mutazioni_critici.py
-tools/prove_di_regola.py
+# tools/prove_di_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L273, ordine K98)
 tools/untrusted.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L312, ordine K15)
-tools/controlli_pubblici.py
-tools/sonar_copertura.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/verde_per_unire.py
-tools/hooks/sonar_falsi_positivi.py
-tools/sonar_gate_condizioni.py
-tools/sonar_segnalazioni.py
+# tools/hooks/sonar_falsi_positivi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sonar_gate_condizioni.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sonar_segnalazioni.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/archivio/sonarcloud.properties
 # 21/12/2026: Titolare il 21/12 alle 9:57 ha scritto «vai» nel thread della sessione per queste righe (sessione L274, ordine K99)
-tools/limite_tempo.py
+# tools/limite_tempo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/controlli_qui.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L202, ordine B99)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
-tools/file_nuovo_sessione.py
-tools/file_vietati.py
-tools/workspace.py
+# tools/file_nuovo_sessione.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/file_vietati.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L156, ordine B42)
-tools/sonar_copertura.py
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 21/12 alle 19:12 ha scritto «vai» nel thread della sessione per queste righe (sessione L182, ordine B76)
-tools/pacchetti_difetti.py
-.github/workflows/ci.yml
+# tools/pacchetti_difetti.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L225, ordine G25)
-tools/promozione_verifica.py
-tools/sonar_copertura.py
+# tools/promozione_verifica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: Titolare il 21/12 alle 21:29 ha scritto due volte «sì» nel thread della sessione per queste righe, dopo il salvataggio 3f709b2e (sessione L232, ordine G35)
 tools/unione_pr.py
 tools/verde_per_unire.py
 # 21/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L226, ordini G26, G29)
-tools/rami_locali.py
-tools/rami_locali_pubblica.sh
-tools/workspace.py
+# tools/rami_locali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/rami_locali_pubblica.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 21/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, ore 02:13: «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L254, ordine G45)
-tools/prove_di_regola.py
-tools/land_checks.py
+# tools/prove_di_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: nessun «sì» scritto per questa sessione: i file protetti entrano in sviluppo con la regola di Titolare del 15/12/2026 (scheda del thread del file, «Sì, anche i protetti»), dopo controllore, prova di unione e lettura del thread del file (sessione L278, ordini G51, G52)
 tools/allarme_rami_casa.py
 tests/test_allarme_rami_casa.py
 tools/pulizia_tutta.py
-.claude/settings.json
-tools/hooks/cartella_condivisa.py
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_guardiano_rotto_ferma.py
 tests/test_hook_nel_dubbio_ferma.py
 tests/test_hook_configurazione.py
 tests/test_rete_rami_protetti.py
 # 22/12/2026: Titolare alle 11:35 ha scritto nel thread della sessione: «Deve funzionare anche in cloud»; il file protetto entra con la regola del 15/12/2026, dopo controllore e lettura del thread del file (sessione L278, ordine G51)
-tools/notifica_mac.py
+# tools/notifica_mac.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tests/test_notifica_telegram.py
 # 22/12/2026: nessun «sì» scritto per questa sessione: i file entrano in sviluppo dopo controllore e lettura del thread del file (sessione L330, ordine B76b)
 tools/pacchetti_difetti_noti.txt
 tests/test_pillow_imagemath.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa», e il 22/12 alle 10:58 e alle 11:00 ha scritto «Sì» nel thread della sessione per queste righe (sessione L235, ordini G38, G39)
-tools/copertura_righe_nuove.py
-tools/sonar_copertura.py
-tools/test_mirati.py
-tools/unione_giudizio.py
-tools/workspace.py
+# tools/copertura_righe_nuove.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/test_mirati.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/unione_giudizio.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L255, ordine K89)
-tools/pubblico_scanner.py
+# tools/pubblico_scanner.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L289, ordine G63)
-tools/rami_locali.py
-tools/rami_locali_pubblica.sh
+# tools/rami_locali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/rami_locali_pubblica.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 AGENTS.md
 # 22/12/2026: nessun «sì» scritto per questa sessione: il file entra in sviluppo dopo controllore e lettura del thread del file (sessione L276, ordine G49)
-tools/comandi_distruttivi_regola.py
+# tools/comandi_distruttivi_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L324, ordine G70b
 tools/chiedi_cervello.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L333, ordine K89b)
-tools/pubblico_scanner.py
+# tools/pubblico_scanner.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/guida/portiere-copia-pubblica.md
 docs/architettura/05-qualita-e-rilascio.md
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L327, ordine G96a)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L280, ordine G54; sì scritto di Titolare nel thread il 22/12/2026
-tools/hooks/registro_novita.py
+# tools/hooks/registro_novita.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L335, ordine G49b); il file entra in sviluppo dopo controllore e lettura del thread del file
-tools/comandi_distruttivi_regola.py
+# tools/comandi_distruttivi_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L297, ordine G74
 scripts/import_project.sh
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L305, ordine G83
 tools/chiedi_cervello.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L337, ordine G51b
 tools/allarme_rami_casa.py
-tools/notifica_cliccabile.py
-tools/notifica_mac.py
-tools/notifica_esito.py
-tools/telegram_notifica.py
+# tools/notifica_cliccabile.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/notifica_mac.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/notifica_esito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/telegram_notifica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/fila_non_partiti.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L339, ordine G52c
-.claude/settings.json
-tools/hooks/comune.py
-tools/hooks/settings.esempio.json
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/comune.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/settings.esempio.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/guardiani_elenco.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L308, ordine G87)
 tools/untrusted.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L326, ordine G26b)
-tools/rami_locali.py
+# tools/rami_locali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L316, ordine G95)
 tools/cartella_neutra.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L340, ordine G74b
 scripts/import_project.sh
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L279, ordine G53)
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L348, ordine G49c
-tools/comandi_distruttivi_regola.py
+# tools/comandi_distruttivi_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L336, ordine G80b)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L35, ordine K14)
-.github/workflows/ci.yml
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 pyproject.toml
 tools/mypy_tetto.txt
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L313, ordine G92)
-tools/limite_tempo.py
+# tools/limite_tempo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L351, ordine O12)
 tools/oracle_posto.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L345, ordine G87b)
 tools/research.py
 youtube_tool/visual.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L74, ordine O10)
-tools/load_guard.py
+# tools/load_guard.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L342, ordine G80a)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L353, ordine O14
 tools/semaforo_richiesta.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L367, ordine S19)
-tools/hooks/performance.py
+# tools/hooks/performance.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L341, ordine G80c)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L372, ordine G87d)
 tools/skills.py
 tools/frontend_controlli.py
@@ -616,7 +616,7 @@ docs/architettura/02-agenti-e-modelli.md
 docs/guida/02-come-si-usa.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L375, ordine G87a)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
-tools/project_config.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 README.md
 docs/architettura/03-moduli-tools.md
 docs/architettura/06-configurazione-e-verifiche.md
@@ -627,31 +627,31 @@ tools/render_check.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L384, ordine O16b)
 tools/render_check.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L343, ordine G39b)
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L376, ordine G39c)
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L370, ordine O12b)
 tools/oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L371, ordine O12c)
 tools/oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L347, ordine K89c)
-tools/pubblico_scanner.py
+# tools/pubblico_scanner.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L346, ordine G87c)
 tools/untrusted.py
 # 23/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L360, ordine K95b
-tools/hooks/revisione_protetta.py
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L366, ordine G92b)
-tools/limite_tempo.py
+# tools/limite_tempo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L385, ordine G74d)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
-tools/project_config.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/guida/02-come-si-usa.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L380, ordine G92c)
-tools/limite_tempo.py
+# tools/limite_tempo.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L383, ordine K95c)
-tools/hooks/revisione_protetta.py
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L356, ordine G74c)
 scripts/import_project.sh
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L389, ordine O12d)
@@ -659,27 +659,27 @@ tools/oracle_posto.py
 tests/test_oracle_posto.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L393, ordine G74e)
 scripts/import_project.sh
-tools/project_config.py
-tools/hooks/copertura_nuovi.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/copertura_nuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L325, ordine G96c)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L331, ordine G91c)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L386, ordine S19b)
-tools/hooks/performance.py
-tools/load_guard.py
-tools/hooks/rete_regressioni.py
+# tools/hooks/performance.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/load_guard.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/rete_regressioni.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L272, ordine K97)
-tools/recinto.py
-tools/hooks/revisione_protetta.py
-tools/hooks/settings.esempio.json
-.claude/settings.json
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/settings.esempio.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# .claude/settings.json · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L403, ordine S22)
-tools/sonar_copertura.py
-tools/misura_rotta.py
-tools/workspace.py
+# tools/sonar_copertura.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/misura_rotta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/guida/pezzi-solo-mac.md
-tools/notifica_esito.py
+# tools/notifica_esito.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/claude_al_lavoro.py
 tools/pulizia_automatica.py
 tools/sentinella_recinto.py
@@ -691,7 +691,7 @@ docs/architettura/05-qualita-e-rilascio.md
 docs/architettura/08-elenco-moduli.md
 docs/architettura/non-peggiorare.md
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L404, ordine S24)
-.github/workflows/ci.yml
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/GUIDA_SEMPLICE.md
 docs/architettura/03-moduli-tools.md
 docs/architettura/05-qualita-e-rilascio.md
@@ -702,50 +702,50 @@ docs/architettura/hook-doc-messaggi.md
 docs/guida/03-cosa-contiene.md
 docs/guida/controlli-pubblici.md
 docs/guida/hook-di-controllo.md
-tools/controlli_pubblici.py
+# tools/controlli_pubblici.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/doc_giro_settimanale.py
-tools/doc_obbligatoria.py
-tools/hooks/documentazione.py
-tools/pubblico_giro.py
+# tools/doc_obbligatoria.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/documentazione.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/pulizia_tutta.py
-tools/session_sync.sh
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/unione_pr.py
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L400, ordine G74g)
 scripts/import_project.sh
 # 24/12/2026: Titolare ha scelto nella scheda del thread «Sì, cambia anche quel file» (sessione L400, ordine G74g)
-tools/project_config.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L398, ordine K95d)
-tools/hooks/revisione_protetta.py
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 23/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L283, ordine G57)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L397, ordine G74f)
 # orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L446, ordine K98h)
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 README.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L411, ordine G57b)
-tools/install_git_hooks.sh
-tools/hooks/lucchetto_fuori.py
-tools/hooks/main_protetto.py
+# tools/install_git_hooks.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/lucchetto_fuori.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/cartella_neutra.py
 tools/pulizia_tutta.py
-tools/session_sync.sh
+# tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L416, ordine S22b)
-tools/misura_rotta.py
+# tools/misura_rotta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L412, ordine G57c)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L415, ordine O12e)
 tools/oracle_posto.py
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L413, ordine K95f)
-tools/hooks/revisione_protetta.py
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/hook-di-controllo.md
@@ -756,14 +756,14 @@ docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # 24/12/2026: Titolare ha scelto nella scheda del thread «Sì, scrivi la riga e cambia i 3 file» (sessione L409, ordine G74h)
 scripts/import_project.sh
-tools/project_config.py
-tools/workspace.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L417, ordine O12f)
 tools/oracle_posto.py
 docs/GUIDA_SEMPLICE.md
 docs/architettura/07-novita-reverse-e-controlli.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 24/12 ha risposto «Sì, solo per questo lavoro» alla scheda (sessione L421, ordine K95a)
-tools/hooks/revisione_protetta.py
+# tools/hooks/revisione_protetta.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026 · sessione L418, ordine S22c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
@@ -776,9 +776,9 @@ tools/qa_tools.py
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L424, ordine G57e)
-tools/hooks/cartella_condivisa.py
-tools/hooks/comune.py
-tools/hooks/main_protetto.py
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/comune.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026 · sessione L422, ordine S22d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
@@ -786,24 +786,24 @@ tests/nel_recinto.py
 tests/test_import_niente_parte.py
 tests/test_import_progetto_storia.py
 # 24/12/2026 · sessione L419, ordine K95h · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/project_config.py
-tools/workspace.py
-tools/hooks/usa_la_casa.py
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/usa_la_casa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/02-come-si-usa.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L423, ordine G57d)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 24/12/2026 · sessione L427, ordine S26 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-.github/workflows/ci.yml
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/portiere-copia-pubblica.md
 # 25/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L285, ordine G59)
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L430, ordine S22e · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
@@ -812,34 +812,34 @@ tests/test_segno_recinto_regola.py
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/recinto.md
 # 24/12/2026 · sessione L426, ordine K96b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/file_vietati.py
-tools/land_checks.py
+# tools/file_vietati.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/land_checks.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/qa_tools.py
 tools/sovrapposizioni.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # 25/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 25/12 ha risposto «Sì, solo per questo lavoro» alla scheda (sessione L432, ordine K96d)
-tools/hooks/cartella_condivisa.py
-tools/comandi_distruttivi_regola.py
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/comandi_distruttivi_regola.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 # 25/12/2026 · sessione L438, ordine K98a · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/hooks/usa_la_casa.py
-tools/hooks/copertura_nuovi.py
-tools/project_config.py
-tools/workspace.py
+# tools/hooks/usa_la_casa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/hooks/copertura_nuovi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/architettura/copertura-nuovi-progetti.md
 docs/guida/02-come-si-usa.md
 docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L402, ordine S19c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/load_guard.py
-tools/promozione_passi.py
-tools/stima_coda.py
+# tools/load_guard.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/promozione_passi.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/stima_coda.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/fila_casa.py
 tools/mutazioni_tutte.py
-tools/promozione_verifica.py
+# tools/promozione_verifica.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/05-qualita-e-rilascio.md
 docs/architettura/promozione-passi.md
 docs/guida/coda-e-blocchi.md
@@ -847,22 +847,23 @@ docs/guida/coda-e-blocchi.md
 tools/archivio_lavoro.py
 tools/consegne_sessione.py
 tools/controlli_qui.py
-tools/doc_obbligatoria.py
-tools/file_nuovo_sessione.py
-tools/project_config.py
+# tools/doc_obbligatoria.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/file_nuovo_sessione.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
+# tools/project_config.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/pulizia_sessioni_archivia.py
-tools/ricrea_cartella_lavoro.py
+# tools/ricrea_cartella_lavoro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 tools/sintassi_rotta.py
 tools/tetto_runs.py
 tools/visual_office.py
-tools/workspace.py
+# tools/workspace.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/architettura/pulizia-sessioni-archivio.md
 docs/guida/02-come-si-usa.md
 # 25/12/2026 · sessione L440, ordine K98c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L443, ordine K98f)
 # 25/12/2026 · sessione L443, ordine K98f · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/hooks/cartella_condivisa.py
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L443, ordine K98f)
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 25/12/2026 · sessione L434, ordine S22f · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
@@ -870,15 +871,18 @@ tools/sentinella_recinto.py
 docs/architettura/non-peggiorare.md
 docs/guida/recinto.md
 # 25/12/2026 · sessione L300, ordine G77 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/hooks/main_protetto.py
+# tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 27/12/2026 · sessione L446, ordine K98h · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 27/12/2026 · sessione L445, ordine S19d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/load_guard.py
+# tools/load_guard.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/03-cosa-contiene.md
 # 27/12/2026 · sessione L447, ordine S22g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/sentinella_recinto.py
 docs/architettura/non-peggiorare.md
 docs/guida/recinto.md
+# 27/12/2026 · sessione L450, ordine K99b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
