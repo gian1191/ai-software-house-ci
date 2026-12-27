@@ -133,6 +133,10 @@ MOTIVO_GIT_SENZA_NOME = ("Dopo git (o gh) il nome del comando (push, config, pr 
 MOTIVO_GITHUB = ("Mai cancellare, rinominare o spostare main e sviluppo, cambiarne la protezione, cambiare il ramo "
                  "principale o cancellare, rinominare, archiviare il progetto passando da GitHub (gh api, graphql, "
                  "gh repo). Queste cose le decide Titolare e le fa lui, a mano. Leggere resta libero.")
+# G77: chi può vedere il progetto
+MOTIVO_PUBBLICO = ("Mai cambiare chi può vedere il progetto: la sua visibilità (da privato a pubblico o il contrario), le "
+                   "pagine pubbliche, i collaboratori, le chiavi, gli avvisi verso altri siti, il proprietario, le copie "
+                   "pubbliche. È una scelta che fa solo Titolare, dal sito di GitHub. Leggere resta libero.")
 MOTIVO_TOKEN = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget o http che scrivono su "
                 "api.github.com, e mai gh auth token dentro un comando (la chiave di GitHub non si passa a mano).")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
@@ -292,6 +296,12 @@ _PROGETTO_API = re.compile(_PROGETTO + r"$", re.I)
 _GRAPHQL_API = re.compile(r"(?:^|/)graphql$", re.I)
 # i campi che cambiano il ramo principale, il nome del progetto o lo archiviano (come gh repo edit, rename, archive)
 _CAMPI_PROGETTO = {"default_branch", "name", "archived"}
+# G77: i campi del progetto, e gli indirizzi sotto il progetto, che decidono chi lo vede
+_CAMPI_VISIBILI = {"private", "visibility", "allow_forking"}
+_ESPONE_API = re.compile(_PROGETTO + r"/(?:pages(?:/.+)?|keys|hooks(?:/.+)?|collaborators/[^/]+|invitations/[^/]+|transfer|generate)$"
+                         r"|(?:^|/)(?:teams?/[^/]+/repos/[^/]+/[^/]+|installations/[^/]+/repositories/[^/]+"
+                         r"|codespaces/[^/]+/publish)$", re.I)
+_ESPONE_GRAPHQL = re.compile(r"visibility|updateTeamsRepository|cloneTemplateRepository", re.I)
 _GRAPHQL_VIETATE = re.compile(r"\b(deleteRef|updateRefs?|deleteRepository|updateBranchProtectionRule"
                               r"|deleteBranchProtectionRule)\b", re.I)
 # opzioni di git che vogliono un valore staccato: `git --git-dir .git push …` (PR 847)
@@ -552,7 +562,7 @@ def _gh_api_protetto(parole):
         return _graphql_vietato(campi, ingresso)
     if not _scrive(metodo):
         return None
-    chiavi = {testo.split("=", 1)[0].split("[", 1)[0].strip().lower() for _, testo in campi}
+    chiavi = {_chiave_del_campo(testo) for _, testo in campi}
     for indirizzo in indirizzi:
         rif, ramo = _RIF_API.search(indirizzo), _RAMO_API.search(indirizzo)
         if rif and _tra(rif.group("rif"), NON_CANCELLABILI):
@@ -588,6 +598,46 @@ def _gh_repo(parole):
     if sotto == "edit" and any(p == "--default-branch" or p.startswith("--default-branch=") for p in parole[2:]):
         return MOTIVO_GITHUB
     return None
+
+
+def _espone_il_progetto(parole):
+    """G77: `gh api` e `gh repo` quando cambiano chi può vedere il progetto. Togliere (DELETE) una chiave, un collaboratore
+    o le pagine non mostra niente a nessuno e resta libero, come le letture."""
+    if len(parole) < 3 or os.path.basename(parole[0]).lower() != "gh":
+        return False
+    if parole[1] == "repo":
+        return _gh_repo_espone([p.split("=", 1)[0].lower() for p in parole[2:]])
+    if parole[1] != "api":
+        return False
+    metodo, campi, _, indirizzi = _richiesta_api(parole[2:])
+    if any(_GRAPHQL_API.search(a) for a in indirizzi):  # tutte le parole: la rete di sicurezza taglia la domanda a ogni spazio
+        domanda = " ".join(parole[2:])
+        return bool(re.search(r"\bmutation\b", domanda, re.I) and _ESPONE_GRAPHQL.search(domanda))
+    if not _scrive(metodo):
+        return False
+    chiavi = {_chiave_del_campo(testo) for _, testo in campi} | _chiavi_nell_indirizzo(parole[2:])
+    return any(metodo != "DELETE" and _ESPONE_API.search(a) or _PROGETTO_API.search(a) and chiavi & _CAMPI_VISIBILI
+               for a in indirizzi)
+
+
+def _gh_repo_espone(nomi):
+    """G77: `gh repo edit --visibility …` e `--allow-forking`; una chiave nuova (`deploy-key add`); un progetto nuovo che nasce
+    aperto (`create` o `new`, con `--public` o `--internal`)."""
+    scritti = {*nomi}  # si guardano tutti e tre i gesti: una di queste parole può essere solo un titolo (`-t new`)
+    return bool("edit" in scritti and scritti & {"--visibility", "--allow-forking"}
+                or scritti & {"create", "new"} and scritti & {"--public", "--internal"}
+                or {"deploy-key", "add"} <= scritti)
+
+
+def _chiave_del_campo(testo):
+    """`Private=false` è `private`, `source[branch]=x` è `source`."""
+    return testo.split("=", 1)[0].split("[", 1)[0].strip().lower()
+
+
+def _chiavi_nell_indirizzo(argomenti):
+    """G77: i campi scritti nell'indirizzo, dopo il punto di domanda (`repos/a/b?private=false`)."""
+    return {_chiave_del_campo(unquote(campo)) for parola in argomenti if "?" in parola
+            for campo in parola.split("?", 1)[1].split("&")}
 
 
 def _metodo_scrive(valore):
@@ -628,7 +678,8 @@ def _wget_scrive(argomenti):
 def _httpie_scrive(argomenti):
     """`http DELETE …`, `http PATCH …`, o un dato (`nome=valore`, `nome:=1`, `nome@file`; `nome==valore` è una lettura)."""
     for parola in argomenti:
-        if parola.upper() in ("DELETE", "PATCH", "PUT", "POST") or parola in ("-f", "--form", "--raw", "--multipart"):
+        opzione = parola.split("=", 1)[0]  # G77: anche `--raw='{…}'`
+        if parola.upper() in ("DELETE", "PATCH", "PUT", "POST") or opzione in ("-f", "--form", "--raw", "--multipart"):
             return True
         if not parola.startswith("-") and "github" not in parola.lower() and re.search(r"(?<!=)=(?!=)|@", parola):
             return True
@@ -1230,6 +1281,8 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_PR)
     if _gh_unisce(parole):
         return ("blocca", MOTIVO_MAIN)
+    if _espone_il_progetto(parole):  # G77
+        return ("blocca", MOTIVO_PUBBLICO)
     motivo_api = _gh_api_protetto(parole) or _gh_repo(parole) or _github_senza_gh(parole)
     if motivo_api:
         return ("blocca", motivo_api)
@@ -2871,7 +2924,12 @@ def _giudica_git(argomenti, da_xargs, stella_nuda=True):
 
 
 def _giudica_gh(argomenti, da_xargs):
-    """K67: `gh api` che scrive (un metodo diverso da GET, o dei campi) verso un indirizzo che non si sa leggere."""
+    """K67: `gh api` che scrive (un metodo diverso da GET, o dei campi) verso un indirizzo che non si sa leggere. G77: anche un
+    `gh repo edit` con un pezzo che non si legge, o un campo del progetto senza il nome in chiaro: può essere la visibilità.
+    Il giro qui sotto conosce solo le opzioni staccate; `_richiesta_api` anche `-Fx=y`, `--field=x=y`, `--input=f`, `-iX PUT`.
+    Valgono tutte e due le letture."""
+    if argomenti[:1] == ["repo"] and "edit" in argomenti and (da_xargs or any(map(_OPZIONE_OSCURA.search, argomenti))):
+        return MOTIVO_CHIARO
     if not argomenti or argomenti[0] != "api":
         return None
     metodo, campi, indirizzo, i = "GET", False, None, 1
@@ -2890,12 +2948,22 @@ def _giudica_gh(argomenti, da_xargs):
         elif not parola.startswith("-") and indirizzo is None:
             indirizzo = parola
         i += 1
-    if metodo.upper() == "GET" and not campi:
+    metodo_letto, campi_letti, _, indirizzi = _richiesta_api(argomenti[1:])
+    if metodo.upper() == "GET" and not campi and not _scrive(metodo_letto):
         return None
-    if da_xargs or _DINAMICO.search(metodo):
-        return MOTIVO_CHIARO
-    indirizzo = (indirizzo or "").replace("{owner}", "").replace("{repo}", "")
-    return MOTIVO_CHIARO if _DINAMICO.search(indirizzo) else None
+    pezzi = [metodo, metodo_letto, *(re.sub(r"\{(?:owner|repo)\}", "", a) for a in (indirizzo or "", *indirizzi[:1]))]
+    oscuro = da_xargs or any(map(_DINAMICO.search, pezzi)) or _campo_oscuro(campi_letti, indirizzi)
+    return MOTIVO_CHIARO if oscuro else None
+
+
+# G77: una parola che può diventare un'opzione: ha una variabile o una graffa, o è un'opzione con un carattere jolly
+_OPZIONE_OSCURA = re.compile(r"[$`{]|^-.*[*?\[]")
+
+
+def _campo_oscuro(campi, indirizzi):
+    """G77: un campo mandato al progetto con il nome che non si legge (`-f "$X"`, `-f "$X=false"`)."""
+    return (any(map(_PROGETTO_API.search, indirizzi))
+            and any(_DINAMICO.search(_chiave_del_campo(testo)) for _, testo in campi))
 
 
 def _primo_fermo(comandi, stato, profondita):

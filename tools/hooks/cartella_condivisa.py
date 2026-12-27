@@ -1132,7 +1132,7 @@ MOTIVO_PROGRAMMA = "È il programma principale della casa: "
 MOTIVO_COPIA = " Se invece lavori su una copia fuori dal progetto, scrivi il suo percorso per intero."
 _MODELLI = " modelli"  # nelle variabili: la lettura di quest'ordine
 _IGNOTO = "\0"  # nei percorsi: un pezzo che non si legge
-_PROVVISORIA = "/tmp/provvisoria-di-mktemp"
+_PROVVISORIA = "/provvisoria-di-mktemp"  # al posto della cartella che crea `mktemp`: un nome che non c'è, fuori da ogni progetto
 _POSTO = "\1"  # al posto di `{}` nei comandi di `find -exec`
 _ARGOMENTO = re.compile(r"\"?(?:\{\}|\$(?:[0-9@*]|\{[0-9@*]\}))\"?")  # quello che una shell riceve da `find` o da `xargs`
 _FOGLIO_GRANDE = 4_000_000  # lettere
@@ -1173,8 +1173,10 @@ _SOLO_I_NOMI = {"l", "L", "--files-with-matches", "--files-without-match", "--na
 _QUASI_TUTTI = {"v", "L", "f", "--invert-match", "--files-without-match", "--file"}  # il testo cercato non dice quali file escono
 _NON_SALVATI = {"d", "o", "m", "--deleted", "--others", "--modified"}  # `git ls-files`: non un file di Titolare com'è salvato
 _SI_LEGGE_MALE = re.compile(r"\(\?|\)\\?[*?{]|\\[xuUNpPcQ0-9]")
-_PUO_MANCARE = re.compile(r"\[[^\]]*\]\\?[*?+{]?|\\?.\\?[*?{]|\\[a-zA-Z<>]", re.S)
+_QUANTE_VOLTE = r"(?:\\?[*?+]|\\?\{[\d,]*\\?\})"  # `*`, `\?`, `+`, `{1,3}`, `\{2\}`
+_PUO_MANCARE = re.compile(rf"\[[^\]]*\]{_QUANTE_VOLTE}*|\\?.{_QUANTE_VOLTE}+|{_QUANTE_VOLTE}|\\[a-zA-Z<>]", re.S)
 _SCRITTO_COM_E = re.compile(r"[\w ,:;=/'\"-]+")
+_DA_ALLARGARE = re.compile(r"\{(?:[^{}\s'\",]*,[^{}\s'\"]*|[^{}\s'\".]+\.\.[^{}\s'\".]+)\}")  # le graffe di `_ALLARGA`, da sole
 _LEGGE_DA = re.compile(r"(?<!<)<\s*([^\s<>&|;()]+)")
 _CON_LE_LORO_OPZIONI = {  # (lettere con un valore, opzioni lunghe con un valore, lettere con il valore solo attaccato)
     "cp": ("tS", ("--target-directory", "--suffix"), ""),
@@ -1299,6 +1301,18 @@ def _tolto(valore, segno, schema):
     return next((valore[n:] for n in tagli if fnmatch.fnmatchcase(valore[:n], schema)), valore)
 
 
+def _cartella_di(valore):
+    """`dirname valore` come lo dice la shell: di un nome solo è `.`, e le barre in fondo non contano."""
+    sopra = valore.rstrip("/").rpartition("/")[0].rstrip("/")
+    return sopra or ("/" if valore.startswith("/") else ".")
+
+
+def _nome_di(valore, suffisso=""):
+    """`basename valore suffisso` come lo dice la shell: senza le barre in fondo; un suffisso uguale al nome resta."""
+    nome = valore.rstrip("/").rpartition("/")[2] or valore[:1]
+    return nome[:-len(suffisso)] if suffisso and nome.endswith(suffisso) and nome != suffisso else nome
+
+
 def _puo_trovare(schemi, testo):
     """Vero se una ricerca di `schemi` può trovare qualcosa in `testo` (già in minuscolo): guarda solo i pezzi che ci devono
     essere per forza, senza lanciare la ricerca. Nel dubbio è vero."""
@@ -1310,24 +1324,27 @@ def _puo_trovare(schemi, testo):
 
 
 class _Ricerca:
-    """Che cosa può elencare una ricerca: `grep -rl x .`, `git grep -l x`, `rg -l x`, `git ls-files '*.py'`, `fd x`."""
+    """Che cosa può elencare una ricerca: `grep -rl x .`, `git grep -l x`, `rg -l x`, `git ls-files '*.py'`, `fd x`.
+    `valori` dà i testi che una parola può valere: un testo cercato o un filtro sui nomi che non si legge non toglie niente."""
 
-    def __init__(self, nome, argomenti):
+    def __init__(self, nome, argomenti, valori):
         self.nome, (opzioni, altri) = nome, _letta(nome, argomenti)
         scritte = {opzione for opzione, _ in opzioni}
         self.elenca = not scritte & _NON_SALVATI if nome == "ls-files" else nome == "fd" or bool(scritte & _SOLO_I_NOMI)
         self.al_contrario = bool(scritte & {"v", "--invert-match"})
         self.precisa = not scritte & {"x", "w", "f", "--line-regexp", "--word-regexp", "--file"}
-        self.cercati = [valore for opzione, valore in opzioni if opzione in ("e", "--regexp") and nome != "fd"]
-        if not self.cercati and nome != "ls-files" and "--files" not in scritte:
-            self.cercati, altri = altri[:1], altri[1:]
+        cercati = [valore for opzione, valore in opzioni if opzione in ("e", "--regexp") and nome != "fd"]
+        if not cercati and nome != "ls-files" and "--files" not in scritte:
+            cercati, altri = altri[:1], altri[1:]
+        self.cercati = [valore for cercato in cercati for valore in valori(cercato)]  # tutto quello che può valere
+        self.scritti = [cercato for cercato in cercati if re.fullmatch(r"[\w .-]+", cercato)]  # per `-v`: i nomi scritti com'è
         self.dove, self.quasi_tutti = altri, bool(scritte & _QUASI_TUTTI)
-        nomi = [(valore.lstrip("!"), opzione in ("--exclude", "E") or valore.startswith("!")) for opzione, valore in opzioni
+        nomi = [(valori(valore.lstrip("!")), opzione in ("--exclude", "E") or valore.startswith("!")) for opzione, valore in opzioni
                 if opzione in ("--include", "--exclude", "E", "g", "--glob")]
-        self.solo = [schema for schema, fuori in nomi if not fuori]
-        self.tranne = [schema for schema, fuori in nomi if fuori]
         if nome == "fd":
-            self.solo += ["*." + valore for opzione, valore in opzioni if opzione in ("e", "--extension")]
+            nomi += [(valori("*." + valore), False) for opzione, valore in opzioni if opzione in ("e", "--extension")]
+        self.solo = [schema.replace(_IGNOTO, "*") for schemi, fuori in nomi if not fuori for schema in schemi]
+        self.tranne = [schemi[0] for schemi, fuori in nomi if fuori and len(schemi) == 1 and _IGNOTO not in schemi[0]]
 
     def nome_giusto(self, relativo):
         """Vero se il file passa i filtri sul nome (`--include`, `--exclude`, `-g`, `fd -e py`)."""
@@ -1341,8 +1358,7 @@ class _Ricerca:
             return elencati
         if not self.al_contrario:
             return [file for file in elencati if self.quasi_tutti or _puo_trovare(self.cercati, file.casefold())]
-        semplici = [cercato for cercato in self.cercati if self.precisa and re.fullmatch(r"[\w .-]+", cercato)]
-        return [file for file in elencati if not any(cercato in os.path.basename(file) for cercato in semplici)]
+        return [file for file in elencati if not any(scritto in os.path.basename(file) for scritto in self.scritti if self.precisa)]
 
 
 def _cartelle_di_lavoro(radice):
@@ -1572,6 +1588,7 @@ class _Modelli:
     def __init__(self, disco, comando):
         self.disco, self.comando = disco, comando
         self.funzioni = set(_FUNZIONE.findall(comando))
+        self.con_graffe = _DA_ALLARGARE.search(comando) is not None
         self.noti = dict(disco.parametri)  # i valori possibili delle variabili della riga
         self.andata = {}  # per ogni testo aperto: vero se si è di certo in un'altra cartella (`cd x && …`)
         self.condotta = []  # i file di Titolare nominati a sinistra di `|`
@@ -1588,21 +1605,50 @@ class _Modelli:
     # Quali percorsi
 
     def _del_testo(self, testo):
-        """Quello che può scrivere un `$(…)`: le sue parole, i file che trova `find`, la cartella di `pwd` e di `git rev-parse`."""
+        """Quello che può scrivere un `$(…)`: le sue parole, i file che trova `find` o una ricerca, la cartella di `pwd` e di
+        `git rev-parse`, il nome o la cartella che dicono `basename` e `dirname`. In fondo resta il dubbio, se non è certo."""
+        comandi = [parole for parole in map(regola._parole_vere, _taglia(testo)[0]) if parole]
         valori, elencati = [], []
-        for pezzo in _taglia(testo)[0]:
-            parole = regola._parole_vere(pezzo)
-            if parole[:1] == ["mktemp"]:
-                return [_PROVVISORIA]
-            if parole[:1] == ["pwd"] and self.dove:
-                return [self.dove]
-            if parole == ["git", "rev-parse", "--show-toplevel"] and self.dove:
-                return [self.disco.nostra(self.dove) or self.disco.radice]
-            if parole[:1] in (["basename"], ["dirname"]):
-                return [getattr(os.path, parole[0])(valore).removesuffix("".join(parole[2:3])) for valore in self._tutti(parole[1:2])]
+        for parole in comandi:
+            letti, certo = self._letto(parole, len(comandi) == 1)
+            if certo:
+                return letti
             elencati = self._filtrati(parole, elencati) + self._elencati(parole)
-            valori += self._trovati_da_find(parole[1:]) if parole[:1] == ["find"] else self._tutti(p for p in parole[1:] if not p.startswith("-"))
+            valori += letti + (self._trovati_da_find(parole[1:]) if parole[:1] == ["find"] else self._tutti(self._possibili_file(parole)))
         return (elencati + valori)[:_TANTI] + [_IGNOTO]
+
+    def _letto(self, parole, da_solo):
+        """(quello che scrive un comando che si sa leggere, vero se non può uscire altro dal `$(…)`): una cartella provvisoria,
+        quella di adesso, quella del progetto. Il nome o la cartella di un file sono certi solo se il comando è `da_solo`:
+        dopo un `|` non si sa che cosa esce."""
+        if parole[:1] == ["mktemp"]:
+            return [_PROVVISORIA], True
+        if parole[:1] == ["pwd"] and self.dove:
+            return [self.dove], True
+        if parole == ["git", "rev-parse", "--show-toplevel"] and self.dove:
+            return [self.disco.nostra(self.dove) or self.disco.radice], True
+        if parole[:1] not in (["basename"], ["dirname"]):
+            return [], False
+        letti, tutti = self._nome_o_cartella(parole)
+        return letti, bool(letti) and tutti and da_solo
+
+    def _nome_o_cartella(self, parole):
+        """(`basename …` e `dirname …` come li dice la shell, per i valori che si leggono; vero se si leggono tutti). Con
+        un'opzione, o con un valore vuoto o che non si legge, vale anche la lettura di tutti gli altri comandi, con il dubbio."""
+        nomi, di_cartella = parole[2:] if parole[1:2] == ["--"] else parole[1:], parole[0] == "dirname"
+        if not nomi or nomi[0].startswith("-") or len(nomi) > 2 and not di_cartella:
+            return [], False
+        valori, suffissi = self._tutti(nomi if di_cartella else nomi[:1]), [""] if di_cartella else self._tutti(nomi[1:]) or [""]
+        chiari = [valore for valore in valori if valore and _IGNOTO not in valore]
+        certo = len(chiari) == len(valori) and not any(_IGNOTO in suffisso for suffisso in suffissi)
+        if di_cartella:
+            return [_cartella_di(valore) for valore in chiari], certo
+        return [_nome_di(valore, suffisso) for valore in chiari for suffisso in suffissi if certo][:_TANTI], certo
+
+    def _possibili_file(self, parole):
+        """Le parole del comando che possono essere file. Di una ricerca che dà un elenco di nomi il testo cercato non lo è."""
+        ricerca = self._ricerca(parole, self.dove)[0]
+        return ricerca.dove if ricerca and ricerca.elenca else [parola for parola in parole[1:] if not parola.startswith("-")]
 
     def _scelte(self, segno):
         """I valori che può avere `$NOME`, `${…}` o un `$(…)`."""
@@ -1974,7 +2020,12 @@ class _Modelli:
             dove, di_git = self._dove_git(parole[:posto], dove), True
             nome, resto = "".join(parole[posto:posto + 1]), parole[posto + 1:]
         nome = {"egrep": "grep", "fgrep": "grep", "fdfind": "fd"}.get(nome, nome)
-        return _Ricerca(nome, resto) if nome in _CERCANO else None, dove, di_git
+        return _Ricerca(nome, resto, self._com_e_scritto) if nome in _CERCANO else None, dove, di_git
+
+    def _com_e_scritto(self, parola):
+        """I valori di un testo cercato o di un filtro sui nomi. Se nella riga ci sono graffe da allargare (`x{1,2}`), quello
+        che non c'è scritto così com'è non si legge: la lettura di sempre le allarga anche fra gli apici."""
+        return [valore if valore in self.comando or not self.con_graffe else _IGNOTO for valore in self.valori(parola)]
 
     def _elencati(self, parole):
         """I file di Titolare che può elencare una ricerca: solo quelli dove il testo cercato c'è, o può esserci."""
@@ -1994,7 +2045,7 @@ class _Modelli:
     def _ha(self, file, ricerca):
         """Vero se quello che si cerca può essere nel file (per `fd`, nel suo nome), o se il file non si legge."""
         testo = os.path.basename(file).casefold() if ricerca.nome == "fd" else self.disco.contenuto(file)
-        return testo is None or _puo_trovare([valore for parola in ricerca.cercati for valore in self.valori(parola)], testo)
+        return testo is None or _puo_trovare(ricerca.cercati, testo)
 
     def _dati(self):
         """I file di Titolare negli elenchi scritti nella riga per `xargs` e per i cicli con `read`."""
@@ -2008,7 +2059,7 @@ class _Modelli:
         """I file di Titolare che il comando nomina o trova: quello che può mandare avanti con `|`."""
         if parole and regola._nome(parole[0]) == "find":
             return self._trovati_da_find(parole[1:])
-        return self._elencati(parole) or self._sono_suoi(v for parola in parole[1:] if not parola.startswith("-") for v in self.divisi(parola))
+        return self._elencati(parole) or self._sono_suoi(valore for parola in self._possibili_file(parole) for valore in self.divisi(parola))
 
     def _manda_avanti(self, parole, dopo):
         """Tiene il conto dei file che passano da un `|` all'altro, anche dopo un `grep` che ne toglie."""

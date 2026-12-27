@@ -1661,6 +1661,28 @@ modifica orchestrator.py""",
     "git ls-files | grep -vf /tmp/elenco | xargs sed -i 's/x/y/'",
     'f=orchestrator.py.x.x; mv "$f" "${f%%.x*}"',
     'f=tools/a/orchestrator.py; cp /tmp/x "${f##*/}"',
+    'cp /tmp/x "$(dirname "$0")/orchestrator.py"',
+    'cp /tmp/x "$(dirname "$1")/templates/progetto_nuovo/copertura.yml"',
+    'read X; cp /tmp/x "$(dirname "$X")/orchestrator.py"',
+    'DIR="$(dirname "${BASH_SOURCE[0]}")"; cp /tmp/x "$DIR/orchestrator.py"',
+    'echo x > "$(dirname "$(cat posto.txt)")/house-config.example.json"',
+    'cp /tmp/x "$(dirname -- "$0")/orchestrator.py"',
+    'f=orchestrator.py; cp /tmp/x "$(dirname "$f")/orchestrator.py"',
+    'f=tools/; cp /tmp/x "$(dirname "$f")/orchestrator.py"',
+    'f=tools/a.py; cp /tmp/x "$(dirname -- "$f")/../orchestrator.py"',
+    'f=tools/a.py; cp /tmp/x "$(dirname -z "$f")/../orchestrator.py"',
+    'f=/tmp/copia; cp /tmp/x "$(dirname "$f" | sed s,/tmp,.,)/orchestrator.py"',
+    'f=/tmp/copia; cp /tmp/x "$(cd /tmp; basename "$f" | sed s,copia,.,)/orchestrator.py"',
+    'cp /tmp/x "$(basename "$F")/orchestrator.py"',
+    'cp /tmp/x "$(basename -- /tmp/orchestrator.py)"',
+    'f=/tmp/nuovi/orchestrator.py.bak; cp "$f" "$(basename -- "$f" .bak)"',
+    'f=/tmp/orchestrator.py/; cp /tmp/x "$(basename "$f")"',
+    'f=/tmp/.py; cp /tmp/x "orchestrator$(basename "$f" .py)"',
+    "grep -l x orchestrator.py | xargs sed -i 's/x/y/'",
+    "sed -i 's/x/y/' $(grep -l x orchestrator.py tools/a.py)",
+    "grep -l zzz orchestrator.py | xargs rm",
+    "grep -rlE 'x{1,2}' . | xargs sed -i 's/x/y/'",
+    "grep -rl '[a-z]\\b' . | xargs sed -i 's/x/y/'",
 )
 NON_LI_SCRIVONO = (
     "cat orchestrator.py",
@@ -1848,6 +1870,21 @@ sed -i s/x/y/ tools/a.py""",
     "grep -rl x --exclude='*.py' --exclude='*.esempio' --exclude='*.yml' --exclude='*.json' . | xargs sed -i 's/x/y/'",
     "rg -l x -g '!*.py' -g '!*.{yml,json}' -g '!*.yml' -g '!*.json' -g '!*.esempio' . | xargs sed -i 's/x/y/'",
     'f=orchestrator.py.x.x; cp "$f" "docs/${f%.x*}"',
+    'python3 orchestrator.py --cartella "$(dirname "$0")"',
+    'cd "$(dirname "$0")" && python3 -m unittest tests.test_a',
+    'source "$(dirname "$0")/comune.sh"',
+    'cat "$(dirname "$0")/orchestrator.py"',
+    'f=tools/a.py; cp "$f" "$(dirname "$f")/b.py"',
+    'f=docs/a.md; sed -i s/a/b/ "$(dirname "$f")/$(basename "$f")"',
+    'mkdir -p "$(dirname "$USCITA")" && echo x > "$USCITA"',
+    'f=orchestrator.py; cp "$f" "/tmp/copia/$(basename -- "$f")"',
+    'T="$(mktemp -d 2>/dev/null || mktemp -d -t x)"; cp orchestrator.py "$T/orchestrator.py"',
+    "grep -rl orchestrator.py tests | xargs sed -i s/a/b/",
+    "grep -rl house-config.example.json tests docs | xargs sed -i 's/house-config.example.json/x/'",
+    "git grep -l house-config.example.json -- tests docs | xargs sed -i s/a/b/",
+    "rg -l orchestrator.py tests | xargs sed -i s/a/b/",
+    "sed -i s/a/b/ $(grep -rl house-config.example.json tests)",
+    'for f in $(grep -rl orchestrator.py tests); do sed -i s/a/b/ "$f"; done',
 )
 class ModelliEProgramma(unittest.TestCase):
     """Ordine K98f: da una cartella di lavoro un comando non cambia orchestrator.py né i modelli, se non sono dichiarati."""
@@ -1962,11 +1999,50 @@ class ModelliEProgramma(unittest.TestCase):
         modello = self.tema / "templates" / "progetto_nuovo" / "copertura.yml"
         modello.write_text("nome: Prova-unica\nvalore(1)\n", encoding="utf-8")
         self.addCleanup(modello.write_text, "x\n", encoding="utf-8")
-        ci_sono = ("Prova-unica", "prova-unica", "^nome", "Prova.unica$", "unic[ab]", "zzz\\|unica", "valore(1)", "una*ica", "\\bunica", "(zzz)*")
-        non_ci_sono = ("zzz", "Prova_unica", "unicaa", "zzz\\|yyy", "^zzz.*unica", "\\bzzz")
+        ci_sono = ("Prova-unica", "prova-unica", "^nome", "Prova.unica$", "unic[ab]", "zzz\\|unica", "valore(1)", "una*ica", "\\bunica", "(zzz)*",
+                   "Prova[a-z-]\\w", "[a-z:]\\sProva", "un{0,1}ica", "un\\{0,1\\}ica", "Prova.\\{1\\}unica", "Prova-{1,}unica")
+        non_ci_sono = ("zzz", "Prova_unica", "unicaa", "zzz\\|yyy", "^zzz.*unica", "\\bzzz", "zzz[a-z]\\w", "zz{2}yyy", "Prova[a-z]\\wzzz")
+        # la lettura di sempre allarga le graffe con la virgola anche fra gli apici: non si legge; un «quante volte» senza niente davanti non conta
+        nel_dubbio = ("zz{1,2}yyy", "{2}Prova-unica", "\\{2\\}Prova-unica", "zzz\\|{3}unica")
         for modo in ("grep -rl '{}' . | xargs sed -i s/a/b/", "sed -i s/a/b/ $(git grep -l '{}')", "rg -l -e '{}' | xargs rm"):
-            self.fermati(modo.format(cercato) for cercato in ci_sono)
+            self.fermati(modo.format(cercato) for cercato in ci_sono + nel_dubbio)
             self.liberi(modo.format(cercato) for cercato in non_ci_sono)
+        self.fermati(('for E in copertura.yml x; do grep -rl Prova-unica --exclude="$E" . | xargs rm; done',))
+        self.liberi(("grep -rl Prova-unica --exclude=copertura.yml . | xargs rm",))
+
+    def test_la_cartella_e_il_nome_come_li_dice_la_shell(self):
+        """`dirname` e `basename`: di un nome solo la cartella è `.`, le barre in fondo non contano, il suffisso uguale al nome resta."""
+        for valore, cartella, nome in (("a", ".", "a"), ("a/b", "a", "b"), ("a/b/", "a", "b"), ("/a", "/", "a"), ("/", "/", "/"),
+                                       ("a//b//", "a", "b"), ("/a/b", "/a", "b"), ("a/", ".", "a"), ("//", "/", "/")):
+            self.assertEqual((guardiano._cartella_di(valore), guardiano._nome_di(valore)), (cartella, nome), valore)
+        for valore, suffisso, nome in (("x.bak", ".bak", "x"), (".bak", ".bak", ".bak"), ("a/x.bak/", ".bak", "x"), ("x.bak", ".py", "x.bak")):
+            self.assertEqual(guardiano._nome_di(valore, suffisso), nome, valore)
+
+    def test_le_graffe_da_allargare_sono_quelle_della_lettura_di_sempre(self):
+        """La domanda veloce «in questa riga ci sono graffe da allargare?» risponde come la regola che le allarga."""
+        for testo in ("a{b,c}", "{1..3}", "x{1,2}", "'{a,b}'", "{,}", "{a}", "{}", "{a,'b'}", "{a b,c}", "{..}", "{a..}", "${X}", "a{1,{2,3}}", "{a,b", "a,b}"):
+            self.assertEqual(guardiano._DA_ALLARGARE.search(testo) is None, guardiano._ALLARGA.search(testo) is None, testo)
+
+    def test_il_nome_e_la_cartella_nel_dubbio(self):
+        """`basename` e `dirname` sono certi solo se si legge tutto: con un valore che non si legge, un'opzione o troppi nomi resta il dubbio."""
+        self.fermati(('for f in tools/a.py "$1"; do cp /tmp/x "$(dirname "$f")/orchestrator.py"; done',
+                      'cd tools && cp /tmp/x "$(dirname "$1")/orchestrator.py"', 'cd tools; cp /tmp/x "$(basename a/b "$1")/orchestrator.py"',
+                      'cd tools; cp /tmp/x "$(basename a b c)/orchestrator.py"', 'cd tools; cp /tmp/x "$(dirname -z a/b)/orchestrator.py"',
+                      "cd tools; cp /tmp/x $(dirname a/b ../c)/orchestrator.py", 'cp /tmp/x "$(grep -o orchestrator.py elenco.txt)"'))
+        self.liberi(('f=/tmp/copia/a.py; cp /tmp/x "$(dirname "$f")/orchestrator.py"', 'f=/tmp/copia/tools; cp /tmp/x "$(basename "$f")/orchestrator.py"',
+                     'cd tools; cp /tmp/x "$(dirname a/b c/d e/f)/orchestrator.py"'))
+
+    def test_un_filtro_che_non_si_legge_non_toglie_niente(self):
+        """`… | grep "$X" | xargs …` e `--include="$X"`: se il testo non si legge, il file resta nell'elenco."""
+        self.fermati(('find . -name \'*.py\' | grep "$X" | xargs rm', 'ls *.py | grep "$1" | xargs rm',
+                      'git ls-files | grep "${NOME}" | xargs rm', 'git ls-files | grep "$(cat cercato.txt)" | xargs rm',
+                      'EXT=py; grep -rl x --include="*.$EXT" . | xargs sed -i s/x/y/', 'grep -rl x --include="$SOLO" . | xargs sed -i s/x/y/',
+                      'rg -l x -g "$1" | xargs sed -i s/x/y/', 'fd -e "$1" | xargs sed -i s/x/y/',
+                      'for X in orchestrator tools; do git ls-files \'*.py\' | grep -v "$X" | xargs sed -i s/x/y/; done',
+                      "git ls-files | grep -E 'orchestrator.{2,3}' | xargs rm"))
+        self.liberi(('X=tests; git ls-files | grep "^$X/" | xargs sed -i s/x/y/', 'EXT=md; grep -rl x --include="*.$EXT" . | xargs sed -i s/x/y/',
+                     "git ls-files '*.py' | grep -v orchestrator | grep -v \"$X\" | xargs sed -i s/x/y/",
+                     'grep -rl x --exclude="$FUORI" tests | xargs sed -i s/x/y/'))
 
     def test_un_elenco_molto_lungo(self):
         """Il nome conta anche se viene dopo tanti altri."""
