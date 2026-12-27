@@ -245,6 +245,8 @@ def sostituisci(percorso, testo, private=()):
         testo = re.sub(r"gian1191_ai-software-house(?!-ci)", "gian1191_ai-software-house-ci", testo)
     if CASA_UTENTE.startswith("/Users/"):
         testo = testo.replace(CASA_UTENTE, "/Users/utente")
+    elif CASA_UTENTE.startswith("/home/"):  # O05: su Linux la cartella personale sta in /home (mai un nome più lungo)
+        testo = re.sub(re.escape(CASA_UTENTE) + r"(?![A-Za-z0-9._-])", "/home/utente", testo)
     for parola, sostituto in private:
         testo = re.sub(re.escape(parola), sostituto, testo, flags=re.IGNORECASE)
     for nome, finto in (("Titolare", "Titolare"), ("titolare", "titolare"), ("TITOLARE", "TITOLARE")):

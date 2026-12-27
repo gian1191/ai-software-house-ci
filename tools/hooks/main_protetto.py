@@ -8,6 +8,7 @@ import functools
 import itertools
 import math
 import os
+import posixpath
 import re
 import shlex
 import sys
@@ -136,9 +137,11 @@ MOTIVO_GITHUB = ("Mai cancellare, rinominare o spostare main e sviluppo, cambiar
 # G77: chi può vedere il progetto
 MOTIVO_PUBBLICO = ("Mai cambiare chi può vedere il progetto: la sua visibilità (da privato a pubblico o il contrario), le "
                    "pagine pubbliche, i collaboratori, le chiavi, gli avvisi verso altri siti, il proprietario, le copie "
-                   "pubbliche. È una scelta che fa solo Titolare, dal sito di GitHub. Leggere resta libero.")
-MOTIVO_TOKEN = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget o http che scrivono su "
-                "api.github.com, e mai gh auth token dentro un comando (la chiave di GitHub non si passa a mano).")
+                   "pubbliche; e mai aggiungere una chiave, un indirizzo di posta o una persona al suo account. È una scelta che "
+                   "fa solo Titolare, dal sito di GitHub. Leggere resta libero. Un progetto nuovo nasce solo privato, e va scritto "
+                   "(gh repo create --private, oppure -F private=true).")
+MOTIVO_TOKEN = ("Usa gh api, così il guardiano può leggere la richiesta: niente curl, wget, http o codice di un altro "
+                "linguaggio che scrivono su api.github.com, e mai gh auth token dentro un comando (la chiave di GitHub non si passa a mano).")
 MOTIVO_PR = ("Mai aprire una PR che parte da main: resta poi attaccata a ogni thread, anche dopo l'unione. "
              "Per portare main in sviluppo c'è tools/promozione_allinea.py; altrimenti parti da un ramo tuo.")
 # G86: le scorciatoie di gh, come quelle di git (git config alias.*)
@@ -300,7 +303,11 @@ _CAMPI_PROGETTO = {"default_branch", "name", "archived"}
 _CAMPI_VISIBILI = {"private", "visibility", "allow_forking"}
 _ESPONE_API = re.compile(_PROGETTO + r"/(?:pages(?:/.+)?|keys|hooks(?:/.+)?|collaborators/[^/]+|invitations/[^/]+|transfer|generate)$"
                          r"|(?:^|/)(?:teams?/[^/]+/repos/[^/]+/[^/]+|installations/[^/]+/repositories/[^/]+"
-                         r"|codespaces/[^/]+/publish)$", re.I)
+                         r"|codespaces/[^/]+/publish"
+                         # K99a: le chiavi e la posta dell'account, che aprono tutti i progetti; le persone di un'organizzazione
+                         r"|user/(?:keys|gpg_keys|ssh_signing_keys|emails)|org(?:s|anizations)/[^/]+/(?:invitations|(?:memberships|outside_collaborators)/[^/]+)"
+                         r"|teams?/[^/]+/member(?:ship)?s/[^/]+)$", re.I)
+_NUOVO_API = re.compile(r"(?:^|/)(?P<di>user|org(?:s|anizations)/[^/]+)/repos$", re.I)  # K99a: qui nasce un progetto
 _ESPONE_GRAPHQL = re.compile(r"visibility|updateTeamsRepository|cloneTemplateRepository", re.I)
 _GRAPHQL_VIETATE = re.compile(r"\b(deleteRef|updateRefs?|deleteRepository|updateBranchProtectionRule"
                               r"|deleteBranchProtectionRule)\b", re.I)
@@ -607,6 +614,8 @@ def _espone_il_progetto(parole):
         return False
     if parole[1] == "repo":
         return _gh_repo_espone([p.split("=", 1)[0].lower() for p in parole[2:]])
+    if parole[1] in ("ssh-key", "gpg-key"):  # K99a: una chiave dell'account apre tutti i progetti
+        return "add" in parole[2:]
     if parole[1] != "api":
         return False
     metodo, campi, _, indirizzi = _richiesta_api(parole[2:])
@@ -648,11 +657,10 @@ def _curl_scrive(argomenti):
     """`curl -X DELETE`, `-sSX PATCH`, `--request=PUT`, `-d`, `--data…`, `--json`, `-F`, `--form…`, `-T`, `-K`."""
     for i, parola in enumerate(argomenti):
         prossima = argomenti[i + 1] if i + 1 < len(argomenti) else ""
-        if parola == "--request" and _metodo_scrive(prossima):
+        parola = parola.replace("--expand-", "--", 1)  # K99a: `--expand-data` è `--data`; e curl capisce i nomi accorciati
+        if _inizio_di(parola, "--request", "--req") and _metodo_scrive(parola.split("=", 1)[1] if "=" in parola else prossima):
             return True
-        if parola.startswith("--request=") and _metodo_scrive(parola.split("=", 1)[1]):
-            return True
-        if parola.startswith(("--data", "--json", "--form", "--upload-file", "--config")):
+        if parola.startswith(("--dat", "--js", "--form", "--up", "--conf")):
             return True
         if parola.startswith("-") and not parola.startswith("--"):
             lettere = parola[1:]
@@ -666,11 +674,9 @@ def _wget_scrive(argomenti):
     """`wget --method=DELETE`, `--method DELETE`, `--post-data`, `--post-file`, `--body-data`, `--body-file`, `-e`."""
     for i, parola in enumerate(argomenti):
         prossima = argomenti[i + 1] if i + 1 < len(argomenti) else ""
-        if parola == "--method" and _metodo_scrive(prossima):
-            return True
-        if parola.startswith("--method=") and _metodo_scrive(parola.split("=", 1)[1]):
-            return True
-        if parola.startswith(("--post-", "--body-", "--execute", "-e")):
+        if _inizio_di(parola, "--method", "--me") and _metodo_scrive(parola.split("=", 1)[1] if "=" in parola else prossima):
+            return True  # K99a: wget capisce i nomi accorciati
+        if parola.startswith(("--post-", "--body-", "--exe", "--conf", "-e")):
             return True
     return False
 
@@ -737,6 +743,44 @@ def _opzione_gh(parola, prossima):
     return None, parola, "", 1
 
 
+# K99a: lettere corte di `gh api` che sono interruttori, con il loro valore: in `-i=t` la `t` non è un'opzione
+_INTERRUTTORE_CON_VALORE = re.compile(rf"(-[^-={_LETTERE_CON_VALORE}]+)=.+", re.S)
+
+
+# i comandi veri di gh (`gh help reference`) che cambiano qualcosa: solo per questi vale la lettura qui sotto
+_GH_CONOSCIUTI = {"api", "alias", "attestation", "auth", "cache", "codespace", "cs", "config", "extension", "extensions", "ext", "gist",
+                  "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo", "rs", "ruleset", "run", "secret", "ssh-key",
+                  "variable", "workflow"}
+
+
+def _porta_via_la_parola_dopo(opzione):
+    return "=" not in opzione and (opzione.startswith("--") or len(opzione) == 2)
+
+
+def _gh_come_lo_legge(parole):
+    """K99a: le parole di un comando di gh come le mette in fila gh: prima il nome del comando, poi le opzioni scritte davanti o in
+    mezzo (`gh --help=false repo edit`, `gh -X PUT api …`: gh le dà al comando). Per trovare il nome gh crede che un'opzione
+    senza `=` (una lunga, o una lettera sola) si porti via la parola dopo. Questa lettura si aggiunge a quella com'è scritto."""
+    if not parole or os.path.basename(parole[0]).lower() != "gh":
+        return parole
+    nomi, davanti, i = [], [], 1
+    while i < len(parole) and len(nomi) < 2 and parole[i] != "--":
+        parola, i = parole[i], i + 1
+        if parola and not parola.startswith("-"):
+            nomi.append(parola)
+            if not _gh_famiglia(parola):
+                break
+            continue
+        davanti.append(parola)
+        if _porta_via_la_parola_dopo(parola):
+            davanti += parole[i:i + 1]
+            i += 1
+    if not nomi or nomi[0] not in _GH_CONOSCIUTI:  # `$PY -m unittest tests $X`: `$PY` non si legge, ma non è gh
+        return parole
+    lette = [parole[0], *nomi, *davanti, *parole[i:]]
+    return [_INTERRUTTORE_CON_VALORE.sub(r"\1", p) for p in lette] if nomi == ["api"] else lette
+
+
 def _richiesta_api(argomenti):
     """`gh api …`: (metodo in maiuscolo, campi [(opzione, testo)], c'è --input, indirizzi). Senza metodo scritto gh
     usa POST se ci sono campi o --input, altrimenti GET. Gli indirizzi sono tutte le parole che non sono opzioni né
@@ -757,6 +801,7 @@ def _richiesta_api(argomenti):
         elif tipo == "ingresso":
             ingresso = True
         i += passi
+    indirizzi += [posixpath.normpath(a) for a in indirizzi if "/." in a]  # K99a: `repos/a/b/x/..` e `repos/a/b/.`, nel dubbio, sono `repos/a/b`
     if metodo is None:
         metodo = "POST" if campi or ingresso else "GET"
     return metodo.strip().upper(), campi, ingresso, indirizzi
@@ -996,8 +1041,28 @@ def _spezzata_da(parole, programmi=None):
     """G85: dopo la parola `git` o `gh` (`parole[0]`), una variabile che la shell spezza dove conta. G96: con
     `programmi` si dice quale programma può essere `parole[0]` (tutti e due, se arriva da un testo)."""
     programmi = programmi or (os.path.basename(_senza_virgolette(parole[0])).lower(),)
-    return any(_opzioni_git_spezzate(parole[1:]) if programma == "git" else _progetto_gh_spezzato(parole[1:])
+    return any(_opzioni_git_spezzate(parole[1:]) if programma == "git" else
+               _progetto_gh_spezzato(parole[1:]) or _valore_gh_spezzato(parole[1:])
                for programma in programmi)
+
+
+def _valore_gh_spezzato(parole):
+    """K99a: `gh api -X PATCH repos/a/b -f description=$D`: senza virgolette il valore può portare con sé un'altra opzione. Conta
+    dove un'opzione in più fa danni (vedi `_delicato`) e in `gh repo create`; non in graphql, e nell'indirizzo solo se ci sono dei
+    campi: `gh api repos/$R` si usa ogni giorno."""
+    parole = list(itertools.takewhile(lambda p: p not in _FINE_COMANDO, parole))
+    spezzate = {_senza_virgolette(p) for p in parole if re.search("[$`(]", p) and _si_spezza(p)}
+    if not spezzate:
+        return False
+    lette = _gh_come_lo_legge(["gh", *map(_senza_virgolette, parole)])[1:]
+    if lette[:1] != ["api"]:
+        return lette[:2] in (["repo", "create"], ["repo", "new"])
+    _, campi, _, indirizzi = _richiesta_api(lette[1:])
+    if any(map(_GRAPHQL_API.search, indirizzi)):
+        return False
+    nell_indirizzo = {p for p in spezzate if _percorso_pulito(_indirizzo_api(p)) in indirizzi}
+    return bool(nell_indirizzo and campi) or any(  # con dei campi era già fermo: `-X GET` da solo non basta a liberarlo
+        p in spezzate - nell_indirizzo and _delicato(lette[:i + 1], lette[i + 1:]) for i, p in enumerate(lette))
 
 
 def _programmi_possibili(parola):
@@ -1287,7 +1352,8 @@ def _segmento(parole, ramo, ramo_di):
     if motivo_api:
         return ("blocca", motivo_api)
     if not parole or parole[0] != "git":
-        return None
+        lette = _gh_come_lo_legge(parole)  # K99a: un comando di gh si giudica anche come lo legge gh
+        return _segmento(lette, ramo, ramo_di) if lette != parole else None
     resto, valori, ricomposta = parole[1:], [], False
     while resto and resto[0].startswith("-"):  # git -C cartella ...
         if resto[0] == "-C" and len(resto) > 1 and ramo_di:
@@ -2703,6 +2769,29 @@ def _codice_vietato(argomenti, testi, dove):
     return None
 
 
+_API_NEL_CODICE = re.compile(r"api\.github\.com", re.I)
+# un modo di scrivere: il metodo come testo, la funzione che porta il suo nome, un corpo passato alla funzione
+_SCRIVE_NEL_CODICE = re.compile(r"[\"'](?:PATCH|PUT|POST|DELETE)[\"']|\b(?:PATCH|PUT|POST|DELETE)\s*=>|\.(?:patch|put|post|delete)\s*\("
+                                r"|HTTP::(?:Patch|Put|Post|Delete)\b|[(,{]\s*[\"']?(?:data|json|body|content)[\"']?\s*[=:](?!=)", re.I)
+
+
+def _codice_a_github(nome, argomenti, testi):
+    """K99a: un altro linguaggio che scrive su api.github.com senza passare da gh (`python3 -c`, `node -e`, un testo `<<E`)."""
+    codice = "\n".join((*argomenti, *testi)) if _INTERPRETE.fullmatch(nome) or _ALTRI_LINGUAGGI.fullmatch(nome) else ""
+    return MOTIVO_TOKEN if _API_NEL_CODICE.search(codice) and _SCRIVE_NEL_CODICE.search(codice) else None
+
+
+def _motivo_dall_ingresso(nome, argomenti, segmento):
+    """K99a: `… | http api.github.com/x`: httpie manda quello che riceve dalla barra, da `<` o da `<<E`, e il metodo diventa POST.
+    `unbuffer gh repo edit` dà un terminale a gh, che fa le domande."""
+    if nome == "unbuffer":
+        return MOTIVO_PUBBLICO if _SENZA_OPZIONI.search(" ".join(argomenti)) else None
+    riceve = segmento["da_pipe"] or segmento["ingressi"] or segmento["letti"] or segmento["testo_incorporato"]
+    legge = {"--ignore-stdin", "-I", "GET", "HEAD"} & set(argomenti)
+    scrive = nome in ("http", "https", "xh", "xhs") and riceve and not legge
+    return MOTIVO_TOKEN if scrive and any("github" in _indirizzo_api(p).lower() for p in argomenti) else None
+
+
 def _bersagli(nome, argomenti):
     """I file che il comando scrive (impostazioni e ganci) e quelli che tocca soltanto (solo ganci)."""
     nomi = [p for p in argomenti if not p.startswith("-")]
@@ -2923,6 +3012,23 @@ def _giudica_git(argomenti, da_xargs, stella_nuda=True):
     return None
 
 
+def _gh_oscuro(argomenti, da_xargs, continua=False):
+    """K99a: un comando di gh con un pezzo che il guardiano non sa leggere, com'è scritto e come lo legge gh: il motivo, o None."""
+    lette = _gh_come_lo_legge(["gh", *argomenti])[1:]
+    for letti in [argomenti] if lette == argomenti else [argomenti, lette]:
+        motivo = (None if continua else _manca_privato(letti, da_xargs)) or _giudica_gh(letti, da_xargs)
+        if motivo:
+            return motivo
+    return None
+
+
+def _manca_privato(argomenti, da_xargs):
+    """K99a: un progetto che nasce senza che si legga `--private` (o `private=true`): il motivo, o None."""
+    if argomenti[:1] == ["repo"]:
+        return MOTIVO_CHIARO if _repo_con_una_parola_oscura(argomenti, da_xargs) else None
+    return MOTIVO_PUBBLICO if argomenti[:1] == ["api"] and _nasce_aperto(argomenti) else None
+
+
 def _giudica_gh(argomenti, da_xargs):
     """K67: `gh api` che scrive (un metodo diverso da GET, o dei campi) verso un indirizzo che non si sa leggere. G77: anche un
     `gh repo edit` con un pezzo che non si legge, o un campo del progetto senza il nome in chiaro: può essere la visibilità.
@@ -2932,6 +3038,8 @@ def _giudica_gh(argomenti, da_xargs):
         return MOTIVO_CHIARO
     if not argomenti or argomenti[0] != "api":
         return None
+    if _una_parola_di_troppo(argomenti, da_xargs):
+        return MOTIVO_CHIARO
     metodo, campi, indirizzo, i = "GET", False, None, 1
     while i < len(argomenti):
         parola = argomenti[i]
@@ -2949,7 +3057,9 @@ def _giudica_gh(argomenti, da_xargs):
             indirizzo = parola
         i += 1
     metodo_letto, campi_letti, _, indirizzi = _richiesta_api(argomenti[1:])
-    if metodo.upper() == "GET" and not campi and not _scrive(metodo_letto):
+    # K99a: con `-X GET` scritto anche i campi sono una lettura (`-f state=open`); dalla barra può arrivare un altro metodo
+    lettura = not campi or (campi_letti and not da_xargs)
+    if metodo.upper() == "GET" and lettura and not _scrive(metodo_letto):
         return None
     pezzi = [metodo, metodo_letto, *(re.sub(r"\{(?:owner|repo)\}", "", a) for a in (indirizzo or "", *indirizzi[:1]))]
     oscuro = da_xargs or any(map(_DINAMICO.search, pezzi)) or _campo_oscuro(campi_letti, indirizzi)
@@ -2961,9 +3071,96 @@ _OPZIONE_OSCURA = re.compile(r"[$`{]|^-.*[*?\[]")
 
 
 def _campo_oscuro(campi, indirizzi):
-    """G77: un campo mandato al progetto con il nome che non si legge (`-f "$X"`, `-f "$X=false"`)."""
-    return (any(map(_PROGETTO_API.search, indirizzi))
+    """G77: un campo mandato al progetto (K99a: o a uno che nasce) con il nome che non si legge (`-f "$X"`, `-f "$X=false"`)."""
+    return (any(_PROGETTO_API.search(a) or _NUOVO_API.search(a) for a in indirizzi)
             and any(_DINAMICO.search(_chiave_del_campo(testo)) for _, testo in campi))
+
+
+def _nasce_aperto(argomenti):
+    """K99a: `gh api user/repos` crea un progetto, e per GitHub è pubblico se non c'è scritto che è privato. Con `--input` non si
+    sa. In un'organizzazione vale anche `visibility=private`."""
+    metodo, campi, ingresso, indirizzi = _richiesta_api(argomenti[1:])
+    nuovo = next(filter(None, map(_NUOVO_API.search, indirizzi)), None)
+    if not nuovo or metodo == "DELETE" or not _scrive(metodo):
+        return False
+    detti = {(_chiave_del_campo(testo), testo.partition("=")[2]) for _, testo in campi}
+    chiusi = {("private", "true"), *([] if nuovo["di"].lower() == "user" else [("visibility", "private")])}
+    aperti = {(chiave, valore) for chiave, valore in detti if chiave in _CAMPI_VISIBILI} - chiusi
+    return bool(ingresso or aperti or not detti & chiusi)
+
+
+# K99a: al posto di una parola che non si legge ci possono essere queste: chi le ha accanto resta libero?
+_PEGGIO = ("-X", "PATCH", "-f", "private=false", "-f", "query=mutation visibility")
+
+
+def _delicato(prima, dopo):
+    """K99a: `gh api` con delle opzioni in più fra le parole di `prima` e quelle di `dopo` può fare danni? Dipende dall'indirizzo: il
+    progetto, le sue chiavi, i rami principali, … Un pezzo che non si legge può essere un nome, un progetto o tutto l'indirizzo."""
+    letture = [[re.sub(rf"^(?:{_PEZZO_DINAMICO.pattern})", "repos/a/b", p) for p in pezzo] for pezzo in (prima, dopo)]
+    return any(_segmento(["gh", *(_PEZZO_DINAMICO.sub(valore, p) for p in davanti), *_PEGGIO,
+                          *(_PEZZO_DINAMICO.sub(valore, p) for p in dietro)], None, None)
+               for valore in ("x", "a/b", "3") for davanti, dietro in ((prima, dopo), letture))
+
+
+_LETTERA_OSCURA = re.compile(rf"-[^-={_LETTERE_CON_VALORE}]*[$`]")  # `-$X`, `-i$X`: la lettera che non si legge
+
+
+def _parole_di_gh_api(argomenti):
+    """K99a: dove stanno, in un comando `gh api`, gli indirizzi e le opzioni con il nome che non si legge (`--$X`, `-$X`)."""
+    posti, oscure, i = [], [], 1
+    while i < len(argomenti):
+        parola, passi = argomenti[i], 1
+        if not parola.startswith("-") or parola == "-":
+            posti.append(i)
+        elif _LETTERA_OSCURA.match(parola):
+            oscure.append(i)
+        else:
+            tipo, nome, _, passi = _opzione_gh(parola, "")
+            oscure += [i] if tipo is None and _OPZIONE_OSCURA.search(nome) else []
+        i += passi
+    return posti, oscure
+
+
+def _una_parola_di_troppo(argomenti, da_xargs):
+    """K99a: `gh api` vuole un indirizzo solo. Una seconda parola che non si legge (`$X`), un'opzione con il nome che non si legge
+    o quello che `xargs` aggiunge in fondo può essere un'opzione: fermo se lì può fare danni."""
+    posti, oscure = _parole_di_gh_api(argomenti)
+    graphql = any(_GRAPHQL_API.search(argomenti[posto]) for posto in posti)
+    if len(posti) == 2 or (posti[2:] and not graphql):  # tagliata a ogni spazio, una domanda ha tante parole con il `$`
+        si_apre = re.compile(r"^[$`]" if graphql else r"[$`]")  # una graffa la allarga un'altra lettura
+        oscure += [posto for posto in posti if si_apre.search(argomenti[posto])]
+    if posti and _in_fondo(argomenti, da_xargs):
+        oscure.append(len(argomenti))
+    return len(oscure) > 20 or any(_delicato(argomenti[:posto], argomenti[posto + 1:]) for posto in oscure)
+
+
+def _in_fondo(argomenti, da_xargs):
+    """K99a: `xargs` aggiunge le sue parole in fondo, se non c'è scritto dove metterle (`-I{}`)."""
+    return da_xargs and not any("$__xargs__" in p or "{}" in p for p in argomenti)
+
+
+# K99a: le opzioni di `gh repo create` e `gh repo deploy-key` che prendono un valore
+_REPO_CON_VALORE = ("-d", "--description", "-g", "--gitignore", "-h", "--homepage", "-l", "--license", "-r", "--remote", "-s", "--source",
+                    "-t", "--team", "--title", "-p", "--template", "-R", "--repo")
+
+
+def _repo_con_una_parola_oscura(argomenti, da_xargs):
+    """K99a: in `gh repo create` una parola che non si legge può essere `--public`: libera solo se è il nome, l'unico, e c'è scritto
+    `--private`. In `gh repo deploy-key` il gesto (`add`, `list`) deve essere scritto."""
+    nomi, opzioni, i = [], [], 2
+    while i < len(argomenti):
+        elenco = opzioni if argomenti[i].startswith("-") else nomi
+        elenco.append(argomenti[i])
+        i += 2 if argomenti[i] in _REPO_CON_VALORE else 1
+    arriva = _in_fondo(argomenti, da_xargs)
+    if argomenti[1:2] == ["deploy-key"]:
+        return any(map(_OPZIONE_OSCURA.search, nomi[:1])) or (arriva and not nomi)
+    if argomenti[1:2] not in (["create"], ["new"]):
+        return False
+    corte = f"-[{''.join(o[1] for o in _REPO_CON_VALORE if len(o) == 2)}]"
+    oscure = any(_OPZIONE_OSCURA.search(o.split("=", 1)[0]) and not re.match(corte, o) for o in opzioni)
+    solo_il_nome = "--private" in opzioni and len(nomi) == 1
+    return bool(arriva or oscure or (any(map(_OPZIONE_OSCURA.search, nomi)) and not solo_il_nome))
 
 
 def _primo_fermo(comandi, stato, profondita):
@@ -3343,6 +3540,7 @@ def _cancella_senza_nomi(nome, argomenti, segmento, stato):
 def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
     """Codice in riga, file scritti o toccati, invii e `gh api` che non si sanno leggere: il motivo, o None."""
     motivo = _codice_vietato(argomenti, testi, stato["dove"]) if _INTERPRETE.fullmatch(nome) or nome == "expect" else None
+    motivo = motivo or _codice_a_github(nome, argomenti, testi)
     scritti, toccati = _bersagli(nome, argomenti)
     for bersaglio, config in [*((b, True) for b in scritti), *((b, False) for b in toccati)]:
         motivo = motivo or _giudica_file(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
@@ -3354,7 +3552,7 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
         motivo = motivo or _giudica_git(argomenti, da_xargs, stato.get("stella_nuda", True))
         motivo = motivo or _rimette_i_ganci(argomenti, stato, da_xargs)
     elif nome == "gh":
-        motivo = motivo or _giudica_gh(argomenti, da_xargs)
+        motivo = motivo or _gh_oscuro(argomenti, da_xargs, stato.get("continua", False))
     return motivo
 
 
@@ -3536,16 +3734,26 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
         risultato = risultato or _giudica_pulito({**_nuovo_segmento(False), "parole": lanciato}, stato,
                                                  profondita + 1, True)
     if risultato or nome in ("xargs", "find"):
-        return risultato
+        return risultato or _con_la_barra(nome, argomenti, segmento, stato)
     motivo = _motivo_del_comando(nome, argomenti, testi, stato, da_xargs)
     if motivo:
         return ("blocca", motivo)
     return _giudica_il_sottocomando(parole[0], argomenti, segmento, stato)
 
 
+def _con_la_barra(nome, argomenti, segmento, stato):
+    """K99a: `echo '-X PATCH repos/a/b …' | xargs gh api`: il comando di gh con in fondo le parole che `xargs` riceve, se si leggono."""
+    arriva = _stampa(stato["prima"]) if nome == "xargs" and segmento["da_pipe"] else None
+    lanciati = [c for c in _comandi_lanciati(nome, argomenti) if _nome_del_programma(c) == "gh"] if arriva else []
+    return next(filter(None, (_segmento([*c, *arriva.split()], stato["ramo"], stato["ramo_di"]) for c in lanciati)), None)
+
+
 def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
     """L'ultimo passo di `_giudica_dal_nome`: il nome del comando dopo git o gh. G59: se arriva da un testo, è fermo."""
     nome = os.path.basename(programma).lower()
+    motivo = _motivo_dall_ingresso(nome, argomenti, segmento)
+    if motivo:
+        return ("blocca", motivo)
     if _ignoto_davvero(_nome_del_comando_ignoto(programma, argomenti), segmento, stato):
         return ("blocca", MOTIVO_GIT_SENZA_NOME if nome in _SORVEGLIATI else MOTIVO_NOME_DA_TESTO)
     if nome == "git":  # `git PUSH`: git sul Mac accetta anche il sottocomando in maiuscolo
@@ -4630,6 +4838,7 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         segmenti = _segmenti(_fino_all_apice_aperto(testo))  # G80a: le righe prima di quell'apice la shell le lancia
     _ricorda_le_virgolette(testo, stato)
     _segna_le_aperte(testo, stato)
+    stato["continua"] = _RIGA_CHE_CONTINUA.search(testo) is not None
     if "scritti" in stato:
         _ricorda_i_valori(testo, segmenti, stato)
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo
@@ -4651,6 +4860,9 @@ def _decidi_annidati(testo, dentro, stato, profondita):
 # G89: la barra rovescia a fine riga (anche con il ritorno del carrello davanti all'a capo) fa incollare le righe;
 # dentro un codice in riga (`os.system('gi\\\nt …')`) la stessa cosa è scritta a lettere: `\\` e poi `\n` (o `\r\n`)
 _CONTINUA = re.compile(r"\\\r?\n|\\\\(?:\\r)?\\n")
+# K99a: una riga che continua sotto: la lettura con le righe com'erano vede solo l'inizio del comando, e a dire che cosa manca
+# (`-F private=true`) è quella con le righe incollate, che c'è sempre
+_RIGA_CHE_CONTINUA = re.compile(r"(?<!\\)(?:\\\\){0,9}\\\r?\n")
 
 
 def _righe_incollate(comando):
@@ -5335,9 +5547,68 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     # più, e `ai/x{:main,}` letto da una shell diventa due invii, uno dei quali va in main
     if _invio_da_allargare(pulito, dentro=True):
         return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_CHIARO)
-    if vietati:
+    if vietati or _gh_nel_testo(testi):
         return ("blocca", MOTIVO_RETE_MAIN if nel_ramo else MOTIVO_RETE)
     return _giudica_nel_codice(testi, ramo, ramo_di)  # G59
+
+
+# K99a: in un codice, il pezzo dell'indirizzo che arriva da una variabile: `repos/{r}`, `repos/%s`, `'repos/' + r + ' -f …'`
+_PEZZO_DEL_CODICE = re.compile(r"\{[^{}\s]*\}|%[sd]|(?<=repos/)(?:\s*\+\s*[\w.\[\]]+(?:\s*\+)?)?(?=\s|$)")
+_PROGETTO_DEL_CODICE = re.compile(r"(?<=repos/)(?:\{[^{}\s]*\}|%s|(?:\s*\+\s*[\w.\[\]]+(?:\s*\+)?)?(?=\s|$))")
+_INIZIO_DEL_CODICE = re.compile(r"(?<=\s)(?:\{[^{}\s]*\}|%s)(?=/)")  # `{indirizzo}/collaborators/x`
+_LETTERA_DAVANTI = re.compile(r"(?<![^\s(\[{,=+:])[fFrRbB]{1,2}(?=[\"'])")  # in Python: `f"gh api repos/{r}"`; non la `f` di `'-f'`
+_FRA_DUE_PAROLE = re.compile(r"[\"']\s*,\s*[\[(]?\s*[\"']")  # `['gh', 'repo', 'edit']`: un comando scritto come elenco
+# in quell'elenco una parola senza virgolette è una variabile: `['gh', 'repo', 'edit', r, …]` è `gh repo edit "$r" …`
+_NOME_DI_VARIABILE = r"([A-Za-z_]\w*)(?:\.\w+|\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])*"  # `r`, `args.r`, `c['r']`, `str(r)`
+_VARIABILE_IN_ELENCO = re.compile(rf"(?<=,)\s*\*?{_NOME_DI_VARIABILE}\s*(?=[,\])])")
+_PEZZI_SOMMATI = re.compile(rf"[\"']\s*\+\s*{_NOME_DI_VARIABILE}(?:\s*\+\s*[\"'])?")  # `'repos/' + r + '/keys'`
+_SOMMA_DAVANTI = re.compile(rf"(?<=,)\s*{_NOME_DI_VARIABILE}\s*\+\s*[\"']")  # `o + '/' + n`
+# `'repos/{}'.format(r)`, `'repos/%s' % r`; davanti c'è la virgoletta che chiude, non quella che apre (`'%s/x'`)
+_RIEMPITO = re.compile(r"(?<=[^\s,(\[=+][\"'])(?:(?:\.format|\s*%\s*)\((?:[^()]|\([^()]*\))*\)|\s*%\s*[A-Za-z_][\w.]*)")
+_VIRGOLA_IN_FONDO = re.compile(r",(?=\s*[\])])")  # `[…, '--method=GET',]`
+_NOTA_NEL_CODICE = re.compile(r"(?<=,)[ \t]*#(?!\{)[^\n]*")  # `'PATCH',  # cambia`
+_ALTRO_ARGOMENTO = re.compile(r"(?<=[\"']),(?=\s*\w+=)")  # `run('gh …/merge', shell=True)`: la virgola non è del comando
+_FINE_ELENCO = re.compile(r"\]\s*[,)]|\)\s*(?:\)|,(?=\s*\w+=))")  # `['gh', …], check=True`: quello che segue non è del comando
+_MODELLO_DI_NODE = re.compile(r"`([^`]*)`")  # in node: `repos/${r}`
+# i programmi che danno un terminale a un altro: lì `gh repo edit` senza opzioni fa le domande, e una è chi vede il progetto
+_FINTO_TERMINALE = re.compile(r"(?:^|[\s/(])(?:script|expect|spawn|unbuffer|tmux|screen)(?=\s)|\bpty\.|pexpect", re.I)
+_SENZA_OPZIONI = re.compile(r"gh\s+repo\s+(?:edit|create|new)\b(?![^;&|\n]*\s-)", re.I)
+
+
+def _elenco_disteso(testo):
+    """K99a: `['gh', 'repo', 'edit', r, '-x']` scritto come lo vedrebbe la shell: `gh repo edit $r -x`. Una barra dentro una parola
+    (`'.[] | .name'`) non divide il comando."""
+    elenco = _MODELLO_DI_NODE.sub(lambda trovato: '"' + trovato.group(1).replace("${", "{") + '"', testo)
+    if not _FRA_DUE_PAROLE.search(elenco):
+        return testo
+    elenco = _RIEMPITO.sub("", _VIRGOLA_IN_FONDO.sub("", _NOTA_NEL_CODICE.sub("", elenco))).replace("#{", "{").replace("|", " ")
+    elenco = _PEZZI_SOMMATI.sub(r'{\1}"', _SOMMA_DAVANTI.sub(r'"{\1}', elenco))
+    return _FRA_DUE_PAROLE.sub(" ", _FINE_ELENCO.sub(" ; ", _VARIABILE_IN_ELENCO.sub(r'"$\1"', elenco)))
+
+
+def _gh_nel_testo(testi):
+    """K99a: un gh dentro un testo che può partire (`watch '…'`, `trap '…'`, il codice di un altro linguaggio), con i `$` ancora al
+    loro posto: tolti quelli, la rete qui sopra perde l'indirizzo. Vale anche per un comando scritto come elenco di parole."""
+    scritti = dict.fromkeys(_righe_incollate(t) for testo in testi for t in (testo, _dollaro_tradotto(testo)) if "gh" in t.lower())
+    scritti = (_ALTRO_ARGOMENTO.sub(" ", _LETTERA_DAVANTI.sub("", testo)) for testo in scritti)
+    puliti = dict.fromkeys(re.sub(r"[\"'\\]", "", t) for testo in scritti for t in (testo, _elenco_disteso(testo)))
+    terminali = ((testo, _FINTO_TERMINALE.search(testo)) for testo in puliti)
+    if any(trovato and _SENZA_OPZIONI.search(testo, trovato.end()) for testo, trovato in terminali):
+        return True
+    pezzi = dict.fromkeys(p for testo in puliti for p in _pezzi_git(re.sub(r"[()\[\]]", " ", testo)) if p[:2].lower() == "gh" and p[2:3].isspace())
+    return any(_gh_vietato_nel_testo(pezzo) for pezzo in pezzi)
+
+
+def _gh_vietato_nel_testo(pezzo):
+    """K99a: un comando di gh trovato in un testo: con le variabili della shell (`$R`), e con quelle del codice (`{r}`) al loro posto."""
+    if _gh_oscuro(_PEZZO_DEL_CODICE.sub("x", pezzo).split()[1:], False):
+        return True
+    # il progetto e gli altri pezzi hanno valori diversi: `repos/{r}/pulls/{n}/merge` è `repos/a/b/pulls/3/merge`
+    scritti = dict.fromkeys(_PEZZO_DEL_CODICE.sub("3", _PROGETTO_DEL_CODICE.sub(progetto, _INIZIO_DEL_CODICE.sub("repos/a/b", pezzo)))
+                            for progetto in ("a/b", "3"))
+    if "graphql" in pezzo:  # com'è: lì le graffe fanno parte della domanda
+        scritti[pezzo] = None
+    return any(_segmento(scritto.split(), None, None) for scritto in scritti)
 
 
 # K98c: un segno scritto a lettere dentro il codice di un altro linguaggio, anche dietro più barre: `\n`, `\t`, `\x0a`,
