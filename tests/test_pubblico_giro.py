@@ -516,8 +516,13 @@ class TestiTest(unittest.TestCase):
                          "~/progetti/mio-progetto x relay-privato")
         with mock.patch.object(giro, "CASA_UTENTE", CASA_MAC):
             self.assertEqual(giro.sostituisci("a", CASA_MAC + "/x"), "/Users/utente/x")
-        with mock.patch.object(giro, "CASA_UTENTE", CASA_LINUX):
-            self.assertEqual(giro.sostituisci("a", CASA_LINUX + "/x"), CASA_LINUX + "/x")
+        with mock.patch.object(giro, "CASA_UTENTE", CASA_LINUX):  # O05: anche su Linux, dove sta in /home
+            self.assertEqual(giro.sostituisci("a", f"cd {CASA_LINUX}/x && ls {CASA_LINUX}"), "cd /home/utente/x && ls /home/utente")
+            self.assertEqual(giro.sostituisci("a", CASA_LINUX + "na/x"), CASA_LINUX + "na/x")  # un altro nome, più lungo
+            self.assertEqual(list(giro.scanner.casi_nel_testo(giro.sostituisci("a", CASA_LINUX + "/x"), "a", [])), [])
+            self.assertEqual([c[0] for c in giro.scanner.casi_nel_testo(CASA_LINUX + "/x", "a", [])], ["cartella-utente"])
+        with mock.patch.object(giro, "CASA_UTENTE", "/root"):
+            self.assertEqual(giro.sostituisci("a", "/root/x"), "/root/x")
         self.assertEqual(giro.sostituisci("a", "Ciao Cognomefinto", [("cognomefinto", "Utente")]), "Ciao Utente")
 
 

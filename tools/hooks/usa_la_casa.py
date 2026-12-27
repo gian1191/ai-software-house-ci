@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Hook PreToolUse (Edit, Write, NotebookEdit, Agent): il codice lo scrive la casa, i modelli non si cambiano; Agent chiede conferma."""
+import ast
+import fnmatch
+import functools
 import os
+import pkgutil
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -14,13 +19,22 @@ STRUMENTI_AGENTI = ("Agent", "Task")
 FOGLIO_ESEMPIO = "house-config.example.json"
 COME_CAMBIARLO = ("una sessione non lo cambia da sola. "
                   "Leggerlo si può. Se serve cambiarlo, chiedi prima il sì a Titolare: poi il nome va dichiarato in "
-                  ".claude/collegamento-minimo.txt, con la data del suo sì, e tolto a lavoro finito.")
+                  ".claude/collegamento-minimo.txt, con la data del suo sì; a lavoro finito la riga si spegne con «# » davanti.")
 MOTIVO_ESEMPIO = "Da house-config.example.json la casa copia il foglio dei progetti nuovi: " + COME_CAMBIARLO
 # K98a: nemmeno questi sono codice, ma diventano comandi che partono da soli: in ogni progetto nuovo, o sul Mac.
 CARTELLA_MODELLI = "templates/progetto_nuovo"
 FINALE_LAVORI = ".plist.esempio"
 MOTIVO_MODELLI = "Da questo modello nascono le impostazioni di Claude o i controlli di ogni progetto nuovo: " + COME_CAMBIARLO
 MOTIVO_LAVORI = "Da questo modello nasce un lavoro che il Mac lancia da solo: " + COME_CAMBIARLO
+
+# K99d: l'elenco grande dei file protetti della casa vale prima delle eccezioni qui sopra.
+ELENCO_GRANDE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workspace.py")
+SEGNO_DELLA_CASA = "tools/hooks/usa_la_casa.py"  # una cartella con questo file è una copia della casa
+# Il solo file dell'elenco che resta libero: è qui che una sessione si dichiara. Che cosa ci ha scritto si vede nella richiesta.
+FOGLIO_PERMESSI = ".claude/collegamento-minimo.txt"
+FINALI_PYTHON = (".py", ".pyc", ".so", ".*.so", "/__init__.*")  # i file che Python può caricare per uno stesso nome
+MOTIVO_ELENCO = "Questo è un file protetto della casa: " + COME_CAMBIARLO
+MOTIVO_ILLEGGIBILE = "Non riesco a leggere l'elenco dei file protetti in tools/workspace.py: finché non torna, " + COME_CAMBIARLO
 
 
 def _in_cartella(percorso, cartella):
@@ -43,6 +57,67 @@ def _modello(percorso):
     if _in_cartella(piatto, CARTELLA_MODELLI):
         return MOTIVO_MODELLI
     return MOTIVO_LAVORI if nome.endswith(FINALE_LAVORI) else None
+
+
+def _moduli_di_python():
+    """I nomi dei moduli che Python ha già. Il 3.9 del Mac non ne ha l'elenco: si guarda quali ha sul disco."""
+    dove = os.path.dirname(os.__file__)
+    return getattr(sys, "stdlib_module_names", None) or {
+        *sys.builtin_module_names, *(modulo.name for modulo in pkgutil.iter_modules([dove, os.path.join(dove, "lib-dynload")]))}
+
+
+@functools.lru_cache(maxsize=None)
+def _elenco_grande(file):
+    """DEFAULT_PROTECTED di tools/workspace.py, in minuscolo: ogni modello, con il pezzo prima del suo primo jolly. Si legge come
+    testo: il Python del Mac non può caricare quel programma. Che sia lo stesso elenco lo controlla
+    tests/test_collegamento_minimo_pulito.py."""
+    with open(file, encoding="utf-8") as aperto:
+        return _elenco_dal_testo(aperto.read())
+
+
+def _elenco_dal_testo(testo):
+    """L'elenco grande scritto in un `tools/workspace.py`: quello sul disco, o quello di un altro salvataggio (K99c)."""
+    pezzo = testo[testo.index("\nDEFAULT_PROTECTED = ["):testo.index("\nECCEZIONI_PROTETTI")]
+    voci = {nodo.targets[0].id: nodo.value for nodo in ast.parse(pezzo).body if isinstance(nodo, ast.Assign)}
+    scritti = [voce.value for voce in voci["DEFAULT_PROTECTED"].elts if isinstance(voce, ast.Constant)]
+    programmi = max((nodo.value for nodo in ast.walk(voci["PROGRAMMI_DEI_GUARDIANI"]) if isinstance(nodo, ast.Constant)), key=len)
+    nomi = {*_moduli_di_python(), *ast.literal_eval(voci["NOMI_RISERVATI_IN_CIMA"]), *(f"tools/{nome}" for nome in programmi.split()),
+            *(modello[:-3] for modello in scritti if modello.endswith(".py"))}
+    modelli = {modello.casefold() for modello in (*scritti, *(nome + finale for nome in nomi for finale in FINALI_PYTHON))}
+    return {modello: re.split(r"[*?[]", modello, maxsplit=1)[0] for modello in modelli}
+
+
+def _nell_elenco(nome, elenco=None):
+    """Vero se la casa protegge quel file: `nome` parte dalla cima del progetto. Stessa risposta di `workspace.check_path`."""
+    piatto = nome.casefold()
+    return ".git" in piatto.split("/") or any(
+        (piatto + "/").startswith(inizio) and fnmatch.filter((piatto, piatto + "/"), modello)
+        for modello, inizio in (elenco or _elenco_grande(ELENCO_GRANDE)).items())
+
+
+def _nella_casa(percorso):
+    """(cima, nome dalla cima) per ogni copia della casa che contiene il file. L'ultima è la prima che ha anche il suo `.git`:
+    una cartella di lavoro ha il suo foglio dei permessi, quello della casa che la contiene non conta."""
+    cima, sopra = percorso, os.path.dirname(percorso)
+    while sopra != cima:
+        cima, sopra = sopra, os.path.dirname(sopra)
+        if os.path.isfile(os.path.join(cima, SEGNO_DELLA_CASA)):
+            yield cima, os.path.relpath(percorso, cima)
+            if os.path.lexists(os.path.join(cima, ".git")):
+                return
+
+
+def _protetto(percorso):
+    """Il motivo per cui un file della casa non si scrive, se è nell'elenco grande e nessuno l'ha dichiarato. Il nome dichiarato si
+    cerca dalla cima del progetto in giù: il nome di una cartella che sta sopra non vale per i file protetti."""
+    for cima, nome in _nella_casa(percorso):
+        try:
+            motivo = _nell_elenco(nome) and (_modello(nome) or MOTIVO_ELENCO)
+        except Exception:  # l'elenco non c'è o è scritto in un modo nuovo: nel dubbio ogni file chiede il permesso
+            motivo = MOTIVO_ILLEGGIBILE
+        if motivo and nome != FOGLIO_PERMESSI and not any(_dichiarato(nome, d) for d in _leggi_dichiarati(cima)):
+            return motivo
+    return None
 
 
 def decidi(nome_strumento, percorso, dichiarati):
@@ -71,6 +146,12 @@ def _leggi_dichiarati(cwd):
             return [riga.strip() for riga in f if riga.strip() and not riga.strip().startswith("#")]
     except Exception:
         return []
+
+
+def _spenti(righe):
+    """I file nelle righe spente di un foglio dei permessi: `# tools/x.py`, `# tools/x.py · permesso chiuso …`. Una frase non conta."""
+    parole = [riga.strip().lstrip("#").split() for riga in righe if riga.strip().startswith("#")]
+    return [scritte[0] for scritte in parole if scritte and scritte[1:2] in ([], ["·"])]
 
 
 def _radice_del_file(percorso):
@@ -102,6 +183,9 @@ def da_evento(evento):
 
 
 def _giudica(nome_strumento, percorso, cwd):
+    motivo = percorso and nome_strumento not in STRUMENTI_AGENTI and _protetto(os.path.abspath(os.path.join(cwd, percorso)))
+    if motivo:
+        return ("blocca", motivo)
     radice = (percorso and os.path.isabs(percorso) and _radice_del_file(percorso)) \
         or comune.git(cwd, "rev-parse", "--show-toplevel") or cwd
     if percorso and os.path.isabs(percorso) and \
