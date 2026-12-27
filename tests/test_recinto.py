@@ -629,15 +629,30 @@ class ComandoTest(unittest.TestCase):
                 recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="darwin")
 
     def test_su_linux_il_comando_passa_da_bwrap(self):
-        self.provvisoria.mkdir()
-        with mock.patch.object(recinto, "_manca_su_linux", return_value=None):
-            testo = recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
-            lista = recinto.comando(["git", "status"], self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
+        # Un computer finto: casa, cartella personale e strumenti di prova. Con quelli veri la stanza fruga nei programmi
+        # installati, e sul Mac, dentro il recinto, una parte (i dati di Homebrew) non si può guardare: la prova cadeva.
+        # Il recinto con gli strumenti veri lo provano, su Linux, RecintoVeroSuLinuxTest e StanzaVeraTest.
+        lavoro, provvisoria = self.lavoro / "casa" / "runs" / "lavoro", self.lavoro / "casa" / "runs" / "p"
+        attrezzi = self.lavoro.resolve() / "attrezzi" / "bin"
+        for cartella in (lavoro, provvisoria, attrezzi, self.lavoro / "utente"):
+            cartella.mkdir(parents=True)
+        variabili = [f"{nome}={provvisoria.resolve()}" for nome in ("TMPDIR", "TMP", "TEMP")]
+        percorso = f"{attrezzi}:/usr/bin:/bin"
+        with mock.patch.object(recinto, "_manca_su_linux", return_value=None), \
+                mock.patch.object(recinto, "_case_utente", return_value=[(self.lavoro / "utente").resolve()]), \
+                mock.patch.object(recinto, "_partenza", return_value=self.lavoro / "casa"), \
+                mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"), \
+                mock.patch.object(sys, "executable", "/usr/bin/python3"), \
+                mock.patch.dict(os.environ, {"ASH_HOME": str(self.lavoro / "casa"), "PATH": percorso}):
+            testo = recinto.comando("echo ciao", lavoro, provvisoria=provvisoria, piattaforma="linux")
+            lista = recinto.comando(["git", "status"], lavoro, provvisoria=provvisoria, piattaforma="linux")
+            stanza = recinto._stanza_linux(lavoro, provvisoria, percorso=percorso)
         self.assertEqual(testo[0], recinto.PROGRAMMA_LINUX)
-        self.assertEqual(testo[testo.index("--"):], ["--", "/usr/bin/env", *self.variabili, "/bin/sh", "-c", "echo ciao"])
-        self.assertEqual(lista[lista.index("--"):], ["--", "/usr/bin/env", *self.variabili, "git", "status"])
-        self.assertEqual(testo[1:testo.index("--")],
-                         recinto._stanza_linux(self.lavoro, self.provvisoria, percorso=os.environ.get("PATH", "")))
+        self.assertEqual(testo[testo.index("--"):], ["--", "/usr/bin/env", *variabili, "/bin/sh", "-c", "echo ciao"])
+        self.assertEqual(lista[lista.index("--"):], ["--", "/usr/bin/env", *variabili, "git", "status"])
+        self.assertEqual(testo[1:testo.index("--")], stanza)
+        self.assertEqual(lista[1:lista.index("--")], stanza)
+        self.assertIn(str(attrezzi.parent), stanza)  # senza un PATH scritto da chi chiama, vale quello del computer
 
     def test_su_linux_troppi_file_da_chiudere_e_il_recinto_rifiuta(self):
         self.provvisoria.mkdir()
