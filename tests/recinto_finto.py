@@ -1,8 +1,10 @@
 """Per le prove che fanno girare comandi veri con la casa (run_tests, exit_criteria, safe_shell...).
 
-Sul Mac quelle prove girano dentro il recinto vero (K03). Dove il recinto non c'è ancora
-(Linux, fino all'ordine O05) la casa si rifiuta di far girare comandi: qui, solo per le prove,
-il recinto lascia passare il comando così com'è, così le prove controllano il resto.
+Dove il recinto c'è quelle prove girano dentro il recinto vero: sul Mac (K03) e su Linux con `bwrap`
+(O05), quindi anche nei controlli di GitHub. Dove non c'è (un computer senza `bwrap`, o dove il sistema
+non lo lascia partire) la casa si rifiuta di far girare comandi: qui, solo per le prove, il recinto
+lascia passare il comando così com'è, così le prove controllano il resto.
+Nei controlli di GitHub questo sostituto non deve servire mai: lo guarda tests/test_recinto_linux.py.
 """
 import tempfile
 import unittest
@@ -22,7 +24,9 @@ def senza_recinto_dove_manca():
     S22: anche dove le prove girano già chiuse nel recinto. Lì il Mac non ne accende un altro, e quello di fuori
     chiude già anche questi comandi."""
     try:
-        recinto.comando("true", tempfile.gettempdir(), provvisoria=tempfile.gettempdir())
+        # Una cartella vuota: il recinto di Linux guarda che cosa c'è nel lavoro, e la provvisoria in comune è grande.
+        with tempfile.TemporaryDirectory() as vuota:
+            recinto.comando("true", vuota, provvisoria=vuota)
         if "recinto" not in nel_recinto.VIETATE:
             return
     except recinto.RecintoMancante:

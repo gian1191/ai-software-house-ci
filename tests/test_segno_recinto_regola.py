@@ -26,7 +26,7 @@ SEGNO = "serve_fuori_dal_recinto"
 # Chi legge i programmi accesi veri, e i pezzi che una prova può sostituire per non leggerli davvero.
 LEGGE_I_PROGRAMMI = {"limite_tempo._processi", "limite_tempo._elenco_ps", "recinto._processi", "recinto.spegni_rimasti",
                      "visual_office.process_alive"}
-RECINTO_VERO = ("PROGRAMMA_MAC", "sandbox" + "-exec")
+RECINTO_VERO = ("PROGRAMMA_MAC", "sandbox" + "-exec", "PROGRAMMA_LINUX", "SU_LINUX")  # il Mac, e Linux con bwrap (O05)
 RETE_SENZA_SOSTITUTO = {"socket.create_server", "socket.socketpair", "asyncio.start_server"}
 LEGGE_UN_FILE = {"read_text", "read_bytes", "stat"}
 # Chi porta il segno oggi, riga per riga come in `senza_segno`: «foglio: Classe[.prova] (cosa)».
@@ -56,6 +56,7 @@ test_lucchetto_fuori.py: TestMetterla.test_dentro_torna_indietro (terminale)
 test_lucchetto_fuori.py: TestMetterla.test_dentro_se_le_impostazioni_non_si_cambiano (terminale)
 test_promozione_giro.py: PromozioneGiroTest.test_token_letto_da_dotenv_se_manca_nell_ambiente (chiavi)
 test_pubblico_scanner.py: ValoriDelMacTest.test_valori_sensibili_dei_file_env (chiavi)
+test_recinto.py: RecintoVeroSuLinuxTest (recinto)
 test_recinto.py: RecintoVeroSulMacTest (recinto)
 test_recinto.py: ProgrammiRimastiMixin.test_un_programma_lasciato_in_sottofondo_si_spegne (ps)
 test_recinto.py: ProgrammiRimastiMixin.test_un_programma_scappato_con_setsid_si_spegne (ps)
@@ -70,6 +71,8 @@ test_recinto.py: RifinitureNelRecintoVeroTest (recinto)
 test_recinto.py: FessureChiuseNelRecintoVeroTest (recinto)
 test_recinto.py: CertificatiDelProgettoNelRecintoVeroTest (recinto)
 test_recinto_chiavi.py: ChiaviConIlRecintoVeroTest (recinto)
+test_recinto_linux.py: StanzaVeraTest (recinto)
+test_recinto_linux.py: ProgrammiRimastiNellaStanzaVeraTest (recinto)
 test_recinto_chiavi.py: LeStradeSonoVereTest.test_fuori_dal_recinto_ogni_strada_apre_una_chiave_finta (chiavi)
 test_revisione_percorsi_casa.py: RamiLocaliConControlloAcceso (chiavi)
 test_revisore_revisiona.py: TestRevisiona.test_k97_firma_ancora_con_la_chiave_della_casa (chiavi)
@@ -304,7 +307,8 @@ class SegnoDelRecinto(unittest.TestCase):
 
     def test_togliendo_i_segni_la_regola_diventa_rossa(self):
         con_ps = ("test_limite_tempo.py", "test_recinto.py", "test_visual_office.py")
-        col_recinto = ("test_recinto.py", "test_recinto_chiavi.py", "test_controlli_qui.py", "test_scarico_pacchetti.py")
+        col_recinto = ("test_recinto.py", "test_recinto_chiavi.py", "test_controlli_qui.py", "test_scarico_pacchetti.py",
+                       "test_recinto_linux.py")
         for nomi, cosa in ((con_ps, "(ps)"), (col_recinto, "(recinto)")):
             for nome in nomi:
                 with self.subTest(foglio=nome, cosa=cosa):

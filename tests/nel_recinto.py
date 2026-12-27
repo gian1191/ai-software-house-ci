@@ -68,6 +68,10 @@ def _recinto() -> None:
     if Path(recinto.PROGRAMMA_MAC).exists():
         subprocess.run([recinto.PROGRAMMA_MAC, "-p", "(version 1)(allow default)", "/usr/bin/true"],
                        capture_output=True, check=True, timeout=60)
+    if Path(recinto.PROGRAMMA_LINUX).exists():  # O05: dentro la stanza di Linux non se ne costruisce un'altra
+        motivo = recinto._manca_su_linux()
+        if motivo is not None:
+            raise PermissionError(errno.EPERM, motivo)
 
 
 def _cartella() -> None:

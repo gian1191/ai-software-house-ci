@@ -128,6 +128,30 @@ jobs:
           if [ "$prima" -lt "$tetto" ]; then tetto="$prima"; fi
           echo "Errori di tipo: $errori, tetto: $tetto"
           [ "$errori" -le "$tetto" ]
+      - name: Il recinto di Linux per le prove (bubblewrap)
+        # O05: le prove fanno girare i comandi dentro il recinto vero, come la casa. Su Ubuntu 24.04 AppArmor non
+        # lascia chiudere la stanza a un utente normale: gli si dà il permesso per questo solo programma
+        # (docs/guida/recinto.md). Se alla fine il recinto non parte il giro si ferma qui, con il motivo scritto.
+        run: |
+          if [ ! -x /usr/bin/bwrap ]; then
+            sudo apt-get install -y --no-install-recommends bubblewrap \
+              || { sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap; }
+          fi
+          parte() { python -c 'import sys; from tools import recinto; sys.exit(recinto._manca_su_linux())'; }
+          if ! parte 2> /dev/null && [ -d /etc/apparmor.d ]; then
+            sudo tee /etc/apparmor.d/bwrap > /dev/null <<'FINE'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+            include if exists <local/bwrap>
+          }
+          FINE
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          parte
+          echo "Il recinto di Linux parte."
       - name: Test con misura della copertura
         run: |
           python -m coverage run -m unittest discover -s tests
