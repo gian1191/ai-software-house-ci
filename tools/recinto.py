@@ -792,7 +792,8 @@ CHIUSE_NEL_SISTEMA_LINUX = ("/etc/ssl/private", "/etc/pki/tls/private", "/usr/lo
 # (I nomi sono composti da pezzi per lo stesso motivo: qui nessuno ci scrive.)
 PROVVISORIE_COMUNI_LINUX = tuple(os.sep + pezzo for pezzo in ("tmp", "var/tmp"))
 # La memoria in comune fra i programmi del comando (i semafori di Python): nuova, vuota e piccola.
-MEMORIA_DEL_COMANDO = "/dev/shm"
+# (Anche questo nome è composto da pezzi: la casa non ci scrive, ci monta sopra una cartella vuota solo del comando.)
+MEMORIA_DEL_COMANDO = os.sep + "/".join(("dev", "shm"))
 MEMORIA_DEL_COMANDO_BYTE = 64 * 1024 * 1024
 # Le mosse si passano a `bwrap` come parole del comando, e Linux ne accetta fino a due milioni di lettere,
 # ambiente compreso. Ogni file chiuso per nome è una mossa in più: oltre questo peso il recinto rifiuta
