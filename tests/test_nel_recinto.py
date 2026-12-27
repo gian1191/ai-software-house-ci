@@ -34,11 +34,18 @@ class Riconoscere(unittest.TestCase):
     def test_le_domande_guardano_la_cosa_giusta(self):
         with mock.patch.object(nel_recinto.subprocess, "run") as corri:
             nel_recinto._ps()
-            with mock.patch("tools.recinto.PROGRAMMA_MAC", __file__):
-                nel_recinto._recinto()
-            with mock.patch("tools.recinto.PROGRAMMA_MAC", "/non/esiste"):
-                nel_recinto._recinto()  # senza recinto sul computer non c'è niente da vietare
+            with mock.patch("tools.recinto.PROGRAMMA_LINUX", "/non/esiste"):
+                with mock.patch("tools.recinto.PROGRAMMA_MAC", __file__):
+                    nel_recinto._recinto()
+                with mock.patch("tools.recinto.PROGRAMMA_MAC", "/non/esiste"):
+                    nel_recinto._recinto()  # senza recinto sul computer non c'è niente da vietare
         self.assertEqual([c.args[0][0] for c in corri.call_args_list], ["ps", __file__])
+        # O05: su Linux il recinto è vietato quando `bwrap` c'è ma non riesce a chiudere una stanza (dentro un'altra)
+        with mock.patch("tools.recinto.PROGRAMMA_MAC", "/non/esiste"), mock.patch("tools.recinto.PROGRAMMA_LINUX", __file__):
+            with mock.patch("tools.recinto._manca_su_linux", return_value=None):
+                self.assertFalse(nel_recinto._vietata(nel_recinto._recinto))
+            with mock.patch("tools.recinto._manca_su_linux", return_value="il sistema non lo lascia partire"):
+                self.assertTrue(nel_recinto._vietata(nel_recinto._recinto))
         with mock.patch.object(nel_recinto, "_socket_vero") as presa:
             nel_recinto._server()
         presa.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1", 0))
