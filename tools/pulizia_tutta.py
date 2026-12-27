@@ -182,6 +182,16 @@ def _fase_guide(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return righe
 
 
+def _fase_specchio(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """O20: porta su Oracle i lavori fatti, senza chiavi, e dice se il clone è rimasto indietro. Spenta finché non c'è runs/specchio-oracle.txt."""
+    if not applica:
+        return []
+    from tools import specchio_casa
+    righe = specchio_casa.passo(cwd)
+    pulizia_automatica.registra(cwd, righe)
+    return righe
+
+
 FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), ("cartella condivisa", _fase_cartella),
         ("secondo cervello", _fase_cervello), ("lucchetto dei rami", _fase_lucchetto),
         ("sviluppo rosso", _fase_sviluppo_rosso), ("PR superate", _fase_pr_superate), ("rami e PR già in main", _fase_rami_e_pr),
@@ -193,7 +203,7 @@ FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), 
         ("cestino vecchio", _fase_cestino),
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
         ("guide aggiornate", _fase_guide), ("sentinella del recinto", _fase_sentinella_recinto),
-        ("tetto di runs/", _fase_tetto_runs)]
+        ("specchio verso Oracle", _fase_specchio), ("tetto di runs/", _fase_tetto_runs)]
 
 
 def passo_tutto(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run, fasi=None,

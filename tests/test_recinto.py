@@ -1,8 +1,10 @@
 """Prove del recinto (ordine K03).
 
 Il recinto chiude il codice scritto dai modelli: niente rete, niente chiavi, si scrive solo
-nella cartella del lavoro e in una cartella temporanea. Le prove «vere» girano solo sul Mac,
-dove c'è `sandbox-exec`; altrove si saltano e dicono perché (il recinto per Linux è l'ordine O05).
+nella cartella del lavoro e in una cartella temporanea. Le prove «vere» girano dove il recinto c'è:
+sul Mac con `sandbox-exec`, su Linux con `bwrap` (ordine O05); altrove si saltano e dicono perché.
+Il criterio di accettazione (CriterioDelRecintoMixin) è lo stesso sui due sistemi; le altre prove
+del recinto vero di Linux stanno in tests/test_recinto_linux.py.
 """
 from __future__ import annotations
 
@@ -30,10 +32,15 @@ from tools import recinto, safe_shell, revisore_controlli, scarico_pacchetti, wo
 from tools.exit_criteria import run_exit_criteria
 
 SUL_MAC = sys.platform == "darwin" and Path(recinto.PROGRAMMA_MAC).exists()
+# O05: su Linux il recinto vero c'è dove c'è `bwrap` e il sistema lo lascia partire (dentro un altro recinto no).
+SU_LINUX = (sys.platform.startswith("linux") and Path(recinto.PROGRAMMA_LINUX).exists()
+            and recinto._manca_su_linux() is None)
 # Una casa che non sta nella cartella provvisoria in comune, su nessun computer (non viene creata).
 CASA_DAL_POSTO_FISSO = str(Path(os.sep) / "casa-di-prova")
-PERCHE_SALTO = ("il recinto vero c'è solo sul Mac (sandbox-exec); su Linux arriva con l'ordine O05, "
-                "e fino ad allora la casa lì si rifiuta di far girare il codice dei modelli")
+PERCHE_SALTO = ("questa prova vuole il recinto vero del Mac (sandbox-exec); quello di Linux ha le sue, "
+                "in CriterioDelRecintoMixin e in tests/test_recinto_linux.py")
+PERCHE_SALTO_LINUX = ("questa prova vuole il recinto vero di Linux (bwrap, ordine O05): qui non c'è o il sistema "
+                      "non lo lascia partire, e la casa si rifiuta di far girare il codice dei modelli")
 
 
 # K54: per dire che un programma chiuso nel recinto NON è riuscito a far partire qualcosa fuori
@@ -621,10 +628,68 @@ class ComandoTest(unittest.TestCase):
             with self.assertRaises(recinto.RecintoMancante):
                 recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="darwin")
 
-    def test_su_linux_rifiuta_finche_non_arriva_o05(self):
+    def test_su_linux_il_comando_passa_da_bwrap(self):
+        # Un computer finto: casa, cartella personale e strumenti di prova. Con quelli veri la stanza fruga nei programmi
+        # installati, e sul Mac, dentro il recinto, una parte (i dati di Homebrew) non si può guardare: la prova cadeva.
+        # Il recinto con gli strumenti veri lo provano, su Linux, RecintoVeroSuLinuxTest e StanzaVeraTest.
+        lavoro, provvisoria = self.lavoro / "casa" / "runs" / "lavoro", self.lavoro / "casa" / "runs" / "p"
+        attrezzi = self.lavoro.resolve() / "attrezzi" / "bin"
+        for cartella in (lavoro, provvisoria, attrezzi, self.lavoro / "utente"):
+            cartella.mkdir(parents=True)
+        variabili = [f"{nome}={provvisoria.resolve()}" for nome in ("TMPDIR", "TMP", "TEMP")]
+        percorso = f"{attrezzi}:/usr/bin:/bin"
+        with mock.patch.object(recinto, "_manca_su_linux", return_value=None), \
+                mock.patch.object(recinto, "_case_utente", return_value=[(self.lavoro / "utente").resolve()]), \
+                mock.patch.object(recinto, "_partenza", return_value=self.lavoro / "casa"), \
+                mock.patch.object(sys, "prefix", "/usr"), mock.patch.object(sys, "base_prefix", "/usr"), \
+                mock.patch.object(sys, "executable", "/usr/bin/python3"), \
+                mock.patch.dict(os.environ, {"ASH_HOME": str(self.lavoro / "casa"), "PATH": percorso}):
+            testo = recinto.comando("echo ciao", lavoro, provvisoria=provvisoria, piattaforma="linux")
+            lista = recinto.comando(["git", "status"], lavoro, provvisoria=provvisoria, piattaforma="linux")
+            stanza = recinto._stanza_linux(lavoro, provvisoria, percorso=percorso)
+        self.assertEqual(testo[0], recinto.PROGRAMMA_LINUX)
+        self.assertEqual(testo[testo.index("--"):], ["--", "/usr/bin/env", *variabili, "/bin/sh", "-c", "echo ciao"])
+        self.assertEqual(lista[lista.index("--"):], ["--", "/usr/bin/env", *variabili, "git", "status"])
+        self.assertEqual(testo[1:testo.index("--")], stanza)
+        self.assertEqual(lista[1:lista.index("--")], stanza)
+        self.assertIn(str(attrezzi.parent), stanza)  # senza un PATH scritto da chi chiama, vale quello del computer
+
+    def test_su_linux_troppi_file_da_chiudere_e_il_recinto_rifiuta(self):
+        self.provvisoria.mkdir()
+        mosse = ["--ro-bind", "/tappo", "/lavoro/" + "x" * 80] * 2000
+        with mock.patch.object(recinto, "_manca_su_linux", return_value=None):
+            with mock.patch.object(recinto, "_stanza_linux", return_value=mosse):
+                recinto.comando("true", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")  # ci sta
+                with mock.patch.object(recinto, "MOSSE_LINUX_BYTE", 200_000):
+                    with self.assertRaises(recinto.LavoroNonAmmesso) as errore:
+                        recinto.comando("true", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
+        self.assertIn("troppi file con un nome da chiave", str(errore.exception))
+        self.assertLess(recinto.MOSSE_LINUX_BYTE, 2_000_000 - 500_000)  # resta posto per il comando e per l'ambiente
+
+    def test_su_linux_si_contano_anche_le_parole_perche_bwrap_si_ferma_a_novemila(self):
+        self.provvisoria.mkdir()
+        comando = ["/bin/echo", "ciao"]
+        ci_sta = ["--dir"] * (recinto.MOSSE_LINUX_PAROLE - len(self.variabili) - 1 - len(comando))
+        with mock.patch.object(recinto, "_manca_su_linux", return_value=None):
+            with mock.patch.object(recinto, "_stanza_linux", return_value=ci_sta):
+                recinto.comando(comando, self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
+            with mock.patch.object(recinto, "_stanza_linux", return_value=[*ci_sta, "--dir"]):
+                with self.assertRaises(recinto.LavoroNonAmmesso) as errore:
+                    recinto.comando(comando, self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
+        self.assertIn("troppi file con un nome da chiave", str(errore.exception))
+        self.assertLessEqual(recinto.MOSSE_LINUX_PAROLE, 9000 - 500)  # il limite vero di `bwrap`, con margine
+
+    def test_su_linux_senza_bwrap_rifiuta_e_dice_perche(self):
+        with mock.patch.object(recinto, "_manca_su_linux", return_value="/usr/bin/bwrap non c'è"):
+            with self.assertRaises(recinto.RecintoMancante) as errore:
+                recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
+        self.assertEqual(str(errore.exception), "recinto mancante: /usr/bin/bwrap non c'è, "
+                                                "il codice dei modelli non si fa girare")
+
+    def test_su_un_altro_sistema_rifiuta(self):
         with self.assertRaises(recinto.RecintoMancante) as errore:
-            recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="linux")
-        self.assertIn("O05", str(errore.exception))
+            recinto.comando("echo ciao", self.lavoro, provvisoria=self.provvisoria, piattaforma="win32")
+        self.assertIn("su questo computer (altro) il recinto non c'è", str(errore.exception))
 
 
 class ProvvisoriaPrivataTest(unittest.TestCase):
@@ -670,7 +735,7 @@ class ProvvisoriaPrivataTest(unittest.TestCase):
 
     def test_senza_recinto_non_resta_niente(self):
         prima = set(recinto.cartella_provvisorie().glob("*")) if recinto.cartella_provvisorie().exists() else set()
-        with self.assertRaises(recinto.RecintoMancante):
+        with self.assertRaises(recinto.RecintoMancante), mock.patch.object(recinto, "_manca_su_linux", return_value="manca"):
             with recinto.chiuso("true", self.lavoro, piattaforma="linux"):
                 pass
         dopo = set(recinto.cartella_provvisorie().glob("*")) if recinto.cartella_provvisorie().exists() else set()
@@ -903,10 +968,15 @@ class InstallazioneTest(unittest.TestCase):
         self.assertEqual(chiamate[1]["scorta"], self.tmp / "scorta")
 
 
-@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
-@serve_fuori_dal_recinto("recinto")
-class RecintoVeroSulMacTest(unittest.TestCase):
-    """Il criterio di accettazione di K03, provato davvero dentro il recinto."""
+class CriterioDelRecintoMixin:
+    """Il criterio di accettazione di K03 e di O05, provato davvero dentro il recinto: le stesse prove sul Mac
+    e su Linux. Cambia solo come si accende il recinto per una cartella personale finta (`recinto_per`) e la
+    frase con cui il sistema dice «qui non si entra» (`NEGATO`)."""
+
+    NEGATO: tuple[str, ...] = ()
+
+    def recinto_per(self, utente):
+        raise NotImplementedError
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -926,13 +996,11 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         utente = self.tmp / "utente"
         (utente / ".ssh").mkdir(parents=True)
         (utente / ".ssh" / "id_rsa").write_text("CHIAVE-SEGRETA")
-        argv = ["/usr/bin/sandbox-exec", "-p",
-                recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=utente), "/bin/cat",
-                str(utente / ".ssh" / "id_rsa")]
+        argv = [*self.recinto_per(utente), "/bin/cat", str(utente / ".ssh" / "id_rsa")]
         esito = subprocess.run(argv, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(esito.returncode, 0)
         self.assertNotIn("CHIAVE-SEGRETA", esito.stdout)
-        self.assertIn("Operation not permitted", esito.stderr)
+        self.assertTrue(any(frase in esito.stderr for frase in self.NEGATO), esito.stderr)
 
     def test_la_vera_cartella_ssh_non_si_legge(self):
         esito = self.gira(f"cat {Path.home() / '.ssh' / 'id_rsa'}")
@@ -964,6 +1032,31 @@ class RecintoVeroSulMacTest(unittest.TestCase):
         esito = self.gira("cat .env")
         self.assertNotEqual(esito.returncode, 0)
         self.assertNotIn("segreta", esito.stdout)
+
+
+@unittest.skipUnless(SU_LINUX, PERCHE_SALTO_LINUX)
+@serve_fuori_dal_recinto("recinto")
+class RecintoVeroSuLinuxTest(CriterioDelRecintoMixin, unittest.TestCase):
+    """O05: il criterio di accettazione dentro il recinto vero di Linux (`bwrap`), come nei controlli di GitHub."""
+
+    # La cartella personale nella stanza è vuota: la chiave non c'è proprio, o non si apre.
+    NEGATO = ("No such file or directory", "Permission denied")
+
+    def recinto_per(self, utente):
+        (self.tmp / "p").mkdir(exist_ok=True)
+        stanza = recinto._stanza_linux(self.lavoro, self.tmp / "p", casa_utente=utente)
+        return [recinto.PROGRAMMA_LINUX, *stanza, "--"]
+
+
+@unittest.skipUnless(SUL_MAC, PERCHE_SALTO)
+@serve_fuori_dal_recinto("recinto")
+class RecintoVeroSulMacTest(CriterioDelRecintoMixin, unittest.TestCase):
+    """Il criterio di accettazione di K03 dentro il recinto vero del Mac, e le altre prove che valgono solo lì."""
+
+    NEGATO = ("Operation not permitted",)
+
+    def recinto_per(self, utente):
+        return ["/usr/bin/sandbox-exec", "-p", recinto._profilo_mac(self.lavoro, self.tmp / "p", casa_utente=utente)]
 
     def test_open_non_fa_partire_il_terminale_fuori(self):
         segno = self.tmp / "segno-open"
@@ -1582,9 +1675,10 @@ class ProgrammiRimastiMixin:
 
     @serve_fuori_dal_recinto("ps")
     def test_un_programma_scappato_con_setsid_si_spegne(self):
-        if sys.platform != "darwin":
-            self.skipTest("l'orfano scappato con setsid finisce sotto il programma numero 1 solo sul Mac: "
-                          "su Linux può andare sotto un altro «raccoglitore»; il recinto per Linux è l'ordine O05")
+        if sys.platform != "darwin" and not getattr(self, "STANZA_A_PARTE", False):
+            self.skipTest("l'orfano scappato con setsid finisce sotto il programma numero 1 solo sul Mac: su Linux "
+                          "può andare sotto un altro «raccoglitore». Lì lo spegne il recinto vero, che chiude il "
+                          "comando in una stanza a parte (tests/test_recinto_linux.py)")
         esito = self.gira(f"{self.comando_python('scappa')} </dev/null >/dev/null 2>&1; sleep 0.5")
         self.assertEqual(esito.returncode, 0, esito.stderr)
         pid = self.pid_acceso(self.lavoro)

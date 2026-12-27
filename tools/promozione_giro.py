@@ -15,7 +15,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from tools import promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_copertura
+from tools import (promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_conteggio,
+                   sonar_copertura)
 from tools.ramo_base import ramo_base
 
 INTERVALLO = 600  # secondi tra due promozioni
@@ -73,38 +74,52 @@ def sonar_dopo(cartella: Path, esegui=subprocess.run) -> str:
     return "SONAR PEGGIORATO dopo la promozione: scritto il blocco, niente altre unioni finché non si corregge"
 
 
+def _niente_da_fare(cartella: Path, adesso: float, esegui) -> list[str]:
+    """Le righe di chi si ferma prima di promuovere (niente da portare, o la PR di controllo appena aperta); vuota se si va avanti."""
+    try:
+        serve = promuovi.da_promuovere()
+    except RuntimeError:
+        serve = True  # nel dubbio si comporta come prima
+    if not serve:  # la PR di controllo Sonar non va aperta (e se c'è si chiude): sarebbe una PR vuota per sempre
+        _ricorda(cartella, adesso)
+        return [riga for riga in (promozione_pr.chiudi_inutili(cartella, esegui),
+                                  "promozione: main è già uguale alla produzione di sviluppo: niente da promuovere") if riga]
+    aperta = promozione_pr.assicura(cartella, esegui)
+    return [aperta] if aperta else []
+
+
+def _promuovi(cartella: Path, copia: bool) -> str:
+    """La promozione vera, con i controlli della copia pubblica o con quelli di sempre."""
+    ci: Callable[[str], str | None] = promozione_ci.motivo
+    blocco: Callable[[str], str | None] = sonar_copertura.motivo_promozione
+    if copia:  # il giro non aspetta: se la copia è in corso riprova alla volta dopo
+        ci, blocco = functools.partial(promozione_pubblica.motivo_ci, attesa=0), promozione_pubblica.motivo_sonar
+    return promuovi.promuovi(pubblica=True, verifica=lambda albero: promozione_verifica.verifica(albero, cartella),
+                             ci=ci, blocco=blocco)
+
+
 def passo(cartella: Path, ora: float | None = None, promuovi_fn=None, intervallo: int = INTERVALLO,
          esegui=subprocess.run) -> list[str]:
-    """Una riga di esito, o niente se la promozione è spenta."""
+    """Le righe di esito, o niente se la promozione è spenta.
+
+    S28: a ogni giro si guarda anche se su main c'è una segnalazione di sicurezza aperta. Non solo dopo una promozione:
+    Sonar finisce di leggere main qualche minuto più tardi, quindi la trova il giro seguente."""
     if ramo_base() != SVILUPPO:
         return []
+    return _promuovi_se_serve(cartella, ora, promuovi_fn, intervallo, esegui) + sonar_conteggio.avvisa_sicurezza(cartella)
+
+
+def _promuovi_se_serve(cartella: Path, ora: float | None, promuovi_fn, intervallo: int, esegui) -> list[str]:
     adesso = time.time() if ora is None else ora
     if adesso - _ultima(cartella) < intervallo:
         return []
     if main_ha_lavoro_non_in_sviluppo(cartella, esegui):
         return ["promozione ferma: main ha commit che sviluppo non ha (porta sviluppo almeno al livello di main, poi riparte)"]
-    if promuovi_fn is None:
-        try:
-            serve = promuovi.da_promuovere()
-        except RuntimeError:
-            serve = True  # nel dubbio si comporta come prima
-        if not serve:  # la PR di controllo Sonar non va aperta (e se c'è si chiude): sarebbe una PR vuota per sempre
-            _ricorda(cartella, adesso)
-            return [riga for riga in (promozione_pr.chiudi_inutili(cartella, esegui),
-                                      "promozione: main è già uguale alla produzione di sviluppo: niente da promuovere") if riga]
-        if aperta := promozione_pr.assicura(cartella, esegui):
-            return [aperta]
+    if promuovi_fn is None and (fermo := _niente_da_fare(cartella, adesso, esegui)):
+        return fermo
     copia = promozione_pubblica.attiva(cartella)
-    ci: Callable[[str], str | None] = promozione_ci.motivo
-    blocco: Callable[[str], str | None] = sonar_copertura.motivo_promozione
-    if copia:  # il giro non aspetta: se la copia è in corso riprova alla volta dopo
-        ci, blocco = functools.partial(promozione_pubblica.motivo_ci, attesa=0), promozione_pubblica.motivo_sonar
     try:
-        if promuovi_fn is None:
-            esito = promuovi.promuovi(pubblica=True, verifica=lambda albero: promozione_verifica.verifica(albero, cartella),
-                                      ci=ci, blocco=blocco)
-        else:
-            esito = promuovi_fn(pubblica=True)
+        esito = _promuovi(cartella, copia) if promuovi_fn is None else promuovi_fn(pubblica=True)
     except RuntimeError as errore:
         return [f"promozione in main non riuscita: {errore}"]
     _ricorda(cartella, adesso)

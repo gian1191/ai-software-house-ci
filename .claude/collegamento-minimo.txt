@@ -900,3 +900,36 @@ docs/guida/recinto.md
 # 27/12/2026 · sessione L450, ordine K99b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L41, ordine O05 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/recinto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L41, ordine O05)
+# tools/pubblico_giro.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L41, ordine O05)
+# .github/workflows/ci.yml · permesso chiuso il 27/12/2026: lavoro finito (sessione L41, ordine O05)
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/recinto.md
+# 27/12/2026 · sessione L455, ordine O20 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/allinea_copia.py
+tools/specchio_casa.py
+tools/cerca_chiavi.py
+tools/programmi_voluti.py
+tools/servizi_installa.sh
+tools/servizi_elenco.py
+tools/pronto_per.py
+tools/pulizia_tutta.py
+CLAUDE.md
+docs/architettura/avvio-servizi.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/avvio-servizi.md
+# 27/12/2026 · sessione L456, ordine K99d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/hooks/usa_la_casa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L456, ordine K99d)
+docs/architettura/03-moduli-tools.md
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L458, ordine S28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/revisione_firma.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L458, ordine S28)
+tools/sonar_conteggio.py
+tools/visual_office.py
+tools/promozione_giro.py
+docs/architettura/promozione-pubblica.md
+docs/architettura/04-ufficio-virtuale.md
+docs/guida/promozione-pubblica.md

@@ -932,3 +932,170 @@ class TestSessionFiles(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             self.get("/api/file?session=s1&path=link.txt")
         self.assertEqual(cm.exception.code, 404)
+
+
+class NomeSessioneSicuroTest(unittest.TestCase):
+    """S28: il nome di una sessione arriva anche dalla pagina, e non deve mai portare fuori da runs/."""
+
+    CATTIVI = ("../fuori", "a/b", "a\\b", "/etc", "..", ".nascosta", "", "   ", None, "con\0zero", "a\nb", "a\tb", "a\x1bb",
+               "a\x7fb", "a\x85b", "spezzato\ud800")
+    BUONI = ("ai-software-house-20261227-120000", "Sessione di prova", "s_1.2", "città", "l458 (2)", "a..b")
+
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.addCleanup(self.d.cleanup)
+        self.casa = Path(self.d.name).resolve()
+        self.runs, self.fuori = self.casa / "runs", self.casa / "fuori"
+        self.runs.mkdir()
+        (self.fuori / "screens").mkdir(parents=True)
+        (self.fuori / "llm").mkdir()
+        (self.fuori / "rapporto.md").write_text("segreto")
+        (self.fuori / "screens" / "1.png").write_bytes(b"png")
+        self.prima = self.foto()
+
+    def foto(self):
+        """Tutto quello che c'è fuori da runs/, con il contenuto."""
+        return {p.relative_to(self.casa).as_posix(): p.read_bytes() if p.is_file() else None
+                for p in self.casa.rglob("*") if not p.is_relative_to(self.runs)}
+
+    def collega(self):
+        (self.runs / "porta").symlink_to(self.fuori, target_is_directory=True)
+
+    def test_nome_cattivo_non_scrive_e_non_solleva(self):
+        for nome in self.CATTIVI:
+            with self.subTest(nome=nome):
+                self.assertIsNone(visual_office.cartella_sessione(self.runs, nome))
+                self.assertIs(visual_office.append_event(self.runs, {"session": nome, "phase": "say"}), False)
+        self.assertEqual(self.foto(), self.prima)
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+    def test_nomi_di_tutti_i_giorni_passano_come_prima(self):
+        for nome in self.BUONI:
+            with self.subTest(nome=nome):
+                self.assertEqual(visual_office.safe_session(nome), nome)
+                self.assertIs(visual_office.append_event(self.runs, {"session": nome, "phase": "say"}), True)
+                self.assertEqual(read_events(self.runs, nome), [{"session": nome, "phase": "say"}])
+
+    def test_collegamento_che_porta_fuori_non_si_scrive(self):
+        self.collega()
+        self.assertIs(visual_office.append_event(self.runs, {"session": "porta", "phase": "say"}), False)
+        self.assertEqual(self.foto(), self.prima)
+
+    def test_registro_che_e_un_collegamento_fuori_non_si_scrive(self):
+        (self.runs / "s").mkdir()
+        (self.runs / "s" / visual_office.EVENTS_FILE).symlink_to(self.fuori / "rapporto.md")
+        self.assertIs(visual_office.append_event(self.runs, {"session": "s", "phase": "say"}), False)
+        self.assertEqual(self.foto(), self.prima)
+
+    def test_collegamento_che_porta_fuori_non_si_legge(self):
+        self.collega()
+        self.assertEqual(visual_office.session_files(self.runs, "porta"), [])
+        self.assertIsNone(visual_office.resolve_session_file(self.runs, "porta", "rapporto.md"))
+        self.assertIsNone(visual_office.Office(self.runs).latest_screenshot("porta"))
+
+    def test_sessione_che_e_un_collegamento_a_un_altra_non_si_elenca(self):
+        (self.runs / "vera").mkdir()
+        (self.runs / "vera" / "rapporto.md").write_text("testo")
+        (self.runs / "gemella").symlink_to(self.runs / "vera", target_is_directory=True)
+        self.assertEqual([f["path"] for f in visual_office.session_files(self.runs, "vera")], ["rapporto.md"])
+        self.assertEqual(visual_office.session_files(self.runs, "gemella"), [])
+
+    def test_nome_con_un_carattere_di_controllo_non_si_legge(self):
+        for nome in ("s\0", "s\n"):
+            with self.subTest(nome=nome):
+                self.assertEqual(visual_office.session_files(self.runs, nome), [])
+                self.assertIsNone(visual_office.resolve_session_file(self.runs, nome, "rapporto.md"))
+                self.assertIsNone(visual_office.Office(self.runs).latest_screenshot(nome))
+
+    def test_prompt_di_una_sessione_che_porta_fuori_non_si_salva(self):
+        self.collega()
+        with mock.patch.object(visual_office, "RUNS_DIR", self.runs), mock.patch.object(visual_office, "_active", True), \
+                mock.patch.dict(visual_office._session, {"session": "porta"}):
+            self.assertIsNone(visual_office.save_prompt([{"role": "user", "content": "x"}]))
+        self.assertEqual(self.foto(), self.prima)
+
+    def test_prompt_non_si_salva_se_la_sottocartella_porta_fuori(self):
+        (self.runs / "s").mkdir()
+        (self.runs / "s" / "llm").symlink_to(self.fuori / "llm", target_is_directory=True)
+        with mock.patch.object(visual_office, "RUNS_DIR", self.runs), mock.patch.object(visual_office, "_active", True), \
+                mock.patch.dict(visual_office._session, {"session": "s"}):
+            self.assertIsNone(visual_office.save_prompt([{"role": "user", "content": "x"}]))
+        self.assertEqual(self.foto(), self.prima)
+
+    def pagina(self):
+        """Un ufficio vero, e una funzione che dà il testo di una pagina («» se risponde che non c'è)."""
+        server = visual_office.serve(port=0, runs_dir=self.runs, watch=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def leggi(strada):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}{strada}", timeout=10) as risposta:
+                    return risposta.read().decode()
+            except urllib.error.HTTPError as errore:
+                errore.close()
+                return ""
+        return server.office, leggi
+
+    PAGINE = ("/api/log?session={0}", "/api/log?session={0}&format=txt", "/api/session?session={0}", "/api/state?session={0}",
+              "/api/orders?session={0}", "/api/event?session={0}&id=1", "/api/sessions", "/api/campaigns")
+
+    def test_la_pagina_non_mostra_un_registro_che_sta_fuori(self):
+        segreto = json.dumps({"phase": "session_start", "text": "SEGRETO", "task": "SEGRETO", "ts": 1}) + "\n"
+        (self.fuori / visual_office.EVENTS_FILE).write_text(segreto)
+        self.collega()  # tutta la cartella è un collegamento
+        (self.runs / "registro").mkdir()  # solo il registro è un collegamento
+        (self.runs / "registro" / visual_office.EVENTS_FILE).symlink_to(self.fuori / visual_office.EVENTS_FILE)
+        visual_office.append_event(self.runs, {"session": "vera", "phase": "session_start", "text": "buongiorno", "ts": 1})
+        office, leggi = self.pagina()
+        self.assertEqual(list(office.sessions), ["vera"])
+        self.assertIn("buongiorno", leggi("/api/log?session=vera"))
+        for nome in ("porta", "registro"):
+            for strada in self.PAGINE:
+                with self.subTest(nome=nome, strada=strada):
+                    self.assertNotIn("SEGRETO", leggi(strada.format(nome)))
+
+    def test_registro_scambiato_con_un_collegamento_dopo_la_prima_lettura(self):
+        visual_office.append_event(self.runs, {"session": "s", "phase": "start", "text": "vero", "ts": 1})
+        (self.fuori / "altro.jsonl").write_text(json.dumps({"phase": "say", "text": "SEGRETO " * 20, "ts": 2}) + "\n")
+        office, leggi = self.pagina()
+        registro = self.runs / "s" / visual_office.EVENTS_FILE
+        registro.unlink()
+        registro.symlink_to(self.fuori / "altro.jsonl")
+        self.assertEqual(office.scan(), 0)
+        self.assertIsNone(office.full_event(office.recent[0]["id"], "s"))
+        for strada in self.PAGINE:
+            with self.subTest(strada=strada):
+                self.assertNotIn("SEGRETO", leggi(strada.format("s")))
+
+    def test_registro_ricreato_piu_corto_si_rilegge_dall_inizio(self):
+        visual_office.append_event(self.runs, {"session": "s", "phase": "say", "text": "lungo " * 50, "ts": 1})
+        office = visual_office.Office(self.runs)
+        self.assertEqual(office.scan(), 1)
+        (self.runs / "s" / visual_office.EVENTS_FILE).write_text(json.dumps({"phase": "say", "text": "corto", "ts": 2}) + "\n")
+        self.assertEqual(office.scan(), 1)
+        self.assertEqual(office.recent[-1]["text"], "corto")
+
+    def test_evento_che_non_si_puo_scrivere_risponde_falso(self):
+        a_giro: dict = {"session": "s", "phase": "say"}
+        a_giro["se_stesso"] = a_giro
+        profondo: list = []
+        for _ in range(200_000):
+            profondo = [profondo]
+        self.assertIs(visual_office.append_event(self.runs, {"session": "s", "x": profondo}), False)
+        for evento in (a_giro, {"session": "s", "text": "\ud800"}, {"session": "s", (1, 2): "chiave strana"}):
+            with self.subTest(evento=str(evento)[:40].encode("ascii", "replace")):
+                self.assertIs(visual_office.append_event(self.runs, evento), False)
+
+    def test_l_ufficio_rifiuta_un_nome_con_il_byte_zero(self):
+        server = visual_office.serve(port=0, runs_dir=self.runs, watch=False)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        corpo = json.dumps({"session": "s\0", "phase": "say"}).encode()
+        indirizzo = f"http://127.0.0.1:{server.server_address[1]}/api/event"
+        richiesta = urllib.request.Request(indirizzo, corpo, {"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as errore:
+            urllib.request.urlopen(richiesta, timeout=10)
+        self.assertEqual(errore.exception.code, 400)
