@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -446,9 +447,35 @@ class RegolaDeiNomiTest(unittest.TestCase):
         # Il primo sguardo, veloce, guarda solo il nome: non deve lasciar passare nessun nome che una regola chiude.
         for nome in (".env", ".ENV.local", "x.env", "a.pem", "A.KEY", "c.p12", ".npmrc", ".netrc", "credentials.json",
                      ".ssh", ".aws", "gh", ".envrc"):
-            self.assertTrue(recinto._FORSE_UNA_CHIAVE.search(nome), nome)
+            self.assertTrue(recinto._forse_una_chiave(nome), nome)
         for nome in ("prova.py", "environment.py", "ghost", "pem", "config"):
-            self.assertFalse(recinto._FORSE_UNA_CHIAVE.search(nome), nome)
+            self.assertFalse(recinto._forse_una_chiave(nome), nome)
+
+    def test_il_primo_sguardo_riconosce_gli_stessi_nomi_di_prima(self):
+        # Il primo sguardo era una regola sola, che Sonar segnava (inizio e fine mescolati alle alternative).
+        # Ora sono tre sguardi: su migliaia di nomi devono dire la stessa cosa della regola di prima, scritta qui a pezzi.
+        prima = re.compile("|".join((r"^(\.env|credentials|(\.npmrc|\.netrc|\.ssh|\.aws|gh)$)", r"\.(env|pem|key|p12)$")),
+                           re.IGNORECASE)
+        pezzi = ("", ".", "x", "x.", ".env", "env", ".ENV", ".Env", "credentials", "CREDENTIALS", "Credentials", ".npmrc",
+                 ".NPMRC", ".netrc", ".ssh", ".SSH", ".aws", "gh", "GH", "Gh", ".pem", ".PEM", ".key", ".KEY", ".\u212aey",
+                 ".p12", ".P12", ".\u017fsh", "pem", "key", "p12", ".json", ".local", "rc", "ost", "-1", " ", "\n", "/")
+        nomi = {a + b + c for a in pezzi for b in pezzi for c in pezzi}
+        self.assertGreater(len(nomi), 40_000)
+        diversi = sorted(nome for nome in nomi if bool(prima.search(nome)) != recinto._forse_una_chiave(nome))
+        self.assertEqual(diversi, [])
+        riconosciuti = sum(1 for nome in nomi if recinto._forse_una_chiave(nome))
+        self.assertTrue(5_000 < riconosciuti < len(nomi) - 5_000, riconosciuti)  # la prova guarda tutti e due i lati
+
+    def test_nessun_nome_chiuso_da_una_regola_sfugge_al_primo_sguardo(self):
+        # Quello che conta davvero: se la regola chiude un posto, il primo sguardo sul suo nome deve dire «forse».
+        pezzi = ("", "x", ".env", ".ENV", ".env.local", "telegram.env", "credentials", "credentials-1.json", ".npmrc",
+                 ".netrc", ".ssh", ".aws", "gh", "chiave.pem", "Server.KEY", "c.p12", "cacert.pem", "codice.py", "\n")
+        nomi = {a + b for a in pezzi for b in pezzi} - {""}
+        cartelle = (self.lavoro, self.lavoro / "sotto", self.casa / "tools", self.venv / "lib", self.nodo, self.nodo / "lib",
+                    self.nodo / ".config", Path("/altrove"))
+        chiusi = [(cartella, nome) for cartella in cartelle for nome in nomi if self.chiuso(str(cartella / nome))]
+        self.assertGreater(len(chiusi), 300)
+        self.assertEqual([voce for voce in chiusi if not recinto._forse_una_chiave(voce[1])], [])
 
 
 class PezziDellaStanzaTest(unittest.TestCase):

@@ -819,9 +819,12 @@ FOGLIO_DI_GIT = "gitdir:"
 # I nomi dei file con le chiavi (NOMI_CON_CHIAVI) come li legge Linux. Senza guardare le maiuscole: il disco
 # del Mac non le distingue e lì `TELEGRAM.ENV` è già chiuso, quello di Linux le distingue (K83).
 _NOMI_CON_CHIAVI_LINUX = "|".join(re.findall(r'#"([^"]*)"', NOMI_CON_CHIAVI))
-# Per fare in fretta: solo le voci con un nome così possono essere chiuse da una regola sui nomi.
-_FORSE_UNA_CHIAVE = re.compile(r"^(\.env|credentials|(\.npmrc|\.netrc|\.ssh|\.aws|gh)$)|\.(env|pem|key|p12)$",
-                               re.IGNORECASE)
+# Per fare in fretta: solo le voci con un nome così possono essere chiuse da una regola sui nomi
+# (`_forse_una_chiave`). Tre sguardi separati, ognuno con il suo inizio e la sua fine scritti chiari:
+# come comincia il nome, il nome intero, come finisce.
+_COMINCIA_DA_CHIAVE = re.compile(r"^(?:\.env|credentials)", re.IGNORECASE)
+_NOME_DA_CHIAVE = re.compile(r"^(?:\.npmrc|\.netrc|\.ssh|\.aws|gh)$", re.IGNORECASE)
+_FINISCE_DA_CHIAVE = re.compile(r"\.(?:env|pem|key|p12)$", re.IGNORECASE)
 _LINUX_PARTE: set[str] = set()  # i programmi del recinto già provati su questo computer (solo quelli che partono)
 
 
@@ -998,6 +1001,11 @@ def _collegamenti_verso(percorso: Path | str) -> list[tuple[Path, str]]:
     return trovati
 
 
+def _forse_una_chiave(nome: str) -> bool:
+    """Il primo sguardo, veloce, sul solo nome di una voce: può essere chiusa da una regola sui nomi?"""
+    return bool(_COMINCIA_DA_CHIAVE.search(nome) or _NOME_DA_CHIAVE.search(nome) or _FINISCE_DA_CHIAVE.search(nome))
+
+
 def _voci_di(cartella: str) -> list[os.DirEntry] | None:
     """Le voci di una cartella. Vuoto se non c'è più o non è una cartella. None se non si può guardare
     tutta: mancano i permessi, il percorso è troppo lungo, o di una voce non si riesce a sapere che cos'è."""
@@ -1034,7 +1042,7 @@ def _voci_chiuse(radice: Path, coperti: set[str], chiuso) -> Iterator[Path]:
             cartella = voce.is_dir(follow_symlinks=False)
             if voce.path in coperti or not (cartella or voce.is_file(follow_symlinks=False)):
                 continue
-            if _FORSE_UNA_CHIAVE.search(voce.name) and chiuso(voce.path):
+            if _forse_una_chiave(voce.name) and chiuso(voce.path):
                 yield Path(voce.path)
             elif cartella:
                 da_guardare.append(voce.path)
