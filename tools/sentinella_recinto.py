@@ -2,7 +2,7 @@
 
 La misura delle righe nuove (tools/sonar_copertura.py) gira nel recinto: una prova che lì cade la ferma. Una prova così
 si scopriva solo al primo lavoro che toccava quel file, anche settimane dopo. Qui si scopre il giorno stesso: se un
-foglio cade nel recinto e non si salta con il segno di tests/nel_recinto.py, suona il campanello di tools/misura_rotta.py.
+foglio cade nel recinto e non si salta con il segno di tests/nel_recinto.py, parte un avviso con il suo nome.
 
 La chiama la pulizia della casa (tools/pulizia_tutta.py), che passa ogni pochi minuti e fa anche la promozione: per non
 fermarla, ogni passaggio prova pochi fogli (SECONDI_PER_GIRO) e il giro intero si completa nella giornata. Ogni foglio
@@ -12,6 +12,11 @@ Si prova la copia pubblica di sviluppo, la stessa che usa la misura. Dove il rec
 In che ordine (S22f): prima i fogli nuovi o cambiati, poi quelli guardati da più tempo. Il registro ricorda di ogni foglio
 l'impronta e il giorno in cui è stato guardato, così un giorno con poco tempo non fa ripartire dal primo in ordine
 alfabetico. Se alla fine di una giornata un foglio aspetta da più di GIORNI_PER_GIRO giorni, arriva un avviso.
+
+Quando avvisa (S22g): un guasto è «lo stesso» se sono uguali il foglio E la causa. Il campanello di misura_rotta guarda solo
+la causa, e due fogli diversi fermati su due file diversi gli sembrano uguali: il secondo cadeva in silenzio. Perché non
+piovano avvisi, i fogli caduti si raccolgono e partono insieme: i nuovi e i cambiati appena sono stati guardati tutti, gli
+altri a fine giro, o al primo passaggio del giorno dopo se il giro non è finito.
 """
 from __future__ import annotations
 
@@ -28,25 +33,35 @@ from tools import ambiente_pulito, load_guard, misura_rotta, notifica_esito, rec
 
 RAMO = "origin/sviluppo"
 # In runs/ della casa. Del giorno: i fogli già provati, quelli caduti, i secondi, se il giro è finito, le attese già dette.
-# Per sempre: `fogli` (di ognuno l'impronta e il giorno in cui è stato guardato, vuoto se mai) e `iniziato`, il primo giorno.
+# Per sempre: `fogli` (di ognuno l'impronta e il giorno in cui è stato guardato, vuoto se mai) e `iniziato`, il primo giorno;
+# `da_dire` (i caduti che aspettano l'avviso), `segnalati` (foglio e causa già detti, con l'ultimo giorno in cui si sono
+# rivisti) e `in_corso` (il foglio che gira adesso e quante volte è partito senza arrivare in fondo).
 STATO = "sentinella-recinto.json"
 GIORNI_PER_GIRO = 7  # in quanti giorni, al massimo, ogni foglio va riguardato: lo dice anche docs/guida/recinto.md
 SECONDI_PER_GIRO = 120  # dopo questi secondi non comincia un altro foglio
 ATTESA_FOGLIO = 1800  # un foglio che non finisce non deve fermare la pulizia per sempre
+GIORNI_DI_SILENZIO = notifica_esito.SILENZIO // 86400  # un guasto che non si vede da tanti giorni, se torna, è nuovo
+NOMI_NELL_AVVISO = 5  # degli altri fogli caduti l'avviso dice solo quanti sono; il registro della pulizia li nomina tutti
+PARTENZE = 2  # un foglio partito tante volte senza che la pulizia arrivasse in fondo conta come caduto, e si va avanti
 SENZA_PROVE = 5  # unittest esce così se nel foglio non c'è nessuna prova
 
 
 def _nuovo(oggi: str) -> dict:
-    return {"giorno": oggi, "fatti": [], "caduti": [], "secondi": 0, "finito": False, "attese": [], "iniziato": oggi, "fogli": {}}
+    return {"giorno": oggi, "fatti": [], "caduti": [], "secondi": 0, "finito": False, "attese": [], "iniziato": oggi, "fogli": {},
+            "da_dire": {}, "segnalati": {}, "in_corso": {}}
 
 
 def _leggi(stato: Path, oggi: str) -> dict:
     """Lo stato dell'ultimo giorno in cui la sentinella è passata; se manca o è rovinato si riparte da zero, da oggi."""
     try:
         dati = {**_nuovo(oggi), **json.loads(stato.read_text(encoding="utf-8"))}
-        for giorno in (dati["giorno"], dati["iniziato"], *(voce["guardato"] or oggi for voce in dati["fogli"].values())):
+        for giorno in (dati["giorno"], dati["iniziato"], *dati["segnalati"].values(),
+                       *(voce["guardato"] or oggi for voce in dati["fogli"].values())):
             date.fromisoformat(giorno)
-        return dati if all(isinstance(voce["impronta"], str) for voce in dati["fogli"].values()) else _nuovo(oggi)
+        testi = [voce["impronta"] for voce in dati["fogli"].values()]
+        testi += [voce[chiave] for voce in dati["da_dire"].values() for chiave in ("errore", "causa")]
+        sani = all(isinstance(testo, str) for testo in testi) and all(isinstance(n, int) for n in dati["in_corso"].values())
+        return dati if sani else _nuovo(oggi)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return _nuovo(oggi)
 
@@ -124,6 +139,42 @@ def _giro_lungo(cwd: Path, dati: dict) -> list[str]:
     return [f"Sentinella del recinto: {perche} (il più vecchio da {max(vecchi)})."]
 
 
+def _caduto(dati: dict, foglio: str, uscita: str, novita: bool) -> str:
+    """Segna un foglio caduto; la riga per il registro della pulizia. Se è un guasto già detto non lo rimette fra i da dire."""
+    errore = misura_rotta.primo_errore(uscita)
+    causa = f"{foglio}: {misura_rotta.causa(errore, misura_rotta.prima_prova(uscita))}"
+    dati["caduti"].append(foglio)
+    oggi = date.fromisoformat(dati["giorno"])
+    detto = dati["segnalati"].get(causa)
+    if detto and (oggi - date.fromisoformat(detto)).days <= GIORNI_DI_SILENZIO:
+        dati["segnalati"][causa] = dati["giorno"]
+    else:
+        dati["da_dire"][foglio] = {"errore": errore, "causa": causa, "novita": novita}
+    return f"Sentinella del recinto: {foglio} cade nel recinto e non ha il segno «{misura_rotta.SERVE_FUORI}» ({errore})."
+
+
+def _avvisa(cwd: Path, dati: dict, solo_novita: bool = False) -> None:
+    """Un avviso solo per tutti i fogli caduti che aspettano. Se non parte restano lì, e si riprova al passaggio dopo."""
+    pronti = {foglio: voce for foglio, voce in dati["da_dire"].items() if voce.get("novita") or not solo_novita}
+    if not pronti:
+        return
+    fogli = sorted(pronti, key=lambda foglio: not pronti[foglio].get("novita"))  # i nuovi davanti: il loro nome si legge sempre
+    nomi = ", ".join(Path(foglio).stem for foglio in fogli[:NOMI_NELL_AVVISO])
+    altri = f" e altre {len(fogli) - NOMI_NELL_AVVISO}" if len(fogli) > NOMI_NELL_AVVISO else ""
+    errore = misura_rotta._semplice(pronti[fogli[0]]["errore"])
+    cosa = f"cade la prova {nomi} ({errore})" if len(fogli) == 1 else f"cadono {len(fogli)} prove: {nomi}{altri} (la prima: {errore})"
+    titolo, testo = telegram_testi.tre_righe("NON riuscito: pesare quante righe nuove sono provate",
+                                             f"Perché: nella stanza chiusa {cosa}", misura_rotta.DILLO)
+    if not notifica_esito.manda(titolo, testo):
+        return
+    oggi = date.fromisoformat(dati["giorno"])
+    dati["segnalati"] = {causa: giorno for causa, giorno in dati["segnalati"].items()
+                         if (oggi - date.fromisoformat(giorno)).days <= GIORNI_DI_SILENZIO}
+    dati["segnalati"].update({voce["causa"]: dati["giorno"] for voce in pronti.values()})
+    dati["da_dire"] = {foglio: voce for foglio, voce in dati["da_dire"].items() if foglio not in pronti}
+    _scrivi(cwd / "runs" / STATO, dati)
+
+
 def _in_fila(copia: Path, dati: dict) -> dict[str, str]:
     """I fogli da guardare oggi, nell'ordine giusto, con la loro impronta: prima i nuovi e i cambiati, poi i più vecchi.
 
@@ -143,6 +194,17 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
     inizio = orologio()
     impronte = _in_fila(copia, dati)
     da_fare = list(impronte)
+    novita = {foglio for foglio in da_fare if dati["fogli"].get(foglio, {}).get("impronta") != impronte[foglio]}
+
+    def segnata(foglio: str, copia: Path) -> str | None:
+        """Prima di partire lo scrive: se la pulizia muore qui, il passaggio dopo sa quale foglio stava guardando."""
+        partenze = dati["in_corso"].get(foglio, 0)
+        if partenze >= PARTENZE:
+            return f"la pulizia si è fermata {partenze} volte mentre guardava questo foglio"
+        dati["in_corso"] = {foglio: partenze + 1}
+        _scrivi(cwd / "runs" / STATO, dati)
+        return prova(foglio, copia)
+
     if not da_fare and dati["fatti"]:  # l'ultimo foglio che mancava non c'è più: il giro è finito lo stesso
         dati["finito"] = True
         _scrivi(cwd / "runs" / STATO, dati)
@@ -150,7 +212,7 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
         partenza = orologio()
         if partenza - inizio >= SECONDI_PER_GIRO:
             break
-        attesa, uscita = _un_foglio(foglio, copia, prova)
+        attesa, uscita = _un_foglio(foglio, copia, segnata)
         if attesa:
             righe += _aspetta(cwd, dati, attesa)
             break
@@ -158,17 +220,16 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
         dati["fatti"].append(foglio)
         dati["fogli"][foglio] = {"impronta": impronte[foglio], "guardato": dati["giorno"]}
         dati["secondi"] += round(orologio() - partenza, 1)
+        dati["in_corso"] = {}
+        dati["da_dire"].pop(foglio, None)
         if uscita is not None:
-            errore = misura_rotta.primo_errore(uscita)
-            dati["caduti"].append(foglio)
-            misura_rotta.avvisa([foglio], errore, misura_rotta.DILLO, cwd / "runs" / misura_rotta.REGISTRO,
-                                misura_rotta.prima_prova(uscita))
-            righe.append(f"Sentinella del recinto: {foglio} cade nel recinto e non ha il segno «{misura_rotta.SERVE_FUORI}»"
-                         f" ({errore}).")
+            righe.append(_caduto(dati, foglio, uscita, foglio in novita))
         if dati["finito"]:
             righe.append(f"Sentinella del recinto: giro di oggi finito, {len(dati['fatti'])} fogli in "
                          f"{dati['secondi'] / 60:.0f} minuti, {len(dati['caduti'])} caduti.")
         _scrivi(cwd / "runs" / STATO, dati)
+    if dati["finito"] or novita <= set(dati["fatti"]):
+        _avvisa(cwd, dati, solo_novita=not dati["finito"])
     return righe
 
 
@@ -180,9 +241,12 @@ def passo(cwd: Path, oggi: str, applica: bool = False, prova=prova_nel_recinto, 
     righe = []
     if dati["giorno"] != oggi:
         righe = _giro_lungo(cwd, dati)
-        dati = {**_nuovo(oggi), "iniziato": dati["iniziato"], "fogli": dati["fogli"]}
+        _avvisa(cwd, dati)  # ieri il giro non è finito: chi è caduto non aspetta la fine di quello di oggi
+        restano = ("iniziato", "fogli", "da_dire", "segnalati", "in_corso")
+        dati = {**_nuovo(oggi), **{chiave: dati[chiave] for chiave in restano}}
         _scrivi(cwd / "runs" / STATO, dati)
     if dati["finito"]:
+        _avvisa(cwd, dati)  # di solito non c'è niente: serve se l'avviso di fine giro non era partito
         return righe
     if occupato := load_guard.busy_reason():
         return righe + _aspetta(cwd, dati, occupato)
@@ -190,5 +254,7 @@ def passo(cwd: Path, oggi: str, applica: bool = False, prova=prova_nel_recinto, 
         with sonar_copertura.copia_pubblica(cwd, RAMO, RAMO) as copia:
             return righe + _giro(cwd, copia, dati, prova, orologio)
     except recinto.RecintoMancante as errore:
+        dati["in_corso"] = {}  # è il recinto che manca: il foglio non c'entra
+        _scrivi(cwd / "runs" / STATO, dati)
         misura_rotta.avvisa([], f"recinto: {errore}", misura_rotta.DILLO, cwd / "runs" / misura_rotta.REGISTRO)
         return [*righe, f"Sentinella del recinto: il recinto non si accende ({errore})."]
