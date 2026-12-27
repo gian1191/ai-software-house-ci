@@ -872,3 +872,7 @@ tools/hooks/main_protetto.py
 # 27/12/2026 · sessione L446, ordine K98h · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L445, ordine S19d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/load_guard.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/03-cosa-contiene.md
