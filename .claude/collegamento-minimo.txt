@@ -876,3 +876,7 @@ docs/guida/hook-di-controllo.md
 tools/load_guard.py
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/03-cosa-contiene.md
+# 27/12/2026 · sessione L447, ordine S22g · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/sentinella_recinto.py
+docs/architettura/non-peggiorare.md
+docs/guida/recinto.md
