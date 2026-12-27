@@ -16,11 +16,13 @@ Per questo gira dentro un recinto: una stanza chiusa, con poche porte aperte.
 - **Le parti private della casa:** sessioni, impostazioni, banche dati.
   Anche quando la casa parte da una sua copia: allora restano nascoste anche quelle della casa vera.
 - **Le cartelle provvisorie in comune** con il resto del computer.
-- **I programmi e i servizi del Mac**, per esempio il portachiavi e gli appunti.
+- **I programmi e i servizi del computer.** Sul Mac, per esempio, il portachiavi e gli appunti.
+  Su Linux non si vedono gli altri programmi accesi, né l'elenco degli utenti, né il nome vero del computer.
 
 ## Cosa resta aperto
 
 - Scrivere nella cartella del lavoro (ma non nella sua parte `.git`) e in una cartella provvisoria solo sua.
+  Se la cartella non ha una parte `.git`, da dentro non ne può nascere una.
 - Leggere il codice della casa, il sistema e gli strumenti installati che servono per lavorare.
 
 Quando il comando finisce, la casa spegne anche i programmi che ha lasciato accesi.
@@ -39,6 +41,7 @@ python -m tools.recinto --lavoro work/<tema> -- python -m unittest tests.test_es
 
 Dentro una sessione di Claude il recinto del Mac non parte (Claude ha già il suo):
 le prove di regola vanno lanciate fuori da quel recinto.
+Lo stesso vale per Linux: dentro un recinto non se ne accende un altro.
 
 ## Se una prova usa una cosa vietata
 
@@ -125,4 +128,60 @@ Un progetto può sempre scrivere prove che dicono «verde» da sole. Non è un b
 
 ## Dove il recinto c'è
 
-Oggi solo sul Mac. Dove manca, la casa si ferma e non fa girare il codice.
+Sul Mac e su Linux (per esempio la macchina Oracle). Le regole sono le stesse.
+Dove manca, la casa si ferma e non fa girare il codice.
+
+- **Sul Mac** il recinto è un elenco di divieti, scritto per il programma `sandbox-exec` che il Mac ha già.
+- **Su Linux** il recinto è una stanza costruita da zero dal programma `bwrap` (si chiama bubblewrap).
+  Dentro c'è solo quello che la casa ci mette. Il resto del computer, lì dentro, non esiste.
+
+### Su Linux: cosa serve
+
+1. Il programma `bwrap`. Se manca, si installa così:
+
+   ```bash
+   sudo apt-get install bubblewrap
+   ```
+
+2. Su Ubuntu 24.04 serve anche **un permesso**. Ubuntu, da solo, non lascia costruire la stanza a un utente normale.
+   Per sapere se il permesso c'è già, dalla cartella della casa:
+
+   ```bash
+   python3 -m tools.recinto --lavoro "$(mktemp -d)" -- /bin/echo il recinto parte
+   ```
+
+   Se risponde «il recinto parte», è tutto a posto.
+   Se risponde «non eseguito» e parla di AppArmor, il permesso manca. Si dà una volta sola, con queste due righe:
+
+   ```bash
+   printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' 'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '  include if exists <local/bwrap>' '}' | sudo tee /etc/apparmor.d/bwrap
+   sudo systemctl reload apparmor
+   ```
+
+   Il permesso vale solo per `bwrap`. Gli altri programmi restano come prima.
+   Da quel momento però ogni programma del computer può usare `bwrap` per farsi una stanza sua.
+   Ubuntu ha anche un permesso più stretto, già pronto (si chiama `bwrap-userns-restrict`): non è stato provato con la casa.
+
+Finché una di queste due cose manca, la casa su Linux non fa girare nessun comando e scrive il motivo.
+
+### Su Linux: le differenze
+
+- **I file chiusi li sceglie quando il comando parte.** Sul Mac un file `.env` è chiuso anche se nasce dopo.
+  Su Linux la casa mette un tappo sopra i file con quei nomi che ci sono in quel momento.
+  Un `.env` creato dal comando stesso, mentre gira, lui lo può rileggere (lo ha scritto lui).
+- **Una cartella che la casa non riesce a guardare si chiude tutta.** Un comando può togliere i permessi a una
+  sua cartella, o metterla così in fondo che il percorso non si legge più. La casa allora non vede se dentro
+  c'è un `.env`. Per non rischiare, al comando dopo quella cartella appare vuota e ferma.
+  Per riaverla basta rimetterle i permessi (`chmod u+rwx`) o riportarla più su, da fuori dal recinto.
+- **Un comando alla volta per ogni cartella di lavoro.** Se nella stessa cartella di lavoro gira già un comando,
+  il secondo aspetta che il primo finisca (al massimo un'ora, poi rinuncia e lo dice).
+  Così nessuno sposta le cartelle mentre la casa sta mettendo i tappi. In cartelle di lavoro diverse si lavora insieme.
+- **Troppi file da chiudere.** Se nel lavoro ci sono più di circa 2.600 file con un nome da chiave, la casa
+  non fa girare il comando e lo dice: `bwrap` non accetta un elenco così lungo.
+- **Se la cartella di lavoro non si apre.** Se un comando toglie i permessi alla cartella di lavoro stessa,
+  il comando dopo non parte e la casa scrive «recinto rifiutato».
+- **Le maiuscole.** Su Linux `TELEGRAM.ENV` e `telegram.env` sono due file diversi. Il recinto li chiude tutti e due.
+- **La macchina di git.** Se la cartella del lavoro è una copia fatta con `git worktree` (così le fa la casa),
+  il recinto apre, in sola lettura, anche la cartella `.git` del progetto da cui la copia è nata.
+  Serve ai controlli per sapere che cosa è cambiato. I file del progetto restano chiusi.
+- **Il Python della casa non può stare in `/tmp`.** Le cartelle provvisorie in comune nella stanza non ci sono.
