@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Ordine O04b: consegna al portiere di questo computer i servizi scritti in tools/servizi_elenco.py
+# (launchd sul Mac, systemd in modalità utente su Linux). I tre script di prima restano come sono.
+#
+#   tools/servizi_installa.sh installa   # scrive i file e accende
+#   tools/servizi_installa.sh togli      # spegne e toglie i suoi file
+#   tools/servizi_installa.sh stato      # esce 0 solo se sono accesi tutti e tre
+set -uo pipefail
+
+comando="${1:-}"
+case "$comando" in
+  installa|togli|stato) ;;
+  *) echo "Uso: $0 installa | togli | stato" >&2; exit 2 ;;
+esac
+
+muori() { echo "$1" >&2; exit 1; }
+
+qui="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Da una cartella di lavoro (work/…) si installa comunque la casa vera.
+if comune="$(git -C "$qui" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+  casa="$(dirname "$comune")"
+else
+  casa="$qui"
+fi
+python="$casa/.venv/bin/python"
+[[ -x "$python" ]] || python=python3
+cd "$qui" || exit 1
+
+gestore="$("$python" -m tools.sistema gestore)" || muori "Non riesco a chiedere a questo computer chi tiene accesi i servizi."
+[[ "$gestore" == launchd || "$gestore" == systemd ]] ||
+  muori "Non posso farlo: qui non c'è un programma che tenga accesi i servizi. Serve un Mac (launchd) oppure un Linux con systemd (il comando systemctl)."
+
+# Solo «installa» scrive i file: agli altri bastano i nomi. Dove stanno lo decide tools/servizi_elenco.py
+# (il posto fisso del gestore, dentro la cartella dell'utente): da qui non gli si passa nessuna cartella.
+if [[ "$comando" == installa ]]; then
+  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa")" || muori "Non riesco a preparare i file dei servizi."
+else
+  elenco="$("$python" -m tools.servizi_elenco nomi "$gestore")" || muori "Non riesco a leggere l'elenco dei servizi."
+fi
+
+dominio="gui/$(id -u)"
+errori=0
+
+non_acceso() { echo "Non sono riuscito ad accendere $1." >&2; errori=1; }
+
+installa_launchd() {
+  launchctl bootout "$dominio/$nome" >/dev/null 2>&1 || true  # solo-mac: ok (ramo del Mac)
+  launchctl bootstrap "$dominio" "$file" || non_acceso "$nome"  # solo-mac: ok (ramo del Mac)
+}
+
+installa_systemd() {
+  systemctl --user enable --now "$nome" || non_acceso "$nome"
+}
+
+togli_launchd() {
+  launchctl bootout "$dominio/$nome" >/dev/null 2>&1 || true  # solo-mac: ok (ramo del Mac)
+  rm -f "$file"
+}
+
+togli_systemd() {
+  systemctl --user disable --now "$nome" >/dev/null 2>&1 || true
+  rm -f "$file"
+  [[ "$file" != *.timer ]] || rm -f "${file%.timer}.service"
+}
+
+dillo() {
+  if "$@" >/dev/null 2>&1; then
+    echo "$nome: acceso"
+  else
+    echo "$nome: spento"
+    errori=1
+  fi
+}
+
+stato_launchd() { dillo launchctl print "$dominio/$nome"; }  # solo-mac: ok (ramo del Mac)
+stato_systemd() { dillo systemctl --user is-active "$nome"; }
+
+[[ "$comando:$gestore" != installa:systemd ]] || systemctl --user daemon-reload || errori=1
+exec 3<<< "$elenco"
+while IFS=$'\t' read -r -u 3 nome file; do
+  "${comando}_${gestore}"
+done
+[[ "$comando:$gestore" != togli:systemd ]] || systemctl --user daemon-reload || errori=1
+
+if [[ "$comando:$gestore" == installa:systemd ]]; then
+  utente="$(id -un)"
+  # Senza, i servizi partono solo quando qualcuno si collega al computer.
+  loginctl enable-linger "$utente" ||
+    echo "Non sono riuscito a far partire i servizi anche senza nessuno collegato. Lancia a mano: sudo loginctl enable-linger $utente" >&2
+fi
+if [[ "$comando" == installa ]]; then
+  echo "Fatto. I registri sono in $("$python" -m tools.sistema registri). Controlla con: $0 stato"
+elif [[ "$comando" == togli ]]; then
+  echo "Servizi tolti."
+fi
+exit "$errori"

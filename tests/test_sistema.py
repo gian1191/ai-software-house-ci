@@ -1,3 +1,7 @@
+import contextlib
+import io
+import runpy
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +37,33 @@ class TestSistema(unittest.TestCase):
         with mock.patch.object(sistema, "ha", return_value=False):
             self.assertEqual(sistema.gestore_servizi("linux"), "nessuno")
             self.assertEqual(sistema.gestore_servizi("win32"), "nessuno")
+
+
+class TestRigaDiComando(unittest.TestCase):
+    def lancia(self, *argomenti):
+        uscita, errori = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(uscita), contextlib.redirect_stderr(errori):
+            codice = sistema.main(list(argomenti))
+        return codice, uscita.getvalue(), errori.getvalue()
+
+    def test_gestore_e_registri(self):
+        with mock.patch.object(sistema, "gestore_servizi", return_value="systemd"):
+            self.assertEqual(self.lancia("gestore")[:2], (0, "systemd\n"))
+        with mock.patch.object(sistema, "cartella_registri", return_value=Path("/i/registri")):
+            self.assertEqual(self.lancia("registri")[:2], (0, "/i/registri\n"))
+
+    def test_richiesta_sbagliata(self):
+        for argomenti in ((), ("altro",), ("gestore", "di più")):
+            codice, uscita, errori = self.lancia(*argomenti)
+            self.assertEqual((codice, uscita), (2, ""))
+            self.assertIn("Uso:", errori)
+
+    def test_avvio_come_programma(self):
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "argv", ["sistema"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as uscita:
+            sys.modules.pop("tools.sistema", None)
+            runpy.run_module("tools.sistema", run_name="__main__")
+        self.assertEqual(uscita.exception.code, 2)
 
 
 if __name__ == "__main__":

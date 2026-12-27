@@ -137,11 +137,12 @@ class Ufficio(unittest.TestCase):
 
 class FunzioniTest(unittest.TestCase):
     def test_notifica_mac_non_solleva(self):
-        with mock.patch.object(visual_office.subprocess, "Popen") as apri:
-            visual_office.mac_notify("Titolo", "testo")
-        self.assertEqual(apri.call_args[0][0][0], "osascript")
-        with mock.patch.object(visual_office.subprocess, "Popen", side_effect=OSError):
-            visual_office.mac_notify("T", "t")
+        with mock.patch("tools.sistema.nome", return_value="mac"), mock.patch("tools.sistema.ha", return_value=True):
+            with mock.patch.object(visual_office.subprocess, "Popen") as apri:
+                visual_office.mac_notify("Titolo", "testo")
+            self.assertEqual(apri.call_args[0][0][0], "osascript")  # solo-mac: ok (ramo del Mac finto)
+            with mock.patch.object(visual_office.subprocess, "Popen", side_effect=OSError):
+                visual_office.mac_notify("T", "t")
 
     def test_ufficio_risponde(self):
         self.assertFalse(visual_office.office_answers(0))
