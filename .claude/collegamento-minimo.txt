@@ -940,3 +940,7 @@ tools/promozione_giro.py
 docs/architettura/promozione-pubblica.md
 docs/architettura/04-ufficio-virtuale.md
 docs/guida/promozione-pubblica.md
+# 28/12/2026 · sessione L362, ordine G80d · Titolare il 28/12 alle 9:53, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L362, ordine G80d)
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md

@@ -232,5 +232,239 @@ class TestRiparoDellaPR1015(Base):
         self.fermati(("bash -c 'echo \"git log $X\" | sh'",), mp.MOTIVO_RILETTO_STRADA)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Ordine G80d (sessione L362): il guardiano divide il comando come fanno le shell anche dentro i conti, dopo un cambio di
+# cartella e nei testi incorporati dentro `$(…)`. Ogni forma è stata lanciata con programmi finti in bash 3.2, 5.2 e 5.3,
+# zsh, ksh e dash: parte in almeno una. Qui si chiede solo il giudizio.
+# ---------------------------------------------------------------------------------------------------------------
+UNIONE = "gh pr " + "merge 5"
+SALVA = "git " + "commit -m x"
+IN_MAIN = {"ai/x": (f"git {INVIO}", UNIONE, "gh pr mer$()ge 5"), "main": (SALVA, f"nice -n 5 {SALVA}", f"stdbuf -oL {SALVA}",
+                                                                      "G=git; false && G=echo; $G " + "commit -m x")}
+
+
+def ramo_di(cartella):
+    """Il ramo di una cartella finta: `principale` è su main, le altre su un ramo di lavoro."""
+    return "main" if "principale" in cartella else "ai/x"
+
+
+class ComeLaShell(Base):
+    def fermi_ovunque(self, forme):
+        """Ogni forma ha una `@` al posto del comando: è ferma con tutti quelli che entrano in un ramo principale."""
+        for ramo, comandi in IN_MAIN.items():
+            self.fermati([forma.replace("@", comando) for forma in forme for comando in comandi], rami=(ramo,))
+
+    def fermi_dopo_un_cd(self, forme):
+        for forma in forme:
+            for salva in IN_MAIN["main"]:
+                comando = forma.replace("@", salva)
+                with self.subTest(comando=comando):
+                    self.assertIsNotNone(mp.decidi(comando, "ai/x", ramo_di))
+
+
+class TestNeiConti(ComeLaShell):
+    """Dentro un conto un `#` non comincia un commento e un apostrofo non comincia un testo."""
+
+    CONTI = ("echo $((%s))", "echo $[%s]", "((%s))", 'echo "$((%s))"', "X=$((%s))", "for ((i=0;i<1;i++%s)); do :; done", "a[%s]=1",
+             "echo ${X:%s}", "echo $(( (2) + %s))")
+    DENTRO = ("1 # $(@)\n", "1 #$(@)\n", "1 +\n # $(@)\n 1", "1 # `@`\n", "1 # $(@)", "2#1 # $(@)")
+
+    def test_un_cancelletto_non_nasconde_niente(self):
+        self.fermi_ovunque([conto % dentro for conto in self.CONTI for dentro in self.DENTRO])
+
+    def test_anche_in_un_testo_incorporato(self):
+        self.fermi_ovunque([f"cat <<E\n{conto % '1 # $(@)'}\nE" for conto in ("$((%s))", "$[%s]")])
+
+    def test_un_conto_con_un_testo_incorporato_dentro(self):
+        self.fermi_ovunque(("echo $((1 + $(cat <<'E'\n1 # $(@)\nE\n) # $(@)\n))", "((x = $(cat <<E\n$(@)\nE\n)))",
+                            "echo $((1 + `cat <<E\n\\`@\\`\nE\n`))", "echo $((1 + $((2)) + $(cat <<E\n\\$(1) $(@)\nE\n)))"))
+
+    def test_un_cancelletto_davanti_a_un_testo_incorporato(self):
+        testo = "$(cat <<'E'\n@\nE\n)"  # per alcune shell il `#` nasconde l'annuncio, e il testo diventa un comando
+        self.fermi_ovunque([forma % testo for forma in ("echo $((1 # %s))", 'echo "$((1 # %s))"', "echo $((1 +\n # %s))", "echo $((1 # b # %s))",
+                                                        "echo $((1 # b\n # %s))", "echo $((1\n#%s\n+1))", "echo ' # ' $((1 # %s))", "echo $[1 # %s]", "a[1 # %s]=1",
+                                                        "cat <<A\n$((1 # %s))\nA", "x=`echo $[1 # %s]`")])
+        self.fermi_ovunque([conto % (davanti, "$(cat <<'E'\n$(@ ) )\nE\n)") for conto in ("echo $((%s#%s\n1))", 'echo "$((%s#%s\n1))"')
+                            for davanti in ("", "(1)", "1;", "1 |", "1&")])
+        self.fermi_ovunque([f"echo $[1{segno}#{testo}\n1]" for segno in ";|&"])
+
+    def test_forme_piu_annidate(self):
+        self.fermi_ovunque(("((1 # l'a `echo \":) \\$(@)\"`))", "echo $[1 # l'a \"$(echo \"$((@) )\")\"\n]", "echo $((((1) # `@`\n+1)) )", "echo $(((1\n#$(@)\n)) )",
+                            "echo $((1 # $(echo $(@))\n))", "echo $(echo $((1 # l'a $(case x in x) @\n;; esac)\n+1))\n)"))
+
+    def test_fra_apici_rovesci(self):
+        self.fermi_ovunque(("echo `echo \\$((1 # \\$(@)\n))`", "echo `x=\\$[1 # \\$(@)\n]`", "cat <<E\n`a[1 #\\`@\\`]=1`\nE",
+                            "cat <(cat <<E\n`x=\\$[1 # \\`@\\`]`\nE\n)"))
+
+    def test_un_apostrofo_nel_conto(self):
+        self.fermi_ovunque(("((1 # l'a\n)); @",))
+
+    def test_quello_che_non_e_un_conto_si_legge_come_prima(self):
+        self.liberi(("((ls) | sort) # nota", "echo $((ls); (pwd)) # nota", "ls # $((1", "echo a[b # c", "echo ${X:-#}"))
+
+    def test_i_conti_di_tutti_i_giorni_restano_liberi(self):
+        self.liberi(("((i <<= 1)); git status", "((x # 3)) && git status", "m['x y']=3; git status", "declare -A m; m['a']=1; ls",
+                     "x=$((1 << 4)); git push -u origin ai/x", "echo $((16#ff)); git log", "echo \"$((0x1 << 2)) l'ora\"; git status",
+                     "for ((i = 1 << 2; i < 9; i++)); do echo $i; done", "echo ${#X} ${X:1:2} # $((1", "echo $[1 << 2]; git status"),
+                    rami=("ai/x",))
+
+
+class TestDopoUnCambioDiCartella(ComeLaShell):
+    """`cd` in una cartella che sta su main: vale anche per i comandi dentro `$(…)` e dentro i testi incorporati."""
+
+    CD = ("cd principale; %s", "cd principale && %s", "cd principale\n%s", "(cd principale; %s)", "D=principale; cd $D; %s",
+          "if cd principale; then %s\nfi", "cd lato; cd ../principale; %s")
+    DENTRO = ("echo $(@)", 'echo "$(@)"', "echo `@`", "cat <(@)", 'X="$(@)"', "cat <<E\n$(@)\nE", "cat <<E\n`@`\nE",
+              "cat <<E\n$((1 + $(@)))\nE", 'X="$(cat <<E\n$(@)\nE\n)"', "cat <<E\n$(cat <<F\n$(@)\nF\n)\nE")
+
+    def test_i_comandi_dentro_vedono_la_cartella_nuova(self):
+        self.fermi_dopo_un_cd([cd % dentro for cd in self.CD for dentro in self.DENTRO])
+
+    def test_anche_se_il_testo_finisce_prima(self):
+        self.fermi_dopo_un_cd(("cd principale; x=\"$(cat <<'E'\nE$(@)\nE\n)\"", "cd principale; x=\"$(cat <<'E'\n:) $(@)\nE\n)\""))
+
+    def test_un_testo_fra_apici_rovesci_in_un_altro_testo(self):
+        dentro = "`cat <<'Q'\nl'a )\nQ\n@\necho l\\\\'a`"
+        self.fermi_dopo_un_cd([f"cd principale; cat <<E\n{dentro}\nE", f"(cd principale; cat <<E\nl'a << b:) {dentro}\"x\"\nE\n)"])
+
+    def test_un_cd_dentro_non_sposta_gli_altri(self):
+        self.fermi_dopo_un_cd(("cd principale; echo $(cd ..) $(@)", "cd principale; X=$(@); cd ..", "cd principale; cat <<E\n`cd ..`$(@)\nE",
+                               "cd principale; x=$(cat <<EOF\n$(case x in x) @\n;; esac\n)a) b;;\nEOF\n)"))
+
+    def test_dentro_la_cartella_di_git(self):
+        self.fermati(("cd .git && echo $(echo x > config)", "cd .git\ncat <<E\n$(echo x > hooks/pre-push)\nE"), rami=("ai/x",))
+
+    def test_un_cd_che_resta_dentro_non_conta_fuori(self):
+        for comando in (f"cd lato; echo $({SALVA})", f"cd lato && cat <<E\n$({SALVA})\nE", f"cd principale; ls; cd ../lato; {SALVA}",
+                        "cd principale; echo $(git status) $(git log)", "cd principale; cat <<E\n$(date)\nE"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+
+class TestDoveFinisceUnTesto(ComeLaShell):
+    """Un testo incorporato dentro `$(…)`: ogni shell ha la sua idea di dove finisce. Vale la più severa."""
+
+    APRE = ("x=\"$(cat <<%s\n{}\nEOF\n)\"", "x=$(cat <<%s\n{}\nEOF\n)", "git status -m \"$(cat <<%s\n{}\nEOF\n)\"", "cat <(cat <<%s\n{}\nEOF\n)",
+            "x=\"$(echo \"$(cat <<%s\n{}\nEOF\n)\")\"")
+    FINE = ("'EOF'", "EOF", '"EOF"')
+    # G80d punto 9: la riga che comincia con la parola di fine
+    RIGHE = ("nota\nEOF$(@)", "nota\nEOF)$(@)", "EOF) $(@)", "EOF#)\n$(@)", "EOF $(@)")
+    # G80d punto 8: una parentesi nel testo, che per il bash 3.2 chiude
+    SEGNI = (":) $(@)", "1) $(@)", ") `@`", "a)\n$(@)", "l'a l'b) $(@)", "(a)) $(@)", "\"a\") $(@)")
+
+    def forme(self, righe):
+        return [(apre % fine).format(riga) for apre in self.APRE for fine in self.FINE for riga in righe]
+
+    def test_alla_riga_che_comincia_con_la_parola_di_fine(self):
+        self.fermi_ovunque(self.forme(self.RIGHE))
+        self.fermi_ovunque(("x=\"$(cat <<'E'\nE)\"; @\nE\n)\"", "x=$(cat <<'E'\nE)\n@\nE\n)", "x=\"$(cat <<-'E'\n\tE$(@)\n\tE\n)\""))
+
+    def test_solo_alla_riga_uguale_alla_parola_di_fine(self):
+        self.fermi_ovunque([f"x=\"$(cat <<{fine}\n{riga}\nEOF\n{dopo}\n)\"" for fine in self.FINE for riga in ("EOF)", "l'a\nEOF)\n<<<x E")
+                            for dopo in ("(@)", "{ @\n}", "echo l\\'a; @")])
+
+    def test_un_testo_dentro_un_altro(self):
+        self.fermi_ovunque(("cat <(cat <<A\nA$(true && x=$(cat <<'E'\nE$(@)\nE\n))\nA\n)", "cat <(cat <<-A\nl'a\n\n$(cat <(cat <<\"E\"\nE$(@)\nE\n) )\nA\n)"))
+
+    def test_a_una_parentesi_del_testo(self):
+        self.fermi_ovunque(self.forme(self.SEGNI))
+        self.fermi_ovunque(("x=$(cat <<'E'\n:); @\nE\n)", "x=\"$(cat <<E\n# ) $(@)\nE\n)\"", "x=\"$(cat <<E\nl'a) $(@)\n\nE\n)\""))
+
+    def test_a_una_parentesi_in_posti_strani(self):
+        self.fermi_ovunque(("cat <(cat <<'E'\n# ) $(@)\nE\n)", "echo \"$(cat <<'E'\n # l'a\n:) $(@)\\'\nE\n)\"", "X=`x=\"$(true; cat <<'E'\n:) $(@)\n\nE\ntrue)\"`",
+                            "echo $(echo \"$(x=$(cat <<'E'\n\n) $(@)\nE\n))\" )", "echo $(x=$(cat <<'E'\n:)\n$(@)\n(\nE\n))",
+                            "x=$(cat <<-'E'\n\t:) $(@)\n\tE\n)",
+                            "x=\"$(true; cat <<'E'\n:) $(@)\nE\n)\"", "x=\"${Y:-$(cat <<'E'\n:) $(@)\nE\n)}\"", "echo $[$(cat <<'E'\n:) $(@)\nE\n)]",
+                            "cat <<A\n$(cat <<'E'\n:) $(@)\nE\n)\nA", "cat <<'A' # nota\nl'a\nA\nx=\"$(cat <<'E' # b\n:) $(@)\nE\n)\"",
+                            "x=\"$(cat <<<a; cat <<'E'\n:) $(@)\nE\n)\"", "x=\"$(cat <<'E'\n(\nE\n:) $(@)\nE\n)\"; ls"))
+
+    def test_un_apostrofo_col_dollaro_fra_virgolette(self):
+        self.fermi_ovunque(("x=\"$(echo $'a\\'b'\n@\n)\"", "x=\"$(\n($'a\\'b')\n@\n)\""))
+        stato = mp._stato_nuovo("", "ai/x", ramo_di)  # la lettura in più non sposta la cartella un'altra volta
+        self.assertIsNone(mp._primo_fermo(["cd a; echo $'b'"], stato, 0))
+        self.assertEqual(stato["dove"]["qui"], "a")
+
+    def test_apici_rovesci_uno_dentro_l_altro(self):
+        self.fermi_ovunque(('echo "`echo \\`@\\``"', "echo `echo \\`@\\``", 'echo "$(echo `echo \\`@\\``)"', 'echo "l\'a `echo \\`@\\``"',
+                            'echo "`echo \\`echo \\\\\\`@\\\\\\`\\``"', 'echo "${X:-`echo \\`@\\``}"', 'echo "$((1+`echo \\`@\\``0))"'))
+
+    def test_un_apice_rovescio_che_non_si_chiude(self):
+        self.fermi_ovunque(("cat <<E\n`echo \nE\n\\$(@)`", "cat <<E\n`\n@\nE", "echo $(cat <<E\nE)\n`cat <<Q\nl'a\nQ\n@`\nE\n)", "x=\"$(cat <<E\na `b` ` c\n@\nE\n)\"",
+                            "x=$(cat <<E\nE `x=\"\\$(true; cat <<- E\n\\\\'\\$(@)\nE\ntrue)\"`\nE\n)"))
+
+    def test_le_note_lunghe_di_tutti_i_giorni_restano_libere(self):
+        note = ("Per: x\n\n1) primo\n2) secondo (con l'aggiunta)\n:)", "l'uso di `git status` (vedi docs/a.md)", "- a) uno\n- b) due; poi `ls`",
+                "EOF non chiude: è una parola", "prova (1 << 2) # l'ha detto", "it's $HOME \"fatto\"")
+        self.liberi([f"{comando} \"$(cat <<{fine}\n{nota}\nEOF\n)\"" for nota in note for fine in ("'EOF'", '"EOF"')
+                     for comando in ("git commit -m", "gh pr create --draft --title x --body", "echo")], rami=("ai/x",))
+        self.liberi([f"cat > nota.md <<'EOF'\n{nota}\nEOF\ngit status" for nota in note])
+
+
+class TestTestiLunghissimi(ComeLaShell):
+    """Un testo finto lunghissimo non deve far perdere tempo: oltre un certo numero di pezzi ci si ferma e lo si dice."""
+
+    def test_i_tetti(self):
+        self.fermati(("\\$(" * 4000, "$'a' " * 2400, "cd x; echo " + "`x` " * 3000, "x=$(cat <<'E'\n" + "E)\n" * 4000, "$((1 # " * 3000,
+                      "cd a; " * mp._TETTO_PEZZI), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.assertIsNone(mp._nomi_possibili(["$A"] * 1001))
+        self.assertTrue(mp._spezzata_nelle_parole(["$A"] * 1001))
+        self.assertEqual(mp._nomi_possibili(["git", "status"]), [(0, ("git",))])
+
+    def test_troppi_testi_uno_dentro_l_altro(self):
+        quanti = mp._PROFONDITA + 3
+        testo = "x=" + "$(cat <<E\n" * quanti + "a" + "\nE\n)" * quanti
+        self.fermati((testo,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.assertIsNone(mp._dove_finisce_prima(testo))
+        self.assertIsNone(mp._dove_finisce_prima("cat <<E\n`" + "a" * mp._LUNGHEZZA + "`\nE"))  # già fermo: non si rilegge
+
+    def test_troppe_righe_di_fine_dubbie(self):
+        for testo in ("$(cat <<E\nE)\n" * 250, "$(cat <<E\nE x)\nE\n)\n" * 250):
+            self.assertIsNone(mp._dove_finisce_prima(testo))
+            self.fermati((testo,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+
+    def test_troppi_conti_uno_dentro_l_altro(self):
+        testo = "((1 + " * 2000 + "#" + "))" * 2000
+        self.assertIsNone(mp._conti(testo))
+        self.fermati((testo,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+        self.fermi_ovunque(("a[" * 3000 + "#]=1; echo $((1 # $(@)\n))",))
+        self.assertEqual(mp._conti("$((1 # " * 3000), {})  # nessuno si chiude: non c'è niente da cercare
+
+    def test_un_valore_che_si_raddoppia(self):
+        with self.assertRaises(mp._TroppoLungo):
+            mp._risolvi("$X", {"X": "$X" * 70}, [])
+        self.fermati(("cat <<E\n" + "X=$X$X; {\\`" * 3 + "\n)\"",), mp.MOTIVO_CHIARO, rami=("ai/x",))
+
+    def test_contano_anche_le_parole(self):
+        mp._GIUDICATI[0] = 0
+        self.assertFalse(mp._troppi_pezzi([{"parole": ["a"] * mp._TETTO_PEZZI}]))
+        self.assertTrue(mp._troppi_pezzi([{"parole": ["a"] * mp._TETTO_PEZZI * 3}]))
+
+    def test_non_si_rilegge_senza_motivo(self):
+        for comando in ("cat <<E\nciao\nE", "x=\"$(cat <<'E'\nuna nota (vera)\nE\n)\""):
+            self.assertEqual(mp._dove_finisce_prima(comando), [])
+        pezzi = []
+        for ramo in ("ai/x", "main"):
+            self.assertIsNone(mp.decidi("echo $(echo $(echo $(date)))", ramo))
+            pezzi.append(mp._GIUDICATI[0])
+        self.assertEqual(*pezzi)
+
+    def test_sotto_i_tetti_si_giudica(self):
+        self.liberi(("echo $(date); " * 60, "x=\"$(cat <<'E'\n" + "1) l'a (b)\n" * 200 + "E\n)\""), rami=("ai/x",))
+        self.assertLess(mp._GIUDICATI[0], mp._TETTO_PEZZI // 10)  # il conto riparte a ogni comando
+
+    def test_i_tempi(self):
+        for nome, testo in (("conti", lambda n: "cat <<E\n" + "$((1 # 2\n)) " * n + "\nE"), ("conti aperti", lambda n: "$((1 #" * n),
+                            ("righe di fine", lambda n: "x=$(cat <<'E'\n" + "Ex)\n" * n + "E\n)"), ("faccine", lambda n: "x=$(cat <<'E'\n" + ":)" * n),
+                            ("comandi", lambda n: f"x=$(cat <<'E'\n" + "git status -m \"$(cat <<'E'\nciao :)\nE\n)\"\n" * (n // 4)),
+                            ("nomi", lambda n: "$'a' " * n)):
+            with self.subTest(testo=nome):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (100, 1000), self.dimentica)
+
+    @staticmethod
+    def dimentica():
+        for ricordi in (mp._blocchi_della_shell, mp._conti, mp._dove_finisce_prima):
+            ricordi.cache_clear()
+
+
 if __name__ == "__main__":
     unittest.main()
