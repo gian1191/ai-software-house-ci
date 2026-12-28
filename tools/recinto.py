@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import itertools
 import os
 import pwd
 import re
@@ -822,11 +823,29 @@ FOGLIO_DI_GIT = "gitdir:"
 # I fogli dove git scrive l'indirizzo del progetto così com'è, chiave compresa (provato: nel registro e in FETCH_HEAD
 # la toglie da solo). Nella stanza si leggono, perché senza `config` git non parte.
 IMPOSTAZIONI_DI_GIT = ("config", "config.worktree", "worktrees/*/config.worktree", "modules/**/config")
-# Una chiave lì dentro: «https://nome:<chiave>@sito», una chiave lunga al posto del nome, l'intestazione con cui si entra
-# in un sito, una parola segreta scritta per intero. Un nome da solo («ssh://git@github.com») non è una chiave.
-_CHIAVE_PER_GIT = re.compile("|".join((r"\w://(?:[^\s/@:\"']*:[^\s/@\"']+|[^\s/@:\"']{20,})@",
-                                       r"extraheader\s*=.*(?:authorization|token|cookie)",
-                                       r"\b(?:password|smtppass|pass|token)\s*=[\s\"'\\]*[^\s\"'\\$;]")), re.IGNORECASE)
+# Una chiave lì dentro (O05b, O05c). Dovunque nel foglio, commenti compresi: un indirizzo con la parola segreta
+# («https://nome:<chiave>@sito») o con una chiave dopo il «?», una parola che comincia come le chiavi dei siti più usati,
+# `sshpass -p`. Un nome da solo («ssh://git@github.com») non è una chiave, nemmeno se è lungo: vedi `_forma_di_chiave`.
+_INDIRIZZO_CON_CHIAVE = re.compile(r"\w://[^\s/@:\"']*(?::|%3a)[^\s/@\"']+@", re.IGNORECASE)
+_NOME_NELL_INDIRIZZO = re.compile(r"\w://([^\s/@:\"']+)@")
+_CHIAVE_DOPO_LA_DOMANDA = re.compile(r"://[^\s\"']*[?&][\w.-]*(?:token|key|passw(?:or)?d|secret|signature|auth)=[^\s&\"'$%<]", re.IGNORECASE)
+_CHIAVE_DI_UN_SITO = re.compile(r"\b(?:gh[pousr]_|github_pat_|glpat-|npm_|ATBB|ATATT)[A-Za-z0-9_-]{12,}")
+_CHIAVE_PER_SSHPASS = re.compile(r"\bsshpass\s+(?:-[ev]\s+)*-p\s*[\"'\\]*[^\s\"'\\$`%<]")
+# Solo al suo posto: una riga «nome = valore» delle impostazioni (non una scorciatoia di `[alias]`, non una descrizione)…
+_RIGA_DI_IMPOSTAZIONE = re.compile(r"^\s*(?:\[(?:[^\]\"]|\"[^\"]*\")*\]\s*)?([A-Za-z][\w-]*)\s*=\s*(.*)$")
+_NOME_DI_PAROLA_SEGRETA = re.compile(r"(?:(?<!ask)pass|passwd|password|passphrase|token|secret|api-?key)$", re.IGNORECASE)
+_NON_E_UNA_PAROLA_SEGRETA = re.compile(r"[\"'\\]*(?:$|[$!#;]|(?:true|false|yes|no|on|off)[\"']?\s*(?:[#;]|$))", re.IGNORECASE)
+_INTESTAZIONE_CON_CHIAVE = re.compile(r"auth|token|cookie|key|secret|passw", re.IGNORECASE)
+# …un comando che scrive la parola segreta («password=<chiave>»), un indirizzo scritto «nome:<chiave>@sito:cartella».
+_COMANDO_CON_CHIAVE = re.compile(r"(?:pass|passwd|password|token|secret)\s*=[\s\"'\\]*[^\s\"'\\$;%`<]", re.IGNORECASE)
+_INDIRIZZO_CORTO_CON_CHIAVE = re.compile(r"[\"']?[^\s/@:\"']+:[^\s/@\"']+@[^\s/:@\"']+:")
+# …ma non dove git scrive nomi di rami e descrizioni: lì «pass=» o «token =» sono parole qualunque.
+_TESTO_LIBERO = re.compile(r"\s*description\s*=|[^=]*=\s*[\"+]*refs/", re.IGNORECASE)
+# Una chiave è lunga e mescola lettere grandi, piccole e numeri; un nome, anche lungo, è fatto di parole.
+_CHIAVE_LUNGA_ALMENO = 20
+# Altri fogli che le impostazioni di git nominano e che possono avere dentro una chiave (provato con git 2.43): quello
+# dove `credential-store` la scrive, e un altro foglio di impostazioni.
+_FOGLIO_DELLE_CREDENZIALI = re.compile(r"\s--file(?:=|\s+)[\"'\\]*([^\s\"'\\;]+)")
 # I nomi dei file con le chiavi (NOMI_CON_CHIAVI) come li legge Linux. Senza guardare le maiuscole: il disco
 # del Mac non le distingue e lì `TELEGRAM.ENV` è già chiuso, quello di Linux le distingue (K83).
 _NOMI_CON_CHIAVI_LINUX = "|".join(re.findall(r'#"([^"]*)"', NOMI_CON_CHIAVI))
@@ -1129,16 +1148,90 @@ def _git_del_progetto(lavoro: Path) -> Path | None:
     return progetto if vera and ritorno == foglio else None
 
 
-def chiavi_per_git(git: Path) -> list[Path]:
-    """I fogli di una cartella `.git` che hanno dentro una chiave: di solito nell'indirizzo del progetto (`remote.origin.url`)."""
-    trovati = []
-    for foglio in (foglio for modello in IMPOSTAZIONI_DI_GIT for foglio in sorted(git.glob(modello))):
-        try:
-            testo = foglio.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue  # non si apre da fuori: nella stanza, dove è di sola lettura, nemmeno
-        if _CHIAVE_PER_GIT.search(testo.replace("\\\n", "")):  # git lascia spezzare una riga con «\»
-            trovati.append(foglio)
+def _forma_di_chiave(parola: str) -> bool:
+    """Vero se la parola ha la forma di una chiave: almeno venti segni, con lettere piccole, grandi e numeri mescolati.
+    `mario-rossi-sviluppatore-2024` cambia genere poche volte: è un nome. Una chiave cambia quasi a ogni segno, o almeno
+    quattro volte fra numeri e lettere (quelle fatte di lettere piccole e pochi numeri)."""
+    segni = re.sub(r"[^A-Za-z0-9]", "", parola)
+    generi = ["numero" if s.isdigit() else "grande" if s.isupper() else "piccola" for s in segni]
+    cambi = sum(prima != dopo for prima, dopo in itertools.pairwise(generi))
+    fra_numeri_e_lettere = sum((prima == "numero") != (dopo == "numero") for prima, dopo in itertools.pairwise(generi))
+    return len(segni) >= _CHIAVE_LUNGA_ALMENO and (cambi * 4 >= len(segni) or fra_numeri_e_lettere >= 4)
+
+
+def _chiave_nella_riga(riga: str, sezione: str) -> str | None:
+    """Che tipo di chiave c'è in una riga delle impostazioni di git, a parole; None se non ce n'è."""
+    nomi = _NOME_NELL_INDIRIZZO.findall(riga)
+    if _INDIRIZZO_CON_CHIAVE.search(riga) or _CHIAVE_DOPO_LA_DOMANDA.search(riga) or any(map(_forma_di_chiave, nomi)):
+        return "una chiave in un indirizzo"
+    if _CHIAVE_DI_UN_SITO.search(riga):
+        return "una parola che ha la forma di una chiave"
+    if _CHIAVE_PER_SSHPASS.search(riga):
+        return "una password in un comando"
+    impostazione = _RIGA_DI_IMPOSTAZIONE.match(riga)
+    if impostazione is None or _TESTO_LIBERO.match(riga):
+        return None
+    nome, valore = impostazione[1].lower(), impostazione[2]
+    if nome == "extraheader" and _INTESTAZIONE_CON_CHIAVE.search(valore):
+        return "l'intestazione con cui si entra in un sito"
+    if nome in ("url", "pushurl") and _INDIRIZZO_CORTO_CON_CHIAVE.match(valore):
+        return "una chiave in un indirizzo"
+    if sezione != "alias" and _NOME_DI_PAROLA_SEGRETA.search(nome) and not _NON_E_UNA_PAROLA_SEGRETA.match(valore):
+        return "una parola segreta"
+    return "una password in un comando" if _COMANDO_CON_CHIAVE.search(valore) else None
+
+
+def _righe_di_git(foglio: Path) -> list[tuple[int, str, str]]:
+    """Le righe di un foglio di impostazioni di git: numero, sezione (senza maiuscole) e testo. Una riga spezzata con «\\»
+    è una riga sola, ma si guarda anche a pezzi: dopo un commento o una barra vera («\\\\») per git non continua.
+    Un foglio che non si apre non ha righe: nella stanza, dove è di sola lettura, non si apre nemmeno."""
+    try:
+        testo = foglio.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    righe: list[tuple[int, str, str]] = []
+    sezione, numero = "", 1
+    for riga in re.split(r"(?<!\\)\n", testo.replace("\r\n", "\n")):
+        pezzi = riga.split("\n")
+        for posto, pezzo in enumerate(pezzi):
+            titolo = re.match(r"\s*\[\s*([\w.-]+)\s*[\"\]]", pezzo)
+            sezione = titolo[1].lower() if titolo else sezione
+            righe.append((numero + posto, sezione, pezzo))
+        if len(pezzi) > 1:  # la riga intera viene dopo: se la chiave sta in un pezzo solo, il numero è quello del pezzo
+            righe.append((numero, sezione, riga.replace("\\\n", "")))
+        numero += len(pezzi)
+    return righe
+
+
+def _fogli_nominati(foglio: Path, partenze: tuple[Path, ...]) -> list[Path]:
+    """Gli altri fogli che un foglio di impostazioni nomina: `credential.helper = store --file=…` e `include.path = …`.
+    Un percorso corto parte dal foglio stesso o dalla cartella dove gira git: si guardano tutti i posti possibili."""
+    nomi = []
+    for _, sezione, riga in _righe_di_git(foglio):
+        nomi += _FOGLIO_DELLE_CREDENZIALI.findall(riga) if "store" in riga else []
+        impostazione = _RIGA_DI_IMPOSTAZIONE.match(riga)
+        if sezione in ("include", "includeif") and impostazione and impostazione[1].lower() == "path":
+            nomi.append(re.split(r"\s[#;]", impostazione[2])[0].strip().strip('"'))
+    return [_vero(partenza / os.path.expanduser(nome)) for nome in nomi if "\0" not in nome for partenza in (foglio.parent, *partenze)]
+
+
+def chiavi_per_git(git: Path, *partenze: Path) -> dict[Path, str]:
+    """I fogli con dentro una chiave che si raggiungono da una cartella `.git`: le sue impostazioni e i fogli che nominano.
+    Per ognuno dice in quale riga sta e che cos'è, mai la chiave. `partenze`: le cartelle dove git viene lanciato."""
+    da_guardare = [foglio for modello in IMPOSTAZIONI_DI_GIT for foglio in sorted(git.glob(modello))]
+    trovati: dict[Path, str] = {}
+    visti: set[Path] = set()
+    while da_guardare:
+        foglio = da_guardare.pop(0)
+        if foglio in visti or not foglio.is_file():
+            continue
+        visti.add(foglio)
+        for numero, sezione, riga in _righe_di_git(foglio):
+            che_cosa = _chiave_nella_riga(riga, sezione)
+            if che_cosa:
+                trovati[foglio] = f"alla riga {numero} c'è {che_cosa}"
+                break
+        da_guardare += _fogli_nominati(foglio, (git.parent, *partenze))
     return trovati
 
 
@@ -1146,11 +1239,11 @@ def _niente_chiavi_per_git(stanza: _Stanza, case: list[Path], lavoro: Path) -> N
     """O05b: se in una macchina di git che nella stanza si legge c'è una chiave, il recinto rifiuta e dice come toglierla.
     Il foglio non si può coprire con un tappo: senza, nella stanza git non parte e i controlli della casa si fermano."""
     for git in dict.fromkeys([lavoro / ".git", _git_del_progetto(lavoro), *(c / ".git" for c in case)]):
-        for foglio in chiavi_per_git(git) if git is not None else ():
+        for foglio, dove in chiavi_per_git(git, lavoro).items() if git is not None else ():
             if stanza.si_vede(foglio):
-                raise LavoroNonAmmesso(f"recinto rifiutato: in {foglio} c'è una chiave (di solito nell'indirizzo del progetto) e il "
-                                       "codice dei modelli la leggerebbe. Togli la chiave dall'indirizzo con «git remote set-url "
-                                       "origin <indirizzo senza chiave>», poi cambiala sul sito: è rimasta scritta in chiaro")
+                raise LavoroNonAmmesso(f"recinto rifiutato: in {foglio}, {dove}, e il codice dei modelli la leggerebbe. Toglila da lì "
+                                       "(se è nell'indirizzo del progetto: «git remote set-url origin <indirizzo senza chiave>»), "
+                                       "poi cambiala sul sito: è rimasta scritta in chiaro")
 
 
 def _personale_e_strumenti(stanza: _Stanza, case: list[Path], strumenti: list[Path]) -> None:
