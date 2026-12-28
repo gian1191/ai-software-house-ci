@@ -158,9 +158,15 @@ Dove manca, la casa si ferma e non fa girare il codice.
    sudo systemctl reload apparmor
    ```
 
-   Il permesso vale solo per `bwrap`. Gli altri programmi restano come prima.
-   Da quel momento però ogni programma del computer può usare `bwrap` per farsi una stanza sua.
-   Ubuntu ha anche un permesso più stretto, già pronto (si chiama `bwrap-userns-restrict`): non è stato provato con la casa.
+   Il permesso è scritto per `bwrap`, ma da quel momento **ogni programma del computer può lanciare `bwrap`** e farsi
+   una stanza sua. Gli altri programmi, da soli, restano come prima.
+
+   Ubuntu ha anche un permesso più stretto, già pronto (si chiama `bwrap-userns-restrict`): chi sta in una stanza
+   fatta con `bwrap` lì dentro non riceve nessun potere. **Per la macchina Oracle la scelta di oggi è tenere quello semplice**, per due motivi:
+   - per il codice degli aiutanti non cambia niente: nel recinto della casa i poteri sono già zero, e da dentro non si può fare un'altra stanza;
+   - quello stretto non è mai stato provato con la casa. Se qualcosa non va, tutti i comandi si fermano.
+
+   Si può cambiare dopo averlo provato sulla macchina, con il comando qui sopra che risponde «il recinto parte».
 
 Finché una di queste due cose manca, la casa su Linux non fa girare nessun comando e scrive il motivo.
 
@@ -175,6 +181,7 @@ Finché una di queste due cose manca, la casa su Linux non fa girare nessun coma
   Per riaverla basta rimetterle i permessi (`chmod u+rwx`) o riportarla più su, da fuori dal recinto.
 - **Un comando alla volta per ogni cartella di lavoro.** Se nella stessa cartella di lavoro gira già un comando,
   il secondo aspetta che il primo finisca (al massimo un'ora, poi rinuncia e lo dice).
+  Se aspetta più di 5 secondi lo scrive: «gira già un altro comando. Aspetto che finisca».
   Così nessuno sposta le cartelle mentre la casa sta mettendo i tappi. In cartelle di lavoro diverse si lavora insieme.
 - **Troppi file da chiudere.** Se nel lavoro ci sono più di circa 2.600 file con un nome da chiave, la casa
   non fa girare il comando e lo dice: `bwrap` non accetta un elenco così lungo.
@@ -184,4 +191,11 @@ Finché una di queste due cose manca, la casa su Linux non fa girare nessun coma
 - **La macchina di git.** Se la cartella del lavoro è una copia fatta con `git worktree` (così le fa la casa),
   il recinto apre, in sola lettura, anche la cartella `.git` del progetto da cui la copia è nata.
   Serve ai controlli per sapere che cosa è cambiato. I file del progetto restano chiusi.
+- **Una chiave nell'indirizzo del progetto.** Git scrive l'indirizzo del progetto in un suo foglio (`.git/config`), e nella
+  stanza quel foglio si legge: senza, git non parte. Se nell'indirizzo c'è una chiave (`https://nome:<chiave>@sito…`),
+  la casa non fa girare il comando e dice in quale foglio sta. Per ripartire: `git remote set-url origin <indirizzo senza chiave>`.
+  Poi la chiave va cambiata sul sito, perché era scritta in chiaro. La casa, da sola, non ce la scrive mai.
+- **I certificati dei siti.** Servono ai programmi per riconoscere i siti veri. Nella stanza si leggono gli stessi di fuori.
+  Su Ubuntu il Python della casa li prende da una cartella (`/etc/ssl/certs`), uno alla volta, quando servono.
+  Se gli si chiede «quanti ne hai?» prima di usarli, risponde zero: non è un guasto, e non c'è niente da installare.
 - **Il Python della casa non può stare in `/tmp`.** Le cartelle provvisorie in comune nella stanza non ci sono.
