@@ -953,3 +953,10 @@ docs/guida/avvio-servizi.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L439, ordine K98b)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 28/12/2026 · sessione L362, ordine G80d · Titolare il 28/12 alle 9:53, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L362, ordine G80d)
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+# 28/12/2026 · sessione L474, ordine S34 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/prove-di-regola.md

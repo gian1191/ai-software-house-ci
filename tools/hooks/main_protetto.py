@@ -1091,11 +1091,21 @@ def _variabile_spezzata(comando, tutte=False):
     return riletti is None or any(_spezzata_nel_testo(testo) for testo in (comando, *riletti))
 
 
+_TETTO_NOMI = 500_000  # G80d: parole rilette da ogni nome che può essere git o gh: oltre, nel dubbio fermo
+
+
+def _nomi_possibili(parole):
+    """G96 punto 5.2: da quali parole può cominciare un git o un gh, e quale dei due. G80d: None se rileggere tutto quello
+    che hanno dopo costa troppo."""
+    nomi = [(i, programmi) for i, programmi in enumerate(map(_programmi_possibili, parole)) if programmi]
+    return nomi if sum(len(parole) - i for i, _ in nomi) <= _TETTO_NOMI else None
+
+
 def _spezzata_nelle_parole(parole):
     """G85: una parola che è git o gh seguita da una variabile spezzata. G96 punto 5.2: conta anche una parola che
     arriva da un testo (vedi `_programmi_possibili`)."""
-    return any(_spezzata_da(parole[i:], programmi)
-               for i, programmi in enumerate(map(_programmi_possibili, parole)) if programmi)
+    nomi = _nomi_possibili(parole)
+    return nomi is None or any(_spezzata_da(parole[i:], programmi) for i, programmi in nomi)
 
 
 def _spezzata_nel_testo(testo):
@@ -1501,16 +1511,20 @@ class _LettoreDiBlocchi:
 
     G80a: con `dove` uguale a "testo" legge l'interno di un testo incorporato, dove la shell esegue solo `$(…)` e gli
     apici rovesci: i pezzi che li contengono finiscono in `eseguiti`. `inserti` sono gli stessi pezzi scritti come
-    comandi, da mettere davanti alla riga che ha annunciato il testo; `resti` quello che lì dentro non si capisce."""
+    comandi, da mettere davanti alla riga che ha annunciato il testo; `resti` quello che lì dentro non si capisce.
 
-    def __init__(self, testo, dove="comando", profondita=0, dentro=True):
+    G80d: con `presto` un testo dentro `$(…)` finisce già alla riga che comincia con la parola di fine e ha una parentesi
+    chiusa, come per il bash nuovo; se è None finisce solo alla riga uguale (zsh e dash). `finisce_prima` dice se una riga
+    così c'è."""
+
+    def __init__(self, testo, dove="comando", profondita=0, dentro=True, presto=False):
         self.testo, self.i = testo, 0
         self.riga, self.righe = 0, []  # dove comincia la riga; e com'era nei comandi che hanno questo dentro
         self.profondita, self.dentro = profondita, dentro  # testi uno dentro l'altro; se si leggono anche quelli
         self.comincia = 0  # dove comincia il pezzo eseguito di un testo
         self.eseguiti, self.inserti, self.commenti, self.resti = [], [], [], []
         self.spaiati = []  # i pezzi eseguiti che non si chiudono: ognuno si legge da solo
-        self.eseguite, self.troppo = 0, False  # quanto è lungo quello che si esegue nei testi; se è troppo
+        self.eseguite, self.riletti, self.troppo = 0, 0, False  # quanto è lungo quello che si esegue nei testi; se è troppo
         self.pila, self.attese = [dove], [[]]  # dove siamo, e per ogni comando i testi che aspettano l'a capo
         # le virgolette aperte in ogni comando; gli apici rovesci aperti
         self.virgolette, self.rovesci = [int(dove == "testo")], 0
@@ -1524,6 +1538,7 @@ class _LettoreDiBlocchi:
         # quando è cominciata questa parola
         self.valori = self.qui = 1
         self.tagli, self.blocchi, self.dubbio = [], [], None
+        self.presto, self.finisce_prima = presto, False
 
     def leggi(self):
         try:
@@ -1561,7 +1576,7 @@ class _LettoreDiBlocchi:
         pezzo = _PEZZI_DENTRO.get(dove, _PEZZI_DEL_COMANDO).match(self.testo, self.i).group()
         if "`" in pezzo and self.rovesci and (dove != "rovesci" or pezzo != "`"):
             raise _NonSiCapisce  # un apice rovescio dentro un altro: apre o chiude?
-        if pezzo == ")" and dove == "comando" and self.nei_casi and self.casi[-1]:
+        if pezzo == ")" and dove in ("comando", "tonda") and self.nei_casi and self.casi[-1]:
             self._parola(pezzo)  # `case x in a) …`: finisce il modello, e comincia un comando
         elif pezzo == _CHIUDE[dove] and len(self.pila) > 1:
             self._chiudi(pezzo)
@@ -1595,9 +1610,10 @@ class _LettoreDiBlocchi:
         self.virgolette[-1] -= dove == "doppie"
         self.rovesci -= dove == "rovesci"
         if dove in ("comando", "rovesci"):
-            if self.attese[-1]:  # `$(cat <<EOF)`: il testo viene dopo, e non tutte le shell lo cercano lì
-                raise _NonSiCapisce
-            self.attese.pop()
+            if self.attese[-1] and not (self.presto and dove == "comando"):
+                raise _NonSiCapisce  # `$(cat <<EOF)`: il testo viene dopo, e non tutte le shell lo cercano lì
+            aspettano = self.attese.pop()
+            self.attese[-1] += aspettano  # G80d: per il bash nuovo quel testo comincia alla prossima riga
             self.virgolette.pop()
             self.prove.pop()
             self.casi.pop()
@@ -1737,6 +1753,8 @@ class _LettoreDiBlocchi:
             return
         fini = [self.testo.find(c, self.i) for c in ("\n`" if self.rovesci else "\n")]
         inizio, self.i = self.i, min((fine for fine in fini if fine >= 0), default=len(self.testo))
+        if self.rovesci and "\\" in self.testo[self.aperto:self.i]:
+            raise _NonSiCapisce  # `x=\\$[1 # …]` fra apici rovesci: tolte le barre può essere un conto
         self.commenti.append((inizio, self.i, ""))
 
     def _minori(self, segno):
@@ -1769,15 +1787,23 @@ class _LettoreDiBlocchi:
         while attesi:
             (inizio, trattino, parola), corpo = attesi[0], self.i
             fine, self.i = self._fine_del_testo(corpo, trattino, parola)
-            nome = _PAROLA_DI_FINE.match(self.testo, _INIZIO_DI_UN_TESTO.match(self.testo, inizio).end())
-            self.tagli.append((inizio, nome.end(), f"<<{_TOLTO}"))
+            self._togli_l_annuncio(inizio)
             self.blocchi.append((riga, parola, self.testo[corpo:fine].removesuffix("\n")))
             if self.dentro and not re.search(r"[\"'\\]", parola):
                 self._leggi_un_testo(self.testo[corpo:fine])
             attesi.pop(0)
+            if self.presto and self.testo[self.i - 1] != "\n":
+                for altro in attesi:  # G80d: finito a metà della riga: il resto è un comando, e l'altro testo comincia dopo
+                    self._togli_l_annuncio(altro[0])
+                break
         if self.i > fine_parole:
             self.tagli.append((fine_parole, self.i, ""))
         self.riga = self.i
+
+    def _togli_l_annuncio(self, inizio):
+        """Al posto di `<<EOF` va una parola che non annuncia niente."""
+        nome = _PAROLA_DI_FINE.match(self.testo, _INIZIO_DI_UN_TESTO.match(self.testo, inizio).end())
+        self.tagli.append((inizio, nome.end(), f"<<{_TOLTO}"))
 
     def _leggi_un_testo(self, testo):
         """G80a: quello che la shell esegue dentro un testo incorporato con la parola di fine senza apici. Si scrive come
@@ -1812,7 +1838,8 @@ class _LettoreDiBlocchi:
         """G80a: un comando scritto dentro un testo incorporato può avere un altro testo incorporato."""
         if "<<" not in comando:
             return comando
-        lettore = _LettoreDiBlocchi(comando, profondita=self.profondita + 1).leggi()
+        lettore = _LettoreDiBlocchi(comando, profondita=self.profondita + 1, presto=self.presto).leggi()
+        self.finisce_prima = self.finisce_prima or lettore.finisce_prima
         self.resti += lettore.resti_dubbi()
         self.spaiati += lettore.spaiati
         self.troppo = self.troppo or lettore.troppo
@@ -1832,8 +1859,9 @@ class _LettoreDiBlocchi:
                 if _A_CAPO_DENTRO in self.testo[inizio:dopo]:  # `EO\\` e a capo `F`: per dash e ksh non è la fine
                     self._forse_continua(dopo, incolla)
                 return inizio, dopo
-            if annidato and riga.startswith(fine + ")"):
-                punto = self.testo.find(fine + ")", inizio, dopo)
+            qui = annidato and self._finisce_qui(riga, fine)
+            if qui:
+                punto = self.testo.find(qui, inizio, dopo)
                 if punto < 0:  # la riga di fine è fatta di due righe incollate
                     raise _NonSiCapisce
                 self._dubita(punto + len(fine))  # `EOF)` dentro `$(…)`: bash finisce qui, zsh no
@@ -1842,9 +1870,20 @@ class _LettoreDiBlocchi:
             inizio = dopo
         raise _NonSiCapisce  # la riga di fine non arriva: quello che viene dopo si guarda, non si salta
 
+    def _finisce_qui(self, riga, fine):
+        """G80d: la riga comincia con la parola di fine e ha una parentesi chiusa: se il testo dentro `$(…)` finisce qui, il
+        segno da cercare; se no niente."""
+        prima = riga.startswith(fine) and ")" in riga[len(fine):]
+        self.finisce_prima = self.finisce_prima or prima
+        if self.presto:
+            return fine if prima else ""
+        return fine + ")" if self.presto is False and riga.startswith(fine + ")") else ""
+
     def _forse_continua(self, seguito, si_apre):
         """G80a: per una shell il testo finisce qui, per un'altra quello che segue è ancora testo, e lo apre."""
-        if self.dentro and si_apre:
+        self.riletti += len(self.testo) - seguito  # G80d: ogni volta si rilegge tutto il resto
+        self.troppo = self.troppo or self.riletti > _RILETTI
+        if self.dentro and si_apre and not self.troppo:
             self._scrivi_i_comandi(_pezzi_nel_dubbio(self.testo, seguito, seguito), (*self.righe, self.riga)[0])
 
     def _limite_del_testo(self, corpo):
@@ -1907,6 +1946,8 @@ def _pezzi_nel_dubbio(testo, inizio, dubbio):
     segni = [m for m in re.finditer(r"\\.|" + _ESEGUE.pattern, testo[inizio:], re.S) if m.group()[0] != "\\"]
     rovesci = [inizio + m.start() for m in segni if m.group() == "`"]
     pezzi = [testo[da:a + 1] for da, a in zip(rovesci, rovesci[1:])]
+    if len(rovesci) % 2 and testo[rovesci[-1] + 1:].strip():  # G80d: l'ultimo non si chiude: ksh lancia lo stesso quello che c'è dopo
+        pezzi.append(f"{testo[rovesci[-1]:]}\n`")
     altro = _TESTO_COL_DOLLARO.match(testo, dubbio)
     for da in (inizio + m.start() for m in segni if m.group() != "`"):
         if sum(map(len, pezzi)) > _LUNGHEZZA:
@@ -1920,12 +1961,29 @@ def _pezzi_nel_dubbio(testo, inizio, dubbio):
             pezzi.append(testo[da:])
     for pezzo in [pezzo for pezzo in pezzi if _UN_TESTO.search(pezzo)]:
         if pezzo[0] == "`":  # un testo fra apici rovesci: la shell prima toglie le barre, poi legge
-            pulito = _senza_barre(pezzo[1:-1])
-            pezzi += _pezzi_nel_dubbio(pulito, 0, 0) if pulito != pezzo[1:-1] else []
+            pezzi += _pezzi_senza_barre(pezzo[1:-1])
         # un altro testo lì dentro si legge in due modi: tolto (un suo apostrofo non deve nascondere il comando dopo), e
         # con le sue righe lette come comandi; i suoi pezzi sono già in elenco
-        pezzi.append(_LettoreDiBlocchi(pezzo, dentro=False).leggi().senza_blocchi())
+        pezzi += _senza_testi_dentro(pezzo)
     return [_UN_TESTO.sub("< ", pezzo) for pezzo in dict.fromkeys(pezzi)]
+
+
+def _pezzi_senza_barre(testo):
+    """G80d: i pezzi di un testo fra apici rovesci, tolte le barre, e il testo stesso, senza altri testi dentro."""
+    if "\\" not in testo:
+        return []
+    pulito = _senza_barre(testo)
+    return [*_pezzi_nel_dubbio(pulito, 0, 0), *(f"$( {senza}\n)" for senza in _senza_testi_dentro(pulito))]
+
+
+def _senza_testi_dentro(pezzo):
+    """G80d: il pezzo senza i testi che ha dentro, letto anche sapendo che in `case x in a) …` la parentesi non chiude."""
+    letture = []
+    for nei_casi in (False, True):
+        lettore = _LettoreDiBlocchi(pezzo, dentro=False)
+        lettore.nei_casi = nei_casi
+        letture.append(lettore.leggi().senza_blocchi())
+    return dict.fromkeys(letture)
 
 
 def _senza_barre(testo, fra_virgolette=False):
@@ -1953,6 +2011,224 @@ def _letture_dei_blocchi(comando):
     con_i_comandi = [(lettore.con_i_comandi(), corpi, False)] if lettore.inserti else []
     da_soli = [(spaiato, corpi, False) for spaiato in dict.fromkeys(lettore.spaiati)]
     return [(*prima, True), *da_soli, *con_i_comandi, (lettore.senza_blocchi(), corpi, False)]
+
+
+class _LettoreDelMac:
+    """G80d: il comando come lo divide il bash vecchio del Mac (3.2). Per cercare dove finisce un `$(…)` conta solo parentesi e
+    apici: non sa che lì dentro può esserci un testo incorporato, e una parentesi del testo può chiuderlo prima o dopo.
+    `letto()` è lo stesso comando, scritto in modo che anche le altre letture lo dividano così; `diverso` dice se cambia
+    qualcosa."""
+
+    def __init__(self, testo, commenti, vuoti=False, dove="comando", profondita=0):
+        self.testo, self.commenti = testo, commenti  # `commenti`: se dentro `$(…)` un `#` nasconde il resto della riga
+        self.vuoti = vuoti  # se togliere quello che c'è in un `$(…)` diviso a metà di un testo: conta quello che viene dopo
+        self.profondita, self.diverso = profondita, False
+        self.i, self.fuori = 0, []
+        self.pila = [dove]
+        # per ogni `$(…)` aperto: da dove comincia in `fuori`, le parentesi aperte, il testo che aspetta, se ha letto un
+        # commento che può spostarne la fine
+        self.gruppi = []
+        self.inizi = [0]  # dove comincia nel testo ogni `$(…)` aperto
+        self.attesi = []  # i testi annunciati dai comandi fuori da ogni `$(…)`
+
+    def leggi(self):
+        if self.profondita > _PROFONDITA + 1:  # il primo testo è già dentro il comando
+            raise _NonSiCapisce
+        while self.i < len(self.testo):
+            dove = self.pila[-1]
+            pezzo = _PEZZI_DEL_MAC[dove].match(self.testo, self.i).group()
+            self.i += len(pezzo)
+            self.fuori.append(pezzo)
+            if pezzo == _CHIUDE_IL_MAC.get(dove):
+                self.pila.pop()
+            elif len(pezzo) > 1 and pezzo[0] == "`":
+                self._fra_rovesci(pezzo)
+            elif dove == "gruppo":
+                self._nel_gruppo(pezzo)
+            elif dove == "comando":
+                self._nel_comando(pezzo)
+            else:
+                self._apri(pezzo)
+        return self
+
+    def letto(self):
+        return "".join(self.fuori)
+
+    def _dentro(self, testo, dove="comando"):
+        return _LettoreDelMac(testo, self.commenti, dove=dove, profondita=self.profondita + 1).leggi()
+
+    def _apri(self, pezzo):
+        if pezzo in _APRE_IL_MAC:
+            self.pila.append(_APRE_IL_MAC[pezzo])
+            if self.pila[-1] == "gruppo":
+                self.gruppi.append([len(self.fuori) - 1, 1, [], False])
+                self.inizi.append(self.i - len(pezzo))
+
+    def _fra_rovesci(self, pezzo):
+        """Un comando fra apici rovesci si divide per conto suo, dopo aver tolto le barre. Se cambia si scrive `$(…)`."""
+        if "<<" not in pezzo:
+            return
+        interno = self._dentro(_senza_barre(pezzo[1:-1], self.pila[-1] == "doppie"))
+        if interno.diverso:
+            self.fuori[-1], self.diverso = f"$({interno.letto()}\n)", True
+
+    def _salta(self, fine):
+        self.fuori.append(self.testo[self.i:fine])
+        self.i = fine
+
+    def _fine_della_riga(self):
+        fine = self.testo.find("\n", self.i)
+        return fine if fine >= 0 else len(self.testo)
+
+    def _commento(self, pezzo):
+        prima = self.testo[max(0, self.i - 2):self.i - 1]
+        return pezzo == "#" and (not prima or prima in " \t\n;&|(")
+
+    def _annuncio(self):
+        """Dopo `<<`: la parola di fine del testo che comincia alla prossima riga, se la riga vuole i tab tolti, la parola com'è
+        scritta e (dentro `$(…)`) quante parentesi sono aperte quando comincia il testo."""
+        trovata = _PAROLA_DI_FINE.match(self.testo, _SPAZI.match(self.testo, self.i).end())
+        in_un_conto = any(self.inizi[-1] <= inizio < self.i < fine for inizio, fine in (_conti(self.testo) or {}).items())
+        if in_un_conto or not trovata:  # `$((1 << 4))`: lì `<<` è un segno del conto
+            return None
+        atteso = [_parola_senza_apici(trovata.group()), self.fuori[-1] == "<<-", trovata.group(), None]
+        self._salta(trovata.end())
+        return atteso
+
+    def _riga_di_fine(self, atteso):
+        """La riga che comincia qui è quella di fine?"""
+        riga = self.testo[self.i:self._fine_della_riga()]
+        return (riga.lstrip("\t") if atteso[1] else riga) == atteso[0]
+
+    def _nel_comando(self, pezzo):
+        if self._commento(pezzo):
+            self._salta(self._fine_della_riga())
+        elif pezzo in ("<<", "<<-"):
+            self.attesi += filter(None, [self._annuncio()])
+        elif pezzo == "\n":
+            while self.attesi:
+                self._salta_il_testo(self.attesi.pop(0))
+        else:
+            self._apri(pezzo)
+
+    def _salta_il_testo(self, atteso):
+        """Un testo incorporato fuori da ogni `$(…)`: lì anche il bash vecchio lo riconosce. Se la riga di fine manca (il
+        `$(…)` si è chiuso prima) la shell si accontenta: qui si aggiunge."""
+        inizio = self.i
+        while self.i < len(self.testo) and not self._riga_di_fine(atteso):
+            self.i = min(self._fine_della_riga() + 1, len(self.testo))
+        self.fuori.append(self.testo[inizio:self.i])
+        self._apri_il_testo(atteso, len(self.fuori) - 1)
+        if self.i >= len(self.testo):
+            self.fuori.append(f"\n{atteso[0]}\n")
+        self._salta(min(self._fine_della_riga() + 1, len(self.testo)))
+
+    def _nel_gruppo(self, pezzo):
+        """Dentro `$(…)`: contano le parentesi e gli apici, anche quelli scritti in un testo incorporato."""
+        gruppo = self.gruppi[-1]
+        if pezzo == "\n":
+            self._riga_nel_gruppo(gruppo)
+        elif pezzo in ("<<", "<<-") and not any(atteso[3] is not None for atteso in gruppo[2]):
+            gruppo[2] += filter(None, [self._annuncio()])
+        elif self._commento(pezzo):
+            self._commento_nel_gruppo(gruppo)
+        elif pezzo == '"':
+            self.pila.append("doppie")
+        elif pezzo in ("(", ")"):
+            gruppo[1] += 1 if pezzo == "(" else -1
+            if gruppo[2] and gruppo[2][0][3] is not None and gruppo[1] < gruppo[2][0][3]:
+                gruppo[2][0][3] = -1  # si è chiuso il comando che aspettava il testo: una riga di fine più avanti non è la sua
+            if not gruppo[1]:
+                self._chiudi_il_gruppo()
+
+    def _commento_nel_gruppo(self, gruppo):
+        """Il bash vecchio legge anche i commenti: una parentesi o un apostrofo scritti lì spostano la fine del `$(…)`."""
+        if self.commenti:
+            self._salta(self._fine_della_riga())
+        else:
+            gruppo[3] = True
+
+    def _riga_nel_gruppo(self, gruppo):
+        """Un a capo dentro `$(…)`: se qui comincia o finisce un testo, le parentesi aperte devono essere le stesse."""
+        aperte, atteso = gruppo[1], next(iter(gruppo[2]), None)
+        if atteso and atteso[3] is None:
+            atteso[3:] = [aperte, len(self.fuori)]
+        # una parola di fine con una parentesi (`<<'E)'`) chiude anche il `$(…)`: si legge come il resto
+        if atteso and atteso[3] == aperte and not re.search(r"[()]", atteso[0]) and self._riga_di_fine(atteso):
+            del gruppo[2][0]
+            self._apri_il_testo(atteso, atteso[4])
+            self._salta(self._fine_della_riga())
+
+    def _apri_il_testo(self, atteso, da):
+        """Quello che la shell esegue in un testo incorporato si divide allo stesso modo; `da` è dove comincia in `fuori`."""
+        if re.search(r"[\"'\\]", atteso[2]):
+            return
+        interno = self._dentro("".join(self.fuori[da:]), "testo")
+        if interno.diverso:
+            self.fuori[da:], self.diverso = [interno.letto()], True
+
+    def _chiudi_il_gruppo(self):
+        da, _, atteso, commento = self.gruppi.pop()
+        self.pila.pop()
+        self.inizi.pop()
+        if atteso or commento:  # il testo non è finito, o è finito con altre parentesi aperte
+            interno = self._dentro("".join(self.fuori[da + 1:-1]))
+            self.fuori[da + 1:], self.diverso = ["\n)" if self.vuoti else f"{interno.letto()}\n)"], True
+
+
+# G80d: un pezzo per volta come lo legge il bash 3.2: fra virgolette, in un `$(…)`, in un valore…
+_SPAZI = re.compile(r"[ \t]*")
+_APRE_IL_MAC = {"$(": "gruppo", "<(": "gruppo", ">(": "gruppo", '"': "doppie", "${": "graffa", "$[": "quadra"}
+_CHIUDE_IL_MAC = {"doppie": '"', "graffa": "}", "quadra": "]"}
+_COMUNI_AL_MAC = (r"\\.", r"`(?:[^`\\]|\\.)*`", r"\$[({\[]")
+_PEZZI_DEL_MAC = {
+    "comando": _pezzi(*_COMUNI_AL_MAC, *_FRA_APICI, "<<<+", "<<-?", r"[<>]\(", r"[^\\'\"`$#\n<>]+"),
+    "gruppo": _pezzi(*_COMUNI_AL_MAC[:2], *_FRA_APICI, "<<<+", "<<-?", r"[^\\'\"`$#\n<()]+"),
+    "doppie": _pezzi(*_COMUNI_AL_MAC, r"[^\\\"`$]+"),
+    "graffa": _pezzi(*_COMUNI_AL_MAC, *_FRA_APICI, r"[^\\'\"`$}]+"),
+    "quadra": _pezzi(*_COMUNI_AL_MAC, r"[^\\\"`$\]]+"),
+    "testo": _pezzi(*_COMUNI_AL_MAC, r"[^\\`$]+"),
+}
+
+
+_FINE_DUBBIA = re.compile(r"<<|(?<![^ \t\n;&|(])#[^\n]*[\"'`()\\]")  # solo con questi le shell possono non essere d'accordo
+_CANCELLETTO = re.compile(r"(?<![^ \t();&|<>])#")  # a inizio parola
+
+
+def _con_il_commento(comando):
+    """G80d: `$((1 # $(cat <<E`, `$[1 # …`, `a[1 # …`: per una shell quel `#` è nel conto, per un'altra nasconde il resto della
+    riga: allora il testo incorporato non comincia, e quello che c'è scritto parte."""
+    if not re.search(r"\[|\(\(", comando):
+        return comando
+    righe = comando.split("\n")
+    for i, riga in enumerate(righe):
+        segni = [trovato.start() for trovato in _CANCELLETTO.finditer(riga) if "<<" in riga[trovato.end():]]
+        righe[i] = riga[:segni[-1]] if segni else riga
+    return "\n".join(righe)
+
+
+@lru_cache(maxsize=64)
+def _dove_finisce_prima(comando):
+    """G80d: i modi in più di leggere un comando che ha un testo incorporato dentro `$(…)`: per una shell quel testo può finire
+    prima o dopo di dove lo cerca `_blocchi_della_shell`, e quello che viene dopo parte. Il bash nuovo si ferma alla riga che
+    comincia con la parola di fine e ha una parentesi chiusa, zsh e dash solo a quella uguale; il bash del Mac alla prima
+    parentesi che non torna; per ksh e dash il testo può non cominciare. None se i testi uno dentro l'altro sono troppi."""
+    if not _FINE_DUBBIA.search(comando):
+        return []
+    if _blocchi_della_shell(comando).troppo:
+        return None
+    try:
+        mac = [_LettoreDelMac(comando, commenti, vuoti).leggi() for commenti in (True, False) for vuoti in (False, True)]
+    except _NonSiCapisce:
+        return None
+    letture = [lettore.letto() for lettore in mac if lettore.diverso] + [_con_il_commento(comando)]
+    if _blocchi_della_shell(comando).finisce_prima:
+        altri = [_LettoreDiBlocchi(comando, presto=presto).leggi() for presto in (True, None)]
+        if any(lettore.troppo for lettore in altri):
+            return None
+        letture += [lettore.con_i_comandi() for lettore in altri]
+    letture += [tradotto for lettura in letture for tradotto in _tradotti_senza_blocchi(lettura)]  # `$'l\'altro'` dopo un testo
+    return [lettura for lettura in dict.fromkeys(letture) if not comando.startswith(lettura)]
 
 
 def _senza_testi_incorporati(comando):
@@ -1985,6 +2261,7 @@ def _dopo_un_blocco_dubbio(comando):
 # ---------------------------------------------------------------------------------------------------------------
 _PROFONDITA = 6  # comandi uno dentro l'altro: oltre, nel dubbio fermo
 _LUNGHEZZA = 20000  # un comando riletto con i valori delle variabili: oltre, nel dubbio fermo
+_RILETTI = 10 * _LUNGHEZZA  # G80d: quanto si rilegge in tutto dopo le righe di fine dubbie: oltre, nel dubbio fermo
 _PUNTEGGIATURA = "();<>|&\n"
 _DINAMICO = re.compile(r"[$`*?\[{]")
 _SEGNAPOSTO = "$__annidato{}__"
@@ -2190,6 +2467,87 @@ def _segna_conto(segno, interno):
     return _Conto(interno) if segno == "$" and _e_un_conto(interno) else interno
 
 
+# G80d: dove comincia un conto: `$((`, `((`, `$[`, l'indice di `a[…]=`, di `a=([…]=` e di `${a[…]}`, la parte dopo i due
+# punti di `${a:…}`, anche con un segno al posto del nome (`${@:…}`) o con un indice (`${a[0]:…}`)
+_APRE_UN_CONTO = re.compile(r"\$?\(\(|\$\[|(?<=[\w\s(\]])\[|\$\{[#!]?(?:\w+|[@*?$!#-])(?:\[[^][\n]{0,40}\])?:(?![-=+?])")
+_FATICA = 200_000  # quanti segni si possono rileggere, oltre a nove volte il testo, per cercare i conti
+_CHIUDE_UN_CONTO = {"(": ")", "[": "]", ":": "}"}
+_PEZZO_DI_CONTO = _pezzi(r"\\.", r"\$\((?!\()", r"[^\\$`()\[\]{}]+")
+
+
+class _TroppiConti(Exception):
+    """G80d: troppi conti aperti uno dentro l'altro per cercare dove finisce ognuno."""
+
+
+@lru_cache(maxsize=64)
+def _conti(testo):
+    """G80d: dove comincia e dove finisce ogni conto del testo che ha un segno che altrove nasconde quello che segue (un
+    cancelletto, un apostrofo o un testo incorporato). `((ls) | sort)` non è un conto: sono due parentesi. None se cercarli
+    costa troppo."""
+    if not re.search("[#']|<<", testo):
+        return {}
+    conti, ultimi, resta = {}, {segno: testo.rfind(chiude) for segno, chiude in _CHIUDE_UN_CONTO.items()}, _FATICA + 9 * len(testo)
+    for apre in _APRE_UN_CONTO.finditer(testo):
+        if ultimi[apre.group()[-1]] < apre.end():
+            continue
+        try:
+            for chiusura in (_chiusura_della_shell, _chiusura):  # se non capisce un comando scritto lì dentro conta le parentesi
+                fine, resta = _fine_di_un_conto(testo, apre, chiusura, resta)
+                if fine:
+                    break
+        except _TroppiConti:
+            return None
+        if fine and re.search("[#']|<<", testo[apre.start():fine]):
+            conti[apre.start()] = fine
+    return conti
+
+
+def _fine_del_conto(testo, inizio):
+    """G80d: dove finisce il conto che comincia a `inizio`, se c'è (vedi `_conti`)."""
+    return (_conti(testo) or {}).get(inizio)
+
+
+def _fine_di_un_conto(testo, apre, chiusura, resta):
+    """G80d: (dove finisce il conto, o None se non lo è; quanta fatica resta). Lì dentro un `#` non comincia un commento, e per
+    molte shell un apostrofo è un segno come gli altri."""
+    segno, livello, i = apre.group()[-1], 0, apre.end()
+    chiude = _CHIUDE_UN_CONTO[segno]
+    while i < len(testo):
+        pezzo, prima = _PEZZO_DI_CONTO.match(testo, i).group(), i
+        if pezzo == chiude and not livello:
+            return _se_e_un_conto(testo, apre, i), resta
+        livello += {segno: 1, chiude: -1}.get(pezzo, 0)
+        i = chiusura(testo, i) + 1 if pezzo in ("$(", "`") else i + len(pezzo)
+        resta -= i - prima + 5
+        if resta < 0:
+            raise _TroppiConti
+    return None, resta
+
+
+def _comandi_del_conto(conto):
+    """G80d: i comandi che la shell può lanciare in un conto: ogni `$(…)` e ogni testo fra apici rovesci."""
+    comandi, fuori_da = [], 0
+    for trovato in re.finditer(r"\\.|\$\(|`", conto, re.S):
+        inizio, segno = trovato.start(), trovato.group()
+        if segno[0] == "\\" or inizio < fuori_da:
+            continue
+        fuori_da = _chiusura_della_shell(conto, inizio)
+        interno = conto[trovato.end():fuori_da]
+        comandi += dict.fromkeys((interno, _senza_barre(interno) if segno == "`" else interno))
+    return comandi
+
+
+def _se_e_un_conto(testo, apre, chiude):
+    """G80d: il segno in `chiude` chiude davvero un conto aperto con `apre`? Ritorna dove si riprende, o None."""
+    segni, prima = apre.group(), testo[apre.start() - 1:apre.start()]
+    if segni.endswith("("):
+        return chiude + 2 if testo.startswith("))", chiude) else None
+    if segni != "[" or re.match(r"\+?=", testo[chiude + 1:chiude + 3]):
+        return chiude + 1
+    # un indice letto (`${a[…]}`): conta solo se lancia un comando; `[ -f x ]` e `*.[ch]` no
+    return chiude + 1 if prima.strip(" \t\n(") and re.search(r"\$\(|`", testo[apre.end():chiude]) else None
+
+
 def _annidati(testo, chiusura=_chiusura):
     """Toglie `$(…)`, gli apici inversi, `<(…)` e `>(…)` (non quelli tra apici): ritorna (testo con un segnaposto al
     loro posto, comandi che c'erano dentro). Il segnaposto comincia con `$`: per il guardiano è un pezzo da non
@@ -2198,6 +2556,12 @@ def _annidati(testo, chiusura=_chiusura):
     della_shell = chiusura is not _chiusura  # G80a: la lettura nuova; quella di prima resta com'era
     while i < len(testo):
         c = testo[i]
+        conto = della_shell and not singolo and _conto_che_comincia(testo, i)
+        if conto:  # G80d: `((i <<= 1))` da solo è un conto e basta: non lancia quello che c'è scritto
+            fuori.append("x=" * (c == "(") + _SEGNAPOSTO.format(len(dentro)))
+            dentro += [_Conto(conto[2:]), *_comandi_del_conto(conto[1:])]
+            i += len(conto)
+            continue
         if not singolo and (c == "\\" or (della_shell and testo.startswith("$$", i))):
             fuori.append(testo[i:i + 2])
             i += 2
@@ -2214,9 +2578,8 @@ def _annidati(testo, chiusura=_chiusura):
             interno = _segna_conto(c, interno)
             dentro.append(_Flusso(f"cat | {interno}" if c == ">" else interno) if c in "<>" else interno)
             fuori.append(_SEGNAPOSTO.format(len(dentro) - 1))
-            if della_shell and c == "`" and "\\" in interno:
-                pulito = _senza_barre(interno, doppio)
-                dentro += [pulito, *_righe_da_incollare(pulito)] if pulito != interno else []
+            if della_shell and c == "`":
+                dentro += _altri_modi_fra_rovesci(interno, doppio)
             i = fine + 1
             continue
         fuori.append(c)
@@ -2314,10 +2677,15 @@ def _segmenti(testo):
     return segmenti
 
 
+class _TroppoLungo(Exception):
+    """G80d: una parola che con i valori delle variabili diventa lunghissima. La prende `_giudizi`, e il comando è fermo."""
+
+
 def _risolvi(parola, variabili, annidati, flussi=True):
     """Mette al posto di `$NOME` quello che il comando stesso ci ha scritto (`D=.git`), dove punta una variabile
     dell'ambiente (`$HOME`), per `$(mktemp …)` una cartella provvisoria e, con `flussi`, per `<(…)` e `>(…)` il file
-    che la shell ci mette. Il resto resta com'è."""
+    che la shell ci mette. Il resto resta com'è. G80d: se con i valori la parola diventa lunghissima ci si
+    ferma: con `X=$X$X` scritto tante volte non si finirebbe mai."""
     def sostituisci(trovato):
         nome = trovato.group(1) or trovato.group(2)
         if nome in variabili:
@@ -2336,8 +2704,16 @@ def _risolvi(parola, variabili, annidati, flussi=True):
         return trovato.group(0)
 
     for _ in range(3):
-        parola = _VARIABILE.sub(sostituisci, _tilde_in_variabile(parola, variabili))
+        parola = _tilde_in_variabile(parola, variabili)
+        _se_ci_sta(parola, sostituisci)
+        parola = _VARIABILE.sub(sostituisci, parola)
     return parola
+
+
+def _se_ci_sta(parola, sostituisci):
+    """G80d: si ferma se la parola, con i valori al loro posto, diventa lunghissima."""
+    if sum(len(sostituisci(trovato)) for trovato in _VARIABILE.finditer(parola)) > 10 * _LUNGHEZZA:
+        raise _TroppoLungo
 
 
 _TILDE_DI_CARTELLA = re.compile(r"~([+-]?\d+|[+-]|[A-Za-z_]\w*)(?=/|$)")
@@ -3167,6 +3543,9 @@ def _primo_fermo(comandi, stato, profondita):
     """Giudica ogni comando annidato con le stesse regole: il primo che si ferma, o None."""
     for comando in comandi:
         risultato = _decidi(comando, stato, profondita + 1)
+        if not risultato and "$'" in comando:
+            # G80d: `"$(echo $'l\\'a'; …)"`: fra virgolette `decidi` non traduce, ma dentro `$(…)` la shell sì
+            risultato = _decidi(_dollaro_tradotto(comando), _copia_dello_stato(stato), profondita + 1)
         if risultato:
             return risultato
     return None
@@ -4709,11 +5088,22 @@ _PEZZO_DI_TESTO = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|\$\{|.", re.S)
 _PEZZO_COL_DOLLARO = re.compile(r"\$'(?:[^'\\]|\\.)*'|" + _PEZZO_DI_TESTO.pattern, re.S)
 
 
+def _altri_modi_fra_rovesci(interno, doppio):
+    """G80a: un comando fra apici rovesci come lo legge la shell, tolte le barre; niente se non cambia."""
+    pulito = _senza_barre(interno, doppio)
+    return [pulito, *_righe_da_incollare(pulito)] if pulito != interno else []
+
+
+def _conto_che_comincia(testo, i):
+    """G80d: il conto (`$((…))`, `$[…]`, `((…))`, `a[…]`) che comincia in quel punto, intero; vuoto se non ce n'è uno."""
+    return testo[i:_fine_del_conto(testo, i) or i] if testo[i] in "$([" else ""
+
+
 def _senza_commenti(testo, certi, pezzi=_PEZZO_DI_TESTO):
     """G96a: il testo senza i commenti, come lo legge la shell: da un `#` a inizio parola, fuori dalle virgolette, fino
     a fine riga. Un apostrofo in un commento (`# l'ho fatto`) inganna la lettura pulita, che prende il comando dopo
-    per un testo fra apici. Con `certi` si tolgono solo i commenti sicuri: non un `#` dentro `${…}` (`${X/ #/}`) o
-    attaccato a una parentesi (`(#i)` di zsh), dopo il quale il comando continua."""
+    per un testo fra apici. Con `certi` si tolgono solo i commenti sicuri: non un `#` dentro `${…}` (`${X/ #/}`),
+    attaccato a una parentesi (`(#i)` di zsh) o (G80d) dentro un conto, dopo il quale il comando continua."""
     tenuti, prima, graffe, i = [], " ", 0, 0
     davanti = " \t\r\n;&|" if certi else " \t\r\n;&|()<>`"
     while i < len(testo):
@@ -4721,7 +5111,7 @@ def _senza_commenti(testo, certi, pezzi=_PEZZO_DI_TESTO):
             fine = testo.find("\n", i)
             i = len(testo) if fine < 0 else fine
             continue
-        pezzo = pezzi.match(testo, i).group()
+        pezzo = (certi and _conto_che_comincia(testo, i)) or pezzi.match(testo, i).group()
         graffe = max(0, graffe + {"${": 1, "}": -1}.get(pezzo, 0))
         prima = pezzo if len(pezzo) == 1 else "x"
         tenuti.append(pezzo)
@@ -4744,12 +5134,39 @@ def _decidi(comando, stato, profondita):
         stato["stella_nuda"] = prima_stella
 
 
-def _decidi_testo(comando, stato, profondita):
-    """Il giudizio di un testo: com'è scritto o, nella lettura di G96a, senza i commenti."""
+def _decidi_testo(comando, stato, profondita, ancora=True):
+    """Il giudizio di un testo: com'è scritto o, nella lettura di G96a, senza i commenti. G80d: con `ancora` si legge anche
+    come le shell per cui un testo incorporato finisce prima."""
     if profondita > _PROFONDITA:
         return ("blocca", MOTIVO_CHIARO)
     if stato.get("solo_prima"):
         return _decidi_lettura(*_testi_incorporati(comando), stato, profondita)
+    in_piu = _dove_finisce_prima(comando) if ancora else []
+    if in_piu is None:
+        return ("blocca", MOTIVO_CHIARO)
+    for lettura in in_piu:
+        risultato = _decidi_testo(lettura, _copia_dello_stato(stato), profondita, ancora=False)
+        if risultato:
+            return risultato
+    return _con_i_posti(comando, stato, profondita)
+
+
+def _con_i_posti(comando, stato, profondita):
+    """G80d: i modi di togliere i testi incorporati da un comando. I pezzi che si leggono da soli (`spaiati`) si rileggono nelle
+    cartelle dove il resto del comando è passato."""
+    fuori, passati = stato.get("passati"), {}
+    stato["passati"] = passati
+    try:
+        risultato = _decidi_i_blocchi(comando, stato, profondita)
+    finally:
+        stato["passati"] = fuori
+    if risultato or "<<" not in comando:
+        return risultato
+    return _anche_dopo_un_cd(_blocchi_della_shell(comando).spaiati, passati, stato, profondita)
+
+
+def _decidi_i_blocchi(comando, stato, profondita):
+    """Il giudizio in ognuno dei modi di togliere i testi incorporati."""
     *altre, ultima = _letture_dei_blocchi(comando)  # G80b
     for senza_blocchi, corpi, solo_prima in altre:
         copia = {**_copia_dello_stato(stato), "solo_prima": solo_prima}
@@ -4761,17 +5178,21 @@ def _decidi_testo(comando, stato, profondita):
 
 def _decidi_lettura(senza_blocchi, corpi, stato, profondita):
     """Il giudizio di un testo a cui sono già stati tolti i testi incorporati (`corpi`)."""
+    if _conti(senza_blocchi) is None:
+        return ("blocca", MOTIVO_CHIARO)
     stato["corpi"] = stato["corpi"] + corpi
     if stato.get("piu_avanti"):  # G96a: senza i commenti (un testo che nessuno lancia); nel dubbio in due modi
+        letto = _LettoreDiBlocchi(senza_blocchi, dentro=False).leggi() if "#" in senza_blocchi else None  # G80d
+        della_shell = letto.senza_blocchi(letto.commenti) if letto else senza_blocchi
         tutti, senza_blocchi = (_senza_commenti(senza_blocchi, certi) for certi in (False, True))
-        copia = _copia_dello_stato(stato)
-        risultato = tutti != senza_blocchi and _decidi_senza_blocchi(tutti, copia, profondita)
-        if risultato:
-            return risultato
+        for altro in {tutti: None, della_shell: None}:
+            risultato = altro != senza_blocchi and _decidi_senza_blocchi(altro, _copia_dello_stato(stato), profondita)
+            if risultato:
+                return risultato
     return _decidi_senza_blocchi(senza_blocchi, stato, profondita)
 
 
-_MODELLO = re.compile(r"(\bcase\s+\S+\s+in\s+\(?|;;\s*\(?)[^\s()`$\"'\\]+\)")
+_MODELLO = re.compile(r"(\bcase\s+\S+\s+in\s+\(?|;;\s*\(?)(?!esac\b)[^\s()`$\"'\\]+\)")
 
 
 def _senza_modelli(comando):
@@ -4819,13 +5240,49 @@ def _ricorda_le_virgolette(testo, stato):
         _DOPO_LA_BARRA.findall(testo), *(_nomi_in(pezzo) for pezzo in pezzi if pezzo[0] == "'"))
 
 
+def _posti_delicati(stato):
+    """G80d: dove si è adesso, se è un ramo principale o una cartella di git o del lucchetto."""
+    posti = stato["posti"] if "posti" in stato else [(stato["ramo"], stato["dove"])]
+    delicati = {}
+    for ramo, dove in posti:
+        chiave = (ramo if ramo in PROTETTI else None, dove["git"], dove["ganci"])
+        if any(chiave):
+            delicati.setdefault(chiave, (ramo, dove))
+    return delicati
+
+
+def _anche_dopo_un_cd(dentro, passati, stato, profondita):
+    """G80d: `cd x; echo $(…)`: i comandi dentro `$(…)` partono nella cartella dove è arrivato un `cd` di fuori. Si
+    rileggono in ognuna di quelle delicate, senza guardare se il `cd` viene prima o dopo: può stare in una funzione."""
+    for (ramo, dove), interno in itertools.product(passati.values(), dentro):
+        copia = {**_copia_dello_stato(stato), "ramo": ramo, "dove": dove}  # un `cd` scritto in uno non sposta gli altri
+        if "posti" in stato:
+            copia["posti"] = [(ramo, dove)]
+        risultato = _primo_fermo([_senza_conto(interno, copia)], copia, profondita)
+        if risultato:
+            return risultato
+    return None
+
+
+# G80d: quanti pezzi si giudicano (una parola vale un terzo) in tutte le letture di un comando: uno vero ne ha al massimo
+# duemila. Oltre, nel dubbio fermo
+_TETTO_PEZZI = 8_000
+_GIUDICATI = [0]  # si conta da capo a ogni `_giudizi`
+
+
+def _troppi_pezzi(segmenti):
+    """G80d: conta i pezzi da giudicare; vero quando, in tutte le letture del comando, sono troppi."""
+    _GIUDICATI[0] += 1 + len(segmenti) + sum(len(segmento["parole"]) for segmento in segmenti) // 3
+    return _GIUDICATI[0] > _TETTO_PEZZI
+
+
 def _decidi_annidati(testo, dentro, stato, profondita):
     """Il giudizio di un testo già diviso nei comandi che ha dentro (`dentro`) e in quello che resta fuori."""
     prima, aperte, sospeso = stato["dove"], [], []
-    for interno in dentro:
-        risultato = _decidi(_senza_conto(interno, stato), stato, profondita + 1)
-        if risultato:
-            return risultato
+    partenza, passati = _posti_delicati(stato), {}
+    risultato = _primo_fermo([_senza_conto(interno, stato) for interno in dentro], stato, profondita)
+    if risultato:
+        return risultato
     _resta_anche(prima, stato)  # G57d: `$(cd docs && pwd)` non sposta la shell
     base, numeri = len(stato["annidati"]), _numera(dentro, stato)
     testo = _SEGNAPOSTO_TROVA.sub(lambda m: _SEGNAPOSTO.format(numeri.get(int(m[1]), base + int(m[1]))), testo)
@@ -4836,6 +5293,8 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         if _PAROLE_PERICOLOSE.search(pulito) or ("$'" in testo and _fermo_nel_codice(testo, stato["ramo"], stato["ramo_di"])):  # G59
             return ("blocca", MOTIVO_CHIARO)
         segmenti = _segmenti(_fino_all_apice_aperto(testo))  # G80a: le righe prima di quell'apice la shell le lancia
+    if _troppi_pezzi(segmenti):
+        return ("blocca", MOTIVO_CHIARO)
     _ricorda_le_virgolette(testo, stato)
     _segna_le_aperte(testo, stato)
     stato["continua"] = _RIGA_CHE_CONTINUA.search(testo) is not None
@@ -4854,7 +5313,10 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         stato["prima"], stato["letti_prima"] = segmento["parole"], letti
         if risultato:
             return risultato
-    return None
+        passati = {**_posti_delicati(stato), **passati}
+    if stato.get("passati") is not None:
+        stato["passati"].update(passati)
+    return _anche_dopo_un_cd(dentro, {k: v for k, v in passati.items() if k not in partenza}, stato, profondita)
 
 
 # G89: la barra rovescia a fine riga (anche con il ritorno del carrello davanti all'a capo) fa incollare le righe;
@@ -4955,6 +5417,15 @@ def _giudizi(comando, ramo_corrente, ramo_di, dove):
     """K98c: tutti i fermi di `decidi`, uno dopo l'altro, nell'ordine delle sue letture; ognuno si calcola solo quando viene
     chiesto. `decidi` prende il primo. Chi cerca un motivo preciso (`_solo_senza_nomi`) va avanti: così un fermo che arriva
     prima non ne nasconde un altro."""
+    try:
+        yield from _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove)
+    except _TroppoLungo:
+        yield ("blocca", MOTIVO_CHIARO)
+
+
+def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
+    """Le letture di `_giudizi`, nel loro ordine."""
+    _GIUDICATI[0] = 0
     incollato = _righe_incollate(comando)
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
     letture = dict.fromkeys((*testi, *map(_dollaro_tradotto, testi),
@@ -5074,6 +5545,8 @@ def _virgolette(comando):
     """G85: sul testo grezzo, prima che le virgolette spariscano, una variabile che la shell spezza in più parole
     davanti al nome del comando di git o gh. Dopo la lettura pulita, che quando ferma dà un motivo più preciso."""
     senza_blocchi = _senza_testi_incorporati(comando)
+    if any(_nomi_possibili(_parole_grezze(testo)) is None for testo in senza_blocchi):  # G80d
+        return ("blocca", MOTIVO_CHIARO)
     if _spezza_a_richiesta(comando) or any(map(_variabile_spezzata, senza_blocchi)):
         return ("blocca", MOTIVO_VIRGOLETTE)
     if any(map(_nome_da_un_testo, senza_blocchi)):  # rilettura del 21/12
