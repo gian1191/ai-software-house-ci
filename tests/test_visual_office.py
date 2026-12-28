@@ -1,6 +1,7 @@
 """Test dell'ufficio virtuale: registro eventi su disco, server su una porta libera, nessun browser."""
 
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -295,7 +296,9 @@ class TrackTest(EmitterCase):
         with tempfile.TemporaryDirectory() as repo:
             def git(*args):
                 return visual_office._git(repo, "-c", "user.email=a@b", "-c", "user.name=a", *args)
-            git("init", "-q")
+            # Il deposito finto nasce con git e basta. `_git` prima di partire chiede le impostazioni del progetto, che qui
+            # ancora non c'è: git le cerca nelle cartelle sopra, e nel recinto lì trova un «.git» messo apposta che lo ferma.
+            subprocess.run(["git", "init", "-q", repo], check=True, capture_output=True, timeout=60)
             git("commit", "-q", "--allow-empty", "-m", "base")
             base = git("rev-parse", "HEAD").strip()
             Path(repo, "a.txt").write_text("uno\ndue\n")
@@ -583,6 +586,14 @@ class PromptAndNotifyTest(EmitterCase):
         office.scan()
         self.assertEqual([s["session"] for s in office.summaries()], ["tieni"])
         self.assertEqual({e["session"] for e in office.since(0, 0)}, {"tieni"})
+
+    def test_since_risponde_niente_quando_l_attesa_scade(self):
+        office = visual_office.Office(self.runs)
+        self.assertEqual(office.since(0, 0), [])  # nessun evento
+        visual_office.append_event(self.runs, {"session": "s", "phase": "start"})
+        office.scan()
+        ultimo = office.since(0, 0)[-1]["id"]
+        self.assertEqual(office.since(ultimo, 0), [])  # già visti tutti
 
     def test_old_sessions_stay_as_summaries_and_reload_from_file(self):
         for n in range(visual_office.KEEP_CLOSED + 3):
