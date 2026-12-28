@@ -944,3 +944,12 @@ docs/guida/promozione-pubblica.md
 # tools/recinto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L465, ordine O05b)
 docs/guida/recinto.md
 docs/architettura/05-qualita-e-rilascio.md
+# 28/12/2026 · sessione L468, ordine O20b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/cerca_chiavi.py
+tools/specchio_casa.py
+docs/architettura/avvio-servizi.md
+docs/guida/avvio-servizi.md
+# 28/12/2026 · sessione L439, ordine K98b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
+# orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L439, ordine K98b)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md

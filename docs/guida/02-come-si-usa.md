@@ -32,6 +32,9 @@ aveva un foglio e lo crea la casa, il sì c'è già: la casa lo copia dal suo fo
 L'esempio è come il modulo in bianco di un ufficio: una sessione di Claude non lo può ritoccare di nascosto. Se un giorno il
 modulo cambia, o se fai rifare da capo il foglio di un progetto con `--force`, la casa aspetta il tuo sì prima di seguire le
 richieste delicate.
+Il tuo sì serve per accendere, non per spegnere. Se il foglio di un progetto spegne Claude o il simulatore del telefono, o mette
+un tetto di spesa più basso, vale da subito. Se toglie il tuo abbonamento Claude, si ferma anche Claude a pagamento: così il
+lavoro non passa da quello che hai già a quello che costa. Spegnere un controllo invece aspetta sempre il tuo sì.
 Un progetto nuovo, ancora senza codice, riceve anche altri due file: le impostazioni di Claude e il controllo su GitHub. Anche
 questi nascono da moduli in bianco protetti. Se uno dei due moduli è cambiato e tu non l'hai ancora approvato, la casa non crea
 il progetto: si ferma, non scrive niente e ti dice quale modulo è cambiato.

@@ -49,8 +49,10 @@ Quando arriva un avviso:
 
 - **«Lo specchio è FERMO»**: in un file c'è qualcosa che sembra una chiave. Quel file non è partito. Guardalo: se la chiave
   è finta scrivi `python -m tools.specchio_casa visto <file>`, se è vera toglila dal file.
+  Se aggiungi una chiave nuova, la casa riguarda anche i file già copiati. Se la trova in uno, svuota la copia su Oracle e
+  ti avvisa: il file sul Mac resta com'è, e torna su Oracle quando togli la chiave.
 - **«La casa risulta accesa in due posti»**: su Oracle si è acceso qualcosa che deve dormire. Va spento.
 - **«Oracle non risponde»**: la macchina è spenta o la rete non va.
 
-Se togli un file dal Mac, su Oracle resta: la copia non cancella mai niente.
+Se togli un file dal Mac, su Oracle resta: la copia non cancella mai un file (al massimo ne svuota uno, se dentro c'è una chiave).
 Un lavoro ancora a metà non viaggia: arriva quando è finito.
