@@ -299,6 +299,16 @@ class TestNeiConti(ComeLaShell):
     def test_un_apostrofo_nel_conto(self):
         self.fermi_ovunque(("((1 # l'a\n)); @",))
 
+    def test_in_un_elenco_o_in_un_indice(self):
+        self.fermi_ovunque(("a=([1 # $(@)\n]=1)", "a=(b [1 # l'a $(@)\n]=1)", "echo ${a['$(@)']}", "echo ${a[1+'`@`']}", "echo ${a[1]['$(@)']}",
+                            "printf -v a['$(@)'] x", "echo ${a[0]:'$(@)'}", "echo ${?:'$(@)'}", "echo ${#PWD:'$(@)'}"))
+        self.liberi(("[ -n \"$(ls 'a')\" ] && git status", "ls *['a'b].py '#'", "echo ${a['x']} $(date)", "[ 'a' = $(date) ]"), rami=("ai/x",))
+        for testo in ("if [ -n \"$(ls 'a')\" ]; then ls; fi", "ls x['a'b].py"):  # una prova e un modello non sono conti
+            self.assertEqual(mp._conti(testo), {})
+
+    def test_un_caso_fra_parentesi(self):
+        self.fermi_ovunque([f"echo $((1 # $( ({caso}) )\n+1))" for caso in (" case x in x) @\n;; esac\n", "case x in a|x) @;; esac")])
+
     def test_quello_che_non_e_un_conto_si_legge_come_prima(self):
         self.liberi(("((ls) | sort) # nota", "echo $((ls); (pwd)) # nota", "ls # $((1", "echo a[b # c", "echo ${X:-#}"))
 
@@ -366,6 +376,23 @@ class TestDoveFinisceUnTesto(ComeLaShell):
     def test_un_testo_dentro_un_altro(self):
         self.fermi_ovunque(("cat <(cat <<A\nA$(true && x=$(cat <<'E'\nE$(@)\nE\n))\nA\n)", "cat <(cat <<-A\nl'a\n\n$(cat <(cat <<\"E\"\nE$(@)\nE\n) )\nA\n)"))
 
+    def test_due_testi_nello_stesso_comando(self):
+        self.fermi_ovunque([f"X=$(cat <<{a} <<{b}\n{netta}\n){dopo}\n{b.strip(chr(39))}\n)" for a, netta in (("'E#'", "E#"), ("E'O'F", "EOF"), ("'A'", "A"))
+                            for b in ("B", "'B)'") for dopo in ("\n@", " @", "$(@)")])
+        # il bash nuovo finisce il primo a metà di una riga, e cerca il secondo dalla riga dopo
+        self.fermi_ovunque([f"{prima}X=$(cat <<'E' <<{b}\nl'a\nE) @\nE\nè)\n{b}{dopo}" for prima in ("", "cat <<Q\nl'a\nQ\n") for b in "EF"
+                            for dopo in ("\n'", "\n)", "\n# l'a")])
+        self.fermi_ovunque(("X=${X:-$(X=$(<<'E' <<'E' \nl'a\n\nE) @) \nE\nè)\nE\n} \n#'", "X=$(cat <<'B)' <<A\nx\nB)\n@\nA\n)",
+                            "X=$(cat <<'E' <<'F' \nE x) echo\nl'b\nF\n@\n# l'a"))
+
+    def test_un_testo_dentro_un_caso_dentro_un_testo(self):
+        due_modi = mp._senza_testi_dentro("$(case x in x) cat <<'Q'\nl'a\nQ\nesac)")
+        self.assertEqual(list(due_modi), ["$(case x in x) cat <<'Q'\nl'a\nQ\nesac)", "$(case x in x) cat <<.tolto.\nesac)"])
+        self.fermi_ovunque(("cat <<E\n$(case x in *) cat <<'Q'\nl'a\nQ\n@\nesac)\nE", "cat <<E\n$(case x in x) cat <<'Q' <<'R'\nl'a\nQ\n)\nR\n@\nesac)\nE"))
+
+    def test_il_dollaro_con_l_apice_dopo_un_testo(self):
+        self.fermi_ovunque(("cat <<Q\nl'a\nQ\nX=$(cat <<'E'\n) $'l\\'a'; @\n\nE\n)", "cat <<Q\nl'a\nQ\nX=$(cat <<'E'\nE x)\n$'l\\'a'; @\n\nE\n)"))
+
     def test_a_una_parentesi_del_testo(self):
         self.fermi_ovunque(self.forme(self.SEGNI))
         self.fermi_ovunque(("x=$(cat <<'E'\n:); @\nE\n)", "x=\"$(cat <<E\n# ) $(@)\nE\n)\"", "x=\"$(cat <<E\nl'a) $(@)\n\nE\n)\""))
@@ -377,6 +404,23 @@ class TestDoveFinisceUnTesto(ComeLaShell):
                             "x=\"$(true; cat <<'E'\n:) $(@)\nE\n)\"", "x=\"${Y:-$(cat <<'E'\n:) $(@)\nE\n)}\"", "echo $[$(cat <<'E'\n:) $(@)\nE\n)]",
                             "cat <<A\n$(cat <<'E'\n:) $(@)\nE\n)\nA", "cat <<'A' # nota\nl'a\nA\nx=\"$(cat <<'E' # b\n:) $(@)\nE\n)\"",
                             "x=\"$(cat <<<a; cat <<'E'\n:) $(@)\nE\n)\"", "x=\"$(cat <<'E'\n(\nE\n:) $(@)\nE\n)\"; ls"))
+
+    def test_dopo_un_apostrofo_che_finisce_piu_avanti(self):
+        """Un apostrofo dentro `$(…)`, in un testo o in un commento, per il bash del Mac si chiude al prossimo: conta quello dopo."""
+        dentro = ("cat <<'Q'\nl'a\nQ\n", "cat <<Q\nl'a\nQ\n", "ls # l'a\n")
+        self.fermi_dopo_un_cd([f"cd principale; {forma % testo}{dopo}" for forma in ('X="$(%s)"', 'echo "$(%s)"') for testo in dentro
+                               for dopo in ("\necho 'b)\"\n(`@`)", "')\"\n(\n`@`)\n", "\necho 'b)\" $(@)")])
+        self.fermi_dopo_un_cd(["cd principale; echo `X=\"$(ls # l'a\n)\"\necho 'b)\"\n(\\`@\\`)`"])
+
+    def test_un_testo_annunciato_alla_fine_dei_comandi_dentro(self):
+        """`$(cat <<EOF)`: per una shell il testo viene alla riga dopo, per un'altra non c'è."""
+        self.fermi_ovunque(("X=$(cat <<EOF)\nl'a\nEOF\n@", "X=$(cat <<EOF)\n$(@)\nEOF"))
+
+    def test_un_cancelletto_a_inizio_riga_in_un_conto(self):
+        self.assertEqual(mp._con_il_commento("echo $((1\n# $(cat <<E\n+1))"), "echo $((1\n\n+1))")
+
+    def test_i_commenti_di_tutti_i_giorni_restano_liberi(self):
+        self.liberi(("X=$(ls # l'elenco\n)\necho \"c'è\"; git status", "X=$(ls) # l'elenco\ngit log # c'è (forse)", "cd principale; echo \"$(ls # tutto\n)\"; git status"))
 
     def test_un_apostrofo_col_dollaro_fra_virgolette(self):
         self.fermi_ovunque(("x=\"$(echo $'a\\'b'\n@\n)\"", "x=\"$(\n($'a\\'b')\n@\n)\""))
