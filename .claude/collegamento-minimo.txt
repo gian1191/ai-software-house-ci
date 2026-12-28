@@ -940,3 +940,6 @@ tools/promozione_giro.py
 docs/architettura/promozione-pubblica.md
 docs/architettura/04-ufficio-virtuale.md
 docs/guida/promozione-pubblica.md
+# 28/12/2026 · sessione L474, ordine S34 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/prove-di-regola.md
