@@ -940,3 +940,8 @@ tools/promozione_giro.py
 docs/architettura/promozione-pubblica.md
 docs/architettura/04-ufficio-virtuale.md
 docs/guida/promozione-pubblica.md
+# 28/12/2026 · sessione L468, ordine O20b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/cerca_chiavi.py
+tools/specchio_casa.py
+docs/architettura/avvio-servizi.md
+docs/guida/avvio-servizi.md
