@@ -268,7 +268,6 @@ def chiuso(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.pl
     Il comando la riceve come TMPDIR, TMP e TEMP; la casa finta (HOME) sta lì dentro. Se il
     recinto manca alza RecintoMancante e non resta niente sul disco. `percorso` è il PATH che
     avrà il comando, se è diverso da quello di chi chiama (vedi `comando`)."""
-    inizio = time.time()
     base = cartella_provvisorie()
     base.mkdir(parents=True, exist_ok=True)
     provvisoria = _vero(tempfile.mkdtemp(prefix="recinto-", dir=base))
@@ -276,6 +275,8 @@ def chiuso(cmd: str | list[str], worktree: Path | str, piattaforma: str = sys.pl
     segno_gruppo = provvisoria.with_name(provvisoria.name + ".gruppo")
     consegnato = False
     with _solo_nel_lavoro(worktree, piattaforma):  # O05, solo su Linux: se ne va per ultimo, a programmi spenti
+        # L'ora si prende adesso, finita l'attesa: chi è nato mentre si aspettava non è di questo comando, e non si spegne.
+        inizio = time.time()
         try:
             casa_finta = provvisoria / "casa"
             casa_finta.mkdir()
@@ -808,6 +809,8 @@ PERCORSO_LINUX_BYTE = 2_000
 # Quanto aspetta un comando che trova il suo lavoro occupato da un altro comando nel recinto, e ogni quanto riprova.
 ATTESA_DEL_LAVORO_SECONDI = 3600
 PASSO_DELL_ATTESA_SECONDI = 0.2
+# Dopo quanto chi aspetta lo scrive: se no sembra bloccato, e può aspettare fino a un'ora.
+SILENZIO_DELL_ATTESA_SECONDI = 5
 # Quanti collegamenti in fila si seguono al massimo (due che si rimandano l'un l'altro non finiscono mai).
 PASSI_DI_COLLEGAMENTO = 40
 # Una cartella svuotata si attraversa (dentro si riapre il lavoro) ma non si elenca: come sul Mac,
@@ -816,6 +819,14 @@ SOLO_PASSAGGIO = "0111"
 SOLA_LETTURA = "0555"
 # Come comincia il foglio `.git` di una copia di lavoro: dopo c'è il posto della macchina di git vera.
 FOGLIO_DI_GIT = "gitdir:"
+# I fogli dove git scrive l'indirizzo del progetto così com'è, chiave compresa (provato: nel registro e in FETCH_HEAD
+# la toglie da solo). Nella stanza si leggono, perché senza `config` git non parte.
+IMPOSTAZIONI_DI_GIT = ("config", "config.worktree", "worktrees/*/config.worktree", "modules/**/config")
+# Una chiave lì dentro: «https://nome:<chiave>@sito», una chiave lunga al posto del nome, l'intestazione con cui si entra
+# in un sito, una parola segreta scritta per intero. Un nome da solo («ssh://git@github.com») non è una chiave.
+_CHIAVE_PER_GIT = re.compile("|".join((r"\w://(?:[^\s/@:\"']*:[^\s/@\"']+|[^\s/@:\"']{20,})@",
+                                       r"extraheader\s*=.*(?:authorization|token|cookie)",
+                                       r"\b(?:password|smtppass|pass|token)\s*=[\s\"'\\]*[^\s\"'\\$;]")), re.IGNORECASE)
 # I nomi dei file con le chiavi (NOMI_CON_CHIAVI) come li legge Linux. Senza guardare le maiuscole: il disco
 # del Mac non le distingue e lì `TELEGRAM.ENV` è già chiuso, quello di Linux le distingue (K83).
 _NOMI_CON_CHIAVI_LINUX = "|".join(re.findall(r'#"([^"]*)"', NOMI_CON_CHIAVI))
@@ -1118,6 +1129,30 @@ def _git_del_progetto(lavoro: Path) -> Path | None:
     return progetto if vera and ritorno == foglio else None
 
 
+def chiavi_per_git(git: Path) -> list[Path]:
+    """I fogli di una cartella `.git` che hanno dentro una chiave: di solito nell'indirizzo del progetto (`remote.origin.url`)."""
+    trovati = []
+    for foglio in (foglio for modello in IMPOSTAZIONI_DI_GIT for foglio in sorted(git.glob(modello))):
+        try:
+            testo = foglio.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # non si apre da fuori: nella stanza, dove è di sola lettura, nemmeno
+        if _CHIAVE_PER_GIT.search(testo.replace("\\\n", "")):  # git lascia spezzare una riga con «\»
+            trovati.append(foglio)
+    return trovati
+
+
+def _niente_chiavi_per_git(stanza: _Stanza, case: list[Path], lavoro: Path) -> None:
+    """O05b: se in una macchina di git che nella stanza si legge c'è una chiave, il recinto rifiuta e dice come toglierla.
+    Il foglio non si può coprire con un tappo: senza, nella stanza git non parte e i controlli della casa si fermano."""
+    for git in dict.fromkeys([lavoro / ".git", _git_del_progetto(lavoro), *(c / ".git" for c in case)]):
+        for foglio in chiavi_per_git(git) if git is not None else ():
+            if stanza.si_vede(foglio):
+                raise LavoroNonAmmesso(f"recinto rifiutato: in {foglio} c'è una chiave (di solito nell'indirizzo del progetto) e il "
+                                       "codice dei modelli la leggerebbe. Togli la chiave dall'indirizzo con «git remote set-url "
+                                       "origin <indirizzo senza chiave>», poi cambiala sul sito: è rimasta scritta in chiaro")
+
+
 def _personale_e_strumenti(stanza: _Stanza, case: list[Path], strumenti: list[Path]) -> None:
     """Le parti chiuse del sistema e la cartella personale, tutta chiusa (K42); poi si riaprono, in sola
     lettura, gli strumenti del PATH."""
@@ -1184,6 +1219,7 @@ def _stanza_linux(worktree: Path, provvisoria: Path | str, casa_utente: Path | N
     for chiave in chiavi:
         stanza.nascondi(chiave)
     stanza.chiudi_i_nomi(_regola_dei_nomi(conosciute, del_path, lavoro))
+    _niente_chiavi_per_git(stanza, conosciute, lavoro)
     # Per ultimi, quando si sa che cosa si vede: i nomi corti (collegamenti) che portano agli strumenti aperti.
     for nome in (*(voce for voce in percorso.split(os.pathsep) if voce.startswith(os.sep)), sys.executable):
         stanza.collega(nome)
@@ -1236,8 +1272,10 @@ def _solo_nel_lavoro(worktree: Path | str, piattaforma: str) -> Iterator[None]:
 
 
 def _aspetta_il_lavoro(lucchetto: int, lavoro: Path) -> None:
-    """Prende il lucchetto del lavoro, aspettando se un altro comando lo tiene; oltre il tempo massimo rifiuta."""
-    fine = time.monotonic() + ATTESA_DEL_LAVORO_SECONDI
+    """Prende il lucchetto del lavoro, aspettando se un altro comando lo tiene; oltre il tempo massimo rifiuta.
+    Se l'attesa dura più di qualche secondo lo scrive, una volta, sull'uscita degli errori."""
+    inizio = time.monotonic()
+    fine, da_dire = inizio + ATTESA_DEL_LAVORO_SECONDI, True
     while True:
         try:
             fcntl.flock(lucchetto, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1246,6 +1284,10 @@ def _aspetta_il_lavoro(lucchetto: int, lavoro: Path) -> None:
             if time.monotonic() >= fine:
                 raise LavoroNonAmmesso(f"recinto rifiutato: nel lavoro ({lavoro}) gira ancora un altro comando; "
                                        "nel recinto di Linux ne gira uno alla volta") from None
+            if da_dire and time.monotonic() >= inizio + SILENZIO_DELL_ATTESA_SECONDI:
+                da_dire = False
+                print(f"recinto: in {lavoro} gira già un altro comando. Aspetto che finisca, al massimo "
+                      f"{ATTESA_DEL_LAVORO_SECONDI // 60} minuti in tutto.", file=sys.stderr, flush=True)
             time.sleep(PASSO_DELL_ATTESA_SECONDI)
 
 
