@@ -535,12 +535,34 @@ def _solo_in_meno(della_casa: Any, chiesta: Any, noti: list) -> Any:
     return {**della_casa, **meno}
 
 
-def _togli_subito(nuovo: dict, foglio: dict) -> None:
+def _chiamati_per_nome(sezione: Any) -> list:
+    """Gli aiutanti che una sezione accesa nomina uno per uno: role_limits li aggiunge a quelli che conosce già."""
+    attiva = isinstance(sezione, dict) and sezione.get("enabled") and sezione.get("model")
+    scelti = (sezione.get("roles") or []) if attiva else []
+    return [] if "*" in scelti else list(scelti)
+
+
+def _claude_agli_stessi(modelli: dict, casa: dict) -> dict:
+    """I `modelli` in cui, fino al sì, «*» vuol dire gli stessi aiutanti che vuol dire nella casa: il foglio può cambiare
+    quell'elenco, ma non sceglie chi riceve Claude. Le due sezioni sono nell'ordine di role_limits: la seconda conosce
+    anche i nomi della prima."""
+    modelli = dict(modelli)  # può essere proprio il dizionario della casa: non si tocca
+    della_casa, adesso = list(casa.get("roles") or []), list(modelli.get("roles") or [])
+    for voce in ("anthropic", "claude_code"):
+        sezione = modelli.get(voce)
+        if isinstance(sezione, dict) and sezione.get("enabled") and "*" in (sezione.get("roles") or []) and set(adesso) != set(della_casa):
+            modelli[voce] = {**sezione, "roles": list(della_casa)}
+        della_casa += _chiamati_per_nome(casa.get(voce))
+        adesso += _chiamati_per_nome(modelli.get(voce))
+    return modelli
+
+
+def _togli_subito(nuovo: dict, foglio: dict, noti: list) -> None:
     """In `nuovo`, dove le voci delicate sono già quelle della casa, toglie quello che il foglio spegne o restringe.
 
     Se toglie qualcosa all'abbonamento si spegne anche Claude a pagamento: era in fila subito dopo, e prenderebbe il suo
     posto. Quella è una spesa in più, e aspetta il sì."""
-    noti, abbonamento = list(_valore(nuovo, ("models", "roles")) or []), _valore(nuovo, ("models", "claude_code"))
+    abbonamento = _valore(nuovo, ("models", "claude_code"))
     for *sezioni, voce in SPEGNIBILI:
         chiesto, dove = _valore(foglio, tuple(sezioni)), _valore(nuovo, tuple(sezioni))
         if isinstance(chiesto, dict) and voce in chiesto and voce in dove:
@@ -582,7 +604,9 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     if not approvato:
         for percorso in COL_SI.keys() - set(CON_CLAUDE):
             _rimetti(nuovo, config, percorso)
-        _togli_subito(nuovo, foglio)
+        noti = list(_valore(config, ("models", "roles")) or [])
+        _togli_subito(nuovo, foglio, noti)
+        nuovo["models"] = _claude_agli_stessi(nuovo["models"], config["models"])
     return nuovo, mai
 
 

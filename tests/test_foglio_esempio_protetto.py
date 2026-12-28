@@ -1,4 +1,4 @@
-"""K95h, K98a e K98b: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
+"""K95h, K98a, K98b e K99h: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
 
 Da `house-config.example.json` la casa copia il foglio dei progetti che non ne hanno uno. Il sì a quel foglio c'è già solo
 se il progetto non aveva un foglio e l'esempio è proprio quello conosciuto; e l'esempio sta fra i file protetti.
@@ -203,6 +203,57 @@ class SpegnereNonAspettaIlSiTest(FoglioFinto):
                 foglio = {"models": {voce: {"roles": [orch.PENTEST, orch.QA]}}}
                 self.assertEqual(list(self.claude_che_parte(foglio)), [orch.QA])
                 self.assertIn(f"(models.{voce})", self.config(foglio)["avviso_foglio"])
+
+    def test_un_aiutante_scritto_solo_nel_foglio_non_riceve_claude(self):
+        """K99h: un nome aggiunto in models.roles non entra fra gli aiutanti a cui la casa dà Claude, fino al sì."""
+        tutti = {"enabled": True, "roles": ["*"]}
+        for accese in (["claude_code"], ["anthropic"], ["claude_code", "anthropic"]):
+            self.foglio_casa(models=dict.fromkeys(accese, tutti))
+            prima = self.claude_che_parte()
+            self.assertIn(orch.DEV, prima)
+            for limiti in ({}, {"max_tokens": 4000}, {"chain": ["m1"]}):
+                for altro in ({}, {accese[0]: {"roles": [orch.PENTEST, *prima]}}):
+                    foglio = {"models": {"roles": {orch.PENTEST: limiti, "Nuovo": limiti}, **altro}}
+                    with self.subTest(accese=accese, limiti=limiti, altro=altro):
+                        parte = self.claude_che_parte(foglio)
+                        self.assertLessEqual(parte.keys(), prima.keys())
+                        self.assertTrue(altro or parte == prima, parte)
+                        config = self.config(foglio)
+                        self.assertEqual(config["models"]["roles"]["Nuovo"], limiti)  # quello che è gratis vale da subito
+                        self.assertIn(f"(models.{accese[0]})", config["avviso_foglio"])
+                        if not altro:
+                            self.assertIn("Nuovo", orch.role_limits(self.approvata(foglio)["models"]))
+                            self.assertEqual(self.approvata(foglio)["models"][accese[0]]["roles"], ["*"])
+
+    def test_chi_la_casa_chiama_per_nome_tiene_il_suo_posto(self):
+        """L'aiutante nominato in una sezione conta anche per «*» dell'altra: un foglio non lo sposta su quello che costa."""
+        self.foglio_casa(models={"anthropic": {"enabled": True, "roles": [orch.PENTEST]}, "claude_code": {"enabled": True, "roles": ["*"]}})
+        prima = self.claude_che_parte()
+        self.assertEqual(prima[orch.PENTEST], ["claude-code/opus", "claude-opus-5-5"])
+        self.assertEqual(self.claude_che_parte({"models": {"roles": {"Nuovo": {}}}}), prima)
+        senza_pagare = self.claude_che_parte({"models": {"anthropic": {"roles": []}}})
+        self.assertEqual(senza_pagare, {ruolo: ["claude-code/opus"] for ruolo in prima})  # tolto uno, l'altro resta al suo posto
+        solo_noto = {"models": {"roles": {orch.PENTEST: {"max_tokens": 4000}}}}
+        self.assertEqual(self.claude_che_parte(solo_noto), prima)
+        for foglio in (solo_noto, {}, None):
+            self.assertNotIn("avviso_foglio", self.config(foglio))  # non chiede niente in più: niente da approvare
+
+    def test_una_sezione_che_non_lavora_non_aggiunge_nessuno(self):
+        """Spenta, o senza un modello, una sezione della casa non dà Claude a chi nomina, e resta com'è."""
+        nuovo = {"models": {"roles": {"Nuovo": {}}}}
+        for ferma in ({"enabled": False}, {"enabled": True, "model": None}):
+            for scelti in ([orch.PENTEST], ["*"]):
+                self.foglio_casa(models={"anthropic": {**ferma, "roles": scelti}, "claude_code": {"enabled": True, "roles": ["*"]}})
+                with self.subTest(ferma=ferma, scelti=scelti):
+                    self.assertEqual(self.claude_che_parte(nuovo), self.claude_che_parte())
+        self.foglio_casa(models={"claude_code": {"enabled": False, "roles": ["*"]}})
+        self.assertEqual(self.config(nuovo)["models"]["claude_code"]["roles"], ["*"])
+
+    def test_un_limite_per_un_aiutante_della_casa_non_chiede_niente(self):
+        self.foglio_casa(models={"claude_code": {"enabled": True, "roles": ["*"]}})
+        config = self.config({"models": {"roles": {orch.DEV: {"max_tokens": 100}}}})
+        self.assertNotIn("avviso_foglio", config)
+        self.assertEqual(config["models"]["claude_code"]["roles"], ["*"])
 
     def test_senza_un_tetto_nella_casa_quello_del_foglio_e_gia_meno(self):
         self.foglio_casa(models={"anthropic": {**CLAUDE_ACCESO["anthropic"], "budget_usd": None}})
