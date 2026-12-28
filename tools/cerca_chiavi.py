@@ -18,7 +18,9 @@ import json
 import re
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
+from urllib.parse import unquote
 
 from tools import pubblico_scanner
 
@@ -41,6 +43,25 @@ APRIBILI = (b"PK\x03\x04", b"\x1f\x8b", b"%PDF-")  # li apre lo scanner, e quell
 VOCE_SEGRETA = re.compile(r"(?i)(authorization|cookie|password|passwd|pwd|passphrase|secret|token|auth"
                           r"|(api|access|secret|private|auth|master|client|subscription|service|signing|encryption)[ _-]?key)$")
 NOME_SEGRETO = re.compile(r"(?i)(authorization|cookie|password|passwd|pwd|passphrase|secret|token|auth|key)$")
+# Il codice scritto dentro uno schema: i campi di un nodo di codice (`jsCode`, `pythonCode`, `functionCode`…) e i pezzi `{{ … }}`
+CAMPO_DI_CODICE = re.compile(r"(?i)(code|script|function|expression)$")
+CALCOLATO = re.compile(r"\{\{(.*?)\}\}", re.S)
+# `headers['X-Api-Key'] = '…'`, `clientSecret: "…"`: il nome dice che cosa c'è dopo. Un `key` o un `auth` da soli non dicono niente
+CON_UN_NOME = re.compile(r"(?i)(?:authorization|cookie|password|passwd|pwd|passphrase|secret|token|segreto"
+                         r"|(?:api|access|secret|private|auth|master|client|subscription|service|signing|encryption)[ _-]?key"
+                         r"|chiave[ _-]?(?:api|segreta|privata))[\"'`]?\]?\s{0,9}[:=]\s{0,9}([\"'`])"
+                         r"((?:(?:bearer|basic|token|apikey) )?[^\s\"'`{}$<>()\[\]]{8,})\1")
+PEZZO_DI_CODICE = re.compile(r"[^\s\"'`,;(){}\[\]<>]{8,}")
+# Quello che in un programma ha tante lettere e numeri mescolati ma non è una chiave: figure, segni scritti in cifre, l'alfabeto
+NON_CHIAVI = re.compile(r"data:(?:image|font|audio|video)/[a-z0-9.+-]{1,40};base64,[A-Za-z0-9+/=]*"
+                        r"|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|%[0-9A-F]{2}|(?i:0123456789abcdef)(?![0-9A-Za-z])")
+NOMI_CON_NUMERI = re.compile(r"(?i)base64|utf(?:8|16)|sha(?:1|256|512)|oauth[12]|md5|n8n|i18n|ipv[46]|h264|mp[34]|iso8601|u?int(?:8|16|32|64)|float(?:32|64)")
+SENZA_VOCALI = re.compile(r"[bcdfghjklmnpqrstvwxz]{6}")
+PAROLA = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
+INDIRIZZO_DI_POSTA = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# La password dentro un indirizzo (`tipo://utente:…@posto`) o fra le sue opzioni (`password=…`)
+UTENTE_E_PASSWORD = re.compile(r"://([^/\s:@]*):(\S+)@([^\s@]*)")
+PASSWORD_FRA_LE_OPZIONI = re.compile(r"(?i)\b(?:password|passwd|pwd|passphrase)=([^&\s]+)")
 PORTATORE = re.compile(r"(?i)\bbearer\s+[a-z0-9._~+/=-]{12,}|\bbasic\s+(?=\S*[\d=])[a-z0-9+/=]{12,}|[?&][a-z0-9_-]*(?:key|token|secret|password|sig)=[^&\s{}\"']{8,}")
 
 
@@ -78,6 +99,16 @@ def _valori_del_foglio(testo: str) -> Iterator[tuple[str, str | None]]:
         yield voce.group(1), fra_virgolette.group(2) if fra_virgolette else re.split(r"\s#", intero, maxsplit=1)[0].rstrip()
 
 
+def _password_da_sole(valore: str) -> set[str]:
+    """Le password scritte dentro un indirizzo, come sono scritte e come si leggono (`%21` è `!`).
+
+    Se la password è uguale all'utente o a un altro pezzo dell'indirizzo non è un segreto, è una parola qualunque: cercarla
+    fermerebbe lo specchio a ogni file che nomina quel programma."""
+    trovate = {(password, frozenset(re.split(r"[/:?&=.]", dove)) | {utente}) for utente, password, dove in UTENTE_E_PASSWORD.findall(valore)}
+    trovate |= {(password, frozenset()) for password in PASSWORD_FRA_LE_OPZIONI.findall(valore)}
+    return {forma for password, altri in trovate if password not in altri for forma in (password, unquote(password))}
+
+
 def valori_veri(file: Iterable[Path]) -> set[str]:
     """I valori delle chiavi scritte in questi file. Servono solo per il confronto: non si stampano e non si salvano.
 
@@ -90,7 +121,10 @@ def valori_veri(file: Iterable[Path]) -> set[str]:
             continue
         except OSError as errore:
             raise FoglioChiuso(foglio.name) from errore
-        valori |= {valore.strip() for nome, valore in _valori_del_foglio(testo) if valore and NOME_DI_CHIAVE.search(nome.upper())}
+        for nome, valore in _valori_del_foglio(testo):
+            if valore:
+                valori |= {valore.strip()} if NOME_DI_CHIAVE.search(nome.upper()) else set()
+                valori |= _password_da_sole(valore)
     return {valore for valore in valori if len(valore) >= MINIMO}
 
 
@@ -130,14 +164,57 @@ def _voci(nodo) -> Iterator[tuple[str, str, bool]]:
                 yield from _voci(figlio)
 
 
+def _a_caso(pezzo: str) -> bool:
+    """Vero se le lettere e i numeri si alternano come in una chiave, e non come in un nome (`item1Name`, `base64Data`)."""
+    parole = PAROLA.findall(NOMI_CON_NUMERI.sub("x", pezzo))
+    lungo, misto = sum(map(len, parole)), re.search(r"[a-zA-Z]", pezzo) and re.search(r"\d", pezzo)
+    if not misto:
+        return lungo >= 10 and (lungo < (2.5 if lungo < 16 else 3.5) * len(parole) or (lungo >= 16 and bool(SENZA_VOCALI.search(pezzo))))
+    salti = sum(parola.isdigit() != dopo.isdigit() for parola, dopo in pairwise(parole))
+    return salti >= 4 or (lungo >= MINIMO and lungo < (2 if lungo < 10 else 3) * len(parole))
+
+
+def _sembra_una_chiave(pezzo: str, virgolette: int) -> bool:
+    """La forma di una chiave che non si conosce. `virgolette`: su quanti lati ne ha una; senza (un nome, un commento) si
+    chiede qualcosa in più."""
+    gruppi = re.findall(r"[A-Za-z0-9]+", pezzo)
+    misti = [gruppo for gruppo in gruppi if re.search(r"[A-Za-z]", gruppo) and re.search(r"\d", gruppo)]
+    if any(len(gruppo) >= 16 and re.fullmatch(r"[0-9a-f]+|[0-9A-F]+", gruppo) for gruppo in misti):
+        return True
+    if any(len(gruppo) >= (MINIMO if virgolette else 12) and _a_caso(gruppo) for gruppo in gruppi):
+        return True
+    a_blocchi = len(gruppi) >= 3 and len(gruppi[0]) >= 4 and len(set(map(len, gruppi))) == 1  # `ab12-cd34-ef56`
+    if sum(len(gruppo) >= 4 for gruppo in misti) >= 3 or (a_blocchi and misti and _a_caso("".join(gruppi))):
+        return True
+    # Una password inventata da una persona: lettere, numeri e un segno in mezzo (`Estate2026!`)
+    return bool(virgolette == 2 and misti and re.search(r"(?<=.)[!$^*@&%#]", pezzo) and not re.search(r"[/=|\\:]|^[$#@.%&]", pezzo)
+                and not INDIRIZZO_DI_POSTA.fullmatch(pezzo))
+
+
+def nel_codice(codice: str) -> set[Caso]:
+    """Le chiavi scritte a mano in un pezzo di programma, anche con una forma che nessuno conosce.
+
+    Non si prova a capire il programma: si guarda ogni pezzo senza spazi. Così un apostrofo in un commento non nasconde niente."""
+    codice = NON_CHIAVI.sub("%", codice)
+    trovati = {m.group(2) for m in CON_UN_NOME.finditer(codice)}
+    for m in PEZZO_DI_CODICE.finditer(codice):
+        intorno = codice[max(m.start() - 1, 0):m.start()], codice[m.end():m.end() + 1]
+        if _sembra_una_chiave(m.group(), sum(segno in ("'", '"', "`") for segno in intorno)):
+            trovati.add(m.group())
+    return {Caso(DEBOLI[-1], impronta(pezzo)) for pezzo in trovati}
+
+
 def nello_schema(testo: str) -> set[Caso]:
     """Le chiavi scritte a mano dentro uno schema di n8n. ValueError se lo schema non si legge.
 
-    Un valore fra doppie graffe (`{{ … }}`) lo calcola n8n quando lavora: lì la chiave non c'è."""
+    Un valore fra doppie graffe (`{{ … }}`) lo calcola n8n quando lavora: quello è un pezzo di programma, e si guarda come tale."""
     casi = set()
     for nome, valore, accanto in _voci(json.loads(testo)):
         casi |= _nel_testo(valore, ()) | {Caso(DEBOLI[-1], impronta(m.group())) for m in PORTATORE.finditer(valore)}
-        fisso = max(re.sub(r"\{\{.*?\}\}", " ", valore, flags=re.S).strip("=").split(), key=len, default="")
+        fine = valore.rfind("}}") + 2  # dopo l'ultima chiusura non c'è altro da calcolare: cercare lì costerebbe minuti
+        for codice in [valore] if CAMPO_DI_CODICE.search(nome) else CALCOLATO.findall(valore[:fine]):
+            casi |= nel_codice(codice)
+        fisso = max((CALCOLATO.sub(" ", valore[:fine]) + valore[fine:]).strip("=").split(), key=len, default="")
         if (NOME_SEGRETO if accanto else VOCE_SEGRETA).search(nome) and len(fisso) >= MINIMO:
             casi.add(Caso(DEBOLI[-1], impronta(fisso)))
     return casi

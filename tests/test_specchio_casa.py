@@ -21,6 +21,7 @@ from tools import specchio_casa as sc
 ORA = 1_800_000_000.0
 FINTA = "ghp" + "_" + "a1B2" * 9
 VERA = "parola-lunga-del-mac"
+SENZA_FORMA = "Zq7m" + "W2xK9" + "pLr4T"  # nessuna regola la conosce e non sta in nessun foglio
 DEBOLE = "pass" + 'word = "esempio-qualunque"'
 PRIVATO = ".".join(("100", "100", "1", "2"))
 PRIVATO_LUNGO = ":".join(("fd7a", "115c", "a1e0", "", "1"))
@@ -220,6 +221,15 @@ class Chiavi(Base):
         self.passo()
         self.assertEqual((self.oracle / "runs/a.log").read_text(encoding="utf-8"), file.read_text(encoding="utf-8"))
 
+    def test_un_file_lasciato_qui_parte_quando_e_stato_visto(self):
+        self.scrivi("runs/a.log", DEBOLE)
+        self.passo()
+        self.assertEqual(self.su_oracle(), [])
+        with contextlib.chdir(self.mac):
+            sc._visto(self.mac, "runs/a.log", io.StringIO())
+        self.passo()
+        self.assertIn("runs/a.log", self.su_oracle())
+
     def test_una_chiave_vera_non_si_puo_segnare_come_vista(self):
         self.scrivi("runs/a.log", VERA)
         uscita = io.StringIO()
@@ -275,10 +285,242 @@ class Chiavi(Base):
                 self.assertEqual(casi(**nodo), (set(), True))
         self.assertEqual(cerca_chiavi.nei_dati("n8n/1.json", b"{rotto"), (set(), False))
 
+    def nel_nodo(self, **parametri):
+        nodo = {"name": "Codice", "type": "n8n-nodes-base.code", "parameters": parametri}
+        casi, leggibile = cerca_chiavi.nei_dati("n8n/1.json", json.dumps({"nodes": [nodo], "connections": {}}).encode())
+        self.assertTrue(leggibile)
+        self.assertFalse(any(caso.forte for caso in casi))
+        return casi
+
+    def test_una_chiave_scritta_nel_codice_di_un_nodo(self):
+        k = SENZA_FORMA
+        for codice in (f"const k = '{k}';", f'const k = "{k}";', f"const k = `{k}`;", f"// l'ho presa ieri: {k}\nreturn items;",
+                       f"s.replace(/'/g, ''); const k = '{k}'", f"const t = `Ciao ${{nome}} {k}`;", f"chiama('{k}', 3)",
+                       "const k = '" + "a1b2" * 5 + "';", "const k = '3f9c" + "1d27-88ab-4c1e-9f02-5b7d0e6a4c31';",
+                       "const k = 'deadbeef" + "cafe1234';", "const k = 'x7Kp" + "2Qz9';", "const k = 'casetta1" + "montagna2fiumelungo3mare';",
+                       "const k = '" + "-".join(("Ab1x", "KdEf", "QwZr", "Tyu7")) + "';",
+                       "const k = '" + "-".join(("Ab1x", "9KdE", "QwZr", "7Tyu")) + "';", "const k = 'Estate" + "2026b!';",
+                       "const k = 'kQwErTyUi" + "OpAsDfGh';", "const k = 'zxcvbnmsdf" + "ghjklqwrtp';",
+                       f"headers['X-Api-Key'] = '{VERA}'", f"const h = {{Authorization: 'Bearer {VERA}'}}", f"let chiaveSegreta = `{VERA}`"):
+            with self.subTest(codice=codice):
+                self.assertTrue(self.nel_nodo(jsCode=codice))
+        for campo in ("functionCode", "pythonCode", "code"):
+            self.assertTrue(self.nel_nodo(**{campo: f"k = '{k}'"}), campo)
+        self.assertTrue(self.nel_nodo(url=f"=https://esempio.it/{{{{ $json.id + '{k}' }}}}"))  # anche nei pezzi calcolati
+
+    def test_uno_schema_con_codice_ma_senza_chiavi_viaggia(self):
+        for codice in ("const nome = $('HTTP Request1').item.json['item1Name'];", "Buffer.from(dati, 'base64').toString('utf8')",
+                       "const base64AudioData = x; const priceChange7d = 1;", "fetch('https://api.esempio.it/v1/clienti?pagina=2')",
+                       "const m = 'gpt-4o-mini-2024-07-18'; const c = 'claude-haiku-4-5-20251001';", "$now.format('ddMMyyyyhhmmss')",
+                       "h['Content-Type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'", "'2026-12-28T03:05:00.000Z'",
+                       "const s = '<td style=\"background:#f4f7fa;color:#0b7a4b\">';", "t.replace(/[\\u0000-\\u001F\\u007F]/g, '')",
+                       "'a%20b%3A00%3A00%2B02'", "const esa = '0123456789abcdef';", "const token = $json.access_token;", "scrivi('mario2.rossi" + "@" + "esempio1.it')",
+                       "const f = 'data:image/png;base64,iVBORw0KGgo" + "a1B2" * 9 + "';", "XMLHttpRequest; genericCredentialType", "const f = 'utf8ToBase64';"):
+            with self.subTest(codice=codice):
+                self.assertEqual(self.nel_nodo(jsCode=codice), set())
+        self.assertEqual(self.nel_nodo(documento=SENZA_FORMA), set())  # fuori dal codice un identificativo resta quello che è
+
+    def test_uno_schema_con_una_chiave_nel_codice_resta_qui(self):
+        for nome, codice in (("1", f"const k = '{SENZA_FORMA}';"), ("2", "return items;")):
+            self.scrivi(f"runs/.provvisorie/specchio-n8n/{nome}.json", json.dumps({"nodes": [{"parameters": {"jsCode": codice}}], "connections": {}}))
+        self.assertIn("n8n/1.json", "".join(self.passo()))
+        self.assertEqual(self.su_oracle(), ["runs/.dal-mac/n8n/2.json"])
+
+    def test_la_password_da_sola_dentro_un_indirizzo(self):
+        def valori(riga):
+            return cerca_chiavi.valori_veri([self.scrivi("chiavi.txt", riga + "\n")])
+        inizio, fine = "postgresql://casa:", "@localhost:5432/dati"
+        self.assertEqual(valori(f"DATABASE_URL={inizio}{VERA}{fine}"), {VERA, inizio + VERA + fine})
+        for riga in (f"CODA=redis://:{VERA}@localhost", f"ARCHIVIO='{inizio}{VERA}{fine}' # nota", f"BASE=postgresql://localhost/dati?user=casa&password={VERA}"):
+            self.assertEqual(valori(riga), {VERA}, riga)
+        con_segni = valori(f"BASE={inizio}parola%21lunga@casa{fine}")
+        self.assertEqual(con_segni, {"parola%21lunga@casa", "parola!lunga@casa"})
+        # Uguale all'utente o al nome dei dati: è una parola qualunque, e starebbe in ogni registro. Corta: come le altre chiavi corte
+        for password in ("langgraph", "archivio", "corta"):
+            self.assertEqual(valori(f"BASE=postgresql://langgraph:{password}@localhost:5432/archivio"), set(), password)
+        self.assertEqual(valori("PAGINA=https://esempio.it/una/pagina"), set())
+
+    def test_la_password_da_sola_ferma_lo_specchio(self):
+        foglio = self.scrivi("chiavi.txt", f"DATABASE_URL=postgresql://casa:{VERA}@localhost:5432/dati\n")
+        self.scrivi("runs/a.log", f"accesso rifiutato per {VERA}")
+        with mock.patch.object(sc, "_chiavi_del_mac", return_value=cerca_chiavi.valori_veri([foglio])):
+            self.assertIn("chiave-vera", self.passo()[0])
+        self.assertEqual((self.su_oracle(), len(self.mandati)), ([], 1))
+
     def test_i_valori_veri_si_leggono_dai_fogli_delle_chiavi(self):
         foglio = self.scrivi("chiavi.txt", f"# nota\nexport UNA_KEY='{VERA}'\nCORTA_KEY=abc\nINDIRIZZO=http://esempio.lungo\n")
         self.assertEqual(cerca_chiavi.valori_veri([foglio, self.mac / "manca"]), {VERA})
         self.assertEqual(sc._chiavi_del_mac(self.mac, self.utente_mac), set())
+
+
+class FoglioCambiato(Base):
+    """Si aggiunge una chiave al foglio quando i file sono già partiti."""
+
+    def setUp(self):
+        super().setUp()
+        self.chiavi: set[str] = set()
+        cambio = mock.patch.object(sc, "_chiavi_del_mac", side_effect=lambda *_: set(self.chiavi))
+        cambio.start()
+        self.addCleanup(cambio.stop)
+        self.file = self.scrivi("runs/a.log", f"uso {VERA}")
+        self.scrivi("runs/b.log", "niente")
+        self.scrivi("runs/.provvisorie/specchio-n8n/1.json", json.dumps({"nodes": [{"note": VERA}], "connections": {}}))
+        self.copia = self.oracle / "runs/a.log"
+
+    def ricordo(self) -> dict:
+        return allinea_copia.leggi_json(self.mac / "runs" / sc.RICORDO)
+
+    def test_un_file_gia_partito_si_riguarda_si_dice_e_la_copia_si_svuota(self):
+        self.passo()
+        self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+        self.chiavi = {VERA}
+        self.scrivi("runs/nuovo.log", "x")
+        righe = self.passo() + self.passo(ORA + 600)
+        self.assertEqual(len(self.mandati), 1)  # fermo a ogni giro, ma si dice una volta
+        for pezzo in ("FERMO", "2 file già copiati", "«runs/a.log»", "le ho già svuotate"):
+            self.assertIn(pezzo, self.mandati[0])
+        self.assertNotIn(VERA, "".join(righe) + json.dumps(self.ricordo()))
+        for nome in ("runs/a.log", "runs/.dal-mac/n8n/1.json"):
+            self.assertEqual((self.oracle / nome).read_bytes(), sc.SVUOTATO)
+        self.assertEqual((self.oracle / "runs/b.log").read_text(encoding="utf-8"), "niente")
+        self.assertFalse((self.oracle / "runs/nuovo.log").exists())
+        self.assertEqual(self.parole.count("ricevi"), 2)  # svuotata una volta sola
+        # Tolta la chiave dai file, tutto riparte da solo
+        self.file.write_text("uso un'altra cosa", encoding="utf-8")
+        self.scrivi("runs/.provvisorie/specchio-n8n/1.json", "{}")
+        self.passo(ORA + 1200)
+        self.assertEqual(self.copia.read_text(encoding="utf-8"), "uso un'altra cosa")
+        self.assertTrue((self.oracle / "runs/nuovo.log").exists())
+        self.assertEqual(self.ricordo()["riguarda"], [])
+
+    def test_se_la_chiave_esce_dal_foglio_il_file_uguale_a_prima_riparte(self):
+        self.passo()
+        self.chiavi = {VERA}
+        self.passo()
+        self.chiavi = {"un-altro-valore"}
+        self.passo()
+        self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+
+    def test_se_oracle_non_prende_il_foglio_vuoto_si_dice_subito_e_si_riprova(self):
+        self.passo()
+        self.chiavi = {VERA}
+        for guasto in (sc.Rifiuto("no"), sc.subprocess.TimeoutExpired("ssh", 1)):
+            with mock.patch.object(sc, "ricevi", side_effect=guasto) if isinstance(guasto, sc.Rifiuto) else \
+                    mock.patch.object(sc, "chiama", side_effect=lambda _n, parola, *_a, _g=guasto, **_k: self.cade(parola, _g)):
+                self.assertIn("ancora da svuotare: 2", "".join(self.passo()))
+        self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+        self.assertIn("ancora da svuotare: 1", "".join(self.con_il_posto_occupato()))
+        self.passo()
+        self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+
+    def cade(self, parola, guasto):
+        if parola == "stato":
+            return {"giro": ORA, "allineato": ORA}
+        raise guasto
+
+    def con_il_posto_occupato(self) -> list[str]:
+        vero = sc._scrivi
+
+        def scrivi(posto, *resto):
+            if posto.name == "a.log":
+                raise OSError("occupato")
+            vero(posto, *resto)
+        with mock.patch.object(sc, "_scrivi", side_effect=scrivi):
+            return self.passo()
+
+    def test_se_il_foglio_non_cambia_non_si_riguarda_niente(self):
+        self.passo()
+        with mock.patch.object(sc, "_guarda", side_effect=self.fail):
+            self.assertEqual(self.passo(), [])
+
+    def test_il_primo_giro_dopo_questa_regola_riguarda_tutto(self):
+        self.passo()
+        senza = {voce: valore for voce, valore in self.ricordo().items() if voce not in ("chiavi", "riguarda")}
+        allinea_copia.scrivi_json(self.mac / "runs" / sc.RICORDO, senza)
+        with mock.patch.object(sc, "_guarda", return_value=True) as guarda:
+            self.assertEqual(self.passo(), [])
+        self.assertEqual(guarda.call_count, 3)
+
+    def test_uno_che_somiglia_a_una_password_si_svuota_e_gli_altri_vanno(self):
+        with mock.patch.object(sc, "_guarda", return_value=True):
+            self.scrivi("runs/c.log", DEBOLE)
+            self.scrivi("runs/grande.log", "x" * 90)
+            self.passo()
+        self.chiavi = {"un-altro-valore"}
+        self.scrivi("runs/nuovo.log", "x")
+        with mock.patch.object(sc, "FILE_MASSIMO", 80):
+            righe = self.passo()
+        self.assertIn("2 file non copiati", "".join(righe))
+        self.assertEqual([(self.oracle / f"runs/{n}.log").read_bytes() for n in ("c", "grande", "nuovo")], [sc.SVUOTATO, sc.SVUOTATO, b"x"])
+        self.assertEqual((self.ricordo()["riguarda"], self.mandati), ([], []))
+
+    def test_se_oracle_non_risponde_un_dubbio_si_riprova(self):
+        with mock.patch.object(sc, "_guarda", return_value=True):
+            self.scrivi("runs/c.log", DEBOLE)
+            self.passo()
+        self.chiavi = {"un-altro-valore"}
+        with mock.patch.object(sc, "ricevi", side_effect=sc.Rifiuto("no")):
+            self.assertIn("non ha preso i file (no)", "".join(self.passo()))
+        self.assertEqual(self.ricordo()["riguarda"], ["runs/c.log"])
+        self.passo()
+        self.assertEqual((self.oracle / "runs/c.log").read_bytes(), sc.SVUOTATO)
+
+    def test_una_copia_vecchia_di_un_file_poi_lasciato_qui_si_riguarda(self):
+        """Partito con la chiave dentro, poi cresciuto e lasciato qui: su Oracle c'è ancora la copia di prima."""
+        for caso, testo, detto in (("la chiave c'è ancora", f"uso {VERA} {DEBOLE}", "«runs/a.log»"),
+                                   ("la chiave era solo nella copia", DEBOLE, "1 file non copiati")):
+            for visto in (False, True):
+                with self.subTest(caso=caso, visto=visto):
+                    self.chiavi = set()
+                    self.scrivi("runs/.provvisorie/specchio-n8n/1.json", "{}")
+                    self.file.write_text(f"uso {VERA}", encoding="utf-8")
+                    self.passo()
+                    self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+                    self.file.write_text(testo, encoding="utf-8")
+                    self.passo()
+                    self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+                    if visto:
+                        with contextlib.chdir(self.mac):
+                            sc._visto(self.mac, "runs/b.log", io.StringIO())
+                    self.chiavi = {VERA}
+                    self.assertIn(detto, "".join(self.passo()))
+                    self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+
+    def test_un_file_che_non_puo_essere_partito_non_ferma_gli_altri(self):
+        self.scrivi("runs/dati.db", "x")  # con quel nome non parte mai, e Oracle non prenderebbe nemmeno il foglio vuoto
+        self.passo()
+        self.chiavi = {VERA}
+        self.assertIn("le ho già svuotate", "".join(self.passo()))
+        self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+        self.assertNotIn("runs/dati.db", self.su_oracle())
+
+    def test_riguardare_prende_al_massimo_meta_del_tempo(self):
+        with mock.patch.object(sc, "_riguarda") as riguarda, mock.patch.object(sc.time, "monotonic", return_value=100):
+            sc.manda(self.mac, self.utente_mac, self.registri_mac, lambda _: {}, 60)
+        self.assertEqual(riguarda.call_args.args[-1], 130)
+
+    def test_senza_piu_la_chiave_ma_con_un_dubbio_resta_qui_e_basta(self):
+        with mock.patch.object(sc, "_guarda", return_value=True):
+            self.scrivi("runs/c.log", VERA + DEBOLE)
+            self.passo()
+        self.chiavi = {VERA}
+        self.passo()
+        self.chiavi = {"un-altro-valore"}
+        righe = "".join(self.passo())
+        self.assertIn("1 file non copiati", righe)
+        self.assertIn("ne mancano 0", righe)
+        self.assertEqual((self.oracle / "runs/c.log").read_bytes(), sc.SVUOTATO)
+        self.assertEqual(self.ricordo()["riguarda"], [])
+
+    def test_file_tolti_illeggibili_o_senza_tempo(self):
+        self.passo()
+        self.chiavi = {VERA}
+        self.assertEqual(sc.manda(self.mac, self.utente_mac, self.registri_mac, self.fail, -1).mancano, 3)
+        self.assertEqual(len(self.ricordo()["riguarda"]), 3)
+        self.file.unlink()
+        with mock.patch.object(sc, "_come_sta", side_effect=OSError):
+            self.assertIn("ne mancano 2", "".join(self.passo()))
+        self.assertEqual(self.ricordo()["riguarda"], ["n8n/1.json", "runs/b.log"])
 
 
 class MaiAlContrario(Base):
