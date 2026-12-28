@@ -8,6 +8,7 @@ guardiano come processo, come fa Claude Code, con una casa finta: `HOME` è una 
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -77,6 +78,14 @@ class ComeProcesso(unittest.TestCase):
     def setUpClass(cls):
         cls._casa = CasaFinta()
         cls.casa, cls.condivisa, cls.tema = cls._casa.__enter__()
+        # Il guardiano guarda anche la cartella di lavoro dove sta lui (K99c). Qui sta in una copia fuori da ogni progetto: così il
+        # verdetto dipende dal comando, non dalla cartella da cui si lanciano le prove. Nel recinto di Linux quella ha un file
+        # chiuso (`.env.example`, un nome da chiave), il guardiano non lo può guardare e nel dubbio ferma tutto.
+        cls.guardiano = cls.casa / "guardiano"
+        (cls.guardiano / "tools" / "hooks").mkdir(parents=True)
+        for nome in ("comandi_distruttivi_regola.py", "hooks/cartella_condivisa.py", "hooks/comune.py", "hooks/usa_la_casa.py"):
+            shutil.copy(RADICE / "tools" / nome, cls.guardiano / "tools" / nome)
+        (cls.guardiano / "tools" / "__init__.py").write_text("", encoding="utf-8")
 
     @classmethod
     def tearDownClass(cls):
@@ -84,7 +93,7 @@ class ComeProcesso(unittest.TestCase):
 
     def lancia(self, comando, cartella=None):
         evento = evento_bash(comando, cartella or self.tema)
-        return lancia(sys.executable, "cartella_condivisa.py", evento, str(cartella or self.tema),
+        return lancia(sys.executable, self.guardiano / "tools" / "hooks" / "cartella_condivisa.py", evento, str(cartella or self.tema),
                       {"HOME": str(self.casa)})
 
     def test_i_comandi_sulla_cartella_condivisa_sono_fermati(self):
@@ -167,8 +176,36 @@ RADICE_FINTA = "/casa/Ai-Software-House"
 VARIABILI = {"HOME": "/casa", "TMPDIR": "/tmp/prove"}
 
 
+# Le cartelle «altrove» delle prove qui sotto. Un `cd` porta via dalla cartella condivisa solo se la sua meta esiste davvero, e
+# nel recinto di Linux `/tmp` e `/var` non ci sono: lì al loro posto si usano due cartelle che ci sono sempre.
+ALTROVE = tuple((cartella, sempre) for cartella, sempre in (("/tmp", "/usr"), ("/var", "/usr/bin")) if not os.path.isdir(cartella))
+
+
+def come_qui(testo, altrove=ALTROVE):
+    for cartella, sempre in altrove if testo else ():
+        testo = re.sub(rf"(?<![\w~}}/.*?-]){cartella}(?![\w*?-])", sempre, testo)
+    return testo
+
+
 def decidi(comando, cwd=RADICE_FINTA + "/work/tema", variabili=None):
-    return guardiano.decidi_comando(comando, cwd, RADICE_FINTA, VARIABILI if variabili is None else variabili)
+    return guardiano.decidi_comando(come_qui(comando), come_qui(cwd), RADICE_FINTA, VARIABILI if variabili is None else variabili)
+
+
+class AltroveTest(unittest.TestCase):
+    """Le prove danno lo stesso verdetto anche dove `/tmp` e `/var` non ci sono (il recinto di Linux, ordine O05b)."""
+
+    SENZA = (("/tmp", "/usr"), ("/var", "/usr/bin"))
+
+    def test_si_cambiano_solo_le_due_cartelle_che_mancano(self):
+        for prima, dopo in (("cd /tmp; rm -rf tools", "cd /usr; rm -rf tools"), ("pushd /tmp && pushd /var", "pushd /usr && pushd /usr/bin"),
+                            ("mv /tmp/a '/tmp/b'", "mv /usr/a '/usr/b'"), ("/tmp", "/usr")):
+            self.assertEqual(come_qui(prima, self.SENZA), dopo)
+        for uguale in ("rm -rf ~/tmp", "rm -rf /casa/tmp $X/tmp", "cd /tm*", "ls /tmpo /var-a", "cd /usr/../tmp", "cd /private/var"):
+            self.assertEqual(come_qui(uguale, self.SENZA), uguale)
+
+    def test_dove_ci_sono_non_cambia_niente(self):
+        self.assertEqual([cartella for cartella, _ in ALTROVE], [c for c in ("/tmp", "/var") if not os.path.isdir(c)])
+        self.assertEqual(come_qui("cd /tmp; ls /var", ()), "cd /tmp; ls /var")
 
 
 class LetturaDelComando(unittest.TestCase):
