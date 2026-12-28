@@ -927,6 +927,11 @@ docs/guida/avvio-servizi.md
 docs/architettura/03-moduli-tools.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/hook-di-controllo.md
+# 27/12/2026 · sessione L457, ordine K99c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; sì ai due file protetti il 27/12/2026 alle 16:27
+# tools/hooks/cartella_condivisa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L457, ordine K99c)
+# tools/hooks/usa_la_casa.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L457, ordine K99c)
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 27/12/2026 · sessione L458, ordine S28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/revisione_firma.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L458, ordine S28)
 tools/sonar_conteggio.py

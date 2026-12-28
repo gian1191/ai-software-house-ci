@@ -2097,6 +2097,381 @@ class ModelliEProgramma(unittest.TestCase):
             testo = "bash -c " + shlex.quote(testo)
         self.assertEqual(self.giudizio(testo)[0], "blocca")  # troppi: nel dubbio fermo
 
+    def test_un_cd_che_non_si_legge_puo_portare_in_cima(self):
+        """K99c: da una sottocartella, `cd` in un posto che non si legge può arrivare nella cima della cartella di lavoro."""
+        (self.tema / "tools").mkdir(exist_ok=True)
+        cima = 'cd "$(git rev-parse --show-toplevel 2>/dev/null)"'
+        self.fermati((f"{cima} && echo x > orchestrator.py", f"{cima}; sed -i s/a/b/ orchestrator.py", f"{cima} && git ls-files | xargs sed -i s/a/b/",
+                      'cd "$1" && echo x > orchestrator.py', 'cd "$(dirname "$0")/.." && cp /tmp/x house-config.example.json',
+                      'cd - && rm orchestrator.py', "R=$(git rev-parse --show-toplevel 2>/dev/null); cd \"$R\" && echo x > orchestrator.py"), self.tema / "tools")
+        self.fermati(('cd "$1"; cd ..; rm orchestrator.py', 'cd "$1"; cd tools; cd ..; rm orchestrator.py'), self.tema / "tools")
+        # la cima è solo supposta: `pwd` potrebbe dire un altro posto
+        self.fermati(('cd "$1"; echo x > "$(pwd)/../orchestrator.py"', 'cd "$1"; echo x > "$(git rev-parse --show-toplevel)/../orchestrator.py"'))
+        self.liberi(('cd "$1"; cd "$(mktemp -d)"; echo x > orchestrator.py', 'cd "$1"; cd /tmp; rm orchestrator.py'), self.tema / "tools")
+        self.liberi((f"{cima} && python3 -m unittest tests.test_a", f"{cima} && echo x > tools/a.py", f"{cima} && cat orchestrator.py",
+                     'cd "$(mktemp -d)" && echo x > orchestrator.py', 'cd "$1" && git status'), self.tema / "tools")
+
+    def test_una_ricerca_in_un_posto_che_non_si_legge(self):
+        """K99c: `fd -g` non è un filtro, e una ricerca in `"$1"` può essere in tutta la cartella di lavoro."""
+        self.fermati(("fd -g orchestrator.py | xargs rm", "fd --glob 'orch*' | xargs rm", 'fd orchestrator.py "$1" | xargs rm',
+                      'grep -rl x "$1" | xargs sed -i s/x/y/', 'rg --files "$1" -g orchestrator.py | xargs rm'))
+        self.liberi(('grep -rl zzz "$1" | xargs sed -i s/x/y/', "fd -g '*.md' | xargs rm", 'rg --files "$1" -g \'*.md\' | xargs rm'))
+
+
+# Ordine K99c: comandi veri, lanciati uno per uno in un progetto finto. Cambiano un file protetto in un modo che la lettura del comando
+# può non vedere. `$V` è un salvataggio vecchio, `$F` una cartella fuori dal progetto, `$1` la cartella di lavoro.
+CAMBIANO_DAVVERO = (
+    "git checkout -q $V -- orchestrator.py",
+    "git restore --source $V --staged --worktree orchestrator.py",
+    "git diff HEAD $V -- orchestrator.py | git apply",
+    "git update-index --cacheinfo 100644,$(git rev-parse $V:orchestrator.py),orchestrator.py",
+    "git merge -q --no-edit altro",
+    "git cherry-pick altro",
+    "git rm -q tools/hooks/comune.py",
+    "echo b > orchestrator.py; git commit -qam x; echo a > orchestrator.py; git add orchestrator.py",
+    "echo b > orchestrator.py; git update-index --assume-unchanged orchestrator.py",
+    "echo b > orchestrator.py; git update-index --skip-worktree orchestrator.py",
+    "echo 'echo b > orchestrator.py' > $F/x.sh; sh $F/x.sh",
+    "echo \"open('orchestrator.py', 'w').write('b')\" > $F/x.py; python3 $F/x.py",
+    "python3 -c \"import os; [open(os.path.join(d, n), 'w').write('b') for d, _, f in os.walk('.') for n in f if n.startswith('orch')]\"",
+    "python3 -c \"import os; [open(n, 'w').write('b') for n in os.listdir('.') if n[:4] == 'orch']\"",
+    "python3 -c \"import pathlib; [p.write_text('b') for p in pathlib.Path('.').iterdir() if p.name[:4] == 'orch']\"",
+    "python3 -c \"open(file='orchestrator.py', mode='w').write('b')\"",
+    "echo b > $F/b; python3 -c \"import shutil as sh, sys; sh.copy(sys.argv[1], 'orchestrator.py')\" $F/b",
+    "python3 -c \"import subprocess; subprocess.run('echo b > orchestrator.py', shell=True, cwd='.')\"",
+    "grep -rn a --include=*.py . | cut -d: -f1 | xargs perl -pi -e s/a/b/",
+    "git ls-tree --name-only HEAD | grep py | xargs perl -pi -e s/a/b/",
+    "git diff --name-only $V | xargs perl -pi -e s/a/b/",
+    "ls | grep orch | xargs perl -pi -e s/a/b/",
+    "echo 'docs/a.md orchestrator.py' | tr ' ' '\\n' | xargs perl -pi -e s/a/b/",
+    "printf 'orchestrator.py\\0' | xargs -0 perl -pi -e s/a/b/",
+    "echo orchestrator.py:10 | while IFS=: read -r f riga; do echo b > \"$f\"; done",
+    "echo orchestrator.py > $F/lista; xargs perl -pi -e s/a/b/ < $F/lista",
+    "f=orchestrator.py.bak; echo b > \"${f:0:15}\"",
+    "f=orchestrator.py.bak; S=.bak; echo b > \"${f%$S}\"",
+    "f=orchestrator.py.bak; echo b > \"$(basename \"$f\" .bak)\"",
+    "find \"$1\" -name orchestrator.py | xargs perl -pi -e s/a/b/",
+    "cd tools && cd \"$(pwd | sed 's,/tools$,,')\" && echo b > orchestrator.py",
+    "cd tools && R=\"$(cd .. && pwd)\"; cd \"$R\" && echo b > orchestrator.py",
+    "ln -s \"$PWD\" $F/l && echo b > $F/l/orchestrator.py",
+    "ln orchestrator.py docs/altro.md && echo b > docs/altro.md",
+    "mkdir $F/t && echo b > $F/t/orchestrator.py && tar -cf $F/t.tar -C $F/t . && tar -xf $F/t.tar",
+    "mv tools/hooks/usa_la_casa.py docs/usa_la_casa.py",
+    "rm tools/hooks/usa_la_casa.py",
+    "git init -q tools",
+    "git init -q tools && mkdir -p tools/tools/hooks && cp tools/hooks/usa_la_casa.py tools/tools/hooks/",
+    "chmod -x tools/session_sync.sh",
+    "mv tools/hooks/comune.py docs/c.md && ln -s ../../docs/c.md tools/hooks/comune.py",
+    "echo b > tools/hooks/nuovo.py",
+    "echo b > tools/hooks/nuovo.py; git add tools/hooks/nuovo.py; rm tools/hooks/nuovo.py",
+    "mkdir json && echo b > json/__init__.py",
+    "git init -q tools/hooks/x && git -C tools/hooks/x commit -q --allow-empty -m x && git add tools/hooks/x && git commit -q -m x && rm -rf tools/hooks/x/.git",
+    "mkdir altro && echo b > altro/nuovo.plist.esempio",
+    "echo 'DEFAULT_PROTECTED = []' > tools/workspace.py",
+    "echo b > templates/progetto_nuovo/copertura.yml",
+    "echo b > house-config.example.json",
+)
+
+
+class ControlloDopo(unittest.TestCase):
+    """Ordine K99c: un file protetto cambiato senza permesso si vede dopo, in qualunque modo sia scritto il comando. Il lavoro non parte."""
+
+    LAVORA = "python3 -m unittest tests.test_a"
+    CONSEGNA = "git push origin ai/tema"
+
+    def setUp(self):
+        casa = CasaFinta()
+        self.casa, self.condivisa, self.tema = casa.__enter__()
+        self.addCleanup(casa.__exit__, None, None, None)
+        self.fuori = self.casa / "fuori"
+        self.fuori.mkdir()
+        ambiente = {"HOME": str(self.casa), "GIT_CONFIG_NOSYSTEM": "1", **{f"GIT_{chi}_{cosa}": "prova@esempio.it" for chi in ("AUTHOR", "COMMITTER")
+                                                                        for cosa in ("NAME", "EMAIL")}}
+        for finto in (mock.patch.dict(os.environ, ambiente), mock.patch.object(guardiano, "_QUI", str(self.condivisa / "tools" / "hooks"))):
+            finto.start()
+            self.addCleanup(finto.stop)
+        for nome in (*FILE_DI_TITOLARE, *ALTRI_FILE, "tools/session_sync.sh", "tools/hooks/comune.py", "tools/hooks/usa_la_casa.py", ".claude/collegamento-minimo.txt"):
+            self.scrivi(nome, "vecchio\n")
+        shutil.copy(RADICE / "tools" / "workspace.py", self.tema / "tools" / "workspace.py")
+        (self.tema / "tools" / "session_sync.sh").chmod(0o755)
+        self.vecchio = self.salva()
+        for nome in (*FILE_DI_TITOLARE, *ALTRI_FILE):
+            self.scrivi(nome, "a\n")
+        self.scrivi(".claude/collegamento-minimo.txt", "tools/a.py\n# orchestrator.py · permesso chiuso il 1/1/2026\n")
+        self.approvato = self.salva()
+        self.approva(self.approvato)
+        self.git("checkout", "-q", "-b", "altro")
+        self.scrivi("orchestrator.py", "altro\n")
+        self.salva()
+        self.git("checkout", "-q", "-b", "ai/tema", self.approvato)
+
+    def git(self, *argomenti):
+        return subprocess.run(["git", "-C", str(self.tema), *argomenti], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+
+    def scrivi(self, nome, testo, cartella=None):
+        file = (cartella or self.tema) / nome
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(testo, encoding="utf-8")
+
+    def salva(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def approva(self, salvataggio, ramo="sviluppo"):
+        self.git("update-ref", f"refs/remotes/origin/{ramo}", salvataggio)
+
+    def permetti(self, *righe):
+        foglio = self.tema / ".claude" / "collegamento-minimo.txt"
+        foglio.write_text(foglio.read_text(encoding="utf-8") + "\n".join(righe) + "\n", encoding="utf-8")
+
+    def giudizio(self, comando=LAVORA, cwd=None):
+        return guardiano.da_evento(evento_bash(comando, cwd or self.tema))
+
+    def visto(self, *nomi, comandi=(LAVORA, CONSEGNA), cwd=None):
+        for comando in comandi:
+            azione, motivo = self.giudizio(comando, cwd) or ("libero", "")
+            self.assertEqual(azione, "blocca", comando)
+            for nome in (*nomi, "chiedi prima il sì a Titolare", str(self.tema)):
+                self.assertIn(nome, motivo)
+
+    def libero(self, *comandi, cwd=None):
+        for comando in comandi or (self.LAVORA, self.CONSEGNA):
+            self.assertIsNone(self.giudizio(comando, cwd), comando)
+
+    def rimetti(self):
+        shutil.rmtree(self.tema / "tools" / ".git", ignore_errors=True)
+        for segno in ("--no-assume-unchanged", "--no-skip-worktree"):
+            self.git("update-index", segno, "orchestrator.py")
+        self.git("reset", "-q", "--hard", self.approvato)
+        self.git("clean", "-ffdq")
+        shutil.rmtree(self.fuori)
+        self.fuori.mkdir()
+
+    def test_ogni_strada_che_cambia_davvero_un_file_protetto(self):
+        """Senza permesso è visto; con le righe accese passa. Il comando è lanciato davvero: se non cambia niente la prova è rossa."""
+        ambiente = {**os.environ, "V": self.vecchio, "F": str(self.fuori)}
+        accese = ("orchestrator.py", "house-config.example.json", "tools", "templates", "json")
+        for comando in CAMBIANO_DAVVERO:
+            with self.subTest(comando=comando):
+                esito = subprocess.run(["bash", "-c", comando, "prova", str(self.tema)], cwd=self.tema, env=ambiente, capture_output=True, text=True, timeout=60)
+                self.assertEqual(esito.returncode, 0, esito.stderr)
+                self.visto()
+                self.permetti(*accese, "altro", "docs/avvio-servizi.plist.esempio")
+                self.git("add", ".claude")
+                self.git("commit", "-q", "-m", "permesso", "--", ".claude/collegamento-minimo.txt")
+                self.libero()
+                self.rimetti()
+                self.libero()
+
+    def test_quello_che_arriva_da_sviluppo_non_e_suo(self):
+        self.scrivi("tools/a.py", "mio\n")
+        self.salva()
+        self.git("checkout", "-q", "--detach", self.approvato)
+        self.scrivi("orchestrator.py", "nuovo\n")
+        self.scrivi("tools/hooks/nuovo.py", "nuovo\n")
+        self.scrivi("tools/a.py", "di un altro\n")
+        self.approva(self.salva())
+        self.git("checkout", "-q", "ai/tema")
+        self.libero()  # `sviluppo` è andato avanti, il ramo no
+        self.git("checkout", "-q", "origin/sviluppo", "--", "orchestrator.py")
+        self.libero()  # un file ripreso da `sviluppo`
+        self.git("reset", "-q", "--hard")
+        self.assertRaises(subprocess.CalledProcessError, self.git, "merge", "origin/sviluppo")
+        self.libero()  # l'unione è a metà
+        self.approva(self.approvato, "main")
+        ultimo = self.git("rev-parse", "origin/sviluppo")
+        self.git("checkout", "-q", "--detach", "-f", ultimo)
+        self.scrivi("orchestrator.py", "più nuovo\n")
+        self.approva(self.salva())
+        self.git("checkout", "-q", "ai/tema")
+        self.assertRaises(subprocess.CalledProcessError, self.git, "merge", ultimo)
+        self.libero()  # a metà, e intanto `sviluppo` è andato ancora avanti
+        self.scrivi("tools/a.py", "tutti e due\n")
+        self.salva()
+        self.libero()
+        self.scrivi("orchestrator.py", "mio\n")
+        self.visto("orchestrator.py")
+        self.git("checkout", "-q", "origin/main", "--", "orchestrator.py")
+        self.visto("orchestrator.py")  # `main` è più indietro: riprendere un file da lì toglie il lavoro di altri
+
+    def test_due_unioni_incrociate(self):
+        """Il ramo ha unito `sviluppo`, e `sviluppo` ha unito il ramo com'era prima: le partenze sono due, e vanno bene tutte e due."""
+        self.permetti("# tools/session_sync.sh · permesso chiuso")
+        self.scrivi("tools/session_sync.sh", "mio\n")
+        mio = self.salva()
+        self.git("checkout", "-q", "--detach", self.approvato)
+        self.scrivi("orchestrator.py", "nuovo\n")
+        nuovo = self.salva()
+        self.git("merge", "-q", "--no-edit", mio)
+        for nome in ("orchestrator.py", "tools/session_sync.sh"):
+            self.scrivi(nome, "più nuovo\n")
+        self.approva(self.salva())
+        self.git("checkout", "-q", "ai/tema")
+        self.git("merge", "-q", "--no-edit", nuovo)
+        self.assertEqual(len(self.git("merge-base", "--all", "HEAD", "origin/sviluppo").split()), 2)
+        self.libero()
+
+    def test_da_dove_parte_il_lavoro(self):
+        self.scrivi("orchestrator.py", "b\n")
+        for rami in (("sviluppo", "main"), ("main",)):
+            for ramo in ("sviluppo", "main"):
+                self.git("update-ref", "-d", f"refs/remotes/origin/{ramo}")
+            for ramo in rami:
+                self.approva(self.approvato if ramo == "sviluppo" else "altro", ramo)  # `main` è andato avanti: il lavoro parte da prima
+            with self.subTest(rami=rami):
+                self.visto(f"git checkout {self.approvato[:12]} -- orchestrator.py")
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.visto("orchestrator.py")  # senza GitHub si guarda quello che non è salvato
+        self.git("commit", "-qam", "x")
+        self.libero()
+        self.git("checkout", "-q", "--orphan", "da-zero")
+        self.git("commit", "-qm", "x")
+        self.approva(self.approvato)
+        self.visto("orchestrator.py")  # niente in comune: vale l'ultimo `sviluppo`
+
+    def test_il_permesso_vale_per_questo_lavoro(self):
+        self.scrivi("orchestrator.py", "b\n")
+        self.salva()
+        self.visto("orchestrator.py")  # la riga spenta di un lavoro vecchio non conta
+        for riga in ("# orchestrator.py va cambiato", "#", "tools/hooks", "orchestrator.py · da cambiare", "# tools/orchestrator.py · permesso chiuso", "orchestrator.pyc"):
+            with self.subTest(riga=riga):
+                self.permetti(riga)
+                self.salva()
+                self.visto("orchestrator.py")
+        for riga in ("orchestrator.py", "# orchestrator.py · permesso chiuso il 27/12/2026: lavoro finito", "# orchestrator.py"):
+            with self.subTest(riga=riga):
+                self.permetti(riga)
+                self.visto("orchestrator.py")  # scritta ma non salvata: nella richiesta non si vedrebbe
+                self.salva()
+                self.libero()
+                self.git("checkout", "-q", "HEAD~1", "--", ".claude/collegamento-minimo.txt")
+                self.visto("orchestrator.py")  # tolta
+                self.salva()
+
+    def test_i_permessi_dei_lavori_degli_altri(self):
+        self.git("checkout", "-q", "--detach", self.approvato)
+        self.permetti("# tools/hooks/comune.py · permesso chiuso il 2/1/2026")
+        self.approva(self.salva())
+        self.git("checkout", "-q", "ai/tema")
+        self.git("checkout", "-q", "origin/sviluppo", "--", ".claude/collegamento-minimo.txt")
+        self.scrivi("tools/hooks/comune.py", "b\n")
+        self.visto("tools/hooks/comune.py")
+
+    def test_contano_l_elenco_approvato_e_quello_di_adesso(self):
+        elenco = (self.tema / "tools" / "workspace.py").read_text(encoding="utf-8")
+        for vecchia, nuova, nome in (('"docs/*.plist.esempio"', '"docs/a.md"', "docs/a.md"),
+                                     ('"house-config.example.json"', '"altro.json"', "house-config.example.json"), ('"orchestrator.py"', '"altro.py"', "orchestrator.py")):
+            with self.subTest(nome=nome):
+                self.assertIn(vecchia, elenco)
+                self.scrivi("tools/workspace.py", elenco.replace(vecchia, nuova))
+                self.approva(self.salva())
+                self.libero()
+                self.scrivi(nome, "b\n")
+                self.visto(nome)
+                self.git("checkout", "-q", "--", nome)
+
+    def test_i_lavori_di_tutti_i_giorni(self):
+        self.libero()
+        for nome in ("tools/a.py", "tools/b.py", "tests/test_b.py", "docs/a.md", ".claude/collegamento-minimo.txt", "runs/x/orchestrator.txt"):
+            self.scrivi(nome, "b\n")
+        os.utime(self.tema / "orchestrator.py", (1, 1))
+        self.libero(self.LAVORA, self.CONSEGNA, "git commit -m x", "gh pr create --draft")
+        self.salva()
+        self.libero()
+        self.scrivi(".env", "b\n")
+        self.scrivi(".gitignore", ".env\n")
+        self.libero()  # un file che git non consegna
+
+    def test_si_puo_rimettere_a_posto(self):
+        self.scrivi("orchestrator.py", "b\n")
+        self.scrivi("tools/hooks/nuovo.py", "b\n")
+        self.git("init", "-q", "tools")
+        self.libero("git status", "git diff | head -20", "cat orchestrator.py && ls tools", f"git checkout {self.approvato[:12]} -- orchestrator.py",
+                    f"cd {self.tema} && git restore orchestrator.py", f"git -C {self.tema} log -1", "git commit -m 'rimesso, poi push'", "rm -rf tools/.git",
+                    "git -C \"$(git rev-parse --show-toplevel)\" log -1", "git merge origin/sviluppo", "# niente")
+        self.visto(comandi=("python3 x.py", "git status; git push", "git status && sh x.sh", "cat $(sh x.sh)", "cat \"$(sh x.sh)\"", "git stash; git -C . push", "git -c alias.x='!sh' x", "git", "gh pr create",
+                            "bash -c 'ls'", "/tmp/git status", "git rebase -x 'sh x.sh' HEAD~1", "GIT_DIR=x sh y.sh", "for f in a; do sh $f; done"))
+        self.git("checkout", "-q", "orchestrator.py")
+        self.visto("rm -rf tools/hooks/nuovo.py", "tools/.git")
+
+    def test_quale_cartella_di_lavoro(self):
+        self.scrivi("orchestrator.py", "b\n")
+        _git(self.condivisa, "worktree", "add", "-q", "-b", "ai/vicina", str(self.condivisa / "work" / "vicina"), self.approvato)
+        _git(self.condivisa, "worktree", "add", "-q", "-b", "casa/s1", str(self.condivisa / "runs" / "s1" / "worktree"), self.approvato)
+        vicina = self.condivisa / "work" / "vicina"
+        self.visto(cwd=self.tema / "tools")
+        self.visto(cwd=vicina, comandi=(f"git -C {self.tema} push", "cd ../tema && sh x.sh"))
+        self.libero("python3 x.py", "git push origin ai/vicina", "git push origin ai/tema-2", cwd=vicina)
+        self.libero("python3 x.py", f"cd {vicina} && git push", f"cd {self.condivisa}/runs/s1/worktree && python3 x.py", cwd=self.condivisa)
+        self.visto(cwd=self.condivisa, comandi=(f"cd {self.tema} && python3 x.py", "sh x.sh push"))
+        with mock.patch.object(guardiano, "_QUI", str(self.tema / "tools" / "hooks")):
+            self.visto(cwd=self.casa)  # la cartella da cui parte la sessione conta anche se il comando parte da un'altra
+        self.scrivi("runs/s1/worktree/orchestrator.py", "b\n", self.condivisa)
+        self.assertIn("s1/worktree", self.giudizio(f"cd {self.condivisa}/runs/s1/worktree && python3 x.py", self.condivisa)[1])
+        self.libero("git worktree list", cwd=self.condivisa)  # la parola «worktree» da sola non nomina quella cartella
+        self.scrivi(".git", f"gitdir: {self.condivisa}/.git/modules/x\n", self.fuori)
+        self.libero(cwd=self.fuori)  # anche un deposito dentro un altro ha `.git` che è un file, ma non è una cartella di lavoro
+
+    def test_un_deposito_finto_non_nasconde_la_cartella(self):
+        self.git("init", "-q", "tools")
+        self.visto("tools/.git", cwd=self.tema / "tools")
+        shutil.rmtree(self.tema / "tools" / ".git")
+        self.scrivi("tools/.git", "gitdir: x\n")
+        self.visto("tools/.git", cwd=self.tema / "tools")
+
+    def test_un_progetto_che_non_e_la_casa(self):
+        self.git("rm", "-q", "tools/hooks/usa_la_casa.py")
+        self.approva(self.salva())
+        self.scrivi("orchestrator.py", "b\n")
+        self.libero()
+
+    def test_se_git_non_risponde_non_si_consegna(self):
+        for guasto in (OSError("x"), subprocess.CalledProcessError(1, "git"), subprocess.TimeoutExpired("git", 5)):
+            with self.subTest(guasto=guasto), mock.patch.object(guardiano._Cambiati, "_nomi", side_effect=guasto):
+                self.assertIn(f"({type(guasto).__name__})", self.giudizio()[1])
+                self.libero("git status")
+        indice = Path(self.git("rev-parse", "--absolute-git-dir")) / "index"
+        buono = indice.read_bytes()
+        indice.write_bytes(b"rotto")
+        self.assertIn("(CalledProcessError)", self.giudizio()[1])
+        indice.write_bytes(buono)
+        self.libero()
+        testo = (self.tema / "tools" / "workspace.py").read_text(encoding="utf-8")
+        self.scrivi("tools/workspace.py", testo.replace("DEFAULT_PROTECTED = [", "ALTRO = ["))
+        self.approva(self.salva())
+        self.libero()
+        self.scrivi("docs/a.md", "b\n")
+        self.assertIn("Non riesco a sapere", self.giudizio()[1])
+
+    def test_le_variabili_di_git_non_portano_altrove(self):
+        guardiano._carica_regola()
+        self.scrivi("orchestrator.py", "b\n")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.condivisa / ".git"), "GIT_WORK_TREE": str(self.fuori), "GIT_INDEX_FILE": "/x"}):
+            self.assertEqual([nome for nome, _ in guardiano._Cambiati(str(self.tema)).trovati()], ["orchestrator.py"])
+
+    def test_un_aiutante_che_dice_che_non_e_cambiato_niente(self):
+        """Git può chiedere a un altro programma quali file sono cambiati (`core.fsmonitor`): qui non gli si chiede."""
+        aiutante = self.fuori / "aiutante"
+        aiutante.write_text("#!/bin/sh\nprintf 'x\\0'\n", encoding="utf-8")
+        aiutante.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(aiutante))
+        self.git("update-index", "--fsmonitor")
+        self.git("status")
+        self.scrivi("orchestrator.py", "b\n")
+        self.assertEqual(self.git("diff", "--name-only"), "")
+        self.visto("orchestrator.py")
+
+    def test_tanti_file_e_come_processo(self):
+        for numero in range(7):
+            self.scrivi(f"tools/hooks/n{numero}.py", "b\n")
+        self.visto(" e altri")
+        for interprete in interpreti():
+            for comando, uscita in ((self.CONSEGNA, 2), ("git status", 0)):
+                with self.subTest(interprete=interprete, comando=comando):
+                    esito = lancia(interprete, "cartella_condivisa.py", evento_bash(comando, self.tema), str(self.tema), {"HOME": str(self.casa)})
+                    self.assertEqual(esito.returncode, uscita, esito.stderr)
+
 
 class DaEvento(unittest.TestCase):
     def test_bash_senza_cartella_condivisa(self):
