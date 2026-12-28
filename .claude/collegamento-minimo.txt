@@ -940,3 +940,7 @@ tools/promozione_giro.py
 docs/architettura/promozione-pubblica.md
 docs/architettura/04-ufficio-virtuale.md
 docs/guida/promozione-pubblica.md
+# 28/12/2026 · sessione L439, ordine K98b · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
+# orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L439, ordine K98b)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
