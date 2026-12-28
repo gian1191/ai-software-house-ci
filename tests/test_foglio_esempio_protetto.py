@@ -1,9 +1,10 @@
-"""K95h e K98a: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
+"""K95h, K98a, K98b e K99h: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
 
 Da `house-config.example.json` la casa copia il foglio dei progetti che non ne hanno uno. Il sì a quel foglio c'è già solo
 se il progetto non aveva un foglio e l'esempio è proprio quello conosciuto; e l'esempio sta fra i file protetti.
 Da `templates/progetto_nuovo/` nascono le impostazioni di Claude e il controllo su GitHub di un progetto nuovo: sono protetti
 allo stesso modo, e se uno non è quello conosciuto la casa si ferma prima di scrivere. Protetti anche i lavori del Mac.
+Il sì serve per accendere: quello che un foglio spegne (Claude, il simulatore) è spento da subito.
 """
 import hashlib
 import json
@@ -30,6 +31,9 @@ MODELLI = {ESEMPIO: usa_la_casa.MOTIVO_ESEMPIO, IMPOSTAZIONI: usa_la_casa.MOTIVO
            **dict.fromkeys(LAVORI_DEL_MAC, usa_la_casa.MOTIVO_LAVORI)}
 RITOCCATO = {"sonar": {"enabled": False}, "models": {"claude_code": {"enabled": True}}, "workflow": {"mode": "ricerca"}}
 
+CLAUDE_ACCESO = {"claude_code": {"enabled": True, "roles": [orch.PM, orch.DEV]},
+                 "anthropic": {"enabled": True, "roles": ["*"], "budget_usd": 1.5}}
+
 
 class NatoDallEsempioTest(FoglioFinto):
     """Il foglio creato dalla casa vera, dall'esempio vero, in una casa e in un progetto finti."""
@@ -50,6 +54,9 @@ class NatoDallEsempioTest(FoglioFinto):
 
     def approvato(self) -> bool:
         return orch.foglio_approvato(self.progetto, self.foglio.read_bytes())
+
+    def accesi(self, config: dict) -> list[bool]:
+        return [config["models"]["claude_code"]["enabled"], config["models"]["anthropic"]["enabled"], config["mobile"]["enabled"]]
 
     def test_l_esempio_e_quello_conosciuto(self):
         """Rossa qui: l'esempio è cambiato. Va riletto voce per voce, e solo dopo si aggiorna ESEMPIO_CONOSCIUTO."""
@@ -88,6 +95,25 @@ class NatoDallEsempioTest(FoglioFinto):
         self.approva()
         self.assertTrue(self.approvato())
 
+    def test_un_foglio_rifatto_spegne_claude_senza_aspettare_il_si(self):
+        """K98b: Claude costa. Il foglio rifatto lo spegne da subito, e il sì si chiede solo per le altre voci."""
+        self.foglio_casa(models=CLAUDE_ACCESO, mobile={"enabled": True})
+        self.foglio.write_text("{}", encoding="utf-8")
+        self.approva()
+        self.assertEqual(self.accesi(orch.load_config(self.progetto)), [True, True, True])
+        project_config.ensure_config(self.progetto, force=True)
+        config = orch.load_config(self.progetto)
+        self.assertFalse(self.approvato())
+        self.assertEqual(self.accesi(config), [False, False, False])
+        self.assertNotIn("avviso_foglio", config)  # non c'è altro da chiedere
+        self.assertEqual([r for r, limiti in orch.HouseNodes(config).roles.items()
+                          if any(m.startswith("claude") for m in limiti.get("chain") or [])], [])
+        foglio = json.loads(self.foglio.read_text(encoding="utf-8"))
+        self.foglio.write_text(json.dumps({**foglio, "checks": {"secrets": False}}), encoding="utf-8")
+        config = orch.load_config(self.progetto)
+        self.assertEqual((self.accesi(config), config["checks"]["secrets"]), ([False, False, False], True))
+        self.assertIn("nel foglio del progetto: la ricerca delle chiavi (checks.secrets). Se le vuoi", config["avviso_foglio"])
+
     def test_si_giudica_lo_stesso_testo_che_si_copia(self):
         """L'esempio si legge una volta sola: chi lo cambia fra una lettura e l'altra non ci guadagna."""
         vero = project_config._safe_read(self.esempio)
@@ -98,6 +124,168 @@ class NatoDallEsempioTest(FoglioFinto):
             foglio = project_config.ensure_config(self.progetto)
         self.assertFalse(foglio["models"]["claude_code"]["enabled"])
         self.assertTrue(self.approvato())
+
+
+class SpegnereNonAspettaIlSiTest(FoglioFinto):
+    """K98b: nella casa Claude e il simulatore sono accesi. Senza il sì un foglio può solo togliere, mai aggiungere."""
+
+    def setUp(self):
+        super().setUp()
+        self.foglio_casa(models=CLAUDE_ACCESO, mobile={"enabled": True, "bundle_id": "casa.app"})
+        self.vera = self.config()
+
+    def cambia(self, foglio: dict) -> dict:
+        """Le voci di Claude e del simulatore che, senza il sì, sono diverse da quelle della casa."""
+        config = self.config(foglio)
+        trovate = {}
+        for percorso in (("models", "claude_code"), ("models", "anthropic"), ("mobile",)):
+            casa, voce = orch._valore(self.vera, percorso), orch._valore(config, percorso)
+            trovate.update({f"{percorso[-1]}.{nome}": voce.get(nome) for nome in casa | voce if voce.get(nome) != casa.get(nome)})
+        return trovate
+
+    def test_quello_che_si_spegne_e_spento_da_subito(self):
+        for spenta in ({"enabled": False}, {"enabled": None}, {"enabled": 0}, None, False, []):
+            anche = {"claude_code": {"anthropic.enabled": False}}  # con l'abbonamento si spegne anche Claude a pagamento
+            for voce, foglio in (("claude_code", {"models": {"claude_code": spenta}}), ("anthropic", {"models": {"anthropic": spenta}}),
+                                 ("mobile", {"mobile": spenta})):
+                with self.subTest(voce=voce, spenta=spenta):
+                    self.assertEqual(self.cambia(foglio), {f"{voce}.enabled": False, **anche.get(voce, {})})
+
+    def test_spegnere_non_porta_dentro_le_altre_voci(self):
+        foglio = {"models": {"claude_code": {"enabled": False, "model": "claude-fable-5-2", "command": "./finto.sh"}},
+                  "mobile": {"enabled": False, "app_path": "/a.app", "appium_url": "http://altri.example"}}
+        self.assertEqual(self.cambia(foglio), {"claude_code.enabled": False, "anthropic.enabled": False, "mobile.enabled": False})
+
+    def test_meno_aiutanti_e_meno_soldi_valgono_da_subito(self):
+        for voce, chiesto, vale in (("claude_code", [orch.DEV, orch.QA], [orch.DEV]), ("claude_code", [], []),
+                                    ("claude_code", None, []), ("anthropic", [orch.QA, 5], [orch.QA])):
+            with self.subTest(voce=voce, chiesto=chiesto):
+                anche = {"anthropic.enabled": False} if voce == "claude_code" else {}
+                self.assertEqual(self.cambia({"models": {voce: {"roles": chiesto}}}), {f"{voce}.roles": vale, **anche})
+        for spesa in (0, 1, 1.25):
+            with self.subTest(spesa=spesa):
+                self.assertEqual(self.cambia({"models": {"anthropic": {"budget_usd": spesa}}}), {"anthropic.budget_usd": spesa})
+
+    def claude_che_parte(self, foglio: dict | None = None) -> dict[str, list[str]]:
+        """Per ogni aiutante i modelli di Claude che la casa proverebbe davvero, in fila."""
+        modelli = self.config(foglio)["models"]
+        accesi = [prova for prova, voce in ((orch.model_gateway.is_claude, "anthropic"), (orch.model_gateway.is_claude_code, "claude_code"))
+                  if modelli[voce]["enabled"]]
+        catene = {ruolo: limiti.get("chain") or modelli["chain"] or [] for ruolo, limiti in orch.role_limits(modelli).items()}
+        return {ruolo: vivi for ruolo, catena in catene.items() if (vivi := [m for m in catena if any(prova(m) for prova in accesi)])}
+
+    def test_chi_perde_l_abbonamento_non_passa_a_claude_a_pagamento(self):
+        """Nella casa ci sono tutti e due, uno dietro l'altro: tolto il primo toccherebbe al secondo, che costa."""
+        tutti_e_due = ["claude-code/opus", "claude-opus-5-5"]
+        catena = {"chain": [*tutti_e_due, "m1"], "claude_code": {"enabled": True}, "anthropic": {"enabled": True}}
+        foglio = {"models": {"claude_code": {"enabled": False}}}
+        for casa in (catena, CLAUDE_ACCESO):
+            self.foglio_casa(models=casa)
+            self.assertEqual(self.claude_che_parte()[orch.DEV], tutti_e_due)
+            with self.subTest(casa=casa):
+                self.assertEqual(self.claude_che_parte(foglio), {})
+                self.assertIn("Claude a pagamento (models.anthropic)", self.config(foglio)["avviso_foglio"])
+        self.assertTrue(self.approvata(foglio)["models"]["anthropic"]["enabled"])  # con il sì è come lo vuole il foglio
+        self.assertEqual(self.claude_che_parte({"models": {"claude_code": {"roles": [orch.PM]}}}), {orch.PM: ["claude-code/opus"]})
+
+    def test_se_nella_casa_quello_a_pagamento_non_c_e_si_spegne_solo_l_abbonamento(self):
+        self.foglio_casa(models={"claude_code": CLAUDE_ACCESO["claude_code"], "anthropic": None})
+        modelli = self.config({"models": {"claude_code": {"enabled": False}}})["models"]
+        self.assertEqual((modelli["claude_code"]["enabled"], modelli["anthropic"]), (False, None))
+
+    def test_un_aiutante_che_non_aveva_claude_non_lo_riceve(self):
+        """Per la casa «*» sono gli aiutanti scritti in models.roles: chi non c'è lavora gratis, e un foglio non lo aggiunge."""
+        tutti = {"enabled": True, "roles": ["*"]}
+        for voce in ("claude_code", "anthropic"):
+            self.foglio_casa(models={voce: tutti})
+            self.assertNotIn(orch.PENTEST, self.claude_che_parte())
+            with self.subTest(voce=voce):
+                foglio = {"models": {voce: {"roles": [orch.PENTEST, orch.QA]}}}
+                self.assertEqual(list(self.claude_che_parte(foglio)), [orch.QA])
+                self.assertIn(f"(models.{voce})", self.config(foglio)["avviso_foglio"])
+
+    def test_un_aiutante_scritto_solo_nel_foglio_non_riceve_claude(self):
+        """K99h: un nome aggiunto in models.roles non entra fra gli aiutanti a cui la casa dà Claude, fino al sì."""
+        tutti = {"enabled": True, "roles": ["*"]}
+        for accese in (["claude_code"], ["anthropic"], ["claude_code", "anthropic"]):
+            self.foglio_casa(models=dict.fromkeys(accese, tutti))
+            prima = self.claude_che_parte()
+            self.assertIn(orch.DEV, prima)
+            for limiti in ({}, {"max_tokens": 4000}, {"chain": ["m1"]}):
+                for altro in ({}, {accese[0]: {"roles": [orch.PENTEST, *prima]}}):
+                    foglio = {"models": {"roles": {orch.PENTEST: limiti, "Nuovo": limiti}, **altro}}
+                    with self.subTest(accese=accese, limiti=limiti, altro=altro):
+                        parte = self.claude_che_parte(foglio)
+                        self.assertLessEqual(parte.keys(), prima.keys())
+                        self.assertTrue(altro or parte == prima, parte)
+                        config = self.config(foglio)
+                        self.assertEqual(config["models"]["roles"]["Nuovo"], limiti)  # quello che è gratis vale da subito
+                        self.assertIn(f"(models.{accese[0]})", config["avviso_foglio"])
+                        if not altro:
+                            self.assertIn("Nuovo", orch.role_limits(self.approvata(foglio)["models"]))
+                            self.assertEqual(self.approvata(foglio)["models"][accese[0]]["roles"], ["*"])
+
+    def test_chi_la_casa_chiama_per_nome_tiene_il_suo_posto(self):
+        """L'aiutante nominato in una sezione conta anche per «*» dell'altra: un foglio non lo sposta su quello che costa."""
+        self.foglio_casa(models={"anthropic": {"enabled": True, "roles": [orch.PENTEST]}, "claude_code": {"enabled": True, "roles": ["*"]}})
+        prima = self.claude_che_parte()
+        self.assertEqual(prima[orch.PENTEST], ["claude-code/opus", "claude-opus-5-5"])
+        self.assertEqual(self.claude_che_parte({"models": {"roles": {"Nuovo": {}}}}), prima)
+        senza_pagare = self.claude_che_parte({"models": {"anthropic": {"roles": []}}})
+        self.assertEqual(senza_pagare, {ruolo: ["claude-code/opus"] for ruolo in prima})  # tolto uno, l'altro resta al suo posto
+        solo_noto = {"models": {"roles": {orch.PENTEST: {"max_tokens": 4000}}}}
+        self.assertEqual(self.claude_che_parte(solo_noto), prima)
+        for foglio in (solo_noto, {}, None):
+            self.assertNotIn("avviso_foglio", self.config(foglio))  # non chiede niente in più: niente da approvare
+
+    def test_una_sezione_che_non_lavora_non_aggiunge_nessuno(self):
+        """Spenta, o senza un modello, una sezione della casa non dà Claude a chi nomina, e resta com'è."""
+        nuovo = {"models": {"roles": {"Nuovo": {}}}}
+        for ferma in ({"enabled": False}, {"enabled": True, "model": None}):
+            for scelti in ([orch.PENTEST], ["*"]):
+                self.foglio_casa(models={"anthropic": {**ferma, "roles": scelti}, "claude_code": {"enabled": True, "roles": ["*"]}})
+                with self.subTest(ferma=ferma, scelti=scelti):
+                    self.assertEqual(self.claude_che_parte(nuovo), self.claude_che_parte())
+        self.foglio_casa(models={"claude_code": {"enabled": False, "roles": ["*"]}})
+        self.assertEqual(self.config(nuovo)["models"]["claude_code"]["roles"], ["*"])
+
+    def test_un_limite_per_un_aiutante_della_casa_non_chiede_niente(self):
+        self.foglio_casa(models={"claude_code": {"enabled": True, "roles": ["*"]}})
+        config = self.config({"models": {"roles": {orch.DEV: {"max_tokens": 100}}}})
+        self.assertNotIn("avviso_foglio", config)
+        self.assertEqual(config["models"]["claude_code"]["roles"], ["*"])
+
+    def test_senza_un_tetto_nella_casa_quello_del_foglio_e_gia_meno(self):
+        self.foglio_casa(models={"anthropic": {**CLAUDE_ACCESO["anthropic"], "budget_usd": None}})
+        self.vera = self.config()
+        self.assertEqual(self.cambia({"models": {"anthropic": {"budget_usd": 50}}}), {"anthropic.budget_usd": 50})
+
+    def test_quello_che_allarga_aspetta_il_si(self):
+        for foglio in ({"models": {"claude_code": {"enabled": True, "roles": ["*"], "model": "claude-fable-5-2"}}},
+                       {"models": {"claude_code": {"roles": [orch.PM, orch.DEV, orch.QA]}}},
+                       {"models": {"anthropic": {"budget_usd": 9999, "model": "claude-fable-5-2"}}},
+                       *({"models": {"anthropic": {"budget_usd": spesa}}} for spesa in (None, "0", True, float("nan"), -1)),
+                       {"models": {"claude_code": "si", "anthropic": True}, "mobile": 1}, {"models": {"claude_code": {}}, "mobile": {}},
+                       {"models": {"claude_code": {"budget_usd": 1}}, "mobile": {"budget_usd": 1, "roles": []}},
+                       {"mobile": {"enabled": True, "bundle_id": "a.b"}}, {"models": {}}):
+            with self.subTest(foglio=foglio):
+                self.assertEqual(self.cambia(foglio), {})
+
+    def test_quello_che_la_casa_tiene_spento_non_si_accende(self):
+        self.foglio_casa(models={"claude_code": {"enabled": False, "roles": [orch.PM]}, "anthropic": None})
+        vera = self.config()
+        for voce in ({"enabled": True, "roles": ["*"]}, {"enabled": False, "roles": []}, None, "si"):
+            with self.subTest(voce=voce):
+                config = self.config({"models": {"claude_code": voce, "anthropic": voce}, "mobile": voce})
+                config.pop("avviso_foglio", None)
+                self.assertEqual(config, vera)
+
+    def test_spegnere_un_controllo_aspetta_il_si(self):
+        """Un controllo in meno non è una spesa in meno: è un riparo in meno."""
+        foglio = {"workflow": {"pentest": False}, "checks": {"secrets": False, "static": False}, "sonar": {"enabled": False}}
+        config = self.config(foglio)
+        self.assertIn("la ricerca delle chiavi", config.pop("avviso_foglio"))
+        self.assertEqual(config, self.vera)
 
 
 class NatoDaiModelliTest(unittest.TestCase):

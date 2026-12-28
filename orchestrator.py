@@ -433,6 +433,8 @@ CON_CLAUDE = (("models", "chain"), ("models", "vision_chain"), ("models", "route
 INTERRUTTORI = {("models", "anthropic"): ("models", "anthropic", "enabled"),
                 ("models", "claude_code"): ("models", "claude_code", "enabled"),
                 ("mobile",): ("mobile", "enabled"), ("github", "repo"): ("github", "enabled")}
+# K98b: queste costano, o lavorano fuori dal recinto. Il sì serve per accenderle: spegnerle o restringerle vale da subito.
+SPEGNIBILI = (("models", "anthropic"), ("models", "claude_code"), ("mobile",))
 # Voci libere che contano solo se si pubblica: si mostrano prima del sì.
 COME_PUBBLICA = (("github", "base_branch"), ("github", "branch_prefix"), ("sonar", "project_key"),
                  ("sonar", "organization"), ("sonar", "check_name"))
@@ -507,6 +509,68 @@ def _senza_claude(dove: dict) -> dict:
     return {voce: gratuite.get(voce, valore) for voce, valore in dove.items() if gratuite.get(voce, True)}
 
 
+def _aiutanti_in_meno(della_casa: list, chiesti: Any, noti: list) -> list:
+    """Gli aiutanti a cui resta Claude: quelli chiesti, ma solo fra quelli che ce l'hanno già dalla casa. Come in
+    role_limits, «*» vuol dire i `noti`: un altro nome darebbe Claude a chi oggi non ce l'ha."""
+    chiesti = chiesti if isinstance(chiesti, list) else []
+    if "*" in chiesti:
+        return della_casa
+    return [ruolo for ruolo in (noti if "*" in della_casa else della_casa) if ruolo in chiesti]
+
+
+def _solo_in_meno(della_casa: Any, chiesta: Any, noti: list) -> Any:
+    """La sezione della casa con quello che il foglio, anche senza il sì, può togliere: l'interruttore, degli aiutanti, dei
+    soldi. Tutto il resto resta della casa."""
+    if not isinstance(della_casa, dict) or not della_casa.get("enabled"):
+        return della_casa
+    if not isinstance(chiesta, dict):  # al posto della sezione c'è «niente»: con il sì sarebbe spenta
+        return della_casa if chiesta else {**della_casa, "enabled": False}
+    meno: dict = {} if chiesta.get("enabled", True) else {"enabled": False}
+    if "roles" in della_casa and "roles" in chiesta:
+        meno["roles"] = _aiutanti_in_meno(della_casa["roles"] or [], chiesta["roles"], noti)
+    # nella casa «null» vuol dire senza tetto; una sezione che non ha un tetto di spesa non lo prende dal foglio
+    spesa, tetto = chiesta.get("budget_usd"), della_casa.get("budget_usd", 0)
+    if isinstance(spesa, (int, float)) and not isinstance(spesa, bool) and 0 <= spesa < (float("inf") if tetto is None else tetto):
+        meno["budget_usd"] = spesa
+    return {**della_casa, **meno}
+
+
+def _chiamati_per_nome(sezione: Any) -> list:
+    """Gli aiutanti che una sezione accesa nomina uno per uno: role_limits li aggiunge a quelli che conosce già."""
+    attiva = isinstance(sezione, dict) and sezione.get("enabled") and sezione.get("model")
+    scelti = (sezione.get("roles") or []) if attiva else []
+    return [] if "*" in scelti else list(scelti)
+
+
+def _claude_agli_stessi(modelli: dict, casa: dict) -> dict:
+    """I `modelli` in cui, fino al sì, «*» vuol dire gli stessi aiutanti che vuol dire nella casa: il foglio può cambiare
+    quell'elenco, ma non sceglie chi riceve Claude. Le due sezioni sono nell'ordine di role_limits: la seconda conosce
+    anche i nomi della prima."""
+    modelli = dict(modelli)  # può essere proprio il dizionario della casa: non si tocca
+    della_casa, adesso = list(casa.get("roles") or []), list(modelli.get("roles") or [])
+    for voce in ("anthropic", "claude_code"):
+        sezione = modelli.get(voce)
+        if isinstance(sezione, dict) and sezione.get("enabled") and "*" in (sezione.get("roles") or []) and set(adesso) != set(della_casa):
+            modelli[voce] = {**sezione, "roles": list(della_casa)}
+        della_casa += _chiamati_per_nome(casa.get(voce))
+        adesso += _chiamati_per_nome(modelli.get(voce))
+    return modelli
+
+
+def _togli_subito(nuovo: dict, foglio: dict, noti: list) -> None:
+    """In `nuovo`, dove le voci delicate sono già quelle della casa, toglie quello che il foglio spegne o restringe.
+
+    Se toglie qualcosa all'abbonamento si spegne anche Claude a pagamento: era in fila subito dopo, e prenderebbe il suo
+    posto. Quella è una spesa in più, e aspetta il sì."""
+    abbonamento = _valore(nuovo, ("models", "claude_code"))
+    for *sezioni, voce in SPEGNIBILI:
+        chiesto, dove = _valore(foglio, tuple(sezioni)), _valore(nuovo, tuple(sezioni))
+        if isinstance(chiesto, dict) and voce in chiesto and voce in dove:
+            dove[voce] = _solo_in_meno(dove[voce], chiesto[voce], noti)
+    if _valore(nuovo, ("models", "claude_code")) != abbonamento and _valore(nuovo, ("models", "anthropic", "enabled")):
+        nuovo["models"]["anthropic"] = {**nuovo["models"]["anthropic"], "enabled": False}
+
+
 def _per_un_altro(config: dict, cartella: Path) -> dict:
     """La configurazione della casa come la riceve un altro progetto. Il foglio della casa parla anche di lei: il suo nome,
     il suo deposito, la sua chiave di Sonar e il suo permesso di pubblicare non passano, nemmeno con il sì."""
@@ -519,7 +583,8 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
 
     Il foglio può averlo scritto chiunque. Quello che scrive per gli aiutanti si aggiunge soltanto, nel recinto; le
     abilità della casa restano tutte. Le voci di COL_SI contano solo se `approvato`: lo decide la casa con il suo
-    ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque.
+    ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque. Quello che spengono, o
+    restringono, vale anche prima (SPEGNIBILI).
     """
     config = _per_un_altro(config, cartella)
     modelli = foglio.get("models")
@@ -539,6 +604,9 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     if not approvato:
         for percorso in COL_SI.keys() - set(CON_CLAUDE):
             _rimetti(nuovo, config, percorso)
+        noti = list(_valore(config, ("models", "roles")) or [])
+        _togli_subito(nuovo, foglio, noti)
+        nuovo["models"] = _claude_agli_stessi(nuovo["models"], config["models"])
     return nuovo, mai
 
 

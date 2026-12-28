@@ -11,8 +11,9 @@ Lo lancia la pulizia della casa del Mac (tools/pulizia_tutta.py), a ogni giro. �
 Come sta al sicuro:
 - la copia va sempre da chi lavora a chi dorme (`runs/testimone.txt`): chi lavora non riceve, chi dorme non manda;
 - prima di partire ogni file passa da tools/cerca_chiavi.py. Una chiave ferma tutto lo specchio e avvisa;
+- se il foglio delle chiavi cambia, i file già partiti si riguardano: se uno ha una chiave, la sua copia sulla macchina si svuota;
 - sulla macchina la chiave SSH apre solo `porta`, che sa fare due cose: ricevere questi file e dire lo stato;
-- non cancella mai: un file tolto sul Mac resta sulla macchina, e il registro lo dice;
+- non cancella mai un file: uno tolto sul Mac resta sulla macchina, e il registro lo dice;
 - non accende niente.
 """
 from __future__ import annotations
@@ -52,6 +53,8 @@ SKILL_FUORI = {"synced", ".trash"}  # le scarica Claude da solo dal conto
 LOTTO = 64 * 1024 * 1024  # byte per ogni viaggio
 FILE_MASSIMO = 50 * 1024 * 1024  # uno più grande resta sul Mac: guardarlo tutto fermerebbe la casa per minuti
 VIAGGIO_MASSIMO = 2 * (LOTTO + FILE_MASSIMO)
+# Quello che resta sulla macchina al posto di un file con una chiave. È anche un JSON giusto: così passa per uno schema di n8n
+SVUOTATO = json.dumps({"specchio": "Copia svuotata: il file del Mac ha una chiave, le somiglia, o non si può controllare."}, ensure_ascii=False).encode()
 TEMPO_GIRO = 120  # secondi: il resto al giro dopo, la pulizia ha altro da fare
 ATTESA_SSH = 300
 RITARDO = 3600  # oltre un'ora di ritardo si avvisa
@@ -179,7 +182,7 @@ def _lotti(nuovi, veri: set[str], visti: set[str], esito: Giro, ricordo: dict, s
     lotto, peso = [], 0
     for fatti, (rel, file, segno) in enumerate(nuovi):
         if orologio() > scade:
-            esito.mancano = len(nuovi) - fatti
+            esito.mancano += len(nuovi) - fatti
             break
         try:
             dati = file.read_bytes() if segno[0] <= FILE_MASSIMO else None
@@ -198,6 +201,83 @@ def _lotti(nuovi, veri: set[str], visti: set[str], esito: Giro, ricordo: dict, s
         yield lotto
 
 
+def _da_riguardare(ricordo: dict, foglio: dict, impronta: str) -> set[str]:
+    """I file già partiti da guardare di nuovo: tutti, se da allora il foglio delle chiavi è cambiato.
+
+    Delle chiavi si ricorda una sola impronta, di tutte insieme: serve a sapere che sono cambiate, non quali sono."""
+    resto = set(foglio.get("riguarda") or ())
+    if foglio.get("chiavi") == impronta:
+        return resto
+    # Anche quelli «non copiato»: di loro sulla macchina può esserci una copia più vecchia. Tolti quelli che per il nome non
+    # partono mai (`.db`, `.7z`…): la macchina rifiuterebbe tutto il pacco
+    return resto | {rel for rel in ricordo if cerca_chiavi.nei_dati(rel, SVUOTATO)[1]}
+
+
+def _come_sta(rel: str, file: Path, veri: set[str], visti: set[str]) -> str:
+    """`pulito`, `chiave` se ne ha una, `dubbio` se per un altro motivo non doveva partire. OSError se non si legge."""
+    if file.stat().st_size > FILE_MASSIMO:
+        return "dubbio"
+    try:
+        return "pulito" if _guarda(rel, file.read_bytes(), veri, visti) else "dubbio"
+    except Chiave:
+        return "chiave"
+
+
+def _riguarda(tutti: dict[str, Path], resto: set[str], ricordo: dict, veri: set[str], visti: set[str], esito: Giro, viaggio, scade: float) -> None:
+    """Riguarda i file già partiti e svuota sulla macchina la copia di quelli che non dovevano partire. `Chiave` se uno ne ha una.
+
+    Un file con una chiave resta in `resto`: lo specchio sta fermo finché la chiave non va via da lì. Se non è più in `ricordo`
+    la sua copia è già vuota, e quando torna pulito riparte."""
+    resto &= set(tutti)  # di un file tolto dal Mac qui non c'è più niente da guardare
+    con_chiave, da_svuotare = [], {}
+    for rel in sorted(resto):
+        if time.monotonic() > scade:
+            break
+        try:
+            segno, come = _segno(tutti[rel]), _come_sta(rel, tutti[rel], veri, visti)
+        except OSError:
+            continue
+        if come == "chiave":
+            con_chiave.append(rel)
+        elif come == "pulito" or rel not in ricordo:  # se non è in `ricordo` ci pensa il giro dei file nuovi
+            resto.discard(rel)
+        if come != "pulito" and rel in ricordo:
+            da_svuotare[rel] = segno
+    errore = _svuota(da_svuotare, con_chiave, resto, ricordo, esito, viaggio)
+    esito.mancano += len(resto) - len(con_chiave)
+    if con_chiave:
+        raise Chiave(_gia_copiati(con_chiave, sum(rel in ricordo for rel in con_chiave)))
+    if errore:
+        raise errore
+
+
+def _gia_copiati(con_chiave: list[str], ancora: int) -> str:
+    nomi = ", ".join(f"«{rel}»" for rel in con_chiave[:3])
+    quanti = "un file già copiato" if len(con_chiave) == 1 else f"{len(con_chiave)} file già copiati"
+    fatto = f"Copie su Oracle ancora da svuotare: {ancora}, riprovo a ogni giro" if ancora else "Le copie su Oracle le ho già svuotate"
+    return f"in {quanti} c'è una chiave: {nomi}. {fatto}"
+
+
+def _svuota(da_svuotare: dict[str, list[int]], con_chiave: list[str], resto: set[str], ricordo: dict, esito: Giro, viaggio) -> OSError | None:
+    """Mette `SVUOTATO` al posto delle copie. Quelle che non riesce a svuotare restano da riguardare; dà l'errore del viaggio."""
+    if not da_svuotare:
+        return None
+    try:
+        respinti = set(viaggio(pacco([(rel, segno, SVUOTATO, False) for rel, segno in da_svuotare.items()])).get("rifiutati") or ())
+    except (OSError, subprocess.SubprocessError) as errore:
+        return errore if isinstance(errore, OSError) else OSError(str(errore))
+    for rel, segno in da_svuotare.items():
+        if rel in respinti:
+            esito.rifiutati.append(rel)
+        elif rel in con_chiave:
+            del ricordo[rel]
+        else:
+            ricordo[rel] = [*segno, "non copiato"]
+            esito.lasciati.append(rel)
+            resto.discard(rel)
+    return None
+
+
 def pacco(lotto) -> bytes:
     cassa = io.BytesIO()
     with tarfile.open(fileobj=cassa, mode="w") as archivio:
@@ -210,22 +290,27 @@ def pacco(lotto) -> bytes:
 
 def manda(casa: Path, utente: Path, registri: Path, viaggio, tempo: float = TEMPO_GIRO) -> Giro:
     """Porta alla macchina quello che è cambiato. `viaggio(byte)` lo consegna. `Chiave` se trova una chiave."""
-    ricordo = allinea_copia.leggi_json(casa / "runs" / RICORDO).get("file", {})
+    foglio = allinea_copia.leggi_json(casa / "runs" / RICORDO)
+    ricordo = foglio.get("file", {})
     tutti, esito = da_mandare(casa, utente, registri), Giro()
     veri, visti = _chiavi_del_mac(casa, utente), allinea_copia.visti(casa)
     spariti = [rel for rel in ricordo if rel not in tutti]
     esito.tolti = sum(1 for rel in spariti if len(ricordo[rel]) == 2)
     for rel in spariti:
         del ricordo[rel]
+    impronta, inizio = cerca_chiavi.impronta("\n".join(sorted(veri))), time.monotonic()
+    resto = _da_riguardare(ricordo, foglio, impronta)
     try:
-        for lotto in _lotti(_nuovi(tutti, ricordo), veri, visti, esito, ricordo, time.monotonic() + tempo):
+        # Prima quelli già partiti, con metà del tempo: così un controllo lungo non ferma i lavori nuovi
+        _riguarda(tutti, resto, ricordo, veri, visti, esito, viaggio, inizio + tempo / 2)
+        for lotto in _lotti(_nuovi(tutti, ricordo), veri, visti, esito, ricordo, inizio + tempo):
             respinti = set(viaggio(pacco(lotto)).get("rifiutati") or ())
             presi = {rel: segno for rel, segno, _, _ in lotto if rel not in respinti}
             ricordo.update(presi)
             esito.mandati += len(presi)
             esito.rifiutati += [rel for rel, *_ in lotto if rel in respinti]  # non si ricordano: si riprova a ogni giro
     finally:  # quello che è arrivato è arrivato, anche se il viaggio dopo cade
-        _ricorda(casa, file=ricordo)
+        _ricorda(casa, file=ricordo, riguarda=sorted(resto), chiavi=impronta)
     return esito
 
 
@@ -556,7 +641,8 @@ def _visto(casa: Path, nome: str, uscita) -> int:
     with open(casa / "runs" / allinea_copia.VISTI, "a", encoding="utf-8") as foglio:
         foglio.writelines(f"{caso.impronta} {caso.categoria} {time.strftime('%Y-%m-%d')}\n" for caso in sorted(casi, key=str))
     ricordo = allinea_copia.leggi_json(casa / "runs" / RICORDO).get("file", {})
-    _ricorda(casa, file={rel: segno for rel, segno in ricordo.items() if len(segno) == 2})  # i file lasciati si riguardano
+    # I file lasciati si riguardano: il segno a zero li fa sembrare nuovi, senza dimenticare che una copia vecchia può esserci
+    _ricorda(casa, file={rel: segno if len(segno) == 2 else [0, 0, *segno[2:]] for rel, segno in ricordo.items()})
     print(f"Segnate {len(casi)} chiavi finte." + ("" if leggibile else " Il file non si legge fino in fondo: resta qui."), file=uscita)
     return 0
 
