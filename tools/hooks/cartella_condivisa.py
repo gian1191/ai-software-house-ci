@@ -24,6 +24,8 @@ solo chi è nella cartella condivisa.
 Dall'ordine K98f una seconda lettura (`_Modelli`) guarda gli stessi comandi e ferma quelli che cambiano orchestrator.py o un
 modello di `usa_la_casa` in una cartella di lavoro del progetto, se non è dichiarato in `.claude/collegamento-minimo.txt`.
 Risponde solo quando la prima lascia passare. Quando un percorso si legge a metà, conta se la parte scritta nomina il file.
+Dall'ordine K99c, se le letture lasciano passare, c'è il controllo dopo (`_controllo_dopo`): non legge come è scritto il comando,
+guarda se nella cartella di lavoro un file protetto è già cambiato senza permesso. Se è così il lavoro non si consegna.
 I comandi si spezzano a `;`, `|`, `&`, `(` fuori dalle virgolette. Poi, nel dubbio, si guardano anche spezzati dentro
 le virgolette (`su -c '…'`, `git rebase -x '…'`, un alias di git con `!`), tranne il testo del messaggio di git
 (`-m`, `--message` di `commit`, `merge`, `tag`, `stash`, `notes`): un messaggio di commit non apre un comando.
@@ -60,11 +62,13 @@ import bisect
 import fnmatch
 import functools
 import glob
+import hashlib
 import itertools
 import os
 import pwd
 import re
 import shlex
+import subprocess
 import sys
 import warnings
 from contextlib import suppress
@@ -1141,7 +1145,7 @@ _PROTETTI = (PROGRAMMA, "house-config.example.json", "templates/progetto_nuovo",
              "*.plist.esempio", "*/*.plist.esempio")
 _PEZZO_VARIABILE = re.compile(r"(\$__non_si_legge_\d+_|\$__g\d+g|\$\w+|\$[@*])")
 _ESCE = re.compile(r">+[|&]?([^<>]*)")
-_ALTRI_LINGUAGGI = ("node", "deno", "bun", "ruby", "perl")
+_ALTRI_LINGUAGGI = ("deno", "node", "bun", "ruby", "perl")  # solo nomi da riconoscere: qui Node non si lancia
 _ALTRI_SCRIVONO = re.compile(r"\b(?:write|append|copy|rename|unlink|truncate|rm|cp|mv)\w*\s*\(|\bopen\b[^;]*['\"][+]?[>wa]|\bunlink\b")
 _LANCIA_PYTHON = ("uv", "poetry", "pipenv")
 _ASSEGNA_O_AGGIUNGE = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.S)
@@ -1373,7 +1377,7 @@ class _Ricerca:
         self.scritti = [cercato for cercato in cercati if re.fullmatch(r"[\w .-]+", cercato)]  # per `-v`: i nomi scritti com'è
         self.dove, self.quasi_tutti = altri, bool(scritte & _QUASI_TUTTI)
         nomi = [(valori(valore.lstrip("!")), opzione in ("--exclude", "E") or valore.startswith("!")) for opzione, valore in opzioni
-                if opzione in ("--include", "--exclude", "E", "g", "--glob")]
+                if opzione in ("--include", "--exclude", "E", "g", "--glob") and (valore or nome != "fd")]  # `fd -g` da solo non è un filtro
         if nome == "fd":
             nomi += [(valori("*." + valore), False) for opzione, valore in opzioni if opzione in ("e", "--extension")]
         self.solo = [schema.replace(_IGNOTO, "*") for schemi, fuori in nomi if not fuori for schema in schemi]
@@ -1633,6 +1637,7 @@ class _Modelli:
         self.riletto = {}  # per ogni testo aperto: l'ultimo pezzo, se è una shell con il suo testo
         self.trovato = None
         self.ancora = {}  # la cartella di adesso, quando la lettura di sempre non la sa
+        self.supposta = None  # la stessa cartella, se è solo supposta: `pwd` potrebbe dirne un'altra
         self.dove, self.variabili, self.testi, self.testo, self.decidi = None, {}, [], "", None
 
     # Quali percorsi
@@ -1657,9 +1662,9 @@ class _Modelli:
         if parole[:1] == ["mktemp"]:
             return [_PROVVISORIA], True
         if parole[:1] == ["pwd"] and self.dove:
-            return [self.dove], True
+            return [self.dove], self.dove != self.supposta
         if parole == ["git", "rev-parse", "--show-toplevel"] and self.dove:
-            return [self.disco.nostra(self.dove) or self.disco.radice], True
+            return [self.disco.nostra(self.dove) or self.disco.radice], self.dove != self.supposta
         if parole[:1] not in (["basename"], ["dirname"]):
             return [], False
         letti, tutti = self._nome_o_cartella(parole)
@@ -2040,10 +2045,21 @@ class _Modelli:
         valori = self.valori(_cd_bersaglio(parole[1:]))
         cartelle = self.percorsi(valori[0], self.dove) if len(valori) == 1 and _IGNOTO not in valori[0] and valori[0].strip("-") else []
         if segue:
-            self.ancora[profondita] = cartelle[0] if cartelle else None
+            self._segue(profondita, valori[0], cartelle)
         elif cartelle and contorno and contorno[0] in _PRIMA_BUONA and contorno[1] == "&&" and _CD_INTERO.fullmatch(pezzo):
             letta = _cartella(_cd_bersaglio(parole[1:]), self.dove, self.variabili) or cartelle[0] == _PROVVISORIA
             self.andata[profondita] = bool(letta) and not self.variabili.get("CDPATH") and not _cd_ridefinito(self.comando, self.variabili)
+
+    def _segue(self, profondita, scritta, cartelle):
+        """La cartella dopo un `cd`. Un posto che non si legge può essere la cima della cartella di lavoro (ordine K99c:
+        `cd "$(git rev-parse --show-toplevel 2>/dev/null)"`): si fa come se fosse quella, e si ricorda che è solo supposta."""
+        nostra = self.disco.nostra(self.dove) if self.dove else None
+        supposta = self.dove == self.supposta and not scritta.startswith("/")
+        if cartelle and not (supposta and self.disco.nostra(cartelle[0]) is None):
+            self.ancora[profondita] = cartelle[0]
+        else:
+            self.ancora[profondita], supposta = nostra, nostra is not None
+        self.supposta = self.ancora[profondita] if supposta else None
 
     def _ricerca(self, parole, dove):
         """(la ricerca che il comando fa, la cartella da cui parte, se la fa git); None al posto della ricerca se non cerca."""
@@ -2066,7 +2082,7 @@ class _Modelli:
         if ricerca is None or not ricerca.elenca or dove is None:
             return []
         scritti = [valore for parola in ricerca.dove for valore in self.divisi(parola)]
-        radici = [percorso for scritto in scritti or ["."] for percorso in self.percorsi(scritto, dove)]
+        radici = [percorso for scritto in scritti or ["."] for percorso in ([dove] if _IGNOTO in scritto else self.percorsi(scritto, dove))]
         trovati = []
         for file in (file for cartella in self.disco.cartelle for file in self.disco.esistenti(cartella)):
             relativo = os.path.relpath(file, dove)
@@ -2234,6 +2250,195 @@ def _radici(cartelle):
     return trovate
 
 
+# Ordine K99c: il controllo DOPO. Le letture qui sopra guardano come è scritto un comando, e i modi di scriverlo non finiscono
+# mai. Questa guarda solo i file: prima di ogni comando chiede a git se nella cartella di lavoro un file protetto è diverso da
+# quello approvato, senza un permesso scritto per questo lavoro. Finché è così passano solo i comandi per guardare e per
+# rimettere a posto: il lavoro non si consegna.
+MOTIVO_DOPO = ("Nella cartella di lavoro {cartella} è cambiato un file protetto senza il sì di Titolare: {file}. Finché resta così non si "
+               "consegna niente: passano solo i comandi per guardare e per rimetterlo com'era. Per rimetterlo: {rimedio}. Se invece "
+               "serve cambiarlo, chiedi prima il sì a Titolare: poi il nome va scritto in .claude/collegamento-minimo.txt, con la data del suo "
+               "sì, e salvato insieme al lavoro; a lavoro finito la riga si spegne con «# » davanti, non si toglie.")
+MOTIVO_NON_SI_SA = ("Non riesco a sapere se nella cartella di lavoro {cartella} è cambiato un file protetto ({errore}): per sicurezza passano "
+                    "solo i comandi per guardare e per rimettere a posto. Riprova, e se continua dillo a Titolare.")
+_RAMI_APPROVATI = ("refs/remotes/origin/sviluppo", "refs/remotes/origin/main")  # il primo che c'è è quello dove si consegna
+_QUANTI_NOMI = 5
+_DA_GUARDARE = re.compile(r"[a-zS?]")  # `git ls-files -v`: un file nuovo, o uno che qualcuno ha detto a git di non guardare
+_GUARDANO = {"cd", "pwd", "ls", "cat", "head", "tail", "grep", "wc", "diff", "stat", "file", "echo", "printf", "true", "sed", "rm", "sleep"}
+_GIT_RIMETTE = {"status", "diff", "log", "show", "checkout", "restore", "add", "rm", "commit", "merge", "merge-base", "rev-parse", "ls-files",
+                "ls-tree", "cat-file", "blame", "fetch", "stash", "branch", "reset", "revert", "clean", "update-index"}
+
+
+def _sopra(percorso):
+    """La cartella e tutte quelle che la contengono."""
+    while True:
+        yield percorso
+        if os.path.dirname(percorso) == percorso:
+            return
+        percorso = os.path.dirname(percorso)
+
+
+def _casa_di(cartella):
+    """La cartella condivisa di cui `cartella` è una cartella di lavoro (lì `.git` è un file), letta senza lanciare git; None se non
+    lo è. Un deposito finto creato dentro la cartella di lavoro non la nasconde."""
+    with suppress(OSError, UnicodeError), open(os.path.join(cartella, ".git"), encoding="utf-8") as aperto:
+        fogli = os.path.realpath(os.path.join(cartella, aperto.read().partition("gitdir:")[2].strip()))
+        radice = os.path.dirname(os.path.dirname(os.path.dirname(fogli)))
+        if os.path.basename(os.path.dirname(fogli)) == "worktrees" and os.path.isfile(os.path.join(radice, "tools", "session_sync.sh")):
+            return radice
+    return None
+
+
+def _da_controllare(comando, cwd):
+    """Le cartelle di lavoro da guardare: quella di chi lancia il comando, quella di questo guardiano, quelle che il comando nomina.
+    Chi invia da fuori senza nominarne nessuna le fa guardare tutte."""
+    trovate = [cartella for inizio in (cwd, _QUI) for cartella in _sopra(os.path.realpath(inizio)) if _casa_di(cartella)]
+    altre = [cartella for radice in _radici((_QUI, cwd)) for cartella in _cartelle_di_lavoro(radice) if os.path.isdir(cartella)]
+    # `work/tema` si riconosce da `tema`, che è anche nel nome del ramo; `runs/<sessione>/worktree` dal pezzo intero
+    nomi = {cartella: "/".join(cartella.split(os.sep)[-2 if cartella.endswith("/worktree") else -1:]) for cartella in altre}
+    nominate = [cartella for cartella, nome in nomi.items() if re.search(rf"(?<![\w-]){re.escape(nome)}(?![\w-])", comando)]
+    return list(dict.fromkeys([*trovate, *nominate] or (altre if "push" in comando.lower() else [])))
+
+
+class _Cambiati:
+    """I file protetti di una cartella di lavoro che non sono come nel progetto approvato: nell'ultimo salvataggio, in quello che
+    sta per essere salvato, sul disco. Il progetto approvato è `sviluppo` nel punto da cui il lavoro parte (o l'ultima volta che
+    il ramo l'ha unito): quello che arriva da lì l'ha già visto Titolare."""
+
+    def __init__(self, cartella):
+        self.cartella = cartella
+        self.partenza = self._partenza()  # i salvataggi approvati da cui parte il lavoro
+
+    def _git(self, *comandi):
+        """Quello che risponde git a ogni comando. Partono tutti insieme: questo controllo si fa prima di ogni comando."""
+        ambiente = {nome: valore for nome, valore in os.environ.items() if not nome.startswith("GIT_")}
+        davanti = ("git", "--no-optional-locks", "-c", "core.fsmonitor=", "-C", self.cartella)
+        partiti = [subprocess.Popen([*davanti, *comando], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=ambiente) for comando in comandi]
+        try:
+            usciti = [partito.communicate(timeout=5)[0].decode("utf-8", "surrogateescape") for partito in partiti]
+        finally:
+            for partito in partiti:
+                partito.kill()  # se uno non finisce non ne resta acceso nessuno; a chi ha finito non fa niente
+        for partito in partiti:
+            if partito.returncode:
+                raise subprocess.CalledProcessError(partito.returncode, "git")
+        return usciti
+
+    def _uno_solo(self, *comando):
+        """Come `_git`, per un comando che può non trovare niente: allora la risposta è vuota."""
+        with suppress(subprocess.CalledProcessError):
+            return self._git(comando)[0]
+        return ""
+
+    def _partenza(self):
+        """Il punto di `sviluppo` (o di `main`) da cui il ramo parte, o che ha unito per ultimo. Se un'unione è a metà, anche quello che
+        sta arrivando. Vuoto se non c'è niente in comune."""
+        with open(os.path.join(self.cartella, ".git"), encoding="utf-8") as aperto:
+            fogli = os.path.join(self.cartella, aperto.read().partition("gitdir:")[2].strip())
+        teste = ["HEAD", *(["MERGE_HEAD"] if os.path.exists(os.path.join(fogli, "MERGE_HEAD")) else [])]
+        for rami in (_RAMI_APPROVATI, _RAMI_APPROVATI[:1], _RAMI_APPROVATI[1:]):  # può mancarne uno
+            trovati = [punto for testa in teste for punto in self._uno_solo("merge-base", "--all", testa, *rami).split()]
+            if trovati:
+                return list(dict.fromkeys(trovati))
+        return []
+
+    def _punta(self):
+        """L'ultimo `sviluppo` che questo computer conosce: riprendere un file da lì va bene. Senza GitHub, l'ultimo salvataggio."""
+        return next(filter(None, (self._uno_solo("rev-parse", "--verify", "--quiet", ramo).strip() for ramo in _RAMI_APPROVATI)), "HEAD")
+
+    def _nomi(self, base):
+        """I file che possono essere diversi: quelli che dice git, quelli che qualcuno gli ha detto di non guardare, i depositi finti."""
+        diversi = ("--name-only", "-z", "--ignore-submodules=dirty", base)
+        *cambiati, elenco = self._git(("diff-index", *diversi), ("diff-index", "--cached", *diversi), ("diff-tree", "-r", *diversi, "HEAD"),
+                                      ("ls-files", "-z", "-v", "-c", "-o", "--exclude-standard"))
+        nomi = [nome for uscita in cambiati for nome in uscita.split("\0")]
+        voci = [(riga[:1], riga[2:]) for riga in elenco.split("\0")]
+        cartelle = {sopra for nome in {os.path.dirname(nome) for _, nome in voci} for sopra in _sopra(nome) if sopra}
+        depositi = [cartella + "/.git" for cartella in cartelle if os.path.lexists(os.path.join(self.cartella, cartella, ".git"))]
+        return dict.fromkeys(filter(None, [*nomi, *(nome for segno, nome in voci if _DA_GUARDARE.match(segno)), *depositi]))
+
+    @staticmethod
+    def _albero(uscita, impronta):
+        """{nome: (tipo, impronta)} dall'uscita di `ls-tree` o di `ls-files -s`; `impronta` dice quale parola è."""
+        divise = [riga.partition("\t") for riga in uscita.split("\0") if riga]
+        return {nome: (dati.split()[0], dati.split()[impronta]) for dati, _, nome in divise}
+
+    def _sul_disco(self, nome):
+        """(tipo, impronta) del file com'è adesso, scritti come li scrive git; None se non c'è."""
+        intero = os.path.join(self.cartella, nome)
+        if os.path.islink(intero):
+            tipo, dentro = "120000", os.fsencode(os.readlink(intero))
+        elif os.path.isfile(intero):
+            tipo = "100755" if os.stat(intero).st_mode & 0o100 else "100644"
+            with open(intero, "rb") as aperto:
+                dentro = aperto.read()
+        else:
+            return ("cartella", "") if os.path.isdir(intero) else None
+        return tipo, hashlib.sha1(b"blob %d\0" % len(dentro) + dentro, usedforsecurity=False).hexdigest()
+
+    @staticmethod
+    def _permessi(testo, vecchi):
+        """I file che il foglio `testo` lascia cambiare in questo lavoro: le righe accese, e quelle spente che prima non c'erano."""
+        righe = [riga.strip() for riga in testo.splitlines() if riga.strip()]
+        return [riga for riga in righe if not riga.startswith("#")] + usa_la_casa._spenti(riga for riga in righe if riga not in vecchi)
+
+    def _protetti(self, nomi, base):
+        """Quali di quei file sono protetti: per l'elenco approvato, e per quello di adesso. Nessuno, se il progetto non è la casa."""
+        if not nomi or not self._uno_solo("ls-tree", base, usa_la_casa.SEGNO_DELLA_CASA):
+            return []
+        elenchi = [usa_la_casa._elenco_dal_testo(self._git(("show", f"{base}:tools/workspace.py"))[0]), None]
+        return [nome for nome in nomi if nome != usa_la_casa.FOGLIO_PERMESSI
+                and (usa_la_casa._modello(nome) or any(usa_la_casa._nell_elenco(nome, elenco) for elenco in elenchi))]
+
+    def trovati(self):
+        """[(file protetto cambiato senza permesso, il comando che lo rimette com'era)]"""
+        approvati = self.partenza or [self._punta()]
+        protetti = self._protetti(self._nomi(approvati[0]), approvati[0])
+        if not protetti:
+            return []
+        approvati = list(dict.fromkeys([*approvati, self._punta()]))
+        alberi = [self._albero(uscita, 2) for uscita in self._git(*(("ls-tree", "-r", "-z", uno) for uno in approvati))]
+        salvato, pronto = self._git(("ls-tree", "-r", "-z", "HEAD"), ("ls-files", "-s", "-z"))
+        fogli = [self._uno_solo("show", f"{uno}:{usa_la_casa.FOGLIO_PERMESSI}") for uno in ("HEAD", *approvati)]
+        vecchi = {riga.strip() for foglio in fogli[1:] for riga in foglio.splitlines()}
+        adesso = ""
+        with suppress(OSError), open(os.path.join(self.cartella, usa_la_casa.FOGLIO_PERMESSI), encoding="utf-8", errors="replace") as aperto:
+            adesso = aperto.read()
+        adesso = self._permessi(adesso, vecchi)
+        stati = ((self._albero(salvato, 2).get, self._permessi(fogli[0], vecchi)), (self._albero(pronto, 1).get, adesso), (self._sul_disco, adesso))
+        cambiati = [nome for nome in protetti if any(
+            stato(nome) not in [albero.get(nome) for albero in alberi] and not any(usa_la_casa._dichiarato(nome, uno) for uno in permessi)
+            for stato, permessi in stati)]
+        return [(nome, f"git checkout {approvati[0][:12]} -- {shlex.quote(nome)}" if nome in alberi[0] else f"rm -rf {shlex.quote(nome)}")
+                for nome in cambiati]
+
+
+def _rimette_a_posto(comando):
+    """Vero se la riga ha solo comandi per guardare o per rimettere a posto dei file. Inviare non è fra questi."""
+    for testo in _testi(comando, {}):
+        for pezzo, _ in _pezzi(testo):
+            parole = regola._parole_vere(pezzo)
+            if parole[:2] == ["git", "-C"]:
+                parole = ["git", *parole[3:]]
+            if parole and (parole[0] not in _GUARDANO and (parole[0] != "git" or "".join(parole[1:2]) not in _GIT_RIMETTE)):
+                return False
+    return True
+
+
+def _controllo_dopo(comando, cwd):
+    """Il motivo per cui il comando si ferma, se un file protetto è già cambiato senza permesso. Non conta come."""
+    for cartella in _da_controllare(comando, cwd):
+        _carica_regola()
+        try:
+            trovati = _Cambiati(cartella).trovati()
+            motivo = trovati and MOTIVO_DOPO.format(cartella=cartella, rimedio=trovati[0][1], file=", ".join(
+                nome for nome, _ in trovati[:_QUANTI_NOMI]) + " e altri" * (len(trovati) > _QUANTI_NOMI))
+        except Exception as errore:
+            motivo = MOTIVO_NON_SI_SA.format(cartella=cartella, errore=type(errore).__name__)
+        if motivo and not _rimette_a_posto(comando):
+            return ("blocca", motivo)
+    return None
+
+
 def da_comando(evento):
     comando = comune.campo(evento, "command")
     cwd = os.path.realpath(evento.get("cwd") or os.getcwd())
@@ -2241,7 +2446,7 @@ def da_comando(evento):
         risultato = decidi_comando(comando, cwd, radice, os.environ)
         if risultato:
             return risultato
-    return None
+    return _controllo_dopo(comando, cwd)
 
 
 def da_evento(evento):

@@ -72,7 +72,11 @@ def _elenco_grande(file):
     testo: il Python del Mac non può caricare quel programma. Che sia lo stesso elenco lo controlla
     tests/test_collegamento_minimo_pulito.py."""
     with open(file, encoding="utf-8") as aperto:
-        testo = aperto.read()
+        return _elenco_dal_testo(aperto.read())
+
+
+def _elenco_dal_testo(testo):
+    """L'elenco grande scritto in un `tools/workspace.py`: quello sul disco, o quello di un altro salvataggio (K99c)."""
     pezzo = testo[testo.index("\nDEFAULT_PROTECTED = ["):testo.index("\nECCEZIONI_PROTETTI")]
     voci = {nodo.targets[0].id: nodo.value for nodo in ast.parse(pezzo).body if isinstance(nodo, ast.Assign)}
     scritti = [voce.value for voce in voci["DEFAULT_PROTECTED"].elts if isinstance(voce, ast.Constant)]
@@ -83,12 +87,12 @@ def _elenco_grande(file):
     return {modello: re.split(r"[*?[]", modello, maxsplit=1)[0] for modello in modelli}
 
 
-def _nell_elenco(nome):
+def _nell_elenco(nome, elenco=None):
     """Vero se la casa protegge quel file: `nome` parte dalla cima del progetto. Stessa risposta di `workspace.check_path`."""
     piatto = nome.casefold()
     return ".git" in piatto.split("/") or any(
         (piatto + "/").startswith(inizio) and fnmatch.filter((piatto, piatto + "/"), modello)
-        for modello, inizio in _elenco_grande(ELENCO_GRANDE).items())
+        for modello, inizio in (elenco or _elenco_grande(ELENCO_GRANDE)).items())
 
 
 def _nella_casa(percorso):
@@ -142,6 +146,12 @@ def _leggi_dichiarati(cwd):
             return [riga.strip() for riga in f if riga.strip() and not riga.strip().startswith("#")]
     except Exception:
         return []
+
+
+def _spenti(righe):
+    """I file nelle righe spente di un foglio dei permessi: `# tools/x.py`, `# tools/x.py · permesso chiuso …`. Una frase non conta."""
+    parole = [riga.strip().lstrip("#").split() for riga in righe if riga.strip().startswith("#")]
+    return [scritte[0] for scritte in parole if scritte and scritte[1:2] in ([], ["·"])]
 
 
 def _radice_del_file(percorso):
