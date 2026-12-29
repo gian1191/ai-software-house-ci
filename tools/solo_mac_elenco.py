@@ -1,6 +1,7 @@
 """Elenco dei pezzi che funzionano solo sul Mac, con un tetto che può solo scendere."""
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -8,8 +9,8 @@ from pathlib import Path
 from tools.workspace import lancia_git
 
 PAROLE = (
-    "osascript", "launchctl", "LaunchAgents", "Library/Logs", "sandbox-exec",
-    "/opt/homebrew", "caffeinate", "pmset", "simctl", "terminal-notifier",
+    "osascript", "launchctl", "LaunchAgents", "Library/Logs", "sandbox-exec", "/opt/homebrew", "caffeinate", "pmset", "simctl", "terminal-notifier", "XCUITest",
+    "stat -f", "pbcopy", "pbpaste", "/Applications", "sysctl", "open -a", '"open", "-a"', '"open", "-g", "-a"', "Library/Application Support", '"Application Support"',
 )
 SEGNO_OK = "# solo-mac: ok"
 ESTENSIONI_DI_PRIMA = (".py", ".sh")
@@ -17,6 +18,11 @@ ESTENSIONI = ESTENSIONI_DI_PRIMA + (".js", ".plist.esempio")
 SALTA = {".git", ".venv", "venv", "node_modules", "__pycache__", "runs", "work"}
 FILE_GUIDA = Path("docs/guida/pezzi-solo-mac.md")
 FILE_TETTO = Path("tools/solo_mac_tetto.txt")
+
+
+def _righe_contate(testo: str) -> list[int]:
+    return [numero for numero, riga in enumerate(testo.splitlines(), 1)
+            if SEGNO_OK not in riga and any(parola in riga for parola in PAROLE)]
 
 
 def trova(radice: Path) -> dict[str, list[int]]:
@@ -29,12 +35,7 @@ def trova(radice: Path) -> dict[str, list[int]]:
         relativo = percorso.relative_to(radice)
         if relativo.parts[0] == "tests" or SALTA & set(relativo.parts):
             continue
-        righe = []
-        for numero, riga in enumerate(percorso.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            if SEGNO_OK in riga:
-                continue
-            if any(parola in riga for parola in PAROLE):
-                righe.append(numero)
+        righe = _righe_contate(percorso.read_text(encoding="utf-8", errors="replace"))
         if righe:
             trovati[relativo.as_posix()] = righe
     return trovati
@@ -104,13 +105,51 @@ def peggiorati(salvato: str, sviluppo: str) -> list[str]:
     return detti
 
 
-def tetto_di_sviluppo(radice: Path) -> str | None:
-    """Il file del tetto com'è in origin/sviluppo; None se git non riesce a leggerlo."""
+def _di_sviluppo(radice: Path, file: str) -> str | None:
+    """Un file com'è in origin/sviluppo; None se git non riesce a leggerlo."""
     try:
-        esito = lancia_git(Path(radice), "show", f"origin/sviluppo:{FILE_TETTO.as_posix()}", text=True, timeout=30)
+        esito = lancia_git(Path(radice), "show", f"origin/sviluppo:{file}", text=True, errors="replace", timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return esito.stdout if esito.returncode == 0 else None
+
+
+def tetto_di_sviluppo(radice: Path) -> str | None:
+    """Il file del tetto com'è in origin/sviluppo."""
+    return _di_sviluppo(radice, FILE_TETTO.as_posix())
+
+
+def parole_di_sviluppo(radice: Path) -> tuple[str, ...] | None:
+    """Le parole che il cercatore di origin/sviluppo sa cercare; None se non si leggono."""
+    testo = _di_sviluppo(radice, "tools/solo_mac_elenco.py")
+    try:
+        for nodo in ast.parse(testo or "").body:
+            if isinstance(nodo, ast.Assign) and getattr(nodo.targets[0], "id", "") == "PAROLE":
+                return tuple(ast.literal_eval(nodo.value))
+    except (SyntaxError, ValueError):
+        pass
+    return None
+
+
+def contro_sviluppo(radice: Path, salvato: str, prima: str) -> list[str]:
+    """Cosa questo ramo ha peggiorato rispetto a sviluppo.
+
+    Di solito si confrontano i due file del tetto. Quando il ramo insegna parole nuove al cercatore il conto
+    può salire, ma solo per righe che sviluppo aveva già: si ricontano i suoi file con le parole di oggi.
+    Una parola tolta è sempre un peggioramento.
+    """
+    vecchie = parole_di_sviluppo(radice)
+    if vecchie is None or set(vecchie) == set(PAROLE):
+        return peggiorati(salvato, prima)
+    tolte = sorted(set(vecchie) - set(PAROLE))
+    if tolte:
+        return [f"parola tolta dal cercatore: {parola}" for parola in tolte]
+    oggi = {file: len(numeri) for file, numeri in trova(radice).items()}
+    gia_c_erano = {file: len(_righe_contate(_di_sviluppo(radice, file) or "")) for file in oggi}
+    detti = _cresciuti(oggi, {file: numero for file, numero in gia_c_erano.items() if numero})
+    if leggi_conti(salvato) != (len(oggi), oggi):
+        detti.append("il file del tetto non è uguale al conto vero")
+    return detti
 
 
 def testo_guida(trovati: dict[str, list[int]]) -> str:
@@ -121,6 +160,7 @@ def testo_guida(trovati: dict[str, list[int]]) -> str:
         "Il numero può solo scendere: un lavoro nuovo che ne aggiunge uno fa diventare rosse le prove.",
         "Si contano i file e anche le righe di ogni file, scritti in `tools/solo_mac_tetto.txt`: una riga in più in un file già contato è rossa.",
         "Alzare a mano quei numeri non basta: le prove li confrontano con quelli di `sviluppo`, quando git riesce a leggerli.",
+        "Quando il cercatore impara parole nuove il numero può salire una volta, ma solo per righe che `sviluppo` aveva già.",
         "Un punto già messo dietro una scelta di sistema si segna con il commento `# solo-mac: ok` sulla stessa riga.",
         "",
         f"Totale: {len(trovati)} file.",

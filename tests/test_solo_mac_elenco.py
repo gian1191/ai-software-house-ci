@@ -131,7 +131,55 @@ class ConteggiCheScendono(unittest.TestCase):
         if prima is None:
             self.skipTest("origin/sviluppo non si legge: confronto con sviluppo saltato")
         salvato = (RADICE / solo_mac_elenco.FILE_TETTO).read_text()
-        self.assertEqual(solo_mac_elenco.peggiorati(salvato, prima), [])
+        self.assertEqual(solo_mac_elenco.contro_sviluppo(RADICE, salvato, prima), [])
+
+
+class ParoleNuove(unittest.TestCase):
+    def test_trova_le_parole_nuove(self):
+        righe = ('stat -f %m x', 'pbcopy', 'pbpaste', 'ls /Applications', 'sysctl -n hw', 'open -a Docker',
+                 'x = ["open", "-g", "-a", nome]', 'Library/Application Support/x', 'h / "Application Support"',
+                 'XCUITestOptions()')
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            (r / "a.py").write_text("\n".join(righe))
+            self.assertEqual(solo_mac_elenco.trova(r)["a.py"], list(range(1, len(righe) + 1)))
+
+    def test_la_guida_vera_nomina_i_pezzi_che_mancavano(self):
+        trovati = solo_mac_elenco.trova(RADICE)
+        for file in ("tools/avvio_servizi.py", "tools/claude_al_lavoro.py", "tools/qa_tools.py"):
+            self.assertIn(file, trovati)
+            self.assertIn(f"`{file}`", (RADICE / solo_mac_elenco.FILE_GUIDA).read_text())
+        righe = (RADICE / "tools" / "unioni_automatiche.sh").read_text().splitlines()
+        self.assertTrue(any("stat -f" in righe[n - 1] for n in trovati["tools/unioni_automatiche.sh"]))
+
+    def _contro(self, parole_prima, di_prima, oggi, salvato=None):
+        """Ramo finto: «sviluppo» ha parole_prima e il file tools/a.py con di_prima; qui c'è oggi."""
+        finti = {"tools/solo_mac_elenco.py": f"PAROLE = {parole_prima!r}\n", "tools/a.py": di_prima}
+        with tempfile.TemporaryDirectory() as tmp:
+            r = Path(tmp)
+            (r / "tools").mkdir()
+            (r / "tools" / "a.py").write_text(oggi)
+            conto = len(solo_mac_elenco.trova(r).get("tools/a.py", []))
+            with mock.patch.object(solo_mac_elenco, "_di_sviluppo", side_effect=lambda _, f: finti.get(f)):
+                return solo_mac_elenco.contro_sviluppo(r, salvato or f"1\ntools/a.py {conto}\n", "0\n")
+
+    def test_il_conto_sale_solo_per_righe_che_c_erano_gia(self):
+        vecchie = tuple(p for p in solo_mac_elenco.PAROLE if p != "pbcopy")
+        self.assertEqual(self._contro(vecchie, "pbcopy\n", "pbcopy\n"), [])
+        self.assertIn("tools/a.py", self._contro(vecchie, "pbcopy\n", "pbcopy\npbcopy\n")[0])
+        self.assertIn("tools/a.py", self._contro(vecchie, "x\n", "pbcopy\n")[0])
+        self.assertIn("conto vero", self._contro(vecchie, "pbcopy\n", "pbcopy\n", "1\ntools/a.py 9\n")[0])
+
+    def test_parola_tolta_e_parole_uguali(self):
+        piu = solo_mac_elenco.PAROLE + ("inventata",)
+        self.assertEqual(self._contro(piu, "", "pbcopy\n"), ["parola tolta dal cercatore: inventata"])
+        # parole uguali: vale il confronto stretto di sempre fra i due file del tetto
+        self.assertTrue(self._contro(solo_mac_elenco.PAROLE, "pbcopy\n", "pbcopy\n"))
+
+    def test_parole_di_sviluppo_che_non_si_leggono(self):
+        for testo in (None, "x = (", "PAROLE = tuple(x)\n", "y = 1\n"):
+            with self.subTest(testo=testo), mock.patch.object(solo_mac_elenco, "_di_sviluppo", return_value=testo):
+                self.assertIsNone(solo_mac_elenco.parole_di_sviluppo(RADICE))
 
 
 class TettoEAvvio(unittest.TestCase):

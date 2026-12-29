@@ -834,7 +834,8 @@ _NOMI_DOPO_LA_DOMANDA = ("token", "key", "password", "passwd", "secret", "signat
 _CHIAVE_DI_UN_SITO = re.compile(r"\b(?:gh[pousr]_|github_pat_|glpat-|npm_|ATBB|ATATT)[A-Za-z0-9_-]{12,}")
 _CHIAVE_PER_SSHPASS = re.compile(r"\bsshpass\s+(?:-[ev]\s+)*-p\s*[\"'\\]*[^\s\"'\\$`%<]")
 # Solo al suo posto: una riga «nome = valore» delle impostazioni (non una scorciatoia di `[alias]`, non una descrizione)…
-_TITOLO_DI_SEZIONE = re.compile(r"\[[^\]\"]*(?:\"(?:[^\"\\]|\\.)*\"\s*)?\]")
+_TITOLO_DI_SEZIONE = re.compile(r"\s*\[[^\]\"]*(?:\"(?:[^\"\\]|\\.)*\"\s*)?\]")
+_INIZIO_DI_SEZIONE = re.compile(r"\s*\[\s*([\w.-]+)\s*[\"\]]")
 _NOME_DI_IMPOSTAZIONE = re.compile(r"[A-Za-z][\w-]*")
 _NOME_DI_PAROLA_SEGRETA = re.compile(r"(?:(?<!ask)pass|passwd|password|passphrase|token|secret|api-?key)$", re.IGNORECASE)
 _NON_E_UNA_PAROLA_SEGRETA = re.compile(r"[\"'\\]*(?:$|[$!#;]|(?:true|false|yes|no|on|off)[\"']?\s*(?:[#;]|$))", re.IGNORECASE)
@@ -846,6 +847,14 @@ _INDIRIZZO_CORTO_CON_CHIAVE = re.compile(r"[\"']?[^\s/@:\"']+:[^\s/@\"']+@[^\s/:
 _TESTO_LIBERO = re.compile(r"\s*description\s*=|[^=]*=\s*[\"+]*refs/", re.IGNORECASE)
 # Una chiave è lunga e mescola lettere grandi, piccole e numeri; un nome, anche lungo, è fatto di parole.
 _CHIAVE_LUNGA_ALMENO = 20
+# Venti segni o più, trattini compresi, sono un nome solo se ogni pezzo è fatto di parole («rossi», «IT», «2024», «3d»); un
+# pezzo già lungo da solo, solo se le parole si vedono dalle maiuscole («MarioRossiSviluppatore2024»). Se no, da fuori è
+# uguale a una chiave e nel dubbio il recinto si ferma, anche se è un nome (O05d, scritto nella guida).
+_FRA_LE_PAROLE = re.compile(r"%[0-9A-Fa-f]{2}|[^A-Za-z0-9]")
+_PAROLE = re.compile(r"(?:[A-Z]?[a-z]+\d*(?:[A-Z][a-z]+\d*)*|[A-Z]+\d*|\d+[a-z]?)?")
+_PAROLE_ATTACCATE = re.compile(r"[A-Z]?[a-z]+\d*(?:[A-Z][a-z]+\d*)+")
+# I pezzi con cui git legge un foglio: un segno dopo «\\», le virgolette, l'inizio di una nota, l'a capo, tutto il resto.
+_PEZZI_DI_GIT = re.compile(r"\\[\s\S]|[\\\"#;\n]|[^\\\"#;\n]+")
 # Altri fogli che le impostazioni di git nominano e che possono avere dentro una chiave (provato con git 2.43): quello
 # dove `credential-store` la scrive, e un altro foglio di impostazioni.
 _FOGLIO_DELLE_CREDENZIALI = re.compile(r"\s--file(?:=|\s+)[\"'\\]*([^\s\"'\\;]+)")
@@ -1152,9 +1161,14 @@ def _git_del_progetto(lavoro: Path) -> Path | None:
 
 
 def _forma_di_chiave(parola: str) -> bool:
-    """Vero se la parola ha la forma di una chiave: almeno venti segni, con lettere piccole, grandi e numeri mescolati.
+    """Vero se la parola ha la forma di una chiave: almeno venti segni, trattini compresi, che non sembrano parole.
     `mario-rossi-sviluppatore-2024` cambia genere poche volte: è un nome. Una chiave cambia quasi a ogni segno, o almeno
-    quattro volte fra numeri e lettere (quelle fatte di lettere piccole e pochi numeri)."""
+    quattro volte fra numeri e lettere, o ha un pezzo che non è fatto di parole (`_PAROLE`, `_PAROLE_ATTACCATE`)."""
+    if len(parola) < _CHIAVE_LUNGA_ALMENO:
+        return False
+    for pezzo in _FRA_LE_PAROLE.split(parola):
+        if not (_PAROLE if len(pezzo) < _CHIAVE_LUNGA_ALMENO else _PAROLE_ATTACCATE).fullmatch(pezzo):
+            return True
     segni = re.sub(r"[^A-Za-z0-9]", "", parola)
     generi = ["numero" if s.isdigit() else "grande" if s.isupper() else "piccola" for s in segni]
     cambi = sum(prima != dopo for prima, dopo in itertools.pairwise(generi))
@@ -1166,7 +1180,7 @@ def _chiave_in_un_indirizzo(riga: str) -> bool:
     """Vero se nella riga c'è un indirizzo con una chiave: «https://nome:<chiave>@sito», una chiave al posto del nome,
     o una chiave dopo il «?»."""
     for chi in _CHI_ENTRA.findall(riga):
-        if any(_DUE_PUNTI.split(chi, maxsplit=1)[1:]) or (":" not in chi and _forma_di_chiave(chi)):
+        if any(_DUE_PUNTI.split(chi, maxsplit=1)[1:]) or _forma_di_chiave(chi):  # anche «https://<chiave>:@sito» (O05d)
             return True
     for parola in re.split(r"[\s\"']", riga):
         if any(nome.lower().endswith(_NOMI_DOPO_LA_DOMANDA) for nome in _DOPO_LA_DOMANDA.findall(parola.partition("://")[2])):
@@ -1175,10 +1189,12 @@ def _chiave_in_un_indirizzo(riga: str) -> bool:
 
 
 def _impostazione(riga: str) -> tuple[str, str] | None:
-    """Il nome (senza maiuscole) e il valore di una riga «nome = valore», anche dopo il titolo di una sezione."""
+    """Il nome (senza maiuscole) e il valore di una riga «nome = valore», anche dopo il titolo di una sezione, o più d'uno."""
     riga = riga.strip()
-    titolo = _TITOLO_DI_SEZIONE.match(riga)
-    nome, uguale, valore = riga[titolo.end() if titolo else 0:].partition("=")
+    inizio = 0
+    while titolo := _TITOLO_DI_SEZIONE.match(riga, inizio):
+        inizio = titolo.end()
+    nome, uguale, valore = riga[inizio:].partition("=")
     nome = nome.strip()
     return (nome.lower(), valore.strip()) if uguale and _NOME_DI_IMPOSTAZIONE.fullmatch(nome) else None
 
@@ -1204,6 +1220,31 @@ def _chiave_nella_riga(riga: str, sezione: str) -> str | None:
     return "una password in un comando" if _COMANDO_CON_CHIAVE.search(valore) else None
 
 
+def _ultima_sezione(riga: str, prima: str) -> str:
+    """La sezione che vale dopo questa riga, come per git: con più titoli in fila («[alias] [sendemail]») è l'ultimo."""
+    inizio = 0
+    while intero := _TITOLO_DI_SEZIONE.match(riga, inizio):
+        titolo = _INIZIO_DI_SEZIONE.match(riga, inizio)
+        prima = titolo[1].lower() if titolo else prima
+        inizio = intero.end()
+    return prima
+
+
+def _righe_unite_da_git(testo: str) -> Iterator[tuple[int, str]]:
+    """Le righe come le unisce git (O05d), con il numero della prima: una «\\» in fondo continua la riga, ma non dentro una
+    nota e non se è una barra vera («\\\\»). Serve quando sotto una nota che finisce con «\\» c'è un'altra riga spezzata."""
+    riga, numero, inizio, virgolette, nota = "", 1, 1, False, False
+    for pezzo in [*_PEZZI_DI_GIT.findall(testo), "\n"]:
+        numero += pezzo.count("\n")
+        if pezzo == "\n" or (nota and pezzo == "\\\n"):
+            yield inizio, riga
+            riga, inizio, virgolette, nota = "", numero, False, False
+        elif pezzo != "\\\n":
+            riga += pezzo
+            virgolette ^= pezzo == '"' and not nota
+            nota |= pezzo in "#;" and not virgolette
+
+
 def _righe_di_git(foglio: Path) -> list[tuple[int, str, str]]:
     """Le righe di un foglio di impostazioni di git: numero, sezione (senza maiuscole) e testo. Una riga spezzata con «\\»
     è una riga sola, ma si guarda anche a pezzi: dopo un commento o una barra vera («\\\\») per git non continua.
@@ -1212,17 +1253,22 @@ def _righe_di_git(foglio: Path) -> list[tuple[int, str, str]]:
         testo = foglio.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
+    testo = testo.replace("\r\n", "\n")
     righe: list[tuple[int, str, str]] = []
     sezione, numero = "", 1
-    for riga in re.split(r"(?<!\\)\n", testo.replace("\r\n", "\n")):
+    for riga in re.split(r"(?<!\\)\n", testo):
         pezzi = riga.split("\n")
         for posto, pezzo in enumerate(pezzi):
-            titolo = re.match(r"\s*\[\s*([\w.-]+)\s*[\"\]]", pezzo)
+            titolo = _INIZIO_DI_SEZIONE.match(pezzo)
             sezione = titolo[1].lower() if titolo else sezione
             righe.append((numero + posto, sezione, pezzo))
         if len(pezzi) > 1:  # la riga intera viene dopo: se la chiave sta in un pezzo solo, il numero è quello del pezzo
             righe.append((numero, sezione, riga.replace("\\\n", "")))
         numero += len(pezzi)
+    sezione = ""
+    for numero, riga in _righe_unite_da_git(testo):  # in più, mai al posto delle altre: dove le due letture non sono uguali
+        sezione = _ultima_sezione(riga, sezione)
+        righe.append((numero, sezione, riga))
     return righe
 
 
