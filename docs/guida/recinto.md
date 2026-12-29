@@ -193,8 +193,16 @@ Finché una di queste due cose manca, la casa su Linux non fa girare nessun coma
   Serve ai controlli per sapere che cosa è cambiato. I file del progetto restano chiusi.
 - **Una chiave nell'indirizzo del progetto.** Git scrive l'indirizzo del progetto in un suo foglio (`.git/config`), e nella
   stanza quel foglio si legge: senza, git non parte. Se nell'indirizzo c'è una chiave (`https://nome:<chiave>@sito…`),
-  la casa non fa girare il comando e dice in quale foglio sta. Per ripartire: `git remote set-url origin <indirizzo senza chiave>`.
+  la casa non fa girare il comando. Il messaggio dice in quale foglio sta, a quale riga e che cos'è, ma non mostra la chiave.
+  Per ripartire: `git remote set-url origin <indirizzo senza chiave>`.
   Poi la chiave va cambiata sul sito, perché era scritta in chiaro. La casa, da sola, non ce la scrive mai.
+  Lo stesso vale per i fogli che `.git/config` nomina, se nella stanza si leggono: quello dove git salva le password
+  (`credential.helper = store --file=…`) e altre impostazioni (`include.path`).
+  Un nome utente lungo, una scorciatoia di git che si chiama `token` o una descrizione non fermano niente.
+- **Chiavi che il recinto non riconosce.** Da fuori sono uguali a un nome o a una parola qualunque: una chiave con meno
+  di venti segni, o fatta quasi solo di lettere piccole, messa al posto del nome (`https://<chiave>@sito…`); una parola
+  segreta che comincia con `!`, `$` o `#` (sembra un comando o una nota); una in un commento; una scritta dopo `--password` e uno spazio. Il recinto non apre nemmeno i fogli dei biscotti dei siti
+  (`http.cookieFile`) e le chiavi per entrare con `ssh`. La regola resta semplice: nei fogli di git non si scrivono chiavi.
 - **I certificati dei siti.** Servono ai programmi per riconoscere i siti veri. Nella stanza si leggono gli stessi di fuori.
   Su Ubuntu il Python della casa li prende da una cartella (`/etc/ssl/certs`), uno alla volta, quando servono.
   Se gli si chiede «quanti ne hai?» prima di usarli, risponde zero: non è un guasto, e non c'è niente da installare.
