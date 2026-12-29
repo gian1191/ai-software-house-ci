@@ -1010,3 +1010,7 @@ docs/architettura/08-elenco-moduli.md
 docs/GUIDA_SEMPLICE.md
 # 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)
+# 29/12/2026 · sessione L482, ordine O05d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/recinto.py il suo sì è del 29/12 (scheda nel thread, solo per questo lavoro)
+# tools/recinto.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L482, ordine O05d); riaperto e richiuso lo stesso giorno per la correzione chiesta dal controllore (secondo sì di Titolare, scheda del 29/12)
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/recinto.md

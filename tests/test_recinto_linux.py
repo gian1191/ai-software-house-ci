@@ -15,9 +15,11 @@ import contextlib
 import fcntl
 import io
 import os
+import random
 import re
 import shutil
 import socket
+import string
 import subprocess
 import sys
 import tempfile
@@ -869,9 +871,70 @@ class ChiaviPerGitTest(unittest.TestCase):
                 (self.git / "config").write_text(foglio)
                 self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
 
+    def test_una_chiave_a_caso_al_posto_del_nome_si_vede_sempre(self):
+        # O05d: dopo O05c, su 1000 chiavi così, 40 da venti segni non si vedevano più. Sempre le stesse: il caso ha un seme fisso.
+        caso = random.Random(7)
+        piccole, numeri = string.ascii_lowercase, string.digits
+        for alfabeto, quanti in ((piccole + numeri, 20), (piccole + "234567", 52), (string.ascii_uppercase + numeri, 20),
+                                 (string.ascii_letters + numeri, 20)):
+            with self.subTest(alfabeto=alfabeto, quanti=quanti):
+                chiavi = ["".join(caso.choices(alfabeto, k=quanti)) for _ in range(5000)]
+                self.assertEqual([c for c in chiavi if not recinto._chiave_in_un_indirizzo(f"url = https://{c}@esempio.invalid/p")], [])
+
+    def test_una_chiave_con_un_trattino_dentro_si_vede(self):
+        # Controllo della 1188: il conto dei venti segni saltava «-» e «_», e una chiave corta come quelle vecchie di GitLab
+        # sfuggiva una volta su due. Oggi ne restano fuori meno di cinque su mille: quelle fatte per caso di pezzi come parole.
+        caso = random.Random(7)
+        for segni in ("-_", "-_.~+"):
+            with self.subTest(segni=segni):
+                chiavi = ["".join(caso.choices(string.ascii_letters + string.digits + segni, k=20)) for _ in range(5000)]
+                fuori = [c for c in chiavi if not recinto._chiave_in_un_indirizzo(f"url = https://{c}@esempio.invalid/p")]
+                self.assertLess(len(fuori), 25)
+        for chiave in ("aB3xK-9fQz_7LmT2pRw4", "abcdef-ghi2jkl_mnopq"):  # venti segni giusti
+            self.assertTrue(recinto._chiave_in_un_indirizzo(f"url = https://{chiave}@esempio.invalid/p"))
+
+    def test_i_nomi_fatti_di_parole_restano_liberi(self):
+        # O05d: le parole si vedono da un trattino, un punto, una maiuscola.
+        for nome in ("mario-rossi-sviluppatore-2024", "MarioRossiSviluppatore2024", "marioRossiSviluppatore", "mario_rossi.sviluppatore",
+                     "Mario2024RossiSviluppatore", "amministrazione-generale", "project_1234_bot_deploy_token", "studio-3d-milano-nord",
+                     "deploy-bot-production-eu-west-1", "svc-ci-eu1-app2-build3", "azienda-srl-IT-fatture", "gitlab+deploy-token-123"):
+            with self.subTest(nome=nome):
+                self.assertFalse(recinto._chiave_in_un_indirizzo(f"url = https://{nome}@esempio.invalid/p"))
+
+    def test_una_chiave_al_posto_del_nome_con_i_due_punti_e_niente_dopo_si_vede(self):
+        # O05d: «https://<chiave>:@sito». Non si vedeva nemmeno prima di O05c. Un nome vero scritto così resta libero.
+        (self.git / "config").write_text(indirizzo("https", f"{CHIAVE_MESCOLATA}:"))
+        self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+        (self.git / "config").write_text(indirizzo("https", "mario-rossi-sviluppatore-2024:"))
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
+
+    def test_una_chiave_nei_fogli_scritti_in_modo_assurdo_si_vede(self):
+        # O05d: git li legge così (provato con git 2.43), e il recinto non ci arrivava.
+        for foglio in ("[sendemail]\n# cartella C:\\\n\tsmtpPass = \\\n finta\n", "[sendemail]\n; a \\\\\n\tsmtpPass = \\\n finta\n",
+                       "[sendemail]\n\tx = 1 # nota \\\n\tsmtpPass = \\\n finta\n", '[a "x"] [sendemail] smtpPass = finta\n',
+                       "[alias] [sendemail] smtpPass = finta\n", '[alias] [github "x"]\n\ttoken = finta\n',
+                       '[credential]\n# a \\\n\thelper = "!f #\\\n a token\\\n=finta"\n',
+                       '[sendemail]\n\tx = "a # b" \\\n c # nota \\\n\tsmtpPass = \\\n finta\n'):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+
+    def test_i_falsi_allarmi_lasciati_apposta(self):
+        """Nel dubbio il recinto si ferma. Sono scritti nella guida: se uno non ferma più, va tolto da qui e da lì."""
+        for foglio in (indirizzo("https", "soltantoletterepiccolesenzanumeri"), indirizzo("https", "mariorossisviluppatore2024"),
+                       indirizzo("https", "IBMSoftwareDeveloper2024"), indirizzo("https", "web2print-servizi-italia"),
+                       "[http]\n\textraheader = X-Author: mario\n", "[x]\n\tbypass = 1\n",
+                       indirizzo("https", "nome").replace("p.git", "p.git?monkey=1")):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+        guida = (Path(recinto.__file__).resolve().parent.parent / "docs" / "guida" / "recinto.md").read_text(encoding="utf-8")
+        for parola in ("mariorossisviluppatore2024", "IBMSoftwareDeveloper2024", "web2print", "X-Author", "bypass", "monkey"):
+            self.assertIn(parola, guida)
+
     def test_una_riga_lunghissima_fatta_apposta_non_rallenta_la_ricerca(self):
         # Prima della correzione alcune di queste duravano da 7 a 40 secondi. Il tetto è largo: su una macchina occupata regge.
-        for pezzo in ("a://", "%3a", "a://b?", "a://%3a", "?token", "&a.b-", "[a", '["x"', " ", "\t=", "pass ", "sshpass -e ", " --file", "a:b@", '\\"', "store "):
+        for pezzo in ("a://", "%3a", "a://b?", "a://%3a", "?token", "&a.b-", "[a", '["x"', "[a]", '[a "b"] ', "a1", "Ab", "\\\n", "# \\\n", " ", "\t=", "pass ", "sshpass -e ", " --file", "a:b@", '\\"', "store "):
             for inizio in ("", "x = ", "a://", "[x"):
                 with self.subTest(pezzo=pezzo, inizio=inizio):
                     (self.git / "config").write_text(inizio + pezzo * 30_000 + "\n")
@@ -886,7 +949,7 @@ class ChiaviPerGitTest(unittest.TestCase):
     def test_le_chiavi_che_ancora_non_si_vedono(self):
         """Limiti scelti e scritti nella guida: da fuori sono uguali a un nome o a una parola qualunque. Se una di queste
         diventa rossa perché il recinto ora la vede, va tolta da qui e dalla guida."""
-        for foglio in (indirizzo("https", "abc123def456"), indirizzo("https", "soltantoletterepiccolesenzanumeri"),
+        for foglio in (indirizzo("https", "abc123def456"), indirizzo("https", "vsjaqw-xvgutj-ypsoml"),
                        "# password = parola\n", "[alias]\n\tentra = !entra --password parola\n",
                        "[sendemail]\n\tsmtpPass = !finta\n\tsmtpPass = $finta\n\tsmtpPass = \"#finta\"\n"):
             with self.subTest(foglio=foglio):
@@ -920,6 +983,14 @@ class ChiaviPerGitTest(unittest.TestCase):
         (self.git / "config").write_text('[difftool "x"]\n\tpath = programma\n')  # un `path` qualunque non è un foglio di impostazioni
         (self.git / "programma").write_text(credenziali)
         self.assertEqual(recinto.chiavi_per_git(self.git), {})
+
+    def test_solo_il_foglio_di_store_si_segue(self):
+        # O05d: un `--file` di un altro programma non è il posto dove git scrive le password.
+        (self.git / "mie").write_text(f"https://nome:{CHIAVE_FINTA}@esempio.invalid\n")
+        for programma, trovati in (("cache", []), ("store", [self.git / "mie"])):
+            with self.subTest(programma=programma):
+                (self.git / "config").write_text(f"[credential]\n\thelper = {programma} --file=.git/mie\n")
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), trovati)
 
     def test_un_foglio_nominato_dal_lavoro_si_cerca_anche_nel_lavoro(self):
         lavoro = self.git.parent / "lavoro"
