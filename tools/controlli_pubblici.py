@@ -6,6 +6,7 @@ di una sessione di Claude ha casa/claude-<nome>. «verde» vuol dire CI verde e
 Quality Gate di Sonar OK proprio su quel commit, senza problemi nuovi su Sonar (K15: anche uno solo fa rosso).
 S24: se il lavoro cambia il codice senza aggiornare le due guide è rosso subito, senza aspettare le prove.
 Non scrive niente su GitHub privato: qualunque dubbio ferma.
+O22: dove manca lo script del Mac ma la macchina Oracle è pronta, lo stesso giro lo lancia tools/giri_da_oracle.py.
 
 Uso (dallo script allinea-pr.sh della casa):
     python -m tools.controlli_pubblici attivi                 # esce 0 se l'interruttore è acceso
@@ -27,7 +28,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools import doc_obbligatoria, promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
+from tools import doc_obbligatoria, giri_da_oracle, promozione_pubblica as copia, promuovi, push_unico, sonar_copertura, titoli_pubblici
 
 _QUI = Path(__file__).resolve().parent.parent
 CASA = _QUI.parent.parent if _QUI.parent.name == "work" else _QUI
@@ -201,10 +202,20 @@ def pr_sonar(token: str, commit: str, numero: int | None = None, ramo: str = "")
     return None
 
 
+def _token_sonar() -> str:
+    """La chiave di Sonar. Su Oracle non c'è apposta (O22): vuota, perché il voto della copia si legge senza."""
+    try:
+        return sonar_copertura.carica_token()
+    except sonar_copertura.CoperturaNonLetta:
+        if giri_da_oracle.pronto():
+            return ""
+        raise
+
+
 def gate_di(numero: int, commit: str) -> str | None:
     """«OK» se il Quality Gate della PR della copia è verde e la PR non porta problemi nuovi su Sonar (K15);
     None se Sonar non ha ancora l'analisi di `commit`; altrimenti lo stato del Gate o il motivo del rosso."""
-    token = sonar_copertura.carica_token()
+    token = _token_sonar()
     pr = pr_sonar(token, commit, numero=numero)
     if pr is None:
         return None
@@ -217,7 +228,7 @@ def gate_di(numero: int, commit: str) -> str | None:
 def problemi_del_ramo(ramo_della_copia: str, commit: str) -> str | None:
     """Per `verde_per_unire`: i problemi nuovi su Sonar della richiesta della copia di quel ramo, analizzata su
     `commit`. Se Sonar non ha quell'analisi solleva CoperturaNonLetta: non letto non vuol dire zero."""
-    token = sonar_copertura.carica_token()
+    token = _token_sonar()
     pr = pr_sonar(token, commit, ramo=ramo_della_copia) if commit else None
     if pr is None:
         raise sonar_copertura.CoperturaNonLetta(
@@ -240,6 +251,8 @@ def oggetto_di(testa: str, base: str = "", esegui=subprocess.run) -> str:
     titolo = titolo_pr_privata(testa, esegui)
     if titolo:
         return titolo
+    if giri_da_oracle.pronto():  # da lì il titolo vero non si legge: potrebbe essere un lavoro riservato, resta generico
+        return ""
     try:
         intervallo = f"origin/{base}..origin/{testa}" if base else f"origin/{testa}"
         return _git(["log", "-1", "--no-merges", "--format=%s", intervallo], esegui).strip()
@@ -261,11 +274,12 @@ def esame(un_albero: str, ramo: str, esegui=subprocess.run, gate=gate_di, titolo
     `guide` è il segno delle guide mancanti (doc_obbligatoria.SEGNI), solo per i lavori: fa parte di ciò che si manda."""
     if not copia.ALBERO.fullmatch(un_albero) or not RAMO_COPIA.fullmatch(ramo):
         return Esito(FERMO, "albero o ramo da copiare non valido")
-    if not copia.SCRIPT.is_file():
+    portiere = [str(copia.SCRIPT)] if copia.SCRIPT.is_file() else giri_da_oracle.comando() if giri_da_oracle.pronto() else None
+    if portiere is None:
         return Esito(FERMO, f"manca lo script della copia pubblica ({copia.SCRIPT})")
     try:
         scelte = [parola for nome, valore in (("--titolo", titolo), ("--guide", guide)) if valore for parola in (nome, valore)]
-        comando = [str(copia.SCRIPT), "--candidata", un_albero, "--ramo", ramo, *scelte]
+        comando = [*portiere, "--candidata", un_albero, "--ramo", ramo, *scelte]
         if esegui is subprocess.run:  # il vero invio passa dal blocco «un solo push per ramo»; le prove con un finto no
             r = push_unico.proteggi(esegui, comando, f"{un_albero} {guide}".strip(), ramo)
         else:
@@ -386,6 +400,8 @@ def pulisci(esegui=subprocess.run, adesso: float | None = None, eta_minima: int 
 
 def _correggi_copertura(esito: Esito, ramo: str, base: str = "") -> None:
     """Rosso per righe nuove senza prove: la casa si mette in fila da sola l'ordine di test (stdout resta pulito)."""
+    if giri_da_oracle.pronto():  # O22: la fila degli ordini è del Mac, su Oracle c'è solo una copia che dorme
+        return
     from tools import copertura_pubblico_auto  # qui dentro: evita cicli di import
 
     if base:  # singolo lavoro: contano solo i file che il ramo cambia rispetto alla base

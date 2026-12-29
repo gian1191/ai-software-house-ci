@@ -2,9 +2,11 @@
 
 Qui c'è la lista dei punti della casa che parlano «la lingua del Mac» e che su un computer Linux (per esempio Oracle) non funzionerebbero.
 Il numero può solo scendere: un lavoro nuovo che ne aggiunge uno fa diventare rosse le prove.
+Si contano i file e anche le righe di ogni file, scritti in `tools/solo_mac_tetto.txt`: una riga in più in un file già contato è rossa.
+Alzare a mano quei numeri non basta: le prove li confrontano con quelli di `sviluppo`, quando git riesce a leggerli.
 Un punto già messo dietro una scelta di sistema si segna con il commento `# solo-mac: ok` sulla stessa riga.
 
-Totale: 29 file.
+Totale: 33 file.
 
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 70, 76
 - `start_house.py`: righe 36
@@ -27,11 +29,15 @@ Totale: 29 file.
 - `tools/notifica_mac.py`: righe 4, 31, 45, 159
 - `tools/office_service.sh`: righe 13, 14, 23, 42, 43, 47, 57
 - `tools/percorso_gh.py`: righe 1, 5
+- `tools/programmi_voluti.py`: righe 45
+- `tools/pulizia_automatica.plist.esempio`: righe 10, 14, 15
 - `tools/pulizia_automatica.py`: righe 16
+- `tools/pulizia_tutta.plist.esempio`: righe 10, 14, 15
 - `tools/pulizia_tutta_installa.sh`: righe 7, 9, 13, 14
 - `tools/rea_tool.py`: righe 70
 - `tools/rimetti_non_pronti.py`: righe 62
-- `tools/solo_mac_elenco.py`: righe 8, 9
+- `tools/solo_mac_elenco.py`: righe 11, 12
+- `tools/sonar_blocco_notte.plist.esempio`: righe 9, 13, 14
 - `tools/trova_eseguibile.py`: righe 19
 - `tools/unioni-automatiche-installa.sh`: righe 5, 6, 9, 19, 20
 - `tools/unioni_automatiche.sh`: righe 13, 15

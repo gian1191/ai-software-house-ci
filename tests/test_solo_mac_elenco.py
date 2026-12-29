@@ -39,6 +39,87 @@ class TestSoloMacElenco(unittest.TestCase):
         self.assertLessEqual(totale, solo_mac_elenco.tetto(RADICE), "Nuovi pezzi solo-Mac: usa tools/sistema.py o segna «# solo-mac: ok»")
 
 
+def _progetto(tmp, salvato, **file):
+    r = Path(tmp)
+    (r / "tools").mkdir()
+    for nome, righe in file.items():
+        (r / "tools" / nome.replace("_", ".", 1)).write_text("launchctl\n" * righe)
+    if salvato is not None:
+        (r / solo_mac_elenco.FILE_TETTO).write_text(salvato)
+    return r
+
+
+class ConteggiCheScendono(unittest.TestCase):
+    def test_un_file_gia_contato_con_una_riga_in_piu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, "1\ntools/a.py 2\n", a_py=3)
+            problemi = solo_mac_elenco.problemi(r)
+            self.assertEqual(len(problemi), 1)
+            self.assertIn("tools/a.py", problemi[0])
+
+    def test_un_file_nuovo_e_il_formato_vecchio_sono_rossi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, "9\n", a_py=1)
+            self.assertIn("tools/a.py", solo_mac_elenco.problemi(r)[0])
+
+    def test_meno_righe_va_bene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, "2\ntools/a.py 2\ntools/via.py 4\n", a_py=1)
+            self.assertEqual(solo_mac_elenco.problemi(r), [])
+
+    def test_js_e_plist_esempio_contano(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, None, a_js=1, b_plist=1)
+            (r / "tools" / "c.plist.esempio").write_text("launchctl\n")
+            self.assertEqual(sorted(solo_mac_elenco.trova(r)), ["tools/a.js", "tools/c.plist.esempio"])
+
+    def test_tetto_piu_alto_di_sviluppo(self):
+        prima = "1\ntools/a.py 2\n"
+        for salvato, atteso in (("2\ntools/a.py 2\n", "tetto"), ("1\ntools/a.py 3\n", "tools/a.py"),
+                                ("1\ntools/b.py 1\n", "tools/b.py")):
+            with self.subTest(salvato=salvato):
+                self.assertIn(atteso, " ".join(solo_mac_elenco.peggiorati(salvato, prima)))
+        self.assertEqual(solo_mac_elenco.peggiorati("1\ntools/a.py 1\n", prima), [])
+
+    def test_sviluppo_nel_formato_vecchio_vale_per_i_vecchi_tipi_di_file(self):
+        nuovo = "2\ntools/a.py 2\ntools/c.plist.esempio 1\n"
+        self.assertEqual(solo_mac_elenco.peggiorati(nuovo, "1\n"), [])
+        for salvato in ("3\ntools/a.py 2\ntools/c.plist.esempio 1\n", "2\ntools/a.py 2\ntools/b.sh 1\n"):
+            with self.subTest(salvato=salvato):
+                self.assertTrue(solo_mac_elenco.peggiorati(salvato, "1\n"))
+
+    def test_il_comando_non_alza_mai_il_conto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, "1\ntools/a.py 1\n", a_py=2)
+            with contextlib.redirect_stdout(io.StringIO()) as detto:
+                self.assertEqual(solo_mac_elenco.main(r), 1)
+            self.assertIn("tools/a.py", detto.getvalue())
+            self.assertEqual((r / solo_mac_elenco.FILE_TETTO).read_text(), "1\ntools/a.py 1\n")
+
+    def test_il_comando_scrive_i_conti_quando_scendono(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, "2\ntools/a.py 3\ntools/via.py 1\n", a_py=2)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(solo_mac_elenco.main(r), 0)
+            self.assertEqual((r / solo_mac_elenco.FILE_TETTO).read_text(), "1\ntools/a.py 2\n")
+
+    def test_git_che_non_risponde(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(solo_mac_elenco.tetto_di_sviluppo(Path(tmp)))
+        with mock.patch.object(solo_mac_elenco, "lancia_git", side_effect=OSError):
+            self.assertIsNone(solo_mac_elenco.tetto_di_sviluppo(RADICE))
+
+    def test_i_conti_veri_non_crescono(self):
+        self.assertEqual(solo_mac_elenco.problemi(RADICE), [])
+
+    def test_i_conti_veri_non_superano_quelli_di_sviluppo(self):
+        prima = solo_mac_elenco.tetto_di_sviluppo(RADICE)
+        if prima is None:
+            self.skipTest("origin/sviluppo non si legge: confronto con sviluppo saltato")
+        salvato = (RADICE / solo_mac_elenco.FILE_TETTO).read_text()
+        self.assertEqual(solo_mac_elenco.peggiorati(salvato, prima), [])
+
+
 class TettoEAvvio(unittest.TestCase):
     def test_tetto_che_manca_o_non_si_legge_vale_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
