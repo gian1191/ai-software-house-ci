@@ -205,17 +205,14 @@ class NonParte(Base):
         self.github.richieste[0]["labels"] = [{"name": "giro-mac"}]
         self.fermo("etichetta giro-mac")
 
-    def test_main_della_copia_indietro(self):
+    def test_il_main_della_copia_indietro_non_ferma_ma_un_verde_a_meta_diventa_non_so(self):  # O23
         self.github.main_copia = "Stato di main (copia anonimizzata) 00000000"
-        with mock.patch.object(giri_da_soli, "giri_da_oracle", mock.Mock(spec=["NonPronto"], NonPronto=giri_da_oracle.NonPronto)):
-            self.fermo("il main della copia pubblica è indietro")
-
-    def test_con_l_ordine_o23_il_main_indietro_non_ferma(self):
-        self.github.main_copia = "Stato di main (copia anonimizzata) 00000000"
-        con_o23 = mock.Mock(spec=["NonPronto", "MainIndietro"], NonPronto=giri_da_oracle.NonPronto)
-        with mock.patch.object(giri_da_soli, "giri_da_oracle", con_o23):
-            self.gira()
+        self.gira()
         self.assertEqual(len(self.lanciati), 1)
+        self.github.giro(sonar=SONAR_PULITO.replace("100.0%", "97.0%"), quando=self.adesso + 1)
+        self.gira(dopo=MEZZORA)
+        self.assertIn("Giro: non so", self.github.commenti[1][0])
+        self.assertNotIn("verde della copia pubblica", self.github.commenti[1][0])
 
     def test_richieste_che_non_sono_lavori_delle_sessioni(self):
         self.github.richieste.clear()

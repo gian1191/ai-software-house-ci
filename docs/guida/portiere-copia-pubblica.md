@@ -170,8 +170,7 @@ scrive «non so», mai «verde».
 - ci sono già 3 giri insieme, contando quelli del Mac;
 - il lavoro cambia i controlli di GitHub (lo fa solo il Mac);
 - la richiesta ha l'etichetta `giro-mac` (la fa il Mac, così non si fa due volte);
-- su quel ramo sta già girando un giro;
-- la pagina principale della copia è indietro, finché Oracle non sa farne a meno (ordine O23).
+- su quel ramo sta già girando un giro.
 
 Se un giro non riesce a partire, dopo un'ora lo scrive sulla richiesta. Se il lavoro è in conflitto, o il portiere ci ha
 trovato un dato privato, lo scrive subito.

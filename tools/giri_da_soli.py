@@ -9,8 +9,8 @@ ne scavalca nessuna. A ogni giro:
 1. legge i giri lanciati da almeno mezz'ora, una volta, e scrive UN commento sulla richiesta (tools/esito_giro.py);
 2. se l'allarme tace, lancia i giri delle richieste aperte con un salvataggio nuovo.
 Non parte: con l'allarme acceso; con già 3 giri insieme; se il lavoro cambia .github/workflows; se la richiesta ha
-l'etichetta `giro-mac` (la fa il Mac); se su quel ramo sta già girando un giro; se il main della copia è indietro e
-`giri_da_oracle` non sa ancora farne a meno (ordine O23). Le richieste che arrivano da una copia di altri non si guardano.
+l'etichetta `giro-mac` (la fa il Mac); se su quel ramo sta già girando un giro. Con il main della copia indietro si parte lo
+stesso: ci pensa `giri_da_oracle` (ordine O23). Le richieste che arrivano da una copia di altri non si guardano.
 
 Quello che ha lanciato lo ricorda in `ai-software-house-giri.json`, nella cartella dei registri.
 """
@@ -225,9 +225,6 @@ def _fermo_per_tutti(giro: Giro) -> str | None:
             return f"allarme: {guaio}"
     except giri_da_oracle.NonPronto as errore:  # anche ReteMuta: se l'allarme non vede, non si manda niente
         return f"non riesco a guardare l'allarme: {errore}"
-    # O23: con quell'ordine in `giri_da_oracle` c'è MainIndietro e il giro sa andare avanti da solo, senza un verde sbagliato
-    if not hasattr(giri_da_oracle, "MainIndietro") and esito_giro.main_indietro(giro.esegui):
-        return "il main della copia pubblica è indietro: aspetto che il Mac lo aggiorni"
     return None
 
 
