@@ -972,3 +972,12 @@ docs/guida/02-come-si-usa.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L481, ordine G100)
+# 29/12/2026 · sessione L441, ordine B83 · Titolare il 29/12 alle 10:11, nel thread: «I tipi non devono dare rosso»
+tools/mutazioni_critici.py
+tools/pr_bozze_ferme.py
+# tools/revisore_testo.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+# tools/scarico_pacchetti.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+# tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+tools/mypy_tetto.txt
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/03-cosa-contiene.md
