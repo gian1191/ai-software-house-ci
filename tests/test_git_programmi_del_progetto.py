@@ -11,6 +11,8 @@ import io
 import itertools
 import os
 import re
+import shutil
+import socket
 import subprocess
 import threading
 from pathlib import Path
@@ -877,7 +879,8 @@ class QuestoComputerTest(ConUnaSpia):
     def test_un_indirizzo_che_torna_su_questo_computer_ferma(self):
         # Gli indirizzi finti con una chiocciola si scrivono a pezzi: interi, il controllo dei dati privati li prende per posta vera.
         sito, mio = "github.com", "mac-di-prova.local"
-        with mock.patch.object(project_config.socket, "gethostname", return_value="Mac-di-Prova.local"):
+        with mock.patch.object(project_config.socket, "gethostname", return_value="Mac-di-Prova.local"), \
+                mock.patch.object(project_config.socket, "getaddrinfo", side_effect=socket.gaierror("niente rete nelle prove")):
             for indirizzo in ("git@localhost:x/y", "ssh://io@127.0.0.1:22/x", "ssh://[::1]/x", "io@[::1]:x", "http://LOCALHOST./x",
                               "io@127.1:x", "http://0/x", "http://git.localhost/x", "http://[::ffff:127.0.0.1]:3/x", "http://[::]/x", "http://0.0.0.0/x", "mac-di-prova:x",
                               f"ssh://io@{mio}/x", "ssh://%6cocalhost/x", "http://x@%31%32%37" ".0.0.1/x", f"ssh://localhost%2F@{sito}/x",
@@ -892,3 +895,52 @@ class QuestoComputerTest(ConUnaSpia):
                 with self.subTest(indirizzo):
                     self.assertIsNone(project_config._perche_no("remote.origin.url", indirizzo, self.progetto, True))
         self.assertEqual([project_config._torna_qui(cartella) for cartella in ("../localhost", "file://localhost/x")], [False, False])
+
+    def test_conta_dove_porta_il_nome_e_non_come_e_scritto(self):
+        """G104: un computer ha più nomi di quello che dice lui. L'elenco dei nomi è finto; la presa sul numero è vera."""
+        arrivi = {"altro-nome.local": ["127.0.0.1"], "altro-nome": ["127.0.0.1"], "corto": ["192.0.2.1", "127.0.0.1"], "192.0.2.7": ["127.0.0.1"], "altrove.invalid": ["192.0.2.1"]}
+
+        def elenco(nome, porta, **_):
+            if nome not in arrivi:
+                raise socket.gaierror("non c'è")
+            return [(socket.AF_INET, socket.SOCK_DGRAM, 17, "", (numero, porta)) for numero in arrivi[nome]]
+
+        with mock.patch.object(project_config.socket, "gethostname", return_value="nome-dato-dalla-rete.invalid"), \
+                mock.patch.object(project_config.socket, "getaddrinfo", side_effect=elenco):
+            for posto, qui in (("Altro-Nome.local", True), ("Altro-Nome", True), ("corto", True), ("192.0.2.7", True), ("[::ffff:192.0.2.7]", True), ("%63orto", True),
+                               ("altrove.invalid", False), ("non-c-e.invalid", False), ("a%00b", False)):
+                with self.subTest(posto):
+                    self.assertIs(project_config._torna_qui(f"ssh://io@{posto}/x"), qui)
+                    motivo = project_config._perche_no("remote.origin.url", f"ssh://io@{posto}/x", self.progetto, True)
+                    self.assertEqual("questo computer" in (motivo or ""), qui)
+
+    def test_un_soprannome_di_titolare_vale_per_dove_porta(self):
+        """Un nome corto può portare qui per la rete di casa, e altrove per il foglio di ssh o di git di Titolare: vale il suo."""
+        def elenco(nome, porta, **_):
+            if nome in ("altrove.invalid", "github.com"):
+                raise socket.gaierror("niente rete nelle prove")
+            return [(socket.AF_INET, socket.SOCK_DGRAM, 17, "", ("127.0.0.1", porta))]  # una rete che a ogni altro nome risponde «qui»
+
+        ssh, foglio = self.base / "bin/ssh", self.base / "gitconfig"
+        foglio.write_text('[url "git@github.com:"]\n\tinsteadOf = gh:\n[url "ssh://io@tana/"]\n\tinsteadOf = https://specchio.invalid/\n',
+                          encoding="utf-8")
+        ssh.write_text('#!/bin/sh\n[ "$1 $2" = "-G --" ] || exit 9\ncase "$3" in\n*lontano) echo "hostname altrove.invalid";;\n'
+                       '*tana) echo "user x"; echo "hostname 127.0.0.1";;\nio@bivio) echo "hostname altrove.invalid";;\n*bivio) echo "hostname 127.0.0.1";;\n*rotto) echo "hostname altrove.invalid"; exit 1;;\n'
+                       '*) echo "hostname ${3#*@}";;\nesac\n', encoding="utf-8")
+        with mock.patch.object(project_config.socket, "getaddrinfo", side_effect=elenco), \
+                mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(foglio)}):
+            for indirizzo, qui in (("lontano:p", False), ("io@lontano:p", False), ("ssh://io@lontano/p", False), ("gh:p", False),
+                                   ("git@github.com:p", False), ("tana:p", True), ("ssh://tana/p", True), ("https://specchio.invalid/p", True),
+                                   ("altro:p", True), ("io@bivio:p", False), ("bivio:p", True), ("rotto:p", True), ("https://lontano/p", True), ("-oX=lontano:p", True)):
+                with self.subTest(indirizzo):
+                    self.assertIs(project_config._torna_qui(indirizzo), qui)
+            ssh.unlink()
+            with mock.patch.dict(os.environ, {"PATH": str(self.senza_ssh())}):
+                self.assertIs(project_config._torna_qui("lontano:p"), True)
+
+    def senza_ssh(self) -> Path:
+        """Una cartella di programmi con git e senza ssh."""
+        solo_git = self.base / "solo-git"
+        solo_git.mkdir()
+        (solo_git / "git").symlink_to(shutil.which("git") or "git")
+        return solo_git

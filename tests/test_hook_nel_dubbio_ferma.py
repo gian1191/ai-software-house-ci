@@ -19,7 +19,7 @@ import comune  # noqa: E402
 
 FERMANO = ("main_protetto", "revisione_land", "land_verde_pubblico", "dati_privati", "sonar_falsi_positivi")
 # G52: anche gli altri guardiani che nel dubbio fermano, se il loro file manca, fermano (tests/test_guardiano_rotto_ferma.py)
-FERMANO_SE_MANCA = (*FERMANO, "revisione_protetta", "cartella_condivisa", "comandi_distruttivi_hook")
+FERMANO_SE_MANCA = (*FERMANO, "revisione_protetta", "cartella_condivisa", "comandi_distruttivi_hook", "protezioni_accese")
 MANCA_FERMA = '[ -f "$f" ] || exit 2'
 MANCA_PASSA = '[ -f "$f" ] || exit 0'
 
