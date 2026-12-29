@@ -43,8 +43,8 @@ def _percorso(intestazione: str) -> str:
     """Il percorso del file da una riga 'diff --git a/x b/y' (il nome nuovo, dopo b/), già decodificato."""
     if trovato := TRA_VIRGOLETTE.search(intestazione):
         return _decodifica(trovato[1])
-    _, trovato, dopo = intestazione.rpartition(" b/")
-    return dopo.strip() if trovato else intestazione
+    _, segno, dopo = intestazione.rpartition(" b/")
+    return dopo.strip() if segno else intestazione
 
 
 def _avviso(pezzo: str, percorso: str) -> str | None:
