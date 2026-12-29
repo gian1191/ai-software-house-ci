@@ -49,7 +49,7 @@ OPZIONI_CHE_LANCIANO = re.compile(r"-c|--config-env|--exec|--upload-pack|--recei
 # (scheda del 29/12/2026 13:22, «Chiedimelo ogni volta»).
 # `tools.load_guard run … -- comando`: conta il comando dopo `--`, che deve essere anche lui una prova.
 MODULI_DI_PROVA = {"unittest", "pytest", "tools.prove_di_regola", "tools.sonar_copertura", "tools.giri_da_oracle"}
-CODA_PERMESSA = re.compile(r"\s*(?:2>&1\s*)?(?:\|\s*(?:tail|head)(?:\s+-n)?(?:\s+-?\d+)?\s*)?$")
+CODA_PERMESSA = re.compile(r"(?:tail|head)(?:\s+-n)?(?:\s+-?\d+)?")
 
 
 def _parole(comando):
@@ -103,13 +103,15 @@ def _una_prova(parole):
 
 def _semplice(comando):
     """Le parole di un comando solo, al massimo con `cd cartella &&` davanti e `2>&1 | tail -N` dietro; None se no."""
-    if re.search(r"\$\(|`|<\(|>\(|\$'|[<>]\s*[^&\s]", comando):
+    if re.search(r"\$\(|`|\$'|[<>]\s*[^&\s]", comando):
         return None
     testo = comando.strip()
     while (cd := re.match(r"cd\s+(\"[^\"$`\\]*\"|'[^']*'|[\w./~+-]+)\s*&&\s*", testo)):
         testo = testo[cd.end():]
-    coda = CODA_PERMESSA.search(testo)
-    testo = testo[:coda.start()] if coda else testo
+    prima, tubo, dopo = testo.rpartition("|")
+    if tubo and not prima.endswith("|") and CODA_PERMESSA.fullmatch(dopo.strip()):
+        testo = prima
+    testo = testo.rstrip().removesuffix("2>&1")
     try:
         return _parole(testo)
     except ValueError:  # un apice che non si chiude
