@@ -223,7 +223,9 @@ class Checklist:
         if not (isinstance(prima, list) and len(prima) == 2 and prima[0] == stato and isinstance(prima[1], (int, float))):
             self.attese[str(numero)] = [stato, self.adesso]
             return ""
-        return ", uguale da più di mezz'ora" if self.adesso - prima[1] > FERMO and "(VPS)" not in stato else ""
+        if "in corso (VPS)" in stato:  # una prova di unione dura anche un'ora: sta lavorando, non aspetta
+            return ""
+        return ", uguale da più di mezz'ora" if self.adesso - prima[1] > FERMO else ""
 
     def aperte(self) -> set[int]:
         richieste = giri_da_soli.aperte(self.esegui)

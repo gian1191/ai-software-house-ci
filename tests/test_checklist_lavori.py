@@ -146,6 +146,18 @@ class SoloSeCENovita(Base):
         self.assertEqual(len(self.mandate), 2)
         self.assertIn("✱ O1, richiesta 1 (provare): giro verde (GitHub), aspetta di entrare, uguale da più di mezz'ora", self.righe())
 
+    def test_fermo_si_dice_anche_con_una_prova_finita_o_in_fila_ma_non_mentre_gira(self):
+        self.richiesta()
+        self.mondo.giro()
+        for vps, attese in ((verdetto(), 1), (verdetto(esito="ROSSO"), 1), ("CODA 1\n", 1), ("CORRE 1\n", 0)):
+            with self.subTest(vps=vps):
+                self.mandate.clear()
+                self.mondo.vps = f"INIZIO\n{vps}FINE\n"
+                for _ in range(9):
+                    self.gira()
+                self.assertEqual(sum("uguale da più di mezz'ora" in testo for testo in self.mandate), attese)
+                self.assertEqual(len(self.mandate), 1 + attese)
+
     def test_un_non_so_in_mezzo_non_fa_ripartire_il_conto_e_una_richiesta_chiusa_si_dimentica(self):
         self.richiesta()
         self.mondo.giro()
