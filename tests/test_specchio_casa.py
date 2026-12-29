@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import allinea_copia, cerca_chiavi
 from tools import specchio_casa as sc
 
@@ -162,6 +163,8 @@ class Chiavi(Base):
             self.assertIn("chiave-vera", self.passo()[0])
         self.assertEqual(self.su_oracle(), [])
 
+    # I nomi veri dei fogli contano (sono quelli che lo specchio cerca), e nel recinto un nome da chiave non si legge (S35).
+    @serve_fuori_dal_recinto("chiavi")
     def test_ogni_foglio_delle_chiavi_del_mac_entra_nel_confronto(self):
         self.scrivi("runs/a.log", f"mi collego con {VERA}")
         for base, nome in ((self.mac, ".env"), (self.mac, "databases/.env"), (self.mac, "databases/freellmapi.env"),
@@ -173,6 +176,7 @@ class Chiavi(Base):
                     foglio.unlink()
         self.assertEqual(self.su_oracle(), [])
 
+    @serve_fuori_dal_recinto("chiavi")
     def test_se_un_foglio_delle_chiavi_non_si_legge_non_parte_niente(self):
         self.scrivi("runs/a.log", "niente")
         (self.mac / ".env").mkdir()  # c'è, ma non è un foglio che si legge
