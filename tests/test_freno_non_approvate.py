@@ -93,6 +93,7 @@ class ComandoTest(unittest.TestCase):
         cartella = tempfile.TemporaryDirectory()
         self.addCleanup(cartella.cleanup)
         self.base = Path(cartella.name)
+        self.enterContext(contextlib.chdir(self.base))  # come la fila: si lancia dalla cartella della casa
         self.stato = self.base / "runs" / "cotti-ordini" / "fila-stato.txt"
         self.stato.parent.mkdir(parents=True)
         self.via = self.base / "runs" / "freno-via-libera.txt"
@@ -130,6 +131,16 @@ class ComandoTest(unittest.TestCase):
             codice, fuori, errori = self.lancia(str(self.stato))
             self.assertEqual((codice, fuori), (0, ""))
             self.assertIn("il freno non può contare", errori)
+
+    def test_un_registro_fuori_dalla_cartella_non_si_apre(self):
+        self.scrivi(MALE, MALE, MALE)
+        with contextlib.chdir(self.via.parent / "cotti-ordini"):
+            self.assertIn("fila ferma", self.lancia("fila-stato.txt")[1])
+            fuori_cartella = self.base / "altro.txt"
+            fuori_cartella.write_text(self.stato.read_text(encoding="utf-8"), encoding="utf-8")
+            codice, fuori, errori = self.lancia(str(fuori_cartella))
+        self.assertEqual((codice, fuori), (0, ""))
+        self.assertIn("il freno non può contare", errori)
 
     def test_byte_rovinati_non_spengono_il_freno(self):
         self.scrivi(MALE, MALE, MALE)

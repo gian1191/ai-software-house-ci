@@ -6,7 +6,7 @@ Uso, da `fila-unica.sh` (nella cartella degli ordini, dentro `runs/`) prima di o
 - testo stampato: una riga se il freno è scattato, niente se la fila può andare. La fila guarda SOLO questo:
   copia la riga in `fila-ferma.txt` e riprova dopo 20 minuti;
 - codice d'uscita: 0 in tutti e due i casi (la fila non lo guarda), 2 se manca l'argomento;
-- registro vuoto o illeggibile: il freno non scatta e lo dice sul canale degli errori.
+- registro vuoto, illeggibile o fuori dalla cartella da cui si lancia: il freno non scatta e lo dice sul canale degli errori.
 
 La regola è la stessa di `controllo-casa.py`, che sta accanto alla fila: si contano le righe «finito» dopo l'ultimo
 RIPARTITO, tranne «non serve più» e «Servizi non pronti»; è andato male ogni esito senza ✅, anche vuoto.
@@ -20,6 +20,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from tools import percorso_sicuro
 from tools.fila_scadenze import data_della_riga
 from tools.ordine_da_eseguire import SERVIZI_NON_PRONTI
 
@@ -65,10 +66,10 @@ def leggi_via_libera(testo: str, adesso: datetime) -> datetime | None:
 
 
 def _leggi(percorso: Path) -> str:
-    """Il testo del file, vuoto se non si può leggere. I byte rovinati non fermano la lettura."""
+    """Il testo del file, vuoto se non si può leggere o se è fuori dalla cartella di lavoro. I byte rovinati non contano."""
     try:
-        return percorso.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        return percorso_sicuro.dentro(percorso).read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
         return ""
 
 
