@@ -29,7 +29,8 @@ class TestConfigurazioneHook(unittest.TestCase):
         # K05: solo i guardiani che proteggono fermano se il loro file manca (tests/test_hook_nel_dubbio_ferma.py)
         # G52: anche revisione_protetta, cartella_condivisa e comandi_distruttivi_hook (tests/test_guardiano_rotto_ferma.py)
         fermano = ("main_protetto", "revisione_land", "land_verde_pubblico", "dati_privati", "sonar_falsi_positivi",
-                   "revisione_protetta", "cartella_condivisa", "comandi_distruttivi_hook")
+                   "revisione_protetta", "cartella_condivisa", "comandi_distruttivi_hook",
+                   "protezioni_accese")  # 29/12: mai togliere una protezione
         for comando in self.comandi():
             nome = re.search(r"tools/hooks/(\w+)\.py", comando).group(1)
             self.assertIn("|| exit 2" if nome in fermano else "|| exit 0", comando)

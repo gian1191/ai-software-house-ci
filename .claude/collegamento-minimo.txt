@@ -953,8 +953,16 @@ docs/guida/avvio-servizi.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L439, ordine K98b)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 28/12/2026 · sessione L476, ordine O05c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/recinto.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
+# tools/recinto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L476, ordine O05c); riaperto e richiuso lo stesso giorno per le correzioni del controllore e di Sonar
+docs/guida/recinto.md
+docs/architettura/05-qualita-e-rilascio.md
 # 28/12/2026 · sessione L362, ordine G80d · Titolare il 28/12 alle 9:53, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
 # tools/hooks/main_protetto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L362, ordine G80d)
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+# 28/12/2026 · sessione L475, ordine G80f · Titolare il 28/12 alle 15:32, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L475, ordine G80f)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 28/12/2026 · sessione L474, ordine S34 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
@@ -964,3 +972,36 @@ docs/guida/prove-di-regola.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L478, ordine K99h)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 29/12/2026 · sessione L441, ordine G104 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/project_config.py il suo sì è del 29/12 (scheda nel thread, solo per questa riparazione)
+# tools/project_config.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine G104)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
+# 28/12/2026 · sessione L481, ordine G100 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
+# orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L481, ordine G100)
+# 29/12/2026 · sessione L441, ordine B83 · Titolare il 29/12 alle 10:11, nel thread: «I tipi non devono dare rosso»
+tools/mutazioni_critici.py
+tools/pr_bozze_ferme.py
+# tools/revisore_testo.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+# tools/scarico_pacchetti.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+# tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L441, ordine B83)
+tools/mypy_tetto.txt
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/03-cosa-contiene.md
+# .claude/settings.json · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# tools/hooks/settings.esempio.json · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# tools/hooks/protezioni_accese.py · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# .claude/collegamento-minimo.txt · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# 29/12/2026 · sessione L485, ordine O22 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per la chiave su Oracle il suo sì è del 29/12 (scheda nel thread)
+# tools/controlli_pubblici.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+tools/allinea_copia.py
+docs/architettura/controlli-pubblici.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
+# stesso lavoro (L485, O22): per i due file qui sotto il sì di Titolare è del 29/12 (scheda nel thread, solo per questo lavoro)
+# tools/sonar_copertura.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)

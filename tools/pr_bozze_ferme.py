@@ -21,7 +21,7 @@ FALLITI = ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED")
 def sonar_rosso(pr: dict, esegui=subprocess.run) -> bool:
     """Vero solo se almeno un controllo è fallito davvero; falso se nessun controllo ha finito o se la fonte non lo sa."""
     esiti = verde_ufficiale.esiti_pr(pr, esegui)
-    return bool(esiti) and any(str(e or "").upper() in FALLITI for e in esiti)
+    return any(str(e or "").upper() in FALLITI for e in esiti or ())
 
 
 def bozza_ferma(pr: dict, adesso: datetime | None = None, esegui=subprocess.run) -> str:

@@ -62,7 +62,7 @@ def _opzioni(testo: str) -> list[tuple[tuple[int, int], tuple[int, int]]]:
         albero = ast.parse(testo)
     except SyntaxError:
         return []
-    return [((v.lineno, v.col_offset), (v.end_lineno, v.end_col_offset))
+    return [((v.lineno, v.col_offset), (v.end_lineno or v.lineno, v.end_col_offset or v.col_offset))
             for nodo in ast.walk(albero) if isinstance(nodo, ast.Call)
             for v in (k.value for k in nodo.keywords if k.arg in OPZIONI)]
 
