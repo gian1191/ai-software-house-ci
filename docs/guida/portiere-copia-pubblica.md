@@ -136,7 +136,8 @@ momento si fermava. Adesso il giro parte lo stesso, e la pagina principale non l
 
 Il confronto si fa allora con una pagina un po' vecchia. Per non darti un verde sbagliato Oracle controlla due volte:
 
-- **prima di mandare** guarda che nessuna riga nuova del lavoro sembri già vecchia, e che le regole siano severe uguale;
+- **prima di mandare** guarda che nessuna riga nuova del lavoro sembri già vecchia, e che le regole siano severe uguale. Guarda anche
+  che i file escano identici a quelli del Mac: se qui manca una parola privata nuova, non parte niente;
 - **dopo un verde** guarda che Sonar non veda nessuna riga nuova senza prova e nessuna riga ripetuta.
 
 Se qualcosa non torna non dice «verde»: dice **«non so»**, spiega perché e aspetta il Mac, come faceva prima.

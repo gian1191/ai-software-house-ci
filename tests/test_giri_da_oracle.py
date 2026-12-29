@@ -381,7 +381,9 @@ class BancoOracle(Banco):
         registri.mkdir()
         allinea_copia.scrivi_json(registri / allinea_copia.STATO, {"giro": time.time()})
         for toppa in (mock.patch.object(gdo.sistema, "cartella_registri", return_value=registri), mock.patch.object(giro, "esegui", ricorda), mock.patch.object(giro, "avvisa"),
-                      mock.patch.object(gdo.Aiutante.__init__, "__defaults__", (self.github,))):
+                      mock.patch.object(gdo.Aiutante.__init__, "__defaults__", (self.github,)),
+                      # ogni volta un elenco nuovo, come quello vero: uno solo per tutti ricorderebbe le parole del Mac anche qui
+                      mock.patch.object(giro.scanner, "valori_del_mac", lambda privato: {})):
             toppa.start()
             self.addCleanup(toppa.stop)
 
@@ -571,11 +573,14 @@ class MainIndietroTest(BancoOracle):
     def test_verde_solo_se_vale_anche_per_il_main_vero(self):
         self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
         albero = self.lavoro({"b.py": "b = 1\n"})
-        casi = ((self.PULITI, 0, "VERDE"), (conti(), 0, "VERDE"),
+        casi = ((self.PULITI, 0, "VERDE"), (conti(new_lines=4, new_lines_to_cover=0, new_duplicated_lines=0), 0, "VERDE"),
+                (conti(), 2, "quante righe nuove"), (conti(new_lines=9, new_duplicated_lines=0), 2, "quante righe nuove"),
+                (conti(new_lines_to_cover=5, new_uncovered_lines=0), 2, "quante righe nuove"),
                 (conti(new_lines=9, new_lines_to_cover=5, new_uncovered_lines=1, new_duplicated_lines=0), 2, "senza una prova"),
                 (conti(new_lines=9, new_lines_to_cover=5, new_duplicated_lines=0), 2, "senza una prova"),
-                (conti(new_lines=9, new_uncovered_conditions=1, new_duplicated_lines=0), 2, "scelte nuove"),
-                (conti(new_lines=900, new_duplicated_lines=10), 2, "ripetute"), (conti(new_lines=9), 2, "ripetute"),
+                (conti(new_lines=9, new_lines_to_cover=0, new_uncovered_conditions=1, new_duplicated_lines=0), 2, "scelte nuove"),
+                (conti(new_lines=900, new_lines_to_cover=0, new_duplicated_lines=10), 2, "ripetute"),
+                (conti(new_lines=9, new_lines_to_cover=0), 2, "ripetute"),
                 ({"component": {"measures": [{"metric": "new_lines"}]}}, 2, "come mi aspetto"), ({}, 2, "come mi aspetto"),
                 (sonar_copertura.CoperturaNonLetta("muto"), 2, "come mi aspetto"))
         for risposta, atteso, frase in casi:
@@ -591,7 +596,7 @@ class MainIndietroTest(BancoOracle):
     def test_non_so_arriva_fermo_e_mai_verde_a_chi_lancia_i_giri(self):
         self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
         albero = self.lavoro({"b.py": "b = 1\n"})
-        with self.con_sonar(conti(new_lines=9, new_duplicated_lines=3)):
+        with self.con_sonar(conti(new_lines=9, new_lines_to_cover=0, new_duplicated_lines=3)):
             codice, detto = self.oracle(albero)
         lancia = mock.Mock(return_value=subprocess.CompletedProcess([], codice, stdout=detto, stderr=""))
         buono = mock.Mock(return_value="OK")
@@ -639,12 +644,39 @@ class MainIndietroTest(BancoOracle):
         self.promuovi({"a.py": "a = 1\n"}, {"a.py": f"a = '{VERA}'\n"})
         self.fermo_prima(self.lavoro({"b.py": "b = 1\n"}), "in «a.py» c'è una chiave vera del Mac")
 
+    def test_una_parola_privata_che_questa_macchina_non_conosce_ancora(self):
+        """Aggiunta sul Mac e non portata qui: da qui i file uscirebbero con la parola in chiaro. Vale con il main della copia vecchio o aggiornato."""
+        foglio = self.casa / giro.FILE_PAROLE
+        elenco = foglio.read_text(encoding="utf-8")
+        for indietro in (False, True):
+            with self.subTest(indietro=indietro):
+                self.scrivi_e_invia({"a.py": f"# Rosmarino {indietro}\n"})
+                foglio.write_text(elenco.rstrip("\n") + "\nRosmarino\tdato\n", encoding="utf-8")
+                self.allinea_main()
+                foglio.write_text(elenco, encoding="utf-8")
+                self.assertEqual(self.file_copia("main", "a.py"), f"# dato {indietro}")
+                (self.casa / "ultimo_sha.txt").unlink()  # quello è il foglio del Mac: questa macchina il main non l'ha ancora guardato
+                if indietro:
+                    self.scrivi_e_invia({"c.py": "c = 1\n"})
+                self.fermo_prima(self.lavoro({"b.py": f"# Rosmarino {indietro}\n"}), "elenco delle parole private")
+
+    def test_se_non_si_riesce_a_rifare_il_main_non_parte_niente(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        vero = gdo.workspace.lancia_git
+
+        def guasto(cartella, *parole, **altro):
+            return subprocess.CompletedProcess([], 1, b"", b"") if parole[0] == "write-tree" else vero(cartella, *parole, **altro)
+        with mock.patch.object(gdo.workspace, "lancia_git", guasto):
+            codice, detto = self.oracle(self.lavoro({"b.py": "b = 1\n"}))
+        self.assertEqual((codice, self.copia("casa/claude-x")), (1, ""))
+        self.assertIn("non riesco a rifare", detto)
+
     def test_un_main_della_copia_mai_visto(self):
         for firma in ("inizio", "Stato di main (copia anonimizzata) 01234567"):
             with self.subTest(firma=firma):
-                self.assertIn("non riconosco", gdo.perche_non_so(firma, ALBERO, {}) or "")
+                self.assertIn("non riconosco", gdo.perche_non_so(f"{ALBERO} {firma}", ALBERO, {}) or "")
         fuori = git(self.privato, "commit-tree", "-m", "mai entrato in main", "HEAD^{tree}")
-        self.assertIn("non riconosco", gdo.perche_non_so(f"Stato di main (copia anonimizzata) {fuori[:8]}", ALBERO, {}) or "")
+        self.assertIn("non riconosco", gdo.perche_non_so(f"{ALBERO} Stato di main (copia anonimizzata) {fuori[:8]}", ALBERO, {}) or "")
 
 
 class PortiereTest(unittest.TestCase):

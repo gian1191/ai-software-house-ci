@@ -36,6 +36,7 @@ import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -86,7 +87,7 @@ class ReteMuta(NonPronto):
 
 
 class MainIndietro(RuntimeError):
-    """Il main della copia è indietro. Il testo è la firma del suo ultimo salvataggio: dice a quale main vero è fermo."""
+    """Il main della copia non è quello di adesso. Il testo è «albero firma» del suo ultimo salvataggio: quali file ha e a quale main vero è fermo."""
 
 
 # --- i fogli sulla macchina ---------------------------------------------------------------------------------------
@@ -408,17 +409,36 @@ def _tetto(dove: str) -> float:
     return int(_del_progetto("cat-file", "blob", f"{dove}:{TETTO_DEI_TIPI}"))
 
 
-def perche_non_so(firma: str, albero: str, fagotto: dict) -> str | None:
+def _rifatto_qui(main: str) -> str:
+    """L'albero che uscirebbe da qui per quel main vero: deve essere quello che il Mac ha messo nella copia."""
+    with tempfile.TemporaryDirectory(prefix="pubblico-rifatto-") as tmp:
+        dove = Path(tmp, "albero")
+        dove.mkdir()
+        Path(tmp, "main.tar").write_bytes(_del_progetto("archive", main))
+        subprocess.run(["tar", "-xf", str(Path(tmp, "main.tar")), "-C", str(dove)], check=True, timeout=120)
+        pubblico_giro.anonimizza(str(dove))
+        for parole in (("init", "-q"), ("add", "-A", "-f"), ("write-tree",)):
+            r = workspace.lancia_git(dove, *parole, timeout=120)
+            if r.returncode:
+                raise NonPronto("non riesco a rifare qui il main della copia: non mando niente")
+        return r.stdout.decode().strip()
+
+
+def perche_non_so(salvataggio: str, albero: str, fagotto: dict) -> str | None:
     """Prima di mandare: None se il confronto con il main vecchio della copia è severo almeno quanto quello con il main vero.
 
     GitHub e Sonar guardano le righe nuove rispetto al main della copia. Se è vecchio contano anche quelle già promosse:
-    di più, quindi va bene. Non va bene se una riga nuova di questo lavoro lì sembra vecchia: nessuno la guarderebbe."""
-    trovato = MAIN_DEL_MAC.fullmatch(firma.strip())
+    di più, quindi va bene. Non va bene se una riga nuova di questo lavoro lì sembra vecchia: nessuno la guarderebbe.
+    E il main può essere diverso anche perché qui l'elenco delle parole private è vecchio: allora non deve uscire niente."""
+    copiato, _, firma = salvataggio.strip().partition(" ")
+    trovato = MAIN_DEL_MAC.fullmatch(firma)
     try:
         vecchio = _del_progetto("rev-parse", "--verify", f"{trovato[1]}^{{commit}}").decode().strip() if trovato else ""
         _del_progetto("merge-base", "--is-ancestor", vecchio, "origin/main")
     except NonPronto:
         return "non riconosco a quale main vero è fermo"
+    if _rifatto_qui(vecchio) != copiato:
+        return "gli stessi file qui escono diversi da come li ha mandati il Mac: forse l'elenco delle parole private di questa macchina è vecchio"
     if dove := con_una_chiave_vera(file_cambiati(albero, vecchio), fagotto):
         return f"in «{dove}» c'è una chiave vera del Mac"
     if _del_progetto("diff", "--name-only", vecchio, albero, "--", ".github/workflows"):
@@ -450,6 +470,8 @@ def righe_annacquate(commit: str, numero: int) -> tuple[int, str] | None:
             misure[misura["metric"]] = float(misura.get("value") or periodo["value"])
     except (sonar_copertura.CoperturaNonLetta, LookupError, TypeError, ValueError, AttributeError):
         return NON_SO, _non_so("Sonar non risponde come mi aspetto")
+    if not {"new_lines", "new_lines_to_cover"} <= misure.keys():  # le scelte no: chi misura la copertura qui non le conta
+        return NON_SO, _non_so("Sonar non dice quante righe nuove ha guardato")
     for male, tutte, nome in CONTI_DI_SONAR:
         if misure.get(male, misure.get(tutte, 0)):
             return NON_SO, _non_so(f"Sonar vede {nome}, e non si capisce se sono di questo lavoro")
@@ -457,7 +479,7 @@ def righe_annacquate(commit: str, numero: int) -> tuple[int, str] | None:
 
 
 def _non_so(motivo: str) -> str:
-    return f"non so dire se va bene: il main della copia pubblica è indietro, lo aggiorna solo il Mac, e {motivo}. Riprova quando il Mac è acceso"
+    return f"non so dire se va bene: il main della copia pubblica non è quello di adesso, lo aggiorna solo il Mac, e {motivo}. Riprova quando il Mac è acceso"
 
 
 # --- il giro ------------------------------------------------------------------------------------------------------
@@ -494,7 +516,7 @@ class Portiere:
 
     def _manda(self, comando: list[str], cwd, env) -> str:
         if comando[-1] == "HEAD:main":  # HEAD è il main nuovo appena preparato e resta qui: quello vero della copia è il suo genitore
-            raise MainIndietro(workspace.lancia_git(Path(cwd), "log", "-1", "--format=%s", "HEAD~1", timeout=120).stdout.decode("utf-8", "replace"))
+            raise MainIndietro(workspace.lancia_git(Path(cwd), "log", "-1", "--format=%T %s", "HEAD~1", timeout=120).stdout.decode("utf-8", "replace"))
         buono = INVIO_BUONO.fullmatch(comando[-1])
         if not buono:
             raise RuntimeError("da Oracle si scrive solo nei rami di prova della copia pubblica (casa/…)")
