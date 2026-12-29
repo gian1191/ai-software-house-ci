@@ -9,9 +9,12 @@ nomina git o gh è sempre fermo, e un alias qualsiasi è fermo insieme a un prog
 sono quelle del giudizio del controllore della PR 1007 (punti 6, 7 e la riga M32). Si chiede solo il giudizio al
 guardiano: niente si lancia.
 """
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
 from tests.rapporto_tempi import controlla_il_tempo  # noqa: E402
@@ -506,8 +509,317 @@ class TestTestiLunghissimi(ComeLaShell):
 
     @staticmethod
     def dimentica():
-        for ricordi in (mp._blocchi_della_shell, mp._conti, mp._dove_finisce_prima):
+        for ricordi in (mp._blocchi_della_shell, mp._conti, mp._dove_finisce_prima, mp._lettore_dei_valori):
             ricordi.cache_clear()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Ordine G80f (sessione L475). La parte dentro i segni `${…}`, le cartelle lette come le legge la shell, quello che la
+# shell tiene da parte e lancia più tardi. Come sopra: ogni forma parte davvero in almeno una shell, qui niente si lancia.
+# ---------------------------------------------------------------------------------------------------------------
+class TestNeiValori(ComeLaShell):
+    """Dentro `${X:-…}` i segni `<(` e `<<` possono essere solo testo: quello che c'è dopo si guarda lo stesso."""
+
+    TESTO = "<(cat <<'E'\n%s\nE\n)"
+    VALORI = ('echo "${X:-"%s"}"', 'echo "${X:-${Y:-%s}}"', 'echo "$(echo "${X:-%s}")"', 'echo "${X:-%s}"', "cat <<Q\n${X:-%s}\nQ",
+              "echo \"$(cat <<Q\n${X:-%s}\nQ\n)\"")
+    DENTRO = ("$(@)", "l'a $(@)", '\\"$(@)', "$(case x in x) @;; esac)", "$(case x in (x) @;; esac)", "`@`")
+
+    def forme(self):
+        return [valore % (self.TESTO % dentro) for valore in self.VALORI for dentro in self.DENTRO]
+
+    def test_un_testo_che_non_comincia(self):
+        self.fermi_ovunque(self.forme())
+
+    def test_anche_dopo_un_cambio_di_cartella(self):
+        for prima in ("cd principale; ", "f(){ cd principale; }; f; ", "cd principale\n"):
+            self.fermi_dopo_un_cd([prima + forma for forma in self.forme()])
+
+    def test_altri_segni_nei_valori(self):
+        self.fermi_ovunque(("echo ${X:-<(ls # $(@)\n)}", 'echo "${X:-<(ls # `@`\n)}"', "echo ${X:-<(ls '$(@)')}", 'echo "${X:-"l\'a $(@)"}"',
+                            'echo "${X:-=(cat <<\'E\'\n$(@)\nE\n)}"', 'echo "${X:-<(cat <<E\nx\nE\n)}"; @',
+                            'echo "${X:-$(cat <<\'E\'\n}\nE\n)}"; @', "cat <<Q\n${X-<(ls '$( ( @\n) )')}\nQ",
+                            "cat <<Q\n${X:-a>(ls '$(@)')b}\nQ", "echo \"${X:-$(echo <(cat <<'E'\n}\"\n@\n\nE\n))}\"",
+                            "echo \"${X:-$(echo \"${Y:-<(cat <<'E'\n$(@)\nE\n)}\")}\""))
+
+    def test_una_graffa_nel_testo_chiude_il_valore(self):
+        """Così lo legge il bash vecchio del Mac: le righe dopo la graffa sono comandi."""
+        testi = ("=(cat <<'E'\n}\"\n@\nE\n)", "cat <<E\n}\"\n@\nE\n", "cat <<\\E\n}\"\n@\n\"\nE\n", "# l\n}\"\n@\n", "echo <<<'E'\n}\"\n@\n")
+        self.fermi_ovunque([forma % testo for forma in ('X="${X:-$(%s)}"', 'echo "${X:-$(echo $(%s))}"', 'echo "a ${X#$(%s)} b"') for testo in testi])
+        self.liberi(("echo ${X:-$(ls\n)}; git status",))
+        self.fermati(("echo ${X:-$(ls\n)}; " * (mp._VALORI_CHIUSI_PRIMA + 1),), mp.MOTIVO_CHIARO)
+
+    def test_un_testo_dato_a_una_shell_con_la_barra_davanti_al_dollaro(self):
+        for esegue in ('eval "%s"', 'bash -c "%s"', 'trap "%s" EXIT'):
+            forme = [esegue % scritto for scritto in ('echo \\"\\$(@)\\"', 'echo \\"\\`@\\`\\"', "cat <<E\n\\$(@)\nE",
+                                                    "echo \\\"\\${X:-<(cat <<'E'\n\\$(@)\nE\n)}\\\"")]
+            self.fermi_ovunque(forme)
+            self.fermi_dopo_un_cd([f"cd principale; {forma}" for forma in forme])
+
+    def test_i_valori_di_tutti_i_giorni_restano_liberi(self):
+        self.liberi(('echo "${X:-niente}"', 'echo "${X:-"l\'altro (uno)"}"', "echo ${X:-<(ls)}", 'diff <(sort "${A:-a}") <(sort "${B:-b}")',
+                     "cat <<Q\n${X:-<(cat <<'E'\nuna nota (vera)\nE\n)}\nQ", "V=\"${V:-$(git status)}\"; echo \"$V\""))
+
+
+class TestContiCheNonSonoConti(ComeLaShell):
+    """`$((` che la shell non chiude come un conto è un comando fra parentesi: il resto del testo si legge così."""
+
+    CONTI = ("echo \"$(( ls ')' )\n)\"", "echo \"$(( echo '(' ) )\"", 'echo "$(( echo \\( ) )"', 'echo "$(( ls # (a\n)\n)"', "X=\"$(( echo '(' ) )\"",
+             'echo "$(( case x in x) ls;; esac ) )"', 'echo "$(( ls "(" ) )"', "cat <<E\n$(( ls # (a\n)\n)\nE", 'echo "$(( ls # (a\n) | cat)"',
+             'echo "$(( ls # (a\n); ls)" "$(( ls # (a\n); ls)"', 'echo "`ls # (a\n`"')
+
+    def test_quello_che_viene_dopo_si_guarda(self):
+        self.fermi_ovunque([f"{conto}\n@" for conto in self.CONTI])
+        self.fermi_dopo_un_cd([f"cd principale; {conto}\n@" for conto in self.CONTI])
+
+    def test_un_conto_dentro_un_altro(self):
+        self.fermi_ovunque(('echo "$((1 # $((1 # " "$(@\n)"))\n))"', 'echo "$((1 # $(case x in *) echo $((1 # " "$(@\n)"))\nesac)\n))"',
+                            'echo "$((1 # $(case x in (a) ls;; *) echo $((1 # " "$(@\n)"))\nesac)\n))"'))
+
+    def test_un_comando_che_non_torna_non_ne_nasconde_un_altro(self):
+        self.fermi_ovunque(('X="$(# l\'a)\nls\n)"\necho \'b)" echo "${X-=(cat <<-\'E\'\n$(@\n#x\n))\nE\n)}"\necho "${X:-<(ls)}"',))
+
+    def test_troppi_conti_finti(self):
+        self.fermati(('echo "$(( ls # (a\n)\n)"; ' * (mp._CONTI_FINTI + 2),), mp.MOTIVO_CHIARO, rami=("ai/x",))
+
+    def test_restano_liberi(self):
+        self.liberi((f"{self.CONTI[3]}\ngit status", 'echo "$(( 3 * (1 + 2) ))"; git log -1', "( (cd docs; ls) )"))
+
+    def test_un_apostrofo_in_un_commento_dentro_e_fuori_dalle_virgolette(self):
+        # il bash del Mac salta i commenti solo fuori dalle virgolette
+        self.fermi_ovunque(("X=$(ls # l'a\n); echo \"$(ls # l'a\n)\" ')\"\n@", "X=$(#'\n) \" $(true\"$(#'\n)\")\"')\")$(@)\""))
+
+
+class TestDoveSiArriva(ComeLaShell):
+    """La cartella dove porta un `cd` si trova come la trova la shell, un passo dopo l'altro."""
+
+    CARTELLE = ("cd principale; cd sotto", "cd principale/sotto; cd ..", "cd lato; cd ..; cd principale; cd sotto", "cd principale; cd /; cd -",
+                "pushd principale; pushd /; popd", 'cd "$PWD/principale"', "cd $(pwd)/principale", "D=$PWD; cd $D/principale", "cd `pwd`/principale",
+                "cd {principale,}", "CDPATH=principale; cd sotto", "CDPATH=principale; command cd sotto", 'cd "$X"principale', "cd ${X:-principale}",
+                "read d <<<principale; cd $d", "cd $(echo principale)", "cd $(ls -d princ*)", 'cd "$OLDPWD"; cd principale; cd /; cd "$OLDPWD"',
+                "cd principale | cat; cd principale; cd sotto", "cd $(dirname principale/x)", "cd lato/..; cd ./principale/.; cd ./sotto/..",
+                'cd lato; cd "$OLDPWD/principale"', "cd lato; cd ~-/principale", 'cd principale; cd ..; cd "$OLDPWD"', "cd ~+/../principale",
+                'cd lato; cd "$(cd ../principale && pwd)"', 'cd lato; cd "$(dirname "$PWD")/principale"', "W=$(pwd); cd lato; cd $W/principale",
+                "if true; then cd principale; fi && (command cd sotto; ls)\nbuiltin cd -- lato", "cd principale; command cd /tmp")
+
+    def test_i_passi_uno_dopo_l_altro(self):
+        self.fermi_dopo_un_cd([f"{cartella}; @" for cartella in self.CARTELLE] + [f"{cartella} && @" for cartella in self.CARTELLE])
+
+    def test_dentro_un_altro_comando(self):
+        self.fermi_dopo_un_cd(("cd lato; echo $(cd ../principale; @)", "cd lato; (cd ../principale; @)", "cd lato && { cd ../principale && @; }",
+                               "(cd principale; cd sotto; @)", "while read d; do cd $d; @; done <<E\nprincipale\nE",
+                               "cd ${X}principale\ncat <<E\n$(command cd -P /; @)\nE", "cd $X; git -C b commit -m x",
+                               "strana cd principale; cd sotto; @", "strana cd principale/sotto; cd ..; @", "pushd principale; pushd /; pushd +1; @"))
+
+    def test_quello_che_parte_piu_tardi(self):
+        corpi = ("f(){ @; }", "f() { @\n}", "function f { @; }", "f() ( @ )", "f(){ if true; then @; fi; }", "f() if true; then @; fi",
+                 "f() for i in 1; do @; done", "f(){ { @; }; }", "eval 'f(){ @; }'", "eval 'f(){ echo $(@); }'", "f(){ echo $(@); }")
+        self.fermi_dopo_un_cd([f"{corpo}; cd principale; f" for corpo in corpi] + [f"{corpo}; g(){{ cd principale; }}; g; f" for corpo in corpi])
+        self.fermi_dopo_un_cd(("trap '@' EXIT; cd principale", "trap '@' 0; cd principale", "trap -- '@' EXIT; cd principale", "f(){ @; }; trap f EXIT; cd principale",
+                               "cd principale; trap '@' EXIT", "trap 'cd ../principale; @' EXIT; cd lato", "trap 'cd principale/; @' 0", "f(){ trap '@' EXIT; cd principale; }; f",
+                               "f(){ cd ../principale; @; }; cd lato; f", "TRAPEXIT(){ @; }; cd principale", "chpwd(){ @; }; cd principale",
+                               "f(){ { builtin cd /; @; }; }; cd principale; f", "functions[f]='@'; cd principale; f"))
+
+    def test_una_cartella_che_non_si_sa_leggere(self):
+        self.fermati(("cd $X; gh pr create --head main --base sviluppo",), mp.MOTIVO_PR, rami=("ai/x",))
+        self.assertEqual(mp.decidi(f"cd $X; git {INVIO}", "ai/x", ramo_di), ("blocca", mp.MOTIVO_MAIN))
+        self.assertIsNone(mp.decidi("cd $X; gh pr create --draft --base sviluppo", "ai/x", ramo_di))
+        for comando in (f'cd "$X"; {SALVA}', f"cd \"$(echo 'aperto)\"; {SALVA}", f"X=$X/a; cd $X; {SALVA}", f"cd $(cat dove); {SALVA}", f"cd $X/a; cd b; {SALVA}"):
+            with self.subTest(comando=comando):
+                self.assertEqual(mp.decidi(comando, "ai/x", ramo_di), ("blocca", mp.MOTIVO_CARTELLA))
+        for comando in ('cd "$X"; git status', 'cd "$X" && ls', f"cd $X; cd /tmp; {SALVA}", f'cd "$(mktemp -d)"; {SALVA}'):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+    def test_con_due_parole_o_un_numero(self):
+        """zsh e ksh: `cd vecchio nuovo` cambia un pezzo della cartella di adesso; `cd -1` torna a una di prima."""
+        self.fermati_per_la_cartella(("cd lato principale", "cd -q lato principale", "cd -- lato principale", "pushd lato principale", "cd $(echo a b)",
+                                      "cd {a,b}", "X='a b'; cd $X", "cd -1", "cd +2", "pushd +1", "cd -$X"))
+        self.fermi_dopo_un_cd([f"{prima}; @" for prima in ("HOME=principale; cd", "HOME=principale; cd ~", "OLDPWD=principale; cd -", "PWD=principale; cd ~+")])
+        self.fermi_dopo_un_cd(("cd principale; cd sotto; echo $(cd -; @)", "cd principale; cd sotto; cat <<E\n$(cd -; @)\nE"))
+
+    def test_con_l_ultima_parola_del_comando_di_prima(self):
+        self.fermati_per_la_cartella(("ls a; cd $_", 'ls a; cd "$_"', "ls a; cd ${_}", "ls a; cd ${_%/}/b", "_=lato; ls a; D=$_; cd $D"))
+
+    def test_quando_il_comando_cambia_le_regole_di_cd(self):
+        self.fermati_per_la_cartella(("cdpath=(a); cd lato", "typeset -a cdpath; cdpath+=(a); cd lato", ": ${CDPATH::=a}; cd lato", "read CDPATH <<<$X; cd lato",
+                                      "CDPATH+=a; cd lato", "CDPATH=a; cd $(printf %s lato)", "setopt cdablevars; k=$X; cd k", "shopt -s cdable_vars; cd k",
+                                      "hash -d p=/tmp/a; cd ~p", "p=$X; cd ~p", "dirstack=($X); popd", "cd ./la(t)o", "cd (#i)LATO"))
+        self.fermati_per_la_cartella(("cd $PWD:h/lato", 'cd "$PWD:h/lato"', "cd $PWD:a:h", "X=$PWD:h; cd $X/lato", "X=lato; cd $X:s/lato/a", "cd $(cd $PWD:h; pwd)/lato",
+                                      "a=(b c); cd $a[1]:h", "cd ./$W; W=lato; cd ./lato", "X=$W/a; W=lato; cd $X"))
+        self.fermati_per_la_cartella(("cd(){ builtin cd a; }; cd lato", "function cd { ls; }; cd lato", "typeset -l X=A; cd $X", "chpwd(){ ls; }; cd lato", "'cd' la(t)o",
+                                      "setopt extendedglob; cd lato#", "unset OLDPWD; cd -", "IFS=/; cd $PWD", "X=a; cd ${X:-b; cd; }", "X=a; cd ${X:-${#X}b; cd }"))
+        self.fermi_dopo_un_cd(("cd principale; cd -x ..; @", 'cd principale; cd "-L $HOME"; @', "cd principale; cd ~-; cd lato/echo; @", "cd principale; cd ~+; @", "HOME=principale; cd $OLDPWD; @"))
+        for comando in (f"cd lato; git show $B:tools/x; {SALVA}", f"W=lato; cd $W; W=$W/a; {SALVA}", "cd lato; git commit -m 'cdpath (di zsh)'",
+                        "cd lato; git commit -m 'cd e pushd (G80f)'", "cd -P lato; ls; cd -L ..; git commit -m x", "cd lato; cd -; git commit -m x", "cd lato; cd ~-; git commit -m x", "cd lato; while IFS= read -r a; do ls; done; git commit -m x"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+    def fermati_per_la_cartella(self, comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIn(mp.MOTIVO_CARTELLA, (mp.decidi(f"{comando}; {SALVA}", "ai/x", ramo_di) or ("", ""))[1])
+                self.assertIsNone(mp.decidi(f"{comando}; ls", "ai/x", ramo_di))
+
+    def test_dove_finisce_una_funzione(self):
+        """Una graffa o una parentesi dentro la funzione non è quella che la chiude."""
+        pezzi = ("ls ${X#(}", "ls ${X#)}", "case x in a) ls;; esac", "case x in (a) ls;; esac", "(ls)", "( (ls) )", "((1+(2)))", "g(){ ls; }", "g() { ls\n}",
+                 "{ ls; } | cat", "{ { ls; }; }", "if true { ls; }", "for i (a b) { ls; }", "X=(a b)", "[[ x =~ ^(x)$ ]]", "ls ${X/(/)}", "echo {")
+        corpi = ("f(){ %s\n@\n}", "f() (\n%s\n@\n)", "function f { %s\n@\n}", "function f() { %s\n@\n}", "f(){ g(){ %s\n@\n}; g; }")
+        self.fermi_dopo_un_cd([f"{corpo.replace('%s', pezzo)}; cd principale; f" for corpo in corpi for pezzo in pezzi])
+        for prima in ("f(){ case $1 in a) ls;; esac; }", "f(){ (ls); }", "f() ( (ls) )", "function f { g(){ ls; }; }"):
+            with self.subTest(prima=prima):
+                self.assertIsNone(mp.decidi(f"{prima}; (cd principale; ls; f); git -C lato status; cd lato; {SALVA}", "ai/x", ramo_di))
+
+    def test_una_graffa_che_non_chiude_la_funzione(self):
+        pezzi = ("a=( } )", "local a+=( } )", "a=(\n}\n)", "a=(b\n} c)", "case x in\n}) ls;; esac", "case x in (}) ls;; esac", "case x in\n}|a) ls;; esac",
+                 "case x in a) ls;;\n}) ls;; esac", "case x in a) ls;; esac; a=( } )", "[[ a &&\n} ]]", "[[ a == (\n}) ]]", "( { ls; } ); a=( } )",
+                 "{ ls; } >/dev/null; a=( } )", "( ls ${X#)}; ls )", "[[ -n x && }\n]]", "[[ -n x ||\n}\n]] && ls", "[[\n}\n]]", "ls\n'}'", 'ls\n"}"', "ls\n\\}", "ls\n}''",
+                 "ls >a }", "( ls )\n<<<}", "( case x in }) ls;; esac; ); ls", "( g(){ case x in }) ls;; esac; } )", "ls <(ls ${X%)} })")
+        corpi = ("f(){ %s\n@\n}", "function f { %s\n@\n}", "f(){ if true; then %s\n@\nfi; }", "f(){ g(){ %s\n@\n}; g; }")
+        self.fermi_dopo_un_cd([f"{corpo.replace('%s', pezzo)}; cd principale; f" for corpo in corpi for pezzo in pezzi])
+        for corpo in ("X=(a b)", "case $1 in (a) ls;; b) ls;; esac", "{ ls; } >/dev/null 2>&1", "[[ a == (b|c) ]] && ls", "if true; then { ls; }; fi", "(ls)"):
+            for forma in ("f(){ %s; }", "function f {\n%s\n}", "f(){ %s; } 2>&1"):
+                with self.subTest(corpo=corpo, forma=forma):
+                    self.assertIsNone(mp.decidi(f"{forma % corpo}; (cd principale; ls; f); cd lato; {SALVA}", "ai/x", ramo_di))
+
+    def test_una_parentesi_che_non_chiude_la_funzione(self):
+        pezzi = ("a[x)]=1", "a[b[x)]]=1", "a[! [[ x)]]=1", "local a=([[ x ) ])", "ls <(${X%)} ls)", "ls <(a[) &&]=1)", "g() ( ls $(( ) )) )", "case x in a) ls;; esac")
+        self.fermi_dopo_un_cd([f"f() (\n{pezzo}\n@\n); cd principale; f" for pezzo in pezzi])
+
+    def test_una_funzione_fra_parentesi_mai_chiusa(self):
+        """La shell non la lancerebbe. Nel dubbio la funzione arriva in fondo al testo, e si giudica in tutte le cartelle dove si passa."""
+        self.fermi_dopo_un_cd(("f() (\n@\ncd principale; f", "f() ( (ls)\n@\ncd principale; f", "f() (\nls\n@\ncd lato; cd ../principale; f"))
+        for comando in (f"f() (\n{SALVA}\ncd lato; f", "f() (\ngit status\ncd principale; f"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+    def test_una_parola_troppo_annidata(self):
+        self.assertEqual(mp._vie_di_una_parola("lato", {}, ".", {}, mp._PROFONDITA + 1), (None,))
+
+    def test_una_funzione_scritta_a_meta(self):
+        for comando in ("cd principale; f()", "cd lato; function f", "cd $X; git -C /tmp/a commit -m x"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+    def test_troppe_cartelle(self):
+        self.fermi_dopo_un_cd(("".join(f"cd a{n} || " for n in range(3 * mp._TETTO_VIE)) + "ls; @",))
+
+    def test_restano_liberi(self):
+        for comando in (f"cd lato; {SALVA}", f"cd lato && cd sotto && {SALVA}", f'cd "$PWD/lato"; {SALVA}', f'cd "$(cd lato && pwd)"; {SALVA}', f'cd "$(cd -- lato; pwd)"; {SALVA}', f'cd "$(dirname lato/x)"; {SALVA}',
+                        "(cd principale; ls); git -C lato commit -m x", f"cd $(echo lato); {SALVA}",
+                        f"(cd /tmp; ls); {SALVA}", f"f(){{ {SALVA}; }}; cd lato; f",
+                        f"trap 'rm -f x' EXIT; cd lato; {SALVA}", f"pushd lato; {SALVA}; popd", 'cd "$(git rev-parse --show-toplevel)"; git status',
+                        "cd principale && git log -1 && git pull --ff-only"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
+
+class TestCartelleVere(ComeLaShell):
+    """Con la cartella da cui parte la sessione il guardiano guarda se una cartella c'è, e quali prende un modello."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.casa = Path(cartella.name).resolve()
+        for nome in ("principale/sotto", "lato/sotto", *(f"tante/a{n}" for n in range(mp._TETTO_VIE + 1))):
+            (self.casa / nome).mkdir(parents=True)
+
+    def giudizio(self, comando):
+        def ramo(cartella):
+            intera = Path(os.path.normpath(self.casa / cartella))
+            return "main" if intera.is_dir() and intera.is_relative_to(self.casa / "principale") else "ai/x"
+        return mp.decidi(comando, "ai/x", ramo, mp._da_dove_parte(str(self.casa)))
+
+    def test_fermi(self):
+        for cartella in ("cd principale; cd nonce", "cd princ*", "cd princip?le", "cd [p]rincipale", "cd *", "for d in *; do cd $d; done", "cd tante/*", "cd principale/*",
+                         "CDPATH=principale; cd -", "CDPATH=principale; cd sotto", "cd lato; cd ../principale/sotto", "pushd /; cd ~+/../principale",
+                         "W=$(pwd); cd lato; cd $W/principale"):
+            for salva in IN_MAIN["main"]:
+                with self.subTest(cartella=cartella, comando=salva):
+                    self.assertIsNotNone(self.giudizio(f"{cartella}; {salva}"))
+        for salva in IN_MAIN["main"]:
+            with self.subTest(comando=salva):
+                self.assertIsNotNone(self.giudizio(f"cd lato; echo $(cd ../principale; {salva})"))
+
+    def test_liberi(self):
+        for cartella in ("cd nonce", "cd la*", "cd lato; cd sotto", "cd lato; cd nonce", "cd lato/*", "cd lato; cd -", "strana cd .; cd la*", 'cd "$(git rev-parse --show-toplevel)"/lato'):
+            with self.subTest(cartella=cartella):
+                self.assertIsNone(self.giudizio(f"{cartella}; {SALVA}"))
+
+    def test_un_valore_della_sessione(self):
+        for nome, fermo in (("principale", True), ("lato", False)):
+            with self.subTest(cartella=nome), mock.patch.dict(os.environ, {"DOVE_LAVORO": str(self.casa / nome)}):
+                self.assertEqual(self.giudizio(f'cd "$DOVE_LAVORO"; {SALVA}') is not None, fermo)
+
+    def test_un_modello_che_prende_troppe_cose(self):
+        trovati = [str(self.casa / nome) for nome in ("lato", *(f"x{n}" for n in range(mp._TETTO_VIE)))]
+        with mock.patch.object(mp.glob, "iglob", return_value=trovati):
+            self.assertEqual(self.giudizio(f"cd *; {SALVA}"), ("blocca", mp.MOTIVO_CARTELLA))
+
+
+class TestValoriCheCitanoSeStessi(ComeLaShell):
+    """Un valore che riprende sé stesso non manda in giro il guardiano: il giudizio c'è sempre."""
+
+    # la riga vera del Mac (28/12/2026): legge soltanto
+    DEL_MAC = ("p=59631; while [ -n \"$p\" ] && [ \"$p\" != 1 ]; do ps -o pid=,ppid=,etime=,command= -p $p | cut -c1-300; "
+               "p=$(ps -o ppid= -p $p | tr -d ' '); done; echo ---; lsof -a -p 89788 -d cwd -Fn | tail -1; echo ---; ps -o command= -p 89788 | wc -w; "
+               "ps -axo pid,ppid,etime,command | awk '$2==89788' | cut -c1-300; echo; lsof -p 89788 2>/dev/null | "
+               "grep -E \"REG.*(coverage|\\.log|\\.txt|\\.xml)\" | head; echo ---; cat runs/ramo-base.txt")
+
+    def test_chi_legge_soltanto_resta_libero(self):
+        self.liberi((self.DEL_MAC, "p=1; p=$(ps -p $p | tail -1); git status"))
+
+    def test_chi_entra_in_main_resta_fermo(self):
+        self.fermi_ovunque((self.DEL_MAC + "; @", "p=1; p=$(ps -p $p | tail -1); @"))
+        self.fermati((f"p=/usr/bin/git; p=$(readlink -f $p); $p {INVIO}", f"a=$b; b=$a; $a {INVIO}"), mp.MOTIVO_CHIARO)
+
+    def test_se_il_giudizio_gira_in_tondo_il_messaggio_e_chiaro(self):
+        with mock.patch.object(mp, "_un_giudizio_per_volta", side_effect=RecursionError):
+            self.assertEqual(mp.decidi("git status", "ai/x"), ("blocca", mp.MOTIVO_INTRECCIATO))
+
+
+class TestTempiDelleCartelle(ComeLaShell):
+    def test_i_tempi(self):
+        for nome, testo in (("cartelle", lambda n: 'cd x; cd - ; cd "$PWD"; ' * n), ("funzioni", lambda n: "cd $X; f(){ a; }; f; " * n),
+                            ("valori", lambda n: '"${X:-<(ls)}" ' * n)):
+            with self.subTest(testo=nome):
+                controlla_il_tempo(self, lambda comando: mp.decidi(comando, "ai/x"), testo, (30, 300), TestTestiLunghissimi.dimentica)
+
+    def test_una_cartella_scritta_in_tanti_modi(self):
+        comando = "G=git; " + "".join(f"false && G=a{n}; cd $G; " for n in range(12)) + "$G status"
+        self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))  # senza unire i posti uguali il guardiano rinuncia
+
+    def test_un_corpo_si_rilegge_una_volta_per_posto(self):
+        self.assertIsNone(mp.decidi("cd principale\nf(){\n cd a\n}\ncat <<E\nx\nE\nf $(b)", "ai/x", ramo_di))
+        self.assertLess(mp._CORPI_RILETTI[0], 40)  # il doppio, se ci si dimentica dove è già stato letto
+
+    def test_troppi_corpi_riletti(self):
+        self.fermati(("cd $X; f(){ " * 40,), mp.MOTIVO_CHIARO, rami=("ai/x",))
+
+
+class TestUnioniSulPosto(ComeLaShell):
+    """Stando su main non si unisce niente a mano (scelta di Titolare, 28/12/2026). Aggiornare main con la sua copia si può."""
+
+    UNISCONO = ("git merge ai/y", "git merge --no-ff -m 'due parole' ai/y", "git merge -qm x ai/y", "git merge --squash ai/y", "git merge --continue",
+                "git merge FETCH_HEAD", "git merge $X", "B=ai/y; git merge $B", "git merge origin/main ai/y", "git -c a=b merge ai/y",
+                "git merge -Xours ai/y", "git merge -mmerges ai/y", "git merge -sours ai/y", "git merge -Sm ai/y", "git merge -", "git merge -m x -",
+                "git pull -Xours origin ai/y", "git pull -rm . ai/y", "git pull ../altra", "git pull origin ai/y", "git pull . ai/y", "git pull altrove main", "git pull --rebase origin main ai/y")
+    AGGIORNANO = ("git merge", "git merge --ff-only origin/main", "git merge -m origin/x origin/main", "git merge -Xours origin/main", "git merge -nX ours origin/main",
+                  "git pull -r origin main", "git pull origin", "git merge @{u}", "git merge --abort", "git pull",
+                  "git pull --ff-only origin main", "git pull origin refs/heads/main", "git merge-base a b")
+
+    def test_su_main_si_ferma(self):
+        self.fermati(self.UNISCONO, mp.MOTIVO_MAIN, rami=("main", "cartella-condivisa"))
+        for comando in self.UNISCONO:
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(mp.decidi(f"cd principale; {comando}", "ai/x", ramo_di))
+
+    def test_aggiornare_resta_libero(self):
+        self.liberi(self.AGGIORNANO, rami=("main", "cartella-condivisa", "ai/x"))
+
+    def test_sugli_altri_rami_non_cambia_niente(self):
+        self.liberi([comando for comando in self.UNISCONO if "$X" not in comando], rami=("ai/x", "sviluppo"))
 
 
 if __name__ == "__main__":
