@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # Aggiunge tools/hooks al path per importare il modulo
@@ -204,6 +205,55 @@ class TestConfineAttese(unittest.TestCase):
         self.assertIsNone(hook.decidi_attesa(hook.SOGLIA_CONTESTO, False))
         self.assertEqual(hook.decidi_attesa(hook.SOGLIA_CONTESTO + 1, False)[0], "blocca")
         self.assertIsNone(hook.decidi_attesa(hook.SOGLIA_CONTESTO + 1, True))
+
+
+
+class TestAvvisoDiConsegna(unittest.TestCase):
+    """Sessione lunga ma non ancora da bloccare: avvisa Claude di consegnare, non blocca."""
+
+    def evento(self, usage, cwd="/tmp"):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False, encoding="utf-8") as f:
+            f.write(json.dumps({"message": {"usage": usage}}) + "\n")
+        self.addCleanup(os.unlink, f.name)
+        return {"hook_event_name": "UserPromptSubmit", "transcript_path": f.name, "cwd": cwd}
+
+    def test_contesto_medio_avvisa_senza_bloccare(self):
+        azione, testo = hook.da_evento(self.evento({"cache_read_input_tokens": 150_000}))
+        self.assertEqual(azione, "consegna")
+        self.assertIn("biglietto di consegna", testo)
+        self.assertIn("40 righe", testo)
+        self.assertTrue(testo.index("Prima fai quello che ti è stato appena chiesto") < testo.index("biglietto"))
+
+    def test_totale_medio_avvisa(self):
+        self.assertEqual(hook.da_evento(self.evento({"output_tokens": 25_000_000, "input_tokens": 5}))[0], "consegna")
+
+    def test_proprio_sulla_soglia_tace(self):
+        self.assertIsNone(hook.da_evento(self.evento({"cache_read_input_tokens": hook.AVVISO_CONTESTO})))
+
+    def test_eccezione_tace(self):
+        self.assertIsNone(hook.decidi_avviso(30_000_000, 150_000, True, "/tmp"))
+
+    def test_oltre_il_blocco_vince_il_blocco(self):
+        self.assertEqual(hook.da_evento(self.evento({"cache_read_input_tokens": 300_000}))[0], "blocca")
+
+    def test_le_attese_non_ricevono_l_avviso(self):
+        e = self.evento({"cache_read_input_tokens": 150_000})
+        e.update(hook_event_name="PreToolUse", tool_name="Monitor")
+        self.assertIsNone(hook.da_evento(e))
+
+    def test_cartella_fuori_dal_cloud_e_work_biglietti(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(hook, "BIGLIETTI_CLOUD", os.path.join(tmp, "manca")), \
+                unittest.mock.patch.object(hook.comune, "git", lambda cwd, *a, **k: os.path.join(tmp, ".git") + "\n"):
+            self.assertEqual(hook.cartella_biglietti(tmp), os.path.join(tmp, "work", "biglietti"))
+
+    def test_risposta_porta_il_testo_a_claude(self):
+        codice, out, err = hook.comune.rispondi("UserPromptSubmit", ("consegna", "scrivi il biglietto"))
+        dati = json.loads(out)
+        self.assertEqual((codice, err), (0, ""))
+        self.assertEqual(dati["hookSpecificOutput"], {"hookEventName": "UserPromptSubmit",
+                                                      "additionalContext": "scrivi il biglietto"})
+        self.assertIn("systemMessage", dati)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 Qui sta anche la lettura dei programmi che ne lanciano un altro (`sudo`, `env`, …), usata da più guardiani.
 
 Ogni hook ha una funzione `da_evento(evento)` che ritorna None (via libera) oppure
-(azione, motivo) con azione 'blocca', 'chiedi' o 'avvisa'. Qui si trasforma in risposta.
+(azione, motivo) con azione 'blocca', 'chiedi', 'avvisa' o 'consegna' (nota per Claude, non blocca). Qui si trasforma in risposta.
 """
 import json
 import os
@@ -29,6 +29,11 @@ def rispondi(evento, risultato):
     azione, motivo = risultato
     if azione == "avvisa":
         return 0, json.dumps({"systemMessage": motivo}, ensure_ascii=False), ""
+    if azione == "consegna":
+        # Avviso che legge Claude (additionalContext) e una riga per chi guarda lo schermo. Non blocca niente.
+        risposta = {"systemMessage": "Sessione lunga: Claude prepara il biglietto di consegna.",
+                    "hookSpecificOutput": {"hookEventName": evento or "UserPromptSubmit", "additionalContext": motivo}}
+        return 0, json.dumps(risposta, ensure_ascii=False), ""
     if evento == "Stop":
         if azione == "blocca":
             return 0, json.dumps({"decision": "block", "reason": motivo}, ensure_ascii=False), ""
