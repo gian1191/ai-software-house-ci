@@ -277,6 +277,7 @@ DEFAULTS = {
         "enabled": True,       # riassunti delle sessioni passate su ChromaDB
         "url": os.getenv("CHROMA_URL", "http://localhost:8000"),
         "k": 3,
+        "lessons_k": 3,        # lezioni passate mostrate a un aiutante, per il progetto e per la casa
     },
     "skills": {
         "enabled": True,       # regole in Markdown da skills/ della house e del progetto
@@ -401,10 +402,24 @@ RAMO_NORMALE = re.compile(r"[A-Za-z0-9][A-Za-z0-9/._-]*")
 # In models.roles il progetto sceglie solo questi limiti: ogni altra voce finirebbe nella richiesta al modello così
 # com'è, e una («extra_body») può sostituire tutti i messaggi, regole comprese.
 LIMITI_DEL_PROGETTO = ("chain", "max_history", "max_chars", "max_tokens")
+# G100: i numeri che dicono quanto lavora un aiutante. Fino al sì il foglio di un progetto li può solo abbassare.
+NUMERI_DEL_LAVORO: dict[tuple, str] = {
+    ("workflow", "max_cycles"): "più giri di lavoro",
+    ("workflow", "auto_resume"): "più riprese da solo",
+    ("workflow", "recursion_limit"): "più passi in una sessione",
+    ("context", "max_files"): "più file da leggere",
+    ("context", "budget_chars"): "più codice da leggere",
+    ("context", "whole_file_chars"): "file interi più lunghi da leggere",
+    ("context", "radius_lines"): "più righe intorno a quelle cercate",
+    ("context", "max_reads"): "più letture in un giro",
+    ("images", "max_images"): "più immagini",
+    ("memory", "k"): "più ricordi da leggere",
+    ("memory", "lessons_k"): "più lezioni da leggere",
+}
 # G74d: voci che il foglio di un progetto cambia solo dopo il sì di Titolare (`--approva`): pubblicare, il nome che sceglie
 # i ricordi, i soldi, i controlli della casa, il simulatore (lavora fuori dal recinto) e il compito. Restano libere le
 # altre di Sonar: senza pubblicare non c'è una richiesta da giudicare, si legge e basta.
-COL_SI = {
+COL_SI: dict[tuple, str] = {
     ("github", "enabled"): "pubblicare su GitHub",
     ("workflow", "apply_patches"): "mandare le modifiche su GitHub",
     ("github", "repo"): "dove pubblicare",
@@ -414,7 +429,7 @@ COL_SI = {
     ("models", "chain"): "Claude fra i modelli",
     ("models", "vision_chain"): "Claude fra i modelli per le immagini",
     ("models", "router"): "Claude fra i modelli per le domande piccole",
-    ("models", "roles"): "Claude fra i modelli di un aiutante",
+    ("models", "roles"): "Claude fra i modelli di un aiutante, o limiti più alti",
     ("workflow", "pentest"): "l'attacco di prova",
     ("checks", "secrets"): "la ricerca delle chiavi",
     ("checks", "words"): "le parole riservate",
@@ -425,7 +440,11 @@ COL_SI = {
     ("mobile",): "il simulatore del telefono",
     ("workflow", "task"): "il compito scritto nel foglio",
     ("workflow", "mode"): "ricerca o sviluppo",
+    **NUMERI_DEL_LAVORO,
 }
+# G100: lo stesso per i limiti di un aiutante. Se la casa non ne scrive uno, o scrive zero, vale quello di model_gateway.
+LIMITI_DI_PARTENZA = {"max_history": model_gateway.MAX_HISTORY_MESSAGES, "max_chars": model_gateway.MAX_CHARS_PER_MESSAGE,
+                      "max_tokens": model_gateway.MAX_OUTPUT_TOKENS}
 CATENE = ("chain", "vision_chain", "cheap_chain")
 # Qui, senza il sì, si tolgono solo i modelli di Claude: gli altri sono gratuiti.
 CON_CLAUDE = (("models", "chain"), ("models", "vision_chain"), ("models", "router"), ("models", "roles"))
@@ -468,6 +487,29 @@ def _con_cartelle(abilita: dict, foglio: Any, cartella: Path) -> dict:
 def _solo_limiti(ruoli: dict) -> dict:
     return {ruolo: {voce: valore for voce, valore in limiti.items() if voce in LIMITI_DEL_PROGETTO}
             for ruolo, limiti in ruoli.items() if isinstance(limiti, dict)}
+
+
+def _in_meno(chiesto: Any, della_casa: Any, minimo: int = 0) -> bool:
+    """Vero se è un numero intero che non supera quello della casa. Sotto il minimo no: tagliando un elenco, un numero
+    negativo vuol dire «quasi tutto»."""
+    return type(chiesto) is int and isinstance(della_casa, (int, float)) and minimo <= chiesto <= della_casa
+
+
+def _solo_numeri_in_meno(foglio: dict, casa: dict) -> dict:
+    """Il foglio senza i numeri che farebbero lavorare di più gli aiutanti: lì resta la casa. È una copia, i due fogli
+    non si toccano."""
+    foglio = dict(foglio)
+    for sezione, voce in NUMERI_DEL_LAVORO:
+        scritta = foglio.get(sezione)
+        if isinstance(scritta, dict) and voce in scritta and not _in_meno(scritta[voce], _valore(casa, (sezione, voce))):
+            foglio[sezione] = {nome: valore for nome, valore in scritta.items() if nome != voce}
+    return foglio
+
+
+def _limiti_in_meno(ruolo: str, limiti: dict, casa: dict) -> dict:
+    """I limiti di un aiutante senza quelli più alti che nella casa. Zero non è «meno»: vale come non scritto."""
+    return {voce: valore for voce, valore in limiti.items() if voce not in LIMITI_DI_PARTENZA
+            or _in_meno(valore, _valore(casa, ("models", "roles", ruolo, voce)) or LIMITI_DI_PARTENZA[voce], minimo=1)}
 
 
 def _ramo_normale(ramo: Any) -> bool:
@@ -584,14 +626,17 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     Il foglio può averlo scritto chiunque. Quello che scrive per gli aiutanti si aggiunge soltanto, nel recinto; le
     abilità della casa restano tutte. Le voci di COL_SI contano solo se `approvato`: lo decide la casa con il suo
     ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque. Quello che spengono, o
-    restringono, vale anche prima (SPEGNIBILI).
+    restringono, vale anche prima (SPEGNIBILI), e così i numeri del lavoro più bassi (NUMERI_DEL_LAVORO).
     """
     config = _per_un_altro(config, cartella)
+    if not approvato:
+        foglio = _solo_numeri_in_meno(foglio, config)
     modelli = foglio.get("models")
     if isinstance(modelli, dict):
         ruoli = _solo_limiti(modelli["roles"]) if isinstance(modelli.get("roles"), dict) else {}
         if not approvato:
-            modelli, ruoli = _senza_claude(modelli), {ruolo: _senza_claude(limiti) for ruolo, limiti in ruoli.items()}
+            modelli = _senza_claude(modelli)
+            ruoli = {ruolo: _limiti_in_meno(ruolo, _senza_claude(limiti), config) for ruolo, limiti in ruoli.items()}
             if isinstance(modelli.get("router"), dict):
                 modelli["router"] = _senza_claude(modelli["router"])
         foglio = {**foglio, "models": {**modelli, **({"roles": ruoli} if "roles" in modelli else {})}}
@@ -602,7 +647,7 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     regole = [(percorso, lambda _: False) for percorso in SOLO_DELLA_CASA] + [*VALORI_NORMALI]
     mai = [percorso for percorso, va_bene in regole if _rimetti(nuovo, config, percorso, va_bene)]
     if not approvato:
-        for percorso in COL_SI.keys() - set(CON_CLAUDE):
+        for percorso in COL_SI.keys() - {*CON_CLAUDE, *NUMERI_DEL_LAVORO}:
             _rimetti(nuovo, config, percorso)
         noti = list(_valore(config, ("models", "roles")) or [])
         _togli_subito(nuovo, foglio, noti)
