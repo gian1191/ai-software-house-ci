@@ -69,13 +69,13 @@ class FuoriDalRecintoTest(unittest.TestCase):
                 "cd work/l485 && python3 -m tools.pubblico_giro --candidata ai/x 2>&1 | tail -20",
                 "cd 'work/una cartella' && .venv/bin/python -m tools.controlli_pubblici pr",
                 "python3 -m tools.controlli_pubblici pr | head -5",
+                "git commit -m 'prima riga\n\nseconda riga'",
         ):
             with self.subTest(comando=comando):
                 self.assertIsNone(bash(comando, fuori=True))
 
     def test_tutto_il_resto_resta_nel_recinto(self):
         for comando in (
-                "python3 -m tools.prove_di_regola",
                 "python3 -m tools.verde_per_unire",
                 "python3 -m tools.pubblico_giro; rm -rf x",
                 "git push && rm -rf ~",
@@ -90,7 +90,37 @@ class FuoriDalRecintoTest(unittest.TestCase):
                 "bash -c 'git push'",
                 "python3 -m tools.pubblico_giro 'non chiuso",
                 "LOAD_GUARD_OFF=1 git push",
+                "git push\nrm x",
+                "git fetch origin\npython3 -m tools.prove_di_regola",
+                "git push ;; rm x",
+                "git push # nota\nrm x",
                 "",
+        ):
+            with self.subTest(comando=comando):
+                self.assertEqual(bash(comando, fuori=True)[0], "blocca")
+
+    def test_le_prove_escono_solo_chiedendo_a_titolare(self):
+        for comando in (
+                "python3 -m unittest tests.test_git_sul_mac",
+                "cd work/x && .venv/bin/python -m unittest tests.test_recinto 2>&1 | tail -20",
+                "python3 -m tools.prove_di_regola",
+                "python3 -m tools.load_guard run suite -- python3 -m tools.sonar_copertura righe origin/sviluppo",
+                "python3 -m tools.giri_da_oracle sorveglia",
+                "pytest -q tests/test_x.py",
+        ):
+            with self.subTest(comando=comando):
+                risposta = bash(comando, fuori=True)
+                self.assertEqual(risposta[0], "chiedi")
+                self.assertIn("Titolare", risposta[1])
+
+    def test_le_prove_mescolate_ad_altro_restano_ferme(self):
+        for comando in (
+                "python3 -m tools.prove_di_regola\nrm x",
+                "python3 -m unittest x; rm -rf ~",
+                "python3 -m tools.load_guard run suite -- rm -rf ~",
+                "python3 -m tools.load_guard run suite",
+                "python3 -m unittest $(rm x)",
+                "LOAD_GUARD_OFF=1 python3 -m tools.prove_di_regola",
         ):
             with self.subTest(comando=comando):
                 self.assertEqual(bash(comando, fuori=True)[0], "blocca")

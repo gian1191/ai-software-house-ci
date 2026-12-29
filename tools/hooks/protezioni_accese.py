@@ -32,7 +32,7 @@ SPEGNE_CLAUDE = re.compile(r"disableAllHooks|bypassPermissions|dangerously-skip-
 CODA_SPENTA = re.compile(r"LOAD_GUARD_OFF[\"']?\]?\s*[=:]")
 RM_GUARD = re.compile(r"rm-guard")
 # Un PATH che comincia con una cartella dei programmi veri scavalca rm-guard e i programmi avvolti.
-CARTELLE_DI_SISTEMA = r"(?:/usr/local/bin|/usr/local/sbin|/usr/bin|/usr/sbin|/bin|/sbin|/opt/homebrew/bin)"
+CARTELLE_DI_SISTEMA = r"(?:/usr/local/bin|/usr/local/sbin|/usr/bin|/usr/sbin|/bin|/sbin|/opt/homebrew/bin)"  # solo-mac: ok (nome da riconoscere)
 PATH_DI_SISTEMA = re.compile(r"\bPATH\s*=\s*[\"']?" + CARTELLE_DI_SISTEMA + r"(?:/?[\"':;\s]|$)")
 # Un comando che nomina un foglio delle impostazioni di Claude e ci scrive sopra.
 IMPOSTAZIONI = re.compile(r"\.claude/settings[\w.-]*\.json|managed-settings\.json")
@@ -45,49 +45,87 @@ PROGRAMMI_GITHUB = {"git", "gh"}
 # tests/test_guardiani_import_protetti.py). Un modulo nuovo qui va prima protetto in tools/workspace.py.
 MODULI_GITHUB = {"tools.pubblico_giro", "tools.controlli_pubblici"}
 OPZIONI_CHE_LANCIANO = re.compile(r"-c|--config-env|--exec|--upload-pack|--receive-pack|alias$|extensions?$|ext$|!")
-SEPARATORI = {";", "&&", "||", "|", "&", "\n"}
+# Le prove che il Mac e Oracle a volte lanciano fuori dal recinto: escono solo con il sì di Titolare, ogni volta
+# (scheda del 29/12/2026 13:22, «Chiedimelo ogni volta»).
+# `tools.load_guard run … -- comando`: conta il comando dopo `--`, che deve essere anche lui una prova.
+MODULI_DI_PROVA = {"unittest", "pytest", "tools.prove_di_regola", "tools.sonar_copertura", "tools.giri_da_oracle"}
 CODA_PERMESSA = re.compile(r"\s*(?:2>&1\s*)?(?:\|\s*(?:tail|head)(?:\s+-n)?(?:\s+-?\d+)?\s*)?$")
 
 
 def _parole(comando):
-    lettore = shlex.shlex(comando, posix=True, punctuation_chars=";&|")
+    lettore = shlex.shlex(comando, posix=True, punctuation_chars=";&|\n")
+    lettore.whitespace = " \t\r"
     lettore.whitespace_split = True
     lettore.commenters = ""
     return list(lettore)
 
 
-def _solo_github(parole):
-    """True se le parole sono un solo comando GitHub (git, gh, o un modulo dei giri), dopo assegnazioni e lanciatori."""
+def _programma(parole):
+    """(nome, parole dopo) del solo comando scritto, dopo assegnazioni e lanciatori; None se ce n'è più di uno."""
     i = 0
     while i < len(parole):
         dopo = comune.passa_il_lanciatore(parole, i)
         if dopo is None:
             break
         i = dopo[0]
-    if i >= len(parole) or any(p in SEPARATORI for p in parole):
+    if i >= len(parole) or any(set(p) <= set(";&|\n") for p in parole if p):
+        return None
+    return os.path.basename(parole[i]), parole[i + 1:]
+
+
+def _modulo(nome, resto):
+    """Il modulo di `python -m modulo`, testo vuoto se non è così."""
+    return "".join(resto[1:2]) if re.fullmatch(r"python\d*(?:\.\d+)?", nome) and resto[:1] == ["-m"] else ""
+
+
+def _solo_github(parole):
+    """True se le parole sono un solo comando GitHub (git, gh, o un modulo dei giri), dopo assegnazioni e lanciatori."""
+    trovato = _programma(parole)
+    if trovato is None:
         return False
-    nome = os.path.basename(parole[i])
+    nome, resto = trovato
     if nome in PROGRAMMI_GITHUB:
         # git e gh possono lanciare altri programmi scritti nel comando (`git -c alias.x=!…`, `gh alias`): quelli no
-        return not any(OPZIONI_CHE_LANCIANO.match(p) for p in parole[i + 1:])
-    if re.fullmatch(r"python\d*(?:\.\d+)?", nome) and parole[i + 1:i + 2] == ["-m"]:
-        return "".join(parole[i + 2:i + 3]) in MODULI_GITHUB
-    return False
+        return not any(OPZIONI_CHE_LANCIANO.match(p) for p in resto)
+    return _modulo(nome, resto) in MODULI_GITHUB
 
 
-def fuori_recinto_permesso(comando):
-    """Un comando GitHub, al massimo con `cd cartella &&` davanti e `2>&1 | tail -N` dietro."""
-    if re.search(r"\$\(|`|<\(|>\(|\$'|[<>]\s*[^&\s]", comando):
+def _una_prova(parole):
+    """True se le parole sono una sola prova (unittest, pytest, prove di regola, misura, controlli di Oracle)."""
+    trovato = _programma(parole)
+    if trovato is None:
         return False
+    nome, resto = trovato
+    if _modulo(nome, resto) == "tools.load_guard" and "--" in resto:
+        return _una_prova(resto[resto.index("--") + 1:])
+    return nome == "pytest" or _modulo(nome, resto) in MODULI_DI_PROVA
+
+
+def _semplice(comando):
+    """Le parole di un comando solo, al massimo con `cd cartella &&` davanti e `2>&1 | tail -N` dietro; None se no."""
+    if re.search(r"\$\(|`|<\(|>\(|\$'|[<>]\s*[^&\s]", comando):
+        return None
     testo = comando.strip()
     while (cd := re.match(r"cd\s+(\"[^\"$`\\]*\"|'[^']*'|[\w./~+-]+)\s*&&\s*", testo)):
         testo = testo[cd.end():]
     coda = CODA_PERMESSA.search(testo)
     testo = testo[:coda.start()] if coda else testo
     try:
-        return _solo_github(_parole(testo))
+        return _parole(testo)
     except ValueError:  # un apice che non si chiude
-        return False
+        return None
+
+
+def fuori_recinto_permesso(comando):
+    """Un comando GitHub da solo."""
+    parole = _semplice(comando)
+    return parole is not None and _solo_github(parole)
+
+
+def fuori_recinto_da_chiedere(comando):
+    """Una prova da sola: esce dal recinto solo con il sì di Titolare, ogni volta."""
+    parole = _semplice(comando)
+    return parole is not None and _una_prova(parole)
 
 
 def decidi_comando(comando, fuori_dal_recinto=False):
@@ -100,7 +138,12 @@ def decidi_comando(comando, fuori_dal_recinto=False):
                 "lascia il PATH com'è.")
     if IMPOSTAZIONI.search(comando) and SCRIVE.search(comando):
         return ("blocca", MOTIVO + "Le impostazioni di Claude non si cambiano con un comando.")
-    if fuori_dal_recinto and not fuori_recinto_permesso(comando):
+    if fuori_dal_recinto and fuori_recinto_permesso(comando):
+        return None
+    if fuori_dal_recinto and fuori_recinto_da_chiedere(comando):
+        return ("chiedi", "Questa prova vuole uscire dal recinto. Titolare, la lasci uscire questa volta? (scelta del "
+                "29/12/2026: «chiedimelo ogni volta»)")
+    if fuori_dal_recinto:
         return ("blocca", MOTIVO + "Fuori dal recinto vanno solo i comandi che parlano con GitHub (git, gh, i giri "
                 "pubblici), da soli. Lancia questo comando dentro il recinto.")
     return None
