@@ -82,6 +82,8 @@ test_scarico_pacchetti.py: InstallazioneVeraSulMacTest (recinto)
 test_scarico_pacchetti.py: InstallazioneNpmVeraSulMacTest (recinto)
 test_scarico_pacchetti.py: InstallazionePyprojectVeraSulMacTest (recinto)
 test_sonar_copertura_ambiente.py: SoloIlTokenDiSonar.foglio_leggibile (chiavi)
+test_specchio_casa.py: Chiavi.test_ogni_foglio_delle_chiavi_del_mac_entra_nel_confronto (chiavi)
+test_specchio_casa.py: Chiavi.test_se_un_foglio_delle_chiavi_non_si_legge_non_parte_niente (chiavi)
 test_visual_office.py: OfficeSessionsTest.test_process_alive_rejects_reused_pid (ps)
 """.splitlines()
 

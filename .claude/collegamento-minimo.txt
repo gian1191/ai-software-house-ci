@@ -1003,5 +1003,10 @@ docs/guida/portiere-copia-pubblica.md
 # stesso lavoro (L485, O22): per i due file qui sotto il sì di Titolare è del 29/12 (scheda nel thread, solo per questo lavoro)
 # tools/sonar_copertura.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
 # tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# 29/12/2026 sessione L247, ordine C92. Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/freno_non_approvate.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/08-elenco-moduli.md
+docs/GUIDA_SEMPLICE.md
 # 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)
