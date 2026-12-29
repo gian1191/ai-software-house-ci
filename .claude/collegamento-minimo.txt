@@ -1010,3 +1010,7 @@ docs/architettura/08-elenco-moduli.md
 docs/GUIDA_SEMPLICE.md
 # 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)
+# 29/12/2026 · sessione L489, ordine O23 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L489, ordine O23)
+docs/architettura/controlli-pubblici.md
+docs/guida/portiere-copia-pubblica.md

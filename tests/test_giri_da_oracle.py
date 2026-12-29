@@ -364,7 +364,7 @@ class FagottoTest(Cartella):
             gdo.chiudi_i_rami(lambda *_, **__: SimpleNamespace(returncode=1, stdout="must be unique", stderr="HTTP 422"))
 
 
-class GiroVeroTest(Banco):
+class BancoOracle(Banco):
     """Il giro intero, con git vero: `Banco` è quello delle prove del portiere."""
 
     def setUp(self):
@@ -395,6 +395,8 @@ class GiroVeroTest(Banco):
         codice, detto = self.zitto(gdo.main, ["--candidata", albero, "--ramo", ramo, *altro], self.casa)
         return codice, detto
 
+
+class GiroVeroTest(BancoOracle):
     def test_la_copia_esce_uguale_a_quella_del_mac(self):
         self.allinea_main()
         testo = f"casa = '{CASA_MAC}/x'\nParolafinta\n"
@@ -495,6 +497,156 @@ class GiroVeroTest(Banco):
         self.assertEqual(self.copia("casa/claude-x"), git(self.privato, "rev-parse", "HEAD"))
 
 
+def conti(**misure) -> dict:
+    """La risposta di Sonar con le misure delle righe nuove della richiesta."""
+    return {"component": {"measures": [{"metric": nome, "periods": [{"index": 1, "value": str(valore)}]} for nome, valore in misure.items()]}}
+
+
+class MainIndietroTest(BancoOracle):
+    """O23: il Mac ha portato nella copia il main di prima; poi c'è stata una promozione e il Mac dorme."""
+
+    PULITI = conti(new_lines=9, new_lines_to_cover=5, new_uncovered_lines=0, new_duplicated_lines=0)
+
+    def promuovi(self, prima, promosso):
+        """`prima` è il main che la copia conosce, `promosso` quello vero di adesso. Dà il main della copia, che non deve muoversi."""
+        self.scrivi_e_invia(prima)
+        self.allinea_main()
+        self.scrivi_e_invia(promosso)
+        return self.copia("main")
+
+    def lavoro(self, file):
+        return self.scrivi_e_invia(file, ramo="lavoro")
+
+    def con_sonar(self, risposta, analizzato=True):
+        """Il giro della copia è verde; Sonar (finto) ha queste misure."""
+        self.gh.giri = [{"databaseId": 1, "status": "completed", "conclusion": "success", "url": "giro-1"}]
+
+        def chiedi(token, percorso, **parametri):
+            if percorso == "project_pull_requests/list":
+                commit = self.copia("casa/claude-x") if analizzato else SALVATAGGIO
+                return {"pullRequests": [{"key": "5", "commit": {"sha": commit}}]}
+            self.assertEqual((token, parametri["component"], str(parametri["pullRequest"])), ("", cp.PROGETTO, "5"))
+            if isinstance(risposta, Exception):
+                raise risposta
+            return risposta
+        return mock.patch.multiple(sonar_copertura, _chiedi=chiedi, carica_token=lambda: "")
+
+    def fermo_prima(self, albero, frase):
+        """Non parte niente: né il main né il ramo di prova. La risposta è «non so»."""
+        prima = self.copia("main")
+        codice, detto = self.oracle(albero)
+        self.assertEqual(codice, 1, detto)
+        self.assertIn("non so", detto)
+        self.assertIn(frase, detto)
+        self.assertNotIn("candidata:", detto)
+        self.assertEqual((self.copia("main"), self.copia("casa/claude-x")), (prima, ""))
+
+    def test_il_giro_parte_e_non_scrive_main(self):
+        main = self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        albero = self.lavoro({"b.py": "b = 1\n"})
+        codice, detto = self.oracle(albero)
+        self.assertEqual(codice, gdo.IN_ATTESA, detto)
+        self.assertEqual(self.copia("main"), main)
+        self.assertEqual((self.file_copia("casa/claude-x", "a.py"), self.file_copia("casa/claude-x", "b.py")), ("a = 2", "b = 1"))
+        inviati = [comando[-1] for comando, _ in self.ambienti if comando[:2] == ["git", "push"]]
+        self.assertEqual([invio.split(":")[1] for invio in inviati], ["refs/heads/casa/claude-x"])
+        self.assertEqual(list(json.loads((self.casa / gdo.REGISTRO).read_text(encoding="utf-8"))), [f"{RAMO} {self.copia('casa/claude-x')}"])
+        # il main non è stato mandato: il foglio che dice «già fatto» non lo deve credere
+        self.assertNotEqual(self.leggi("ultimo_sha.txt").strip(), git(self.privato, "rev-parse", "origin/main"))
+        # finito il giro il portiere torna quello di prima
+        self.assertNotIn("lambda", f"{giro.giro.__name__}{giro.rispondi.__name__}")
+
+    def test_i_file_mandati_sono_quelli_che_manderebbe_il_mac(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        albero = self.lavoro({"b.py": f"casa = '{CASA_MAC}/x'\nParolafinta\n"})
+        self.assertEqual(self.oracle(albero)[0], gdo.IN_ATTESA)
+        da_oracle = self.copia("casa/claude-x")
+        with mock.patch.object(giro, "CASA_UTENTE", CASA_MAC):
+            self.zitto(giro.candidata, albero, "casa/claude-x")
+        self.assertEqual(self.copia("casa/claude-x^{tree}"), git(self.tmp / "copia.git", "rev-parse", f"{da_oracle}^{{tree}}"))
+        # il Mac ha aggiornato main: il giro di Oracle non vale più e ne parte uno nuovo, sul main giusto
+        self.assertNotEqual(self.copia("casa/claude-x"), da_oracle)
+        git(self.tmp / "copia.git", "merge-base", "--is-ancestor", "main", "casa/claude-x")
+
+    def test_verde_solo_se_vale_anche_per_il_main_vero(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        albero = self.lavoro({"b.py": "b = 1\n"})
+        casi = ((self.PULITI, 0, "VERDE"), (conti(), 0, "VERDE"),
+                (conti(new_lines=9, new_lines_to_cover=5, new_uncovered_lines=1, new_duplicated_lines=0), 2, "senza una prova"),
+                (conti(new_lines=9, new_lines_to_cover=5, new_duplicated_lines=0), 2, "senza una prova"),
+                (conti(new_lines=9, new_uncovered_conditions=1, new_duplicated_lines=0), 2, "scelte nuove"),
+                (conti(new_lines=900, new_duplicated_lines=10), 2, "ripetute"), (conti(new_lines=9), 2, "ripetute"),
+                ({"component": {"measures": [{"metric": "new_lines"}]}}, 2, "come mi aspetto"), ({}, 2, "come mi aspetto"),
+                (sonar_copertura.CoperturaNonLetta("muto"), 2, "come mi aspetto"))
+        for risposta, atteso, frase in casi:
+            with self.subTest(frase=frase, risposta=risposta), self.con_sonar(risposta):
+                codice, detto = self.oracle(albero)
+                self.assertEqual(codice, atteso, detto)
+                self.assertIn(frase, detto)
+                self.assertEqual("non so" in detto, atteso == 2)
+        with self.con_sonar(self.PULITI, analizzato=False):
+            codice, detto = self.oracle(albero)
+        self.assertEqual(codice, gdo.IN_ATTESA, detto)
+
+    def test_non_so_arriva_fermo_e_mai_verde_a_chi_lancia_i_giri(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        albero = self.lavoro({"b.py": "b = 1\n"})
+        with self.con_sonar(conti(new_lines=9, new_duplicated_lines=3)):
+            codice, detto = self.oracle(albero)
+        lancia = mock.Mock(return_value=subprocess.CompletedProcess([], codice, stdout=detto, stderr=""))
+        buono = mock.Mock(return_value="OK")
+        with mock.patch.object(promozione_pubblica, "SCRIPT", self.tmp / "manca"), mock.patch.object(gdo, "pronto", return_value=True):
+            esito = cp.esame(albero, "casa/claude-x", lancia, gate=buono)
+        self.assertEqual(esito.stato, cp.FERMO)
+        self.assertIn("non so", esito.motivo)
+        buono.assert_not_called()
+
+    def test_un_rosso_resta_rosso(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": "a = 2\n"})
+        albero = self.lavoro({"b.py": "b = 1\n"})
+        self.gh.giri = [{"databaseId": 1, "status": "completed", "conclusion": "failure", "url": "giro-1"}]
+        codice, detto = self.oracle(albero)
+        self.assertEqual(codice, 1)
+        self.assertIn("ROSSO", detto)
+
+    def test_con_il_main_a_posto_sonar_non_si_riguarda(self):
+        self.allinea_main()
+        albero = self.lavoro({"b.py": "b = 1\n"})
+        with self.con_sonar(AssertionError("non va chiesto")):
+            self.assertEqual(self.oracle(albero)[0], 0)
+
+    def test_una_riga_che_torna_com_era_prima_della_promozione(self):
+        """Il main vecchio ce l'ha già: GitHub e Sonar non la guarderebbero, ma per il main vero è nuova."""
+        self.promuovi({"a.py": "a = 1\nb = 1\n"}, {"a.py": "a = 2\nb = 1\n"})
+        self.fermo_prima(self.lavoro({"a.py": "a = 1\nb = 1\n"}), "sembrano vecchie e nessuno le guarderebbe (a.py)")
+
+    def test_un_file_della_promozione_cambiato_ancora_va_bene(self):
+        self.promuovi({"a.py": "a = 1\nb = 1\n"}, {"a.py": "a = 2\nb = 1\n"})
+        codice, detto = self.oracle(self.lavoro({"a.py": "a = 2\nb = 3\n"}))
+        self.assertEqual(codice, gdo.IN_ATTESA, detto)
+
+    def test_il_tetto_dei_tipi_e_quello_del_main_vero(self):
+        self.promuovi({gdo.TETTO_DEI_TIPI: "9\n"}, {gdo.TETTO_DEI_TIPI: "3\n"})
+        self.fermo_prima(self.lavoro({gdo.TETTO_DEI_TIPI: "5\n"}), "più errori di tipo")
+        codice, detto = self.oracle(self.lavoro({gdo.TETTO_DEI_TIPI: "3\n"}))
+        self.assertEqual(codice, gdo.IN_ATTESA, detto)
+
+    def test_i_controlli_di_github_cambiati_li_manda_solo_il_mac(self):
+        self.promuovi({"a.py": "a = 1\n"}, {".github/workflows/ci.yml": "name: CI\n"})
+        self.fermo_prima(self.lavoro({"b.py": "b = 1\n"}), "i controlli di GitHub")
+
+    def test_una_chiave_vera_arrivata_con_la_promozione(self):
+        self.promuovi({"a.py": "a = 1\n"}, {"a.py": f"a = '{VERA}'\n"})
+        self.fermo_prima(self.lavoro({"b.py": "b = 1\n"}), "in «a.py» c'è una chiave vera del Mac")
+
+    def test_un_main_della_copia_mai_visto(self):
+        for firma in ("inizio", "Stato di main (copia anonimizzata) 01234567"):
+            with self.subTest(firma=firma):
+                self.assertIn("non riconosco", gdo.perche_non_so(firma, ALBERO, {}) or "")
+        fuori = git(self.privato, "commit-tree", "-m", "mai entrato in main", "HEAD^{tree}")
+        self.assertIn("non riconosco", gdo.perche_non_so(f"Stato di main (copia anonimizzata) {fuori[:8]}", ALBERO, {}) or "")
+
+
 class PortiereTest(unittest.TestCase):
     def test_un_errore_non_porta_mai_il_permesso(self):
         invio = ["git", "push", "origin", f"{ALBERO}:refs/heads/casa/x"]
@@ -505,6 +657,14 @@ class PortiereTest(unittest.TestCase):
                 portiere(invio)
             self.assertNotIn(PERMESSO, str(visto.exception))
             self.assertEqual(portiere.superato, superato)
+
+    def test_fuori_dai_rami_di_prova_non_parte_niente(self):
+        portiere = gdo.Portiere(PERMESSO, mock.Mock(), mock.Mock())
+        for dove in ("HEAD:main", f"{ALBERO}:refs/heads/main", f"{ALBERO}:refs/heads/sviluppo", "HEAD:refs/heads/casa/x"):
+            with self.subTest(dove=dove), tempfile.TemporaryDirectory() as d, self.assertRaises(RuntimeError):
+                portiere(["git", "push", "--quiet", "origin", dove], cwd=d)
+        portiere.lancia.assert_not_called()
+        portiere.segna.assert_not_called()
 
     def test_github_usa_questo_permesso_e_non_quella_gia_salvata(self):
         with tempfile.TemporaryDirectory() as d:

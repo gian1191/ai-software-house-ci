@@ -10,6 +10,10 @@ Il giro è lo stesso del Mac (tools/pubblico_giro.py): qui ci sono solo le cose 
    con il registro di quelle fatte qui. Se ce n'è una che non è nostra l'aiutante viene smontato: da lì la sua chiave non
    apre più niente, e rimontarlo può farlo solo Titolare.
 
+Il `main` della copia lo aggiorna solo il Mac. Se è rimasto indietro (subito dopo una promozione) il giro parte lo stesso,
+senza scriverlo: prima e dopo si guarda se il confronto con quel main vecchio può dare un verde sbagliato (O23,
+`perche_non_so` e `righe_annacquate`). Se può, la risposta è «non so», mai «verde».
+
 Tutto sta nella cartella del portiere (~/.house-notify/pubblico-giro): fuori dal progetto, chiusa agli altri utenti
 (600), mai aperta dal recinto, mai toccata dallo specchio. Il permesso di un'ora va solo ai comandi che parlano con la
 copia pubblica, nel loro ambiente: mai nella riga di comando, mai nei registri. A fine giro si butta.
@@ -40,7 +44,7 @@ from typing import Any
 import jwt
 import requests
 
-from tools import notifica_mac, pubblico_giro, ramo_base, sistema, workspace
+from tools import copertura_righe_nuove, notifica_mac, pubblico_giro, ramo_base, riferimento_git, sistema, workspace
 from tools import pubblico_scanner as scanner
 
 CHIAVE = "aiutante.pem"
@@ -61,6 +65,13 @@ PAGINA_AIUTANTI = "https://github.com/settings/apps"
 INVIO_BUONO = re.compile(r"([0-9a-f]{40,64}):(refs/heads/casa/[A-Za-z0-9][A-Za-z0-9._-]*)")
 MINIMO_IMPRONTA = 16  # una password corta si potrebbe indovinare partendo dalla sua impronta: quella resta sul Mac
 IN_ATTESA = 3  # stesso codice di tools.promozione_pubblica.IN_ATTESA
+NON_SO = 2  # per tools/controlli_pubblici.py è «fermo»: né verde né rosso
+MAIN_DEL_MAC = re.compile(r"Stato di main \(copia anonimizzata\) ([0-9a-f]{8})")  # così lo firma tools/pubblico_giro.py
+TETTO_DEI_TIPI = "tools/mypy_tetto.txt"
+CONTI_DI_SONAR = (  # (quante righe non vanno bene, su quante, come si dicono): senza il primo numero vale il secondo, nel dubbio non va
+    ("new_uncovered_lines", "new_lines_to_cover", "righe nuove senza una prova"),
+    ("new_uncovered_conditions", "new_conditions_to_cover", "scelte nuove senza una prova"),
+    ("new_duplicated_lines", "new_lines", "righe nuove ripetute"))
 MEMORIA = 30 * 86400  # secondi: l'allarme guarda una settimana, il registro ne ricorda di più
 FERMO = 3600  # secondi: oltre un'ora senza un controllo della macchina, l'allarme non è acceso
 LENTEZZA = 15 * 60  # secondi che si lasciano a GitHub per scrivere una nostra scrittura nella sua storia
@@ -72,6 +83,10 @@ class NonPronto(RuntimeError):
 
 class ReteMuta(NonPronto):
     """GitHub non risponde: non vuol dire né bene né male."""
+
+
+class MainIndietro(RuntimeError):
+    """Il main della copia è indietro. Il testo è la firma del suo ultimo salvataggio: dice a quale main vero è fermo."""
 
 
 # --- i fogli sulla macchina ---------------------------------------------------------------------------------------
@@ -366,16 +381,83 @@ def con_una_chiave_vera(file: Iterable[tuple[str, bytes]], fagotto: dict) -> str
     return None
 
 
-def file_cambiati(albero: str) -> Iterator[tuple[str, bytes]]:
-    """I file dell'albero diversi da main: quelli di main sono già passati dal Mac."""
-    def git(*parole: str) -> bytes:
-        r = workspace.lancia_git(Path(pubblico_giro.PRIVATO), *parole, timeout=120)
-        if r.returncode:
-            raise NonPronto("non riesco a leggere i file di questo lavoro: non mando niente")
-        return r.stdout
+def _del_progetto(*parole: str) -> bytes:
+    r = workspace.lancia_git(Path(pubblico_giro.PRIVATO), *parole, timeout=120)
+    if r.returncode:
+        raise NonPronto("non riesco a leggere i file di questo lavoro: non mando niente")
+    return r.stdout
 
-    for nome in filter(None, git("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", "origin/main", albero).split(b"\0")):
-        yield os.fsdecode(nome), git("cat-file", "blob", f"{albero}:{os.fsdecode(nome)}")
+
+def file_cambiati(albero: str, main: str = "origin/main") -> Iterator[tuple[str, bytes]]:
+    """I file dell'albero diversi da main: quelli di main sono già passati dal Mac."""
+    for nome in filter(None, _del_progetto("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", main, albero).split(b"\0")):
+        yield os.fsdecode(nome), _del_progetto("cat-file", "blob", f"{albero}:{os.fsdecode(nome)}")
+
+
+# --- il main della copia è indietro (O23) -------------------------------------------------------------------------
+
+def _righe_nuove(main: str, albero: str) -> dict[str, set[int]]:
+    diff = _del_progetto(*riferimento_git.diff_testo("-U0", main, albero))
+    return copertura_righe_nuove.righe_nuove(diff.decode("utf-8", "replace"))
+
+
+def _tetto(dove: str) -> float:
+    """Quanti errori di tipo sono ammessi in quel punto; senza il foglio non c'è un limite."""
+    if not _del_progetto("ls-tree", "--name-only", dove, "--", TETTO_DEI_TIPI):
+        return float("inf")
+    return int(_del_progetto("cat-file", "blob", f"{dove}:{TETTO_DEI_TIPI}"))
+
+
+def perche_non_so(firma: str, albero: str, fagotto: dict) -> str | None:
+    """Prima di mandare: None se il confronto con il main vecchio della copia è severo almeno quanto quello con il main vero.
+
+    GitHub e Sonar guardano le righe nuove rispetto al main della copia. Se è vecchio contano anche quelle già promosse:
+    di più, quindi va bene. Non va bene se una riga nuova di questo lavoro lì sembra vecchia: nessuno la guarderebbe."""
+    trovato = MAIN_DEL_MAC.fullmatch(firma.strip())
+    try:
+        vecchio = _del_progetto("rev-parse", "--verify", f"{trovato[1]}^{{commit}}").decode().strip() if trovato else ""
+        _del_progetto("merge-base", "--is-ancestor", vecchio, "origin/main")
+    except NonPronto:
+        return "non riconosco a quale main vero è fermo"
+    if dove := con_una_chiave_vera(file_cambiati(albero, vecchio), fagotto):
+        return f"in «{dove}» c'è una chiave vera del Mac"
+    if _del_progetto("diff", "--name-only", vecchio, albero, "--", ".github/workflows"):
+        return "nel frattempo sono cambiati i controlli di GitHub, che può mandare solo il Mac"
+    viste = _righe_nuove(vecchio, albero)
+    if nascoste := sorted(nome for nome, righe in _righe_nuove("origin/main", albero).items() if not righe <= viste.get(nome, set())):
+        return f"alcune righe nuove di questo lavoro lì sembrano vecchie e nessuno le guarderebbe ({', '.join(nascoste[:3])})"
+    if min(_tetto(vecchio), _tetto(albero)) > _tetto("origin/main"):
+        return "lì sono ammessi più errori di tipo che nel main vero"
+    return None
+
+
+def righe_annacquate(commit: str, numero: int) -> tuple[int, str] | None:
+    """Dopo un verde: None se vale anche per il main vero, altrimenti la risposta da dare al suo posto.
+
+    Copertura e righe ripetute sono percentuali. Con il main vecchio dentro ci sono anche le righe già promosse, che le
+    abbassano o le alzano: le righe senza prova di questo lavoro ci si possono perdere. Vale solo se non ce n'è nessuna.
+    Il rosso invece non cambia: le righe già promosse sono passate dallo stesso controllo, contro lo stesso main."""
+    from tools import controlli_pubblici, sonar_copertura  # qui dentro: evita cicli di import
+    metriche = ",".join(nome for conto in CONTI_DI_SONAR for nome in conto[:2])
+    try:
+        token = controlli_pubblici._token_sonar()
+        if controlli_pubblici.pr_sonar(token, commit, numero=numero) is None:
+            return IN_ATTESA, "CI verde, ma Sonar non ha ancora l'analisi di questo commit"
+        dati = sonar_copertura._chiedi(token, "measures/component", component=controlli_pubblici.PROGETTO, metricKeys=metriche, pullRequest=numero)
+        misure = {}
+        for misura in dati["component"]["measures"]:
+            periodo = misura.get("period") or (misura.get("periods") or [misura])[0]
+            misure[misura["metric"]] = float(misura.get("value") or periodo["value"])
+    except (sonar_copertura.CoperturaNonLetta, LookupError, TypeError, ValueError, AttributeError):
+        return NON_SO, _non_so("Sonar non risponde come mi aspetto")
+    for male, tutte, nome in CONTI_DI_SONAR:
+        if misure.get(male, misure.get(tutte, 0)):
+            return NON_SO, _non_so(f"Sonar vede {nome}, e non si capisce se sono di questo lavoro")
+    return None
+
+
+def _non_so(motivo: str) -> str:
+    return f"non so dire se va bene: il main della copia pubblica è indietro, lo aggiorna solo il Mac, e {motivo}. Riprova quando il Mac è acceso"
 
 
 # --- il giro ------------------------------------------------------------------------------------------------------
@@ -386,6 +468,7 @@ class Portiere:
     def __init__(self, permesso: str, lancia, segna):
         self.permesso, self.lancia, self.segna = permesso, lancia, segna
         self.superato = False  # un altro computer ha mandato lo stesso ramo un attimo prima
+        self.indietro = False  # il main della copia è indietro: un verde va riguardato (O23)
 
     def _con_il_permesso(self, env: dict | None) -> dict:
         """GitHub usa questo permesso e non la chiave di sola lettura già salvata sulla macchina."""
@@ -410,9 +493,11 @@ class Portiere:
             raise RuntimeError(str(errore).replace(self.permesso, "…")) from None
 
     def _manda(self, comando: list[str], cwd, env) -> str:
+        if comando[-1] == "HEAD:main":  # HEAD è il main nuovo appena preparato e resta qui: quello vero della copia è il suo genitore
+            raise MainIndietro(workspace.lancia_git(Path(cwd), "log", "-1", "--format=%s", "HEAD~1", timeout=120).stdout.decode("utf-8", "replace"))
         buono = INVIO_BUONO.fullmatch(comando[-1])
         if not buono:
-            raise RuntimeError("il main della copia pubblica è indietro e lo aggiorna solo il Mac: riprova quando il Mac è acceso")
+            raise RuntimeError("da Oracle si scrive solo nei rami di prova della copia pubblica (casa/…)")
         self.segna(buono[2], buono[1], False)  # prima di partire: così l'allarme non scambia la nostra scrittura per un'altra
         try:
             uscita = self._lancia(comando, cwd, self._con_il_permesso(env))
@@ -424,19 +509,42 @@ class Portiere:
         self.segna(buono[2], buono[1], True)
         return uscita
 
+    def giro_di_main(self, giro, albero: str, fagotto: dict) -> int:
+        """Il primo passo del portiere, che porta avanti il main della copia. Da qui non si scrive: si guarda se si può farne a meno."""
+        try:
+            return giro()
+        except MainIndietro as trovato:
+            if motivo := perche_non_so(str(trovato), albero, fagotto):
+                raise RuntimeError(_non_so(motivo)) from None
+        self.indietro = True
+        print("il main della copia pubblica è indietro: non lo tocco e vado avanti con il lavoro")
+        return 0
+
+    def risposta(self, rispondi, codice: int, ultima: str, commit: str = "", pr: int = 0) -> int:
+        """L'ultima parola del portiere. Un verde contro un main vecchio passa solo se vale anche per quello vero."""
+        if self.indietro and codice == 0:
+            codice, ultima = righe_annacquate(commit, pr) or (codice, ultima)
+        return rispondi(codice, ultima, commit, pr)
+
 
 @contextlib.contextmanager
-def _come_il_mac(fagotto: dict, portiere: Portiere) -> Iterator[None]:
-    """Per la durata del giro il portiere lavora con gli elenchi e i nomi del Mac: la copia esce uguale, file per file."""
+def _come_il_mac(fagotto: dict, portiere: Portiere, albero: str) -> Iterator[None]:
+    """Per la durata del giro il portiere lavora con gli elenchi e i nomi del Mac: la copia esce uguale, file per file.
+
+    Di diverso c'è solo il main della copia: qui non si scrive mai (O23)."""
     qui = scanner.valori_del_mac
     dati = dict.fromkeys(fagotto["dati"], "dato-del-mac")
     prima = pubblico_giro.esegui, pubblico_giro.CASA_UTENTE
+    giro, rispondi = pubblico_giro.giro, pubblico_giro.rispondi
     pubblico_giro.esegui, pubblico_giro.CASA_UTENTE = portiere, fagotto["casa"]
+    pubblico_giro.giro = lambda: portiere.giro_di_main(giro, albero, fagotto)
+    pubblico_giro.rispondi = lambda *voci: portiere.risposta(rispondi, *voci)
     scanner.valori_del_mac = lambda privato: qui(privato) | dati
     try:
         yield
     finally:
         pubblico_giro.esegui, pubblico_giro.CASA_UTENTE = prima
+        pubblico_giro.giro, pubblico_giro.rispondi = giro, rispondi
         scanner.valori_del_mac = qui
 
 
@@ -473,7 +581,7 @@ def candidata(argv: list[str], cartella: Path) -> int:
         return 2
     with aiutante.permesso() as permesso:
         portiere = Portiere(permesso, pubblico_giro.esegui, lambda *voce: _segna(cartella, *voce))
-        with _come_il_mac(fagotto, portiere):
+        with _come_il_mac(fagotto, portiere, albero):
             codice = pubblico_giro.main(argv)
     if codice and portiere.superato:
         print("un altro computer ha appena mandato lo stesso ramo: leggo il suo giro al prossimo tentativo")

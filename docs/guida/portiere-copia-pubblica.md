@@ -129,6 +129,19 @@ detta, solo per una nuova. Finché non lo fai i giri li fa il Mac.
 **Cambia anche la chiave di Sonar della copia pubblica** (`SONAR_TOKEN`): l'estraneo può aver fatto partire i controlli
 con un programma suo, e quei controlli usano quella chiave.
 
+### Subito dopo una promozione Oracle va avanti da sola (O23)
+
+Dopo una promozione la pagina principale della copia resta vecchia finché il Mac non la aggiorna. Prima Oracle in quel
+momento si fermava. Adesso il giro parte lo stesso, e la pagina principale non la tocca.
+
+Il confronto si fa allora con una pagina un po' vecchia. Per non darti un verde sbagliato Oracle controlla due volte:
+
+- **prima di mandare** guarda che nessuna riga nuova del lavoro sembri già vecchia, e che le regole siano severe uguale;
+- **dopo un verde** guarda che Sonar non veda nessuna riga nuova senza prova e nessuna riga ripetuta.
+
+Se qualcosa non torna non dice «verde»: dice **«non so»**, spiega perché e aspetta il Mac, come faceva prima.
+Un rosso resta rosso.
+
 **Che cosa resta del Mac:** aggiornare la pagina principale della copia, pubblicare in `main`, i lavori che cambiano i
 controlli di GitHub, le prove nel recinto del Mac, quelle con il git di Apple e quelle con l'iPhone finto.
 
