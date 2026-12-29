@@ -160,13 +160,31 @@ class SoloIlClone(unittest.TestCase):
         self.assertEqual(a.fai("togli", "clone").returncode, 0)
         self.assertEqual(list((a.home / ".config" / "systemd" / "user").iterdir()), [])
 
+    def test_i_giri_da_soli_solo_su_oracle(self):  # O24
+        a = Progetto(self, "systemd")
+        esito = a.fai("installa", "giri")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual([r for r in a.di("systemctl") if " enable " in r], ["systemctl --user enable --now ai-software-house-giri.timer"])
+        self.assertEqual(a.fai("stato", "giri").stdout, "ai-software-house-giri.timer: acceso\n")
+        self.assertIn("non si fanno due volte", Progetto(self, "launchd").fai("installa", "giri").stderr)
+
+    def test_la_checklist_si_accende_sul_mac_e_su_linux(self):  # O35
+        a = Progetto(self, "systemd")
+        self.assertEqual(a.fai("installa", "checklist").returncode, 0)
+        self.assertEqual([r for r in a.di("systemctl") if " enable " in r], ["systemctl --user enable --now ai-software-house-checklist.timer"])
+        b = Progetto(self, "launchd")
+        self.assertEqual(b.fai("installa", "checklist").returncode, 0)
+        accesi = [r for r in b.di("launchctl") if " bootstrap " in r]  # solo-mac: ok (comando finto)
+        self.assertEqual(len(accesi), 1)
+        self.assertIn("com.ai-software-house.checklist.plist", accesi[0])
+
     def test_sul_mac_non_serve_e_una_parola_sbagliata_si_dice(self):
         a = Progetto(self, "launchd")
         self.assertIn("Sul Mac non serve", a.fai("installa", "clone").stderr)
         self.assertEqual(a.di("launchctl"), [])  # solo-mac: ok (comando finto)
         esito = a.fai("installa", "tutto")
         self.assertEqual(esito.returncode, 2)
-        self.assertIn("[clone]", esito.stderr)
+        self.assertIn("[clone | giri | checklist]", esito.stderr)
 
 
 class QualeCasaEQuandoSiFerma(unittest.TestCase):

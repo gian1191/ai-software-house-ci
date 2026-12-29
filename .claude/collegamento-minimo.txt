@@ -1010,6 +1010,17 @@ docs/architettura/08-elenco-moduli.md
 docs/GUIDA_SEMPLICE.md
 # 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)
+# 29/12/2026 (sessione L490, ordine O24): Titolare il 7/12 ha scritto «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; il 29/12 «ah no lancia da solo» e, su una scheda, «Un secondo aiutante su GitHub»
+tools/giri_da_soli.py
+tools/esito_giro.py
+tools/aiutante_richieste.py
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+docs/architettura/controlli-pubblici.md
+docs/architettura/avvio-servizi.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
+docs/architettura/03-moduli-tools.md
 # 29/12/2026 · sessione L489, ordine O23 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L489, ordine O23)
 docs/architettura/controlli-pubblici.md
@@ -1017,5 +1028,20 @@ docs/guida/portiere-copia-pubblica.md
 # 29/12/2026 (sessione L352, ordine O13): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/porta_issue.py
 docs/architettura/05-qualita-e-rilascio.md
+# 29/12/2026 (sessione L168, ordine O11): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/pr_solo_vuoti.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L168, ordine O11)
+# tools/unioni_automatiche.sh · permesso chiuso il 29/12/2026: lavoro finito (sessione L168, ordine O11)
+# tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L168, ordine O11)
 docs/architettura/08-elenco-moduli.md
 docs/GUIDA_SEMPLICE.md
+# 29/12/2026 · sessione L482, ordine O05d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/recinto.py il suo sì è del 29/12 (scheda nel thread, solo per questo lavoro)
+# tools/recinto.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L482, ordine O05d); riaperto e richiuso lo stesso giorno per la correzione chiesta dal controllore (secondo sì di Titolare, scheda del 29/12)
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/recinto.md
+# 29/12/2026 · sessione L514, ordine O35 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/checklist_lavori.py
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+docs/architettura/avvio-servizi.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/checklist-telegram.md

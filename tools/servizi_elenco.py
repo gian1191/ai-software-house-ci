@@ -4,11 +4,13 @@ Ordine O04a. I valori vengono da tools/office_service.sh, tools/unioni-automatic
 tools/pulizia_tutta.plist.esempio. Qui si scrivono solo dei testi: non si accende e non si spegne niente (quello lo fa
 tools/servizi_installa.sh).
 
-    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> [clone]
-    python -m tools.servizi_elenco nomi <launchd|systemd> [clone]
+    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> [clone | giri | checklist]
+    python -m tools.servizi_elenco nomi <launchd|systemd> [clone | giri | checklist]
 
 Con «clone» (ordine O20) si parla del solo servizio che tiene aggiornata la copia su Oracle: sta acceso mentre gli altri
-tre, che fanno lavorare la casa, lì sono spenti.
+tre, che fanno lavorare la casa, lì sono spenti. Con «giri» (ordine O24) si parla del solo servizio che lancia i giri
+pubblici da solo, sempre su Oracle. Con «checklist» (ordine O35) si parla del solo servizio che manda la checklist su
+Telegram: sta acceso su un computer solo, oggi il Mac.
 
 Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
 dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
@@ -24,7 +26,7 @@ from tools import percorso_sicuro, sistema
 
 # Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
 AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
-USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone] | nomi <launchd|systemd> [clone]"
+USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone | giri | checklist] | nomi <launchd|systemd> [clone | giri | checklist]"
 # Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
 POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
          "systemd": Path(".config") / "systemd" / "user"}
@@ -71,7 +73,13 @@ SERVIZI = (
 ALLINEA = Servizio("com.ai-software-house.allinea", "allinea", ("{casa}/.venv/bin/python", "-m", "tools.allinea_copia"),
                    "ai-software-house-allinea.log", ogni_minuti=10,
                    percorsi_linux="{utente}/.local/bin:/usr/local/bin:/usr/bin:/bin")
-GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,)}
+# O24: su Oracle lancia i giri pubblici delle richieste e scrive l'esito. Non fa lavorare la casa.
+GIRI = Servizio("com.ai-software-house.giri", "giri", ("{casa}/.venv/bin/python", "-m", "tools.giri_da_soli"),
+                "ai-software-house-giri.log", ogni_minuti=10, percorsi_linux=ALLINEA.percorsi_linux)
+# O35: la checklist dei lavori su Telegram. Guarda soltanto. Uguale sui due, ma acceso su uno solo: se no arriva due volte.
+CHECKLIST = Servizio("com.ai-software-house.checklist", "checklist", ("{casa}/.venv/bin/python", "-m", "tools.checklist_lavori"),
+                     "ai-software-house-checklist.log", ogni_minuti=10, percorsi_mac=SERVIZI[2].percorsi_mac, percorsi_linux=ALLINEA.percorsi_linux)
+GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,), "giri": (GIRI,), "checklist": (CHECKLIST,)}
 
 
 def _registro(servizio: Servizio, registri: Path | None) -> str:
@@ -168,8 +176,8 @@ def scrivi(gestore: str, casa: Path, cartella: Path | None = None,
 
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
-    gruppo = "clone" if argomenti[-1:] == ["clone"] else "casa"
-    argomenti = argomenti[:-1] if gruppo == "clone" else argomenti
+    gruppo = argomenti[-1] if argomenti[-1:] in (["clone"], ["giri"], ["checklist"]) else "casa"
+    argomenti = argomenti if gruppo == "casa" else argomenti[:-1]
     cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
     if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
         print(USO, file=sys.stderr)

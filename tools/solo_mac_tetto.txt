@@ -1,21 +1,26 @@
-33
-scripts/check_ios_simulator.py 8
+42
+model_gateway.py 1
+scripts/check_ios_simulator.py 9
 start_house.py 1
-tools/controllo_canale_notifiche.py 4
+tools/avvio_servizi.py 1
+tools/claude_al_lavoro.py 1
+tools/controllo_canale_notifiche.py 6
 tools/fila_non_partiti.py 2
 tools/freno_generatori.py 2
 tools/hooks/copertura_notte.py 4
+tools/hooks/main_protetto.py 1
 tools/hooks/performance.py 1
-tools/hooks/script_pubblicazione.py 2
+tools/hooks/script_pubblicazione.py 3
 tools/hooks/unioni_ferme.py 1
 tools/keep-awake/ac-nosleep.sh 3
 tools/keep-awake/install.sh 5
 tools/keep-awake/uninstall.sh 3
 tools/land_automatico.py 2
 tools/limite_claude_giro.py 1
+tools/load_guard.py 2
 tools/mutazioni_critici.py 4
 tools/non_rompere.py 1
-tools/notifica_cliccabile.py 13
+tools/notifica_cliccabile.py 14
 tools/notifica_esito.py 1
 tools/notifica_mac.py 4
 tools/office_service.sh 7
@@ -25,10 +30,14 @@ tools/pulizia_automatica.plist.esempio 3
 tools/pulizia_automatica.py 1
 tools/pulizia_tutta.plist.esempio 3
 tools/pulizia_tutta_installa.sh 4
+tools/qa_tools.py 5
 tools/rea_tool.py 1
+tools/recinto.py 3
+tools/render_check.py 1
 tools/rimetti_non_pronti.py 1
 tools/solo_mac_elenco.py 2
 tools/sonar_blocco_notte.plist.esempio 3
 tools/trova_eseguibile.py 1
 tools/unioni-automatiche-installa.sh 5
-tools/unioni_automatiche.sh 2
+tools/unioni_automatiche.sh 3
+youtube_tool/transcript.py 5
