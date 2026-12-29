@@ -47,6 +47,7 @@ CHIAVE = "aiutante.pem"
 FAGOTTO = "dal-mac.json"
 REGISTRO = "mandati.json"  # le scritture fatte da qui: serve all'allarme e resta anche dopo «togli»
 SPENTO = "aiutante-spento.txt"
+GIA_DETTE = "gia-dette.json"  # le scritture estranee di un allarme già scattato: dopo che Titolare rimonta non suonano di nuovo
 MACCHINA = "ai-software-house-allinea.json"  # nei registri: lo scrive tools/allinea_copia.py
 ELENCHI = (pubblico_giro.FILE_PAROLE, "privati.txt", "ammessi.txt")
 API = "https://api.github.com"
@@ -204,13 +205,13 @@ class Aiutante:
         if [progetto["full_name"] for progetto in progetti["repositories"]] != [pubblico_giro.REPO]:
             raise NonPronto("l'aiutante apre anche altri progetti: lasciagli solo ai-software-house-ci")
 
-    def scritture(self) -> list[tuple[str, str, str]]:
-        """Le scritture dell'aiutante nell'ultima settimana, chiunque le abbia fatte: (ramo, salvataggio, tipo)."""
+    def scritture(self) -> list[tuple[str, str, str, int]]:
+        """Le scritture dell'aiutante nell'ultima settimana, chiunque le abbia fatte: (ramo, salvataggio, tipo, numero)."""
         nome = self.nome()
         with self.permesso() as permesso:
             storia = self._json(self.domanda("GET", f"repos/{pubblico_giro.REPO}/activity?time_period=week&per_page=100&actor={nome}", permesso),
                                 200, altrimenti="non riesco a leggere la storia della copia pubblica")
-        return [(voce["ref"], voce["after"], voce["activity_type"]) for voce in storia]
+        return [(voce["ref"], voce["after"], voce["activity_type"], voce["id"]) for voce in storia]
 
     def smonta(self) -> bool:
         """Toglie l'aiutante dalla copia. Smontato e non solo sospeso: una sospensione la toglie chi ha la chiave, questo no."""
@@ -237,6 +238,14 @@ def _segna(cartella: Path, ramo: str, salvataggio: str, arrivato: bool) -> None:
     _scrivi_chiuso(cartella / REGISTRO, json.dumps(voci))
 
 
+def _gia_dette(cartella: Path) -> list[int]:
+    """I numeri delle scritture estranee per cui l'allarme è già scattato. Foglio perso: suona di nuovo, nel dubbio si chiude."""
+    try:
+        return list(json.loads((cartella / GIA_DETTE).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return []
+
+
 def sorveglia(cartella: Path | None = None, aiutante: Aiutante | None = None) -> str | None:
     """Una frase se qualcosa non va, None se ogni scrittura dell'aiutante è nostra. `ReteMuta` se GitHub non risponde.
 
@@ -249,16 +258,20 @@ def sorveglia(cartella: Path | None = None, aiutante: Aiutante | None = None) ->
     aiutante = aiutante or Aiutante.dal_foglio(cartella)
     viste = aiutante.scritture()
     nostre = _registro(cartella)  # letto dopo: ogni nostra scrittura si segna prima di partire
-    estranee = [voce for voce in viste if f"{voce[0]} {voce[1]}" not in nostre or voce[2] not in ("push", "branch_creation")]
+    dette = _gia_dette(cartella)
+    estranee = [voce for voce in viste if voce[3] not in dette
+                and (f"{voce[0]} {voce[1]}" not in nostre or voce[2] not in ("push", "branch_creation"))]
     if estranee:
         if not aiutante.smonta():
             return f"un estraneo ha scritto nella copia pubblica e NON riesco a spegnere l'aiutante: toglilo tu da {PAGINA_AIUTANTI}"
         frase = (f"un estraneo ha scritto nella copia pubblica ({len(estranee)} volte): ho spento l'aiutante. "
-                 f"Prima di rimontarlo butta la sua chiave vecchia e fanne una nuova: {PAGINA_AIUTANTI}")
+                 f"Prima di rimontarlo butta la sua chiave vecchia e fanne una nuova: {PAGINA_AIUTANTI}. "
+                 "Cambia anche la chiave di Sonar della copia pubblica")
+        _scrivi_chiuso(cartella / GIA_DETTE, json.dumps([*dette, *(voce[3] for voce in estranee)]))
         _scrivi_chiuso(cartella / SPENTO, frase + "\n")
         (cartella / CHIAVE).unlink(missing_ok=True)
         return frase
-    adesso, note = time.time(), {f"{ramo} {salvataggio}" for ramo, salvataggio, _ in viste}
+    adesso, note = time.time(), {f"{ramo} {salvataggio}" for ramo, salvataggio, *_ in viste}
     if len(viste) < 100 and any(voce["arrivato"] and LENTEZZA < adesso - voce["quando"] < 6 * 86400 and nome not in note
                                 for nome, voce in nostre.items()):
         return "l'allarme dell'aiutante non vede le nostre scritture: finché non le vede non mando niente"

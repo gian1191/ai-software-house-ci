@@ -124,7 +124,10 @@ Se aggiungi una parola privata sul Mac, rilancia la riga che manda l'elenco: da 
 | Togliere tutto | `python -m tools.giri_da_oracle togli`, poi cancella l'aiutante anche su GitHub |
 
 **Se suona l'allarme:** nella pagina dell'aiutante su GitHub cancella la chiave vecchia, fanne una nuova, premi «Install» e
-scegli solo la copia pubblica. Poi rilancia la riga dal Mac. Finché non lo fai i giri li fa il Mac.
+scegli solo la copia pubblica. Poi rilancia la riga dal Mac: si riparte, e l'allarme non risuona per la scrittura già
+detta, solo per una nuova. Finché non lo fai i giri li fa il Mac.
+**Cambia anche la chiave di Sonar della copia pubblica** (`SONAR_TOKEN`): l'estraneo può aver fatto partire i controlli
+con un programma suo, e quei controlli usano quella chiave.
 
 **Che cosa resta del Mac:** aggiornare la pagina principale della copia, pubblicare in `main`, i lavori che cambiano i
 controlli di GitHub, le prove nel recinto del Mac, quelle con il git di Apple e quelle con l'iPhone finto.

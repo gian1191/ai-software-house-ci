@@ -91,7 +91,7 @@ class GitHubFinto:
             return 200, [{"type": tipo} for tipo in self.regole]
         if passo.startswith(f"GET {repo}/activity"):
             assert passo.endswith("actor=aiutante[bot]")
-            return 200, [{"ref": ramo, "after": dopo, "activity_type": tipo} for ramo, dopo, tipo in self.storia]
+            return 200, [{"id": numero, "ref": ramo, "after": dopo, "activity_type": tipo} for numero, (ramo, dopo, tipo) in enumerate(self.storia, 1)]
         if passo == "GET installation/repositories":
             return 200, {"repositories": [{"full_name": nome} for nome in self.progetti]}
         return 204, None
@@ -203,6 +203,7 @@ class AllarmeTest(Cartella):
         for voce in casi:
             with self.subTest(voce=voce):
                 self.github = GitHubFinto()
+                (self.cartella / gdo.GIA_DETTE).unlink(missing_ok=True)  # ogni caso è una storia nuova
                 self.installa()
                 self.segna()
                 self.github.storia = [(RAMO, SALVATAGGIO, "push"), voce]
@@ -215,9 +216,30 @@ class AllarmeTest(Cartella):
                 domande = len(self.github.domande)
                 self.assertIn("ho spento l'aiutante", gdo.sorveglia(self.cartella))  # si continua a dirlo, senza rete
                 self.assertEqual(len(self.github.domande), domande)
-        self.github = GitHubFinto()
-        self.installa()  # rimesso da Titolare: si riparte
-        self.assertFalse((self.cartella / gdo.SPENTO).exists())
+
+    def test_rimontato_dopo_un_allarme_si_riparte_e_un_estraneo_nuovo_suona_ancora(self):
+        """La storia di GitHub resta quella: la scrittura di prima è ancora lì per una settimana."""
+        self.segna()
+        self.github.storia = [(RAMO, SALVATAGGIO, "push"), (RAMO, "d" * 40, "push")]
+        self.assertIn("(1 volte)", gdo.sorveglia(self.cartella))
+        for estraneo in ((RAMO, "e" * 40, "push"), (RAMO, "d" * 40, "push")):  # anche uguale a quella di prima
+            self.github.montato = True
+            self.installa()
+            self.assertFalse((self.cartella / gdo.SPENTO).exists())
+            self.assertIsNone(gdo.sorveglia(self.cartella))
+            self.assertTrue(self.github.montato)
+            self.github.storia.append(estraneo)
+            self.assertIn("(1 volte)", gdo.sorveglia(self.cartella))
+            self.assertFalse(self.github.montato)
+        self.github.montato = True
+        self.installa()
+        (self.cartella / gdo.GIA_DETTE).write_text("rotto", encoding="utf-8")  # foglio perso: nel dubbio si chiude
+        self.assertIn("(3 volte)", gdo.sorveglia(self.cartella))
+
+    def test_rimettere_la_chiave_non_nasconde_un_estraneo_mai_scoperto(self):
+        self.github.storia = [(RAMO, "d" * 40, "push")]
+        self.installa()  # la stessa riga serve anche solo per aggiornare le parole private
+        self.assertIn("ho spento", gdo.sorveglia(self.cartella))
 
     def test_con_l_allarme_scattato_non_parte_nessun_giro(self):
         self.github.storia = [(RAMO, "d" * 40, "push")]
