@@ -362,7 +362,7 @@ def _scarica(worktree: Path, file_cambiati: list[str], python: str | None, avvis
     npm = [n for n in letti if Path(n).name == "package.json"]
     _programma_della_casa(sys.executable, worktree, "il Python")
     percorsi = _percorsi_della_casa(worktree)
-    programma_npm = _programma_della_casa(shutil.which("npm", path=percorsi), worktree, "npm") if npm else None
+    programma_npm = _programma_della_casa(shutil.which("npm", path=percorsi), worktree, "npm") if npm else ""
     scorta = _scorta_nuova(worktree)
     (scorta / "vuoto.npmrc").write_text("")
     vuota = scorta / "vuota"  # pip gira qui: nessun nome di pacchetto combacia con una cartella

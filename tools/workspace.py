@@ -1429,7 +1429,7 @@ def _nome_in_patch(nome: str) -> str:
 
 def _percorsi_patch(patch: str) -> set[str]:
     """I file nominati nella patch, ValueError per link simbolici, rinomine e copie (K09)."""
-    paths = set()
+    paths: set[str] = set()
     for line in patch.splitlines():
         if PATCH_VIETATA_RE.match(line):
             motivo = "link simbolico" if "120000" in line else "rinomina o copia di file"
@@ -1515,6 +1515,8 @@ class Installazione(str):
     """Un comando che installa le dipendenze, preparato dalla casa (install_command). Nel recinto
     non ha la rete: installa dalla scorta che la casa ha scaricato da fuori, e il recinto può
     leggerla (K40)."""
+
+    scorta: Path | None
 
     def __new__(cls, testo: str, scorta: Path | None = None):
         comando = super().__new__(cls, testo)
@@ -1887,7 +1889,7 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         # Niente scaricamento e niente installazione: il comando dice solo perché (K03, K40).
         return _rifiuto_e_scorta_buttata(worktree, motivo)
     words = shlex.split(tests_cfg.get("command") or "")
-    python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else None
+    python = words[0] if words and PurePosixPath(words[0]).name.startswith("python") else ""
     a_mano = tests_cfg.get("install")
     if a_mano and (programma := _installatore_sconosciuto(a_mano)):
         # Niente tentativi con la rete: si dice perché, con parole chiare (K63).
@@ -1901,7 +1903,7 @@ def install_command(worktree: Path, since: str, tests_cfg: dict) -> str | None:
         return None
     avvisi: list[str] = []
     try:
-        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python, avvisi)
+        scorta = scarico_pacchetti.scarica(worktree, da_scaricare, python or None, avvisi)
     except scarico_pacchetti.ScaricoNonRiuscito as errore:
         return _rifiuto(str(errore))
     # Gli avvisi dello scarico (per quale Python) si leggono in testa all'uscita dell'installazione.

@@ -27,7 +27,7 @@ Questa pagina elenca le cartelle di primo livello e i file principali. Per l'ele
 | `start_house.py` | Punto di ingresso: controlla i servizi, carica la configurazione e lancia un ordine. |
 | `scripts/import_project.sh` | Importa un progetto esistente (backup, git, segreti nel `.gitignore`, `house-config.json`) senza far partire i programmi che ha con sé. |
 | `house-config.example.json` | Esempio di configurazione. |
-| `.github/` | Il controllo automatico su GitHub: stile (ruff), tipi (mypy), test con misura della copertura e, se c'è il segreto `SONAR_TOKEN`, l'invio del rapporto a SonarCloud su main, su sviluppo (come richiesta verso main) e sulle PR (la casa poi mostra la percentuale di copertura e sa dire quali righe nuove non sono provate). |
+| `.github/` | Il controllo automatico su GitHub: stile (ruff), tipi (mypy: controlla che ogni pezzo riceva il genere di cosa che si aspetta; gli errori devono essere 0, uno solo ferma il giro), test con misura della copertura e, se c'è il segreto `SONAR_TOKEN`, l'invio del rapporto a SonarCloud su main, su sviluppo (come richiesta verso main) e sulle PR (la casa poi mostra la percentuale di copertura e sa dire quali righe nuove non sono provate). |
 | `CLAUDE.md`, `AGENTS.md` | Le regole per chi lavora sul repo in parallelo (un worktree per tema, `land` per pubblicare). |
 
 ## I controlli sulle regole (`tools/hooks/`)
