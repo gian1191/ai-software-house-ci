@@ -103,6 +103,20 @@ class ConteggiCheScendono(unittest.TestCase):
                 self.assertEqual(solo_mac_elenco.main(r), 0)
             self.assertEqual((r / solo_mac_elenco.FILE_TETTO).read_text(), "1\ntools/a.py 2\n")
 
+    def test_prima_riga_vuota_o_non_numero_non_da_conti(self):
+        for testo in ("", "tanti\ntools/a.py 2\n"):
+            with self.subTest(testo=testo):
+                self.assertEqual(solo_mac_elenco.leggi_conti(testo), (0, {}))
+
+    def test_riga_senza_numero_saltata(self):
+        self.assertEqual(solo_mac_elenco.leggi_conti("1\ntools/a.py 2\ntools/b.py tanti\n"),
+                         (1, {"tools/a.py": 2}))
+
+    def test_file_del_tetto_che_manca(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _progetto(tmp, None, a_py=1)
+            self.assertIn("tools/a.py", solo_mac_elenco.problemi(r)[0])
+
     def test_git_che_non_risponde(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(solo_mac_elenco.tetto_di_sviluppo(Path(tmp)))
