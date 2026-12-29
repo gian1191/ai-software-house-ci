@@ -968,3 +968,13 @@ docs/guida/02-come-si-usa.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L481, ordine G100)
+# 29/12/2026 · sessione L485, ordine O22 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per la chiave su Oracle il suo sì è del 29/12 (scheda nel thread)
+# tools/controlli_pubblici.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+tools/allinea_copia.py
+docs/architettura/controlli-pubblici.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
+# stesso lavoro (L485, O22): per i due file qui sotto il sì di Titolare è del 29/12 (scheda nel thread, solo per questo lavoro)
+# tools/sonar_copertura.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)

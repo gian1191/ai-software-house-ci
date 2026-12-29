@@ -256,6 +256,24 @@ class Avvisi(Base):
         self.assertEqual(len(self.mandati), 1)
         self.assertIn("Non lo aggiorno da solo", self.mandati[0])
 
+    def test_l_allarme_dei_giri_pubblici_arriva_allo_stato_che_legge_il_mac(self):
+        frase = "un estraneo ha scritto nella copia pubblica"
+        rosse = ac.giro(self.casa, self.registri, self.esegui, ORA, "systemd", self.invia, lambda: False, lambda: frase)
+        self.assertEqual(rosse, [f"Giri pubblici: {frase}."])
+        self.assertIn(frase, self.stato()["programmi"])
+        self.assertEqual(self.mandati, rosse)
+        self.assertEqual(self.giro(), [])  # passato l'allarme lo stato torna pulito
+        self.assertNotIn(frase, self.stato()["programmi"])
+
+    def test_l_allarme_chiede_a_chi_manda_i_giri(self):
+        from tools import giri_da_oracle as gdo
+        self.assertIsNone(ac._allarme_dell_aiutante())  # dentro le prove non parla con GitHub
+        with mock.patch.object(ac.notifica_mac, "sotto_prova", return_value=False):
+            for risposta, atteso in (("guaio", "guaio"), (None, None), (gdo.ReteMuta("muta"), None), (gdo.NonPronto("rotto"), "rotto")):
+                finta = mock.Mock(side_effect=risposta) if isinstance(risposta, Exception) else mock.Mock(return_value=risposta)
+                with self.subTest(risposta=risposta), mock.patch.object(gdo, "sorveglia", finta):
+                    self.assertEqual(ac._allarme_dell_aiutante(), atteso)
+
     def test_di_base_l_avviso_va_dove_il_computer_puo(self):
         with mock.patch.object(ac.notifica_mac, "manda_ovunque", return_value="nessuno") as manda:
             self.assertFalse(ac.avvisa("c", "testo", self.registri))
