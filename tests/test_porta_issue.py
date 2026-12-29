@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from tools import esito_ripreso, fila_prossimo, porta_issue as p
+from tools import esito_ripreso, fila_prossimo, percorsi_ordini, porta_issue as p
 from tools.controlli_pubblici import REPO_COPIA, REPO_PRIVATO
 
 PADRONE = REPO_PRIVATO.split("/")[0]
@@ -341,6 +341,14 @@ class TestoNonValido(Base):
         self.github.issue[7].update(corpo=ORDINE, editor=PADRONE)
         self.giro()
         self.assertEqual((self.stati(), self.fila()), ([p.PRONTA], ["issue-7.txt"]))
+
+    def test_i_controlli_valgono_anche_con_la_cartella_degli_ordini_nuova(self):
+        self.ordini = self.runs / percorsi_ordini.NOME_NUOVO
+        self.ordini.mkdir()
+        self.github.apri(1, corpo="Vorrei una pagina che serve per salutare")
+        self.github.apri(2)
+        self.giro()
+        self.assertEqual((self.stati(1), self.fila()), ([p.NON_VALIDA], ["issue-2.txt"]))
 
     def test_corpo_vuoto_e_due_etichette(self):
         self.github.apri(1, corpo=None)

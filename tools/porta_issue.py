@@ -33,7 +33,7 @@ from tools.controlli_pubblici import REPO_PRIVATO
 from tools.fila_prossimo import TENTATIVI
 from tools.hooks import nomi_ordine, ordine_valido, testi_italiano
 from tools.ordine_da_eseguire import da_eseguire
-from tools.percorsi_ordini import cartella_ordini
+from tools.percorsi_ordini import NOME_VECCHIO, cartella_ordini
 from tools.pubblico_scanner import SEGRETI
 from tools.semaforo_richiesta import Fermo, _api
 
@@ -179,7 +179,8 @@ def non_valida(numero: int, issue: dict) -> str:
     testo = testo_ordine(issue["body"])
     if any(re.search(regola, testo) for _categoria, regola in SEGRETI):
         return "Nel testo c'è qualcosa che sembra una chiave o una password: toglila, e cambiala se è vera."
-    percorso = f"runs/cotti-ordini/{nome_ordine(numero)}.txt"
+    # I controlli guardano solo gli ordini in quella cartella: si passa quel nome anche quando la casa userà il nuovo.
+    percorso = f"runs/{NOME_VECCHIO}/{nome_ordine(numero)}.txt"
     for controllo in (ordine_valido, nomi_ordine, testi_italiano):
         esito = controllo.decidi(percorso, testo)
         if esito and esito[0] == "blocca":
