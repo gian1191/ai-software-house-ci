@@ -247,6 +247,16 @@ class TestAvvisoDiConsegna(unittest.TestCase):
                 unittest.mock.patch.object(hook.comune, "git", lambda cwd, *a, **k: os.path.join(tmp, ".git") + "\n"):
             self.assertEqual(hook.cartella_biglietti(tmp), os.path.join(tmp, "work", "biglietti"))
 
+    def test_cartella_senza_cloud_ne_git_resta_detta_a_parole(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                unittest.mock.patch.object(hook, "BIGLIETTI_CLOUD", os.path.join(tmp, "manca")), \
+                unittest.mock.patch.object(hook.comune, "git", lambda cwd, *a, **k: ""):
+            self.assertEqual(hook.cartella_biglietti(tmp), "work/biglietti nella cartella della casa")
+
+    def test_cartella_del_cloud_quando_c_e(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hook, "BIGLIETTI_CLOUD", tmp):
+            self.assertEqual(hook.cartella_biglietti("/dove/vuoi"), tmp)
+
     def test_risposta_porta_il_testo_a_claude(self):
         codice, out, err = hook.comune.rispondi("UserPromptSubmit", ("consegna", "scrivi il biglietto"))
         dati = json.loads(out)
