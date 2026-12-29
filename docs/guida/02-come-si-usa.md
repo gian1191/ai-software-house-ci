@@ -75,7 +75,8 @@ Se dentro il progetto c'è un altro progetto, in una sottocartella, la casa non 
 «a che punto è», come fa git di suo. I suoi file restano dove sono.
 
 La casa pubblica solo in rete, per esempio su GitHub: mai in un'altra cartella del tuo computer, nemmeno se il progetto
-lo chiede. Se vuoi una copia su un disco, importalo con `--no-github` e poi fai tu la copia a mano.
+lo chiede. Un indirizzo di rete che riporta al tuo computer vale come una cartella: la casa si ferma e te lo dice, con
+qualunque nome sia scritto. Se vuoi una copia su un disco, importalo con `--no-github` e poi fai tu la copia a mano.
 
 Se il progetto usa i file grandi (git-lfs), importalo con `--no-github` e poi mandalo tu su GitHub.
 

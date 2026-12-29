@@ -578,7 +578,9 @@ class MessoDaParteTest(ConUnProgrammaDentro):
                 (self.progetto / ".git" / cartella / "origin").write_text("URL: ext::sh\n", encoding="utf-8")
                 self.assertIn(f"'.git/{cartella}'", self.ferma())
 
-    def test_gli_indirizzi_normali_passano(self):
+    # Dove porta un nome corto dipende dalla rete di chi lancia la prova: qui niente rete. Lo prova QuestoComputerTest (G104).
+    @mock.patch.object(pc.socket, "getaddrinfo", side_effect=OSError("niente rete nelle prove"))
+    def test_gli_indirizzi_normali_passano(self, _rete):
         for indirizzo in ("https://github.com/io/p.git", "git@github.com:io/p.git", "ssh://git@github.com/io/p", "github:p",
                           str(self.fuori), "../fuori", f"file://{self.fuori}"):
             with self.subTest(indirizzo=indirizzo):

@@ -19,6 +19,7 @@ Uso:
 
 import argparse
 import configparser
+import contextlib
 import hashlib
 import ipaddress
 import itertools
@@ -472,8 +473,26 @@ def _cartella_del_computer(indirizzo: str, project: Path) -> Path | None:
     return (project / (urllib.parse.unquote(resto) if segno else indirizzo)).resolve()
 
 
+def _si_lascia_prendere(nome: str) -> bool:
+    """Il nome, o il numero, porta a questo computer: una presa si lascia mettere solo sui numeri che sono suoi (G104).
+
+    Un nome che non porta da nessuna parte non porta nemmeno qui: neanche git ci arriverebbe."""
+    nome = nome.lower().rstrip(".")
+    with contextlib.suppress(ValueError):
+        nome = str(getattr(ipaddress.ip_address(nome), "ipv4_mapped", None) or nome)  # «::ffff:192.0.2.7» è «192.0.2.7»
+    try:
+        arrivi = socket.getaddrinfo(nome, 0, type=socket.SOCK_DGRAM)
+    except (OSError, ValueError):
+        return False
+    for famiglia, tipo, _, _, posto in arrivi:
+        with contextlib.suppress(OSError), socket.socket(famiglia, tipo) as presa:
+            presa.bind(posto)
+            return True
+    return False
+
+
 def _e_questo_computer(nome: str) -> bool:
-    """Il nome, o il numero, di un computer è quello di questo (G74h)."""
+    """Il nome, o il numero, di un computer si riconosce già da come è scritto: è quello di questo (G74h)."""
     nome, mio = nome.lower().rstrip("."), socket.gethostname().lower().removesuffix(".local")
     if nome in ("localhost", "ip6-localhost", "ip6-loopback") or nome.endswith(".localhost") or nome.removesuffix(".local") == mio:
         return True
@@ -482,26 +501,53 @@ def _e_questo_computer(nome: str) -> bool:
     except ValueError:
         try:
             return socket.inet_aton(nome)[0] in (0, 127)  # «127.1» e gli altri modi corti di scriverlo
-        except (OSError, UnicodeError):
+        except (OSError, ValueError):
             return False
     return numero.is_loopback or numero.is_unspecified
 
 
-def _torna_qui(indirizzo: str) -> bool:
-    """Un indirizzo di rete che esce dal computer e ci rientra: chi lo riceve è un deposito di qui, agganci compresi."""
+def _nomi(indirizzo: str) -> Iterator[tuple[str, str]]:
+    """Chi entra e in quale computer, per ogni modo di leggere un indirizzo di rete. Niente se è una cartella."""
     schema, segno, resto = indirizzo.partition("://")
     if schema == "file" or not segno and ":" not in indirizzo.partition("/")[0]:
-        return False
+        return
     # Chi lo legge può sciogliere i «%6c» prima o dopo aver diviso l'indirizzo, e fermare il nome a «/» o anche a «?» e «#»:
     # basta che uno solo di questi modi porti qui.
     testo = resto if segno else indirizzo
     for uno, fine in itertools.product((testo, urllib.parse.unquote(testo)), ("/", "[/?#]")):
-        posto = re.split(fine, uno)[0].rpartition("@")[2]
+        chi, _, posto = re.split(fine, uno)[0].rpartition("@")
         fra_quadre = re.match(r"\[([^\]]*)\]", posto)  # «[::1]:22», e per ssh anche «[nome:22]:cartella»
         nome = urllib.parse.unquote(fra_quadre[1] if fra_quadre else posto)
-        if _e_questo_computer(nome if fra_quadre and nome.count(":") > 1 else nome.partition(":")[0]):
-            return True
-    return False
+        yield urllib.parse.unquote(chi), nome if fra_quadre and nome.count(":") > 1 else nome.partition(":")[0]
+
+
+def _nome_per_ssh(chi: str, nome: str) -> str:
+    """Il computer a cui ssh va davvero: un nome può essere un soprannome scritto da Titolare nel suo foglio di ssh.
+
+    «ssh -G» legge solo quel foglio e non si collega. Se non sa rispondere vale il nome com'è."""
+    if not re.fullmatch(r"\w[\w.:-]*", nome) or not re.fullmatch(r"[\w.-]*", chi):
+        return nome
+    try:
+        risposta = subprocess.run(["ssh", "-G", "--", f"{chi}@{nome}" if chi else nome], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, errors="replace", timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return nome
+    trovato = re.search(r"^hostname (\S+)$", risposta.stdout, re.MULTILINE)
+    return trovato[1] if trovato and risposta.returncode == 0 else nome
+
+
+def _torna_qui(indirizzo: str) -> bool:
+    """Un indirizzo di rete che esce dal computer e ci rientra: chi lo riceve è un deposito di qui, agganci compresi."""
+    if any(_e_questo_computer(nome) for _, nome in _nomi(indirizzo)):
+        return True
+    # Dove porta un nome lo dice il computer, non chi l'ha scritto (G104): prima git, che può riscrivere l'indirizzo come vuole
+    # Titolare («insteadOf» nella sua configurazione, letta fuori dal progetto), poi ssh, poi l'elenco dei nomi.
+    detto = _chiedi_a_git(Path(os.sep), "ls-remote", "--get-url", "--", indirizzo) if any(_nomi(indirizzo)) else None
+    vero = os.fsdecode(detto.stdout).rstrip("\n") if detto and detto.returncode == 0 else indirizzo
+    schema, segno, _ = vero.partition("://")
+    con_ssh = not segno or "ssh" in schema.lower()
+    arrivi = {_nome_per_ssh(chi, nome) if con_ssh else nome for chi, nome in set(_nomi(vero))}
+    return any(_e_questo_computer(nome) or _si_lascia_prendere(nome) for nome in arrivi)
 
 
 def _porta_nel_progetto(indirizzo: str, project: Path) -> bool:
