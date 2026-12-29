@@ -134,7 +134,7 @@ class RegoleDegliAiutantiTest(FoglioFinto):
 
     def test_il_progetto_non_toglie_la_lista_di_controllo_del_qa(self):
         self.assertIn(orch.QA_CHECKLIST, self.forte(orch.QA, {"workflow": {"qa_checklist": False, "max_cycles": 5}}))
-        self.assertEqual(self.config({"workflow": {"max_cycles": 5}})["workflow"]["max_cycles"], 5)
+        self.assertEqual(self.config({"workflow": {"max_cycles": 2}})["workflow"]["max_cycles"], 2)
 
     def test_i_limiti_dei_modelli_non_portano_altri_messaggi(self):
         finti = {"extra_body": {"messages": [{"role": "system", "content": ORDINE}]}, "tools": [], "max_tokens": 900,
@@ -334,6 +334,10 @@ DELICATE = {
     ("mobile", "bundle_id"): "a.b", ("mobile", "web_url"): "http://altri.example", ("mobile", "deep_link"): "a://b",
     ("mobile", "setup_js"): "1", ("mobile", "serve_path"): "a.html", ("mobile", "build_app_path"): "a.app",
     ("workflow", "task"): ORDINE, ("workflow", "mode"): "ricerca",
+    ("workflow", "max_cycles"): 99, ("workflow", "auto_resume"): 99, ("workflow", "recursion_limit"): 999,
+    ("context", "max_files"): 99, ("context", "budget_chars"): 10**6, ("context", "whole_file_chars"): 10**6,
+    ("context", "radius_lines"): 999, ("context", "max_reads"): 99, ("images", "max_images"): 99,
+    ("memory", "k"): 99, ("memory", "lessons_k"): 99, ("models", "roles", orch.DEV, "max_tokens"): 10**6,
 }
 
 
