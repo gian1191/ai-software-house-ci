@@ -199,8 +199,16 @@ Finché una di queste due cose manca, la casa su Linux non fa girare nessun coma
   Lo stesso vale per i fogli che `.git/config` nomina, se nella stanza si leggono: quello dove git salva le password
   (`credential.helper = store --file=…`) e altre impostazioni (`include.path`).
   Un nome utente lungo, una scorciatoia di git che si chiama `token` o una descrizione non fermano niente.
+- **Quando il recinto si ferma per niente.** Nel dubbio si ferma, e il messaggio dice in quale riga guardare. Succede con un
+  nome utente di venti segni o più tutto attaccato, senza trattini e senza maiuscole (`mariorossisviluppatore2024`): da fuori
+  è uguale a una chiave. Succede anche se un nome così lungo comincia con una sigla attaccata (`IBMSoftwareDeveloper2024`) o
+  ha numeri in mezzo a una parola (`web2print-servizi-italia`). Basta togliere il nome dall'indirizzo (`https://sito/…`).
+  Un nome fatto di parole intere, divise da trattini o da maiuscole (`mario-rossi-sviluppatore-2024`,
+  `MarioRossiSviluppatore2024`), passa. Succede anche, ma è raro, con un'intestazione
+  `X-Author:`, con un'impostazione che finisce per «pass» (`bypass`) e con `?monkey=` in un indirizzo.
 - **Chiavi che il recinto non riconosce.** Da fuori sono uguali a un nome o a una parola qualunque: una chiave con meno
-  di venti segni, o fatta quasi solo di lettere piccole, messa al posto del nome (`https://<chiave>@sito…`); una parola
+  di venti segni, o spezzata da trattini in pezzi che per caso sembrano parole (`vsjaqw-xvgutj-ypsoml`: circa una o due su
+  mille, fra quelle di venti segni con lettere grandi, piccole e numeri), messa al posto del nome (`https://<chiave>@sito…`); una parola
   segreta che comincia con `!`, `$` o `#` (sembra un comando o una nota); una in un commento; una scritta dopo `--password` e uno spazio. Il recinto non apre nemmeno i fogli dei biscotti dei siti
   (`http.cookieFile`) e le chiavi per entrare con `ssh`. La regola resta semplice: nei fogli di git non si scrivono chiavi.
 - **I certificati dei siti.** Servono ai programmi per riconoscere i siti veri. Nella stanza si leggono gli stessi di fuori.

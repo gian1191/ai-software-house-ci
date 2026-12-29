@@ -150,6 +150,49 @@ controlli di GitHub, le prove nel recinto del Mac, quelle con il git di Apple e 
 butta. Quello che gira nel recinto non può leggere la chiave. Un programma lanciato fuori dal recinto con lo stesso utente
 della casa invece potrebbe, e potrebbe anche ingannare l'elenco: per questo l'aiutante può fare così poco.
 
+## I giri partono da soli (O24)
+
+Prima una sessione di Claude lanciava il giro, aspettava mezz'ora e leggeva il risultato. Adesso lo fa un programmino sulla
+macchina Oracle, ogni 10 minuti. Non aspetta il tuo «vai» (lo hai deciso tu il 29/12/2026).
+
+Che cosa fa, in ordine:
+
+1. guarda le richieste aperte delle sessioni (rami `ai/…`);
+2. se c'è un lavoro nuovo, controlla se qualcuno ha già fatto il suo giro. Se è già verde usa quello e non lo rifà;
+3. se no, lancia il giro;
+4. dopo mezz'ora legge com'è andata, e scrive **un commento** sulla richiesta: verde, oppure rosso con file e riga;
+5. se è verde, fa le sei prove che GitHub non può fare. Durano pochi secondi. Scrive in un **secondo commento** quali ha
+   fatto e quali no. Le altre non le rifà.
+
+Le frasi `verde della copia pubblica: sì` e `Sonar: 0 segnalazioni nuove` ci sono solo se sono vere. Se non è sicuro
+scrive «non so», mai «verde».
+
+**Quando non parte.** Le protezioni restano tutte. Il giro aspetta, o non parte, se:
+
+- l'allarme dell'aiutante è acceso, o non si riesce a guardarlo;
+- ci sono già 3 giri insieme, contando quelli del Mac;
+- il lavoro cambia i controlli di GitHub (lo fa solo il Mac);
+- la richiesta ha l'etichetta `giro-mac` (la fa il Mac, così non si fa due volte);
+- su quel ramo sta già girando un giro.
+
+Se un giro non riesce a partire, dopo un'ora lo scrive sulla richiesta. Se il lavoro è in conflitto, o il portiere ci ha
+trovato un dato privato, lo scrive subito.
+
+Per le sei prove usa una cartella per richiesta, `work/prove-<numero>`. Le cartelle restano lì: il programmino non cancella
+niente.
+
+Per leggere le richieste e scriverci serve un **secondo aiutante**. È diverso dal primo: vede solo il progetto privato e può
+solo le richieste. Non tocca il codice e non può unire. I suoi commenti hanno il suo nome, non il tuo. Se qualcuno rubasse
+la sua chiave potrebbe scrivere commenti o chiudere richieste: per lui non c'è un allarme, si toglie dalla sua pagina.
+
+| Che cosa vuoi | Riga |
+| --- | --- |
+| Accendere | `tools/servizi_installa.sh installa giri`, sulla macchina |
+| Vedere se è acceso | `tools/servizi_installa.sh stato giri`, sulla macchina |
+| Spegnere | `tools/servizi_installa.sh togli giri`, sulla macchina |
+| Vedere se il secondo aiutante funziona | `python -m tools.aiutante_richieste stato`, sulla macchina |
+| Leggere com'è andato un giro | `python -m tools.esito_giro <numero>`, da qualunque computer |
+
 ## Cosa non è ancora cambiato
 
 Sul Mac girano ancora i programmi vecchi: lo scambio con un richiamo di una riga è l'ordine C74, che aspetta il

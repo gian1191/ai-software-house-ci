@@ -16,7 +16,7 @@ PREFISSO="${UNIONI_PREFISSO-/opt/homebrew/bin:/usr/local/bin}"  # UNIONI_PREFISS
 [[ -n "$PREFISSO" ]] && export PATH="$PREFISSO:$PATH"
 
 if [[ -f "$STOP" ]]; then
-  eta=$(( $(date +%s) - $(stat -f %m "$STOP") ))
+  eta=$(( $(date +%s) - $(if [[ "$(uname)" = Darwin ]]; then stat -f %m "$STOP"; else stat -c %Y "$STOP"; fi) ))
   tent=$(cat "$D/stop-tentativi.txt" 2>/dev/null || echo 0)
   if [[ "$eta" -ge 3600 && "$tent" -lt 3 ]]; then
     echo $((tent+1)) > "$D/stop-tentativi.txt"
