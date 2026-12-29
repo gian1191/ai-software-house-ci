@@ -94,6 +94,48 @@ Quando lo scanner trova dati privati, l'avviso ti dice quanti casi sono, dove st
 - Installare la sentinella come lavoro programmato: `python -m tools.sentinella_sviluppo installa`
   (sul Mac con launchd; su Linux dice cosa manca finché non c'è il recinto su Linux, ordine O05).
 
+## Il giro lanciato da Oracle, quando il Mac dorme (O22)
+
+Prima il giro pubblico lo lanciava solo il Mac: con il Mac spento ogni lavoro aspettava. Adesso lo sa lanciare anche la
+macchina Oracle, che è sempre accesa. La riga è la stessa: `python -m tools.controlli_pubblici pr <ramo> sviluppo`.
+Il Mac continua a saperlo fare. Se partono insieme sullo stesso lavoro, uno manda e l'altro aspetta e legge.
+
+Per scrivere nella copia pubblica Oracle non usa una chiave tua. Usa un **aiutante**: un'identità a parte, creata da te
+su GitHub, che si può spegnere. Ha quattro limiti:
+
+1. è montato solo sulla copia pubblica: i progetti privati non li vede;
+2. una regola di GitHub gli chiude tutti i rami tranne quelli di prova (`casa/…`): non può toccare `main`;
+3. ogni volta riceve un permesso che dura un'ora, e a fine giro lo butta;
+4. **ha un allarme.** Oracle tiene l'elenco di quello che manda. Ogni 10 minuti, e prima di ogni giro, lo confronta con
+   quello che GitHub ha visto. Se c'è una scrittura che non è sua, toglie l'aiutante dalla copia: chi ha rubato la chiave
+   resta fuori, e rimetterlo puoi farlo solo tu. La frase d'allarme te la manda il Mac, appena è acceso.
+
+Per il voto di Sonar non serve nessuna chiave: quello della copia si legge senza.
+
+Dal Mac arriva anche l'elenco delle tue parole private, il nome del computer e la tua email: così Oracle li nasconde come fa
+il Mac. Le chiavi del Mac non viaggiano: di quelle lunghe arriva solo un'impronta, che serve a riconoscerle se finiscono in
+un lavoro per sbaglio. Le password corte dalla loro impronta si potrebbero indovinare: quelle le controlla solo il Mac.
+Se aggiungi una parola privata sul Mac, rilancia la riga che manda l'elenco: da solo non si aggiorna.
+
+| Che cosa vuoi | Riga, sulla macchina |
+| --- | --- |
+| Vedere se tutto funziona | `python -m tools.giri_da_oracle stato` |
+| Guardare l'allarme adesso | `python -m tools.giri_da_oracle sorveglia` |
+| Togliere tutto | `python -m tools.giri_da_oracle togli`, poi cancella l'aiutante anche su GitHub |
+
+**Se suona l'allarme:** nella pagina dell'aiutante su GitHub cancella la chiave vecchia, fanne una nuova, premi «Install» e
+scegli solo la copia pubblica. Poi rilancia la riga dal Mac: si riparte, e l'allarme non risuona per la scrittura già
+detta, solo per una nuova. Finché non lo fai i giri li fa il Mac.
+**Cambia anche la chiave di Sonar della copia pubblica** (`SONAR_TOKEN`): l'estraneo può aver fatto partire i controlli
+con un programma suo, e quei controlli usano quella chiave.
+
+**Che cosa resta del Mac:** aggiornare la pagina principale della copia, pubblicare in `main`, i lavori che cambiano i
+controlli di GitHub, le prove nel recinto del Mac, quelle con il git di Apple e quelle con l'iPhone finto.
+
+**Da sapere:** l'allarme ferma l'estraneo dopo la sua prima scrittura, che può riuscire: finisce in un ramo di prova che si
+butta. Quello che gira nel recinto non può leggere la chiave. Un programma lanciato fuori dal recinto con lo stesso utente
+della casa invece potrebbe, e potrebbe anche ingannare l'elenco: per questo l'aiutante può fare così poco.
+
 ## Cosa non è ancora cambiato
 
 Sul Mac girano ancora i programmi vecchi: lo scambio con un richiamo di una riga è l'ordine C74, che aspetta il

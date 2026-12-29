@@ -5,6 +5,7 @@ import codecs
 import contextlib
 import fnmatch
 import functools
+import glob
 import itertools
 import math
 import os
@@ -105,6 +106,13 @@ MOTIVO_CHIARO = ("Scrivi il comando in chiaro, senza variabili e senza comandi a
                  "scrittura nelle impostazioni o nei ganci di git) ha un pezzo che il guardiano non sa leggere "
                  "($, apici inversi, *, ?, [, {, xargs, find -exec, virgolette non chiuse, troppi comandi uno "
                  "dentro l'altro). Riscritto in una riga semplice, con i nomi dei file per esteso, passa.")
+# G80f
+MOTIVO_INTRECCIATO = ("Il guardiano non riesce a leggere questo comando fino in fondo: ha troppi pezzi uno dentro l'altro, o una "
+                      "variabile che riprende sé stessa. Non vuol dire che è vietato: nel dubbio si ferma. Dividilo in due o tre "
+                      "comandi semplici, con i valori scritti per esteso, e passa.")
+MOTIVO_CARTELLA = ("Prima di questo commit (o di questo invio) c'è un cambio di cartella che il guardiano non sa leggere: potrebbe "
+                   "portare dove si lavora su main o su sviluppo, e nel dubbio si ferma. Scrivi il nome della cartella per esteso "
+                   "(cd /percorso/intero), senza variabili, senza $(…) e senza asterischi, e passa.")
 MOTIVO_BASE = ("Mai usare i comandi di base di git che scrivono i rami (send-pack, update-ref, fast-import, "
                "subtree push, branch -f/-m) su main o sviluppo. Pubblica il tuo ramo con git push, per nome.")
 # K70: anche gli invii «gentili», che aggiungono lavoro in cima, e le unioni chieste a GitHub dalla riga di comando
@@ -208,6 +216,18 @@ MOTIVO_GIRO_LUNGO = ("Questo comando scrive un testo con git o gh e, dentro, una
 MOTIVO_NOMI_OSCURI = ("Il nome del programma e quello del comando non si leggono (arrivano da una variabile, da $1, da un elenco), e "
                       "quello che c'è dopo è un invio in un ramo principale o un'unione. Scrivi il comando per intero, per "
                       "esempio git push origin ai/x.")
+
+
+class _ForseMain(str):
+    """G80f: il ramo di una cartella che non si sa quale sia: può essere `main`."""
+
+
+def _ramo_certo(ramo):
+    return "" if isinstance(ramo, _ForseMain) else ramo
+
+
+def _motivo_del_ramo(ramo):
+    return MOTIVO_CARTELLA if isinstance(ramo, _ForseMain) else MOTIVO_MAIN
 
 
 def _pr_da_protetto(parole, ramo):
@@ -1341,6 +1361,29 @@ def _gh_crea_scorciatoia(argomenti):
     return nomi in (["alias", "set"], ["alias", "import"])
 
 
+# G80f: le opzioni di `git merge` e `git pull` che vogliono un valore staccato (`-m testo`, anche `-qm testo`). Dopo la prima
+# lettera che prende un valore, il resto della parola è già il valore (`-Xours`); `-S` e `-r` lo vogliono solo attaccato
+_UNIONE_CON_VALORE = re.compile(r"-(?:(?![mFsXoSr])[a-zA-Z])*[mFsXo]|--(?:message|file|strategy|strategy-option|into-name|cleanup|"
+                                r"upload-pack|server-option|depth|deepen|shallow-since|shallow-exclude|refmap|negotiation-tip)")
+
+
+def _unisce_sul_posto(resto, ramo):
+    """G80f: `git merge x` e `git pull origin x` portano un altro lavoro nel ramo dove ci si trova (sì di Titolare, 28/12/2026:
+    su main si fermano). Aggiornare il ramo con la sua copia di GitHub, o annullare un'unione, resta libero."""
+    if resto[0] not in ("merge", "pull"):
+        return False
+    nomi, salta = [], False
+    for parola in resto[1:]:
+        if not salta and (parola == "-" or not parola.startswith("-")):  # `-`: il ramo di prima
+            nomi.append(parola)
+        salta = not salta and _UNIONE_CON_VALORE.fullmatch(parola) is not None
+    suoi = {ramo, "main"} if ramo == "cartella-condivisa" else {ramo}  # quel ramo segue `origin/main`
+    if resto[0] == "pull":  # il primo nome è il deposito
+        return bool(nomi) and (nomi[0] != "origin" or not {nome.removeprefix("refs/heads/") for nome in nomi[1:]} <= suoi)
+    suoi = {"@{u}", "@{upstream}", *(f"{dove}{suo}" for suo in suoi for dove in ("origin/", "refs/remotes/origin/"))}
+    return "--continue" in resto or not suoi.issuperset(nomi)
+
+
 def _segmento(parole, ramo, ramo_di):
     if "session_sync.sh" in " ".join(parole[:2]):
         return None
@@ -1352,7 +1395,7 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_SCORCIATOIA)
     if _variabili_config(parole):
         return ("blocca", MOTIVO_TUTTI)
-    if _pr_da_protetto(parole, ramo):
+    if _pr_da_protetto(parole, _ramo_certo(ramo)):
         return ("blocca", MOTIVO_PR)
     if _gh_unisce(parole):
         return ("blocca", MOTIVO_MAIN)
@@ -1393,8 +1436,8 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_CANCELLA)
     if _base_su_protetto(resto):
         return ("blocca", MOTIVO_BASE)
-    if resto[0] == "commit":
-        return ("blocca", MOTIVO_MAIN) if ramo in PROTETTI else None
+    if ramo in PROTETTI and (resto[0] == "commit" or _unisce_sul_posto(resto, ramo)):
+        return ("blocca", _motivo_del_ramo(ramo))
     if resto[0] != "push":
         return None
     opzioni = [p for p in resto[1:] if p.startswith("-")]
@@ -1410,7 +1453,7 @@ def _segmento(parole, ramo, ramo_di):
         return None
     # K70: un invio verso un ramo principale è fermo anche quando non cancella e non forza
     if any(_punta_a_protetto(p, ramo) for p in refspec) or (not refspec and _tra(ramo or "", _PRINCIPALI)):
-        return ("blocca", MOTIVO_MAIN)
+        return ("blocca", _motivo_del_ramo(ramo))
     return None
 
 
@@ -1475,6 +1518,7 @@ _PEZZI_DENTRO = {
 }
 # quello che la shell esegue in un testo incorporato; `${ comando; }` e `${|comando;}` sono di ksh e del bash nuovo
 _ESEGUE = re.compile(r"\$\(|`|\$\{[\s|]")
+_ESEGUE_NEL_TESTO = re.compile(_ESEGUE.pattern + r"|\$\{[^}]*[<>]\(")  # G80f: `${X#<(ls)}`: bash lo lancia anche lì
 _UN_TESTO = re.compile(r"(?<!<)(?:<<|<<<<+|<\\\n<)(?!<)")  # un segno che può aprire un testo incorporato
 # `<((`: bash prova prima a leggere un conto e poi rilegge, e allora un testo incorporato lì dentro finisce alla prima
 # parentesi e non alla sua parola di fine
@@ -1485,6 +1529,9 @@ _PAROLA_DI_FINE = re.compile(r"(?:\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|[^ \t\n;&|<>(
 # una parola di fine che non tutte le shell leggono allo stesso modo: con un `$` o un apice rovescio, con
 # una graffa che chiude in fondo, con un cancelletto o una riga che continua all'inizio
 _FINE_STRANA = re.compile(r"[$`]|\}$|^#|^\\\n")
+
+
+_NEL_VALORE_NON_APRE = re.compile(r"[<>=]\(|<<")  # G80f
 
 
 class _NonSiCapisce(Exception):
@@ -1539,6 +1586,10 @@ class _LettoreDiBlocchi:
         self.valori = self.qui = 1
         self.tagli, self.blocchi, self.dubbio = [], [], None
         self.presto, self.finisce_prima = presto, False
+        self.flussi = True  # G80f: se in `${…}` un `<(` apre un comando (bash, senza virgolette) o è solo testo
+        self.nel_valore = False  # se in un valore si è già visto uno di quei segni
+        self.vuoti = []  # G80f: i segni che lì sono solo testo, e che chi rilegge potrebbe prendere per veri
+        self.finto = None  # G80f: dove comincia un conto che forse non lo è
 
     def leggi(self):
         try:
@@ -1552,6 +1603,7 @@ class _LettoreDiBlocchi:
                 self._dubita(self.comincia)
             if "conto" in self.pila:  # forse non era un conto (`$((cat <<EOF …`): il dubbio comincia lì
                 self._dubita(self.conto)
+                self.finto = self.conto
             if self.dentro and _UN_TESTO.search(self.testo, self.dubbio):  # può essere un testo che la shell apre
                 self._scrivi_i_comandi(_pezzi_nel_dubbio(self.testo, self.dubbio, self.i), (*self.righe, self.riga)[0])
         return self
@@ -1620,7 +1672,11 @@ class _LettoreDiBlocchi:
             self.riga = self.righe.pop()  # `echo "$(ls⏎)" <<EOF`: la riga di fuori è cominciata prima
         self.i += len(pezzo)
         if self.pila == ["testo"]:
-            self.eseguiti.append(self.testo[self.comincia:self.i])
+            pezzi, da = [], self.comincia
+            for inizio, fine, al_posto in sorted(vuoto for vuoto in self.vuoti if vuoto[0] >= self.comincia):
+                pezzi += [self.testo[da:inizio], al_posto]
+                da = fine
+            self.eseguiti.append("".join([*pezzi, self.testo[da:self.i]]))
         self.parola = dove != "tonda"  # `(ls)# x` è un commento, `$(ls)# x` no
         self.capo, self.nome = self.testo.startswith("()", self.i - 2), ""  # dopo `f()` comincia un comando
         self.valori = 2
@@ -1635,6 +1691,8 @@ class _LettoreDiBlocchi:
 
     def _dentro(self, dove, pezzo):
         """Fra virgolette, in `${…}` o in un conto: nessun `<<` apre un testo."""
+        if self._solo_testo(dove, pezzo):
+            return
         if pezzo == "'" and dove != "doppie":
             fine = self.testo.find("'", self.i + 1)
             if dove != "graffa" or self.virgolette[-1] or fine < 0 or (self.rovesci and "`" in self.testo[self.i:fine]):
@@ -1648,6 +1706,21 @@ class _LettoreDiBlocchi:
             self._apri(pezzo)
         else:
             self.i += len(pezzo)
+
+    def _solo_testo(self, dove, pezzo):
+        """G80f: in un valore `${…}` letto come testo un `<(` e un `<<` non aprono niente: si tolgono, così non li apre nemmeno chi
+        rilegge. Vero se il pezzo è già stato letto."""
+        if self.flussi or dove not in ("doppie", "graffa") or "graffa" not in self.pila:
+            return False
+        if dove == "graffa" and pezzo == "<" and self.testo.startswith("<<", self.i):
+            pezzo = "<<"
+        segni = list(_NEL_VALORE_NON_APRE.finditer(pezzo))
+        self.nel_valore = self.nel_valore or bool(segni)
+        if (self.virgolette[-1] or self.nel_valore) and "'" in pezzo:  # fra virgolette, e in zsh dopo quei segni, è un segno e basta
+            segni += re.finditer("'", pezzo)
+        self.vuoti += [(self.i + m.start(), self.i + m.end(), "  ") for m in segni]
+        self.i += len(pezzo) if segni else 0
+        return bool(segni)
 
     def _tonda(self, pezzo):
         """Una parentesi è di un comando solo dove un comando può cominciare. Dentro una parola, in `[[ … ]]` e in
@@ -1763,6 +1836,10 @@ class _LettoreDiBlocchi:
         if segno == "<<<":
             self.i += 3
             return
+        if not self.flussi and "graffa" in self.pila:
+            self.vuoti.append((inizio, inizio + len(segno), "  "))
+            self.i += len(segno)
+            return
         trovata = _PAROLA_DI_FINE.match(self.testo, _INIZIO_DI_UN_TESTO.match(self.testo, inizio).end())
         if self.indice or not trovata:
             raise _NonSiCapisce
@@ -1809,10 +1886,13 @@ class _LettoreDiBlocchi:
         """G80a: quello che la shell esegue dentro un testo incorporato con la parola di fine senza apici. Si scrive come
         un comando prima della riga che lo annuncia (`: $(…)`), e da lì si giudica con tutte le regole. Un testo dentro
         l'altro si legge allo stesso modo; se sono più di `_PROFONDITA`, o troppo lunghi, è `troppo`: ci si ferma."""
-        if not _ESEGUE.search(testo):
+        if not _ESEGUE_NEL_TESTO.search(testo):
             return
-        interno = _LettoreDiBlocchi(testo, "testo", dentro=False).leggi()
-        pezzi = list(filter(_ESEGUE.search, interno.eseguiti))
+        interno = _LettoreDiBlocchi(testo, "testo", dentro=False)
+        interno.flussi = self.flussi
+        interno.leggi()
+        self.nel_valore = self.nel_valore or interno.nel_valore or bool(interno.vuoti)
+        pezzi = list(filter(_ESEGUE_NEL_TESTO.search, interno.eseguiti))
         if interno.dubbio is not None:
             self.resti.append(testo[interno.dubbio:])
             pezzi += _pezzi_nel_dubbio(testo, interno.dubbio, interno.i)
@@ -1913,7 +1993,7 @@ class _LettoreDiBlocchi:
     def senza_blocchi(self, altri=()):
         """Il comando senza i testi; la parola di fine di quelli tolti cambia (`<<.tolto.`). `altri` sono altri tagli."""
         pezzi, da = [], 0
-        for inizio, fine, al_posto in sorted([*self.tagli, *altri]):
+        for inizio, fine, al_posto in sorted([*self.tagli, *self.vuoti, *altri]):
             pezzi += [self.testo[da:inizio], al_posto]
             da = fine
         return "".join([*pezzi, self.testo[da:]])
@@ -2020,7 +2100,8 @@ class _LettoreDelMac:
     qualcosa."""
 
     def __init__(self, testo, commenti, vuoti=False, dove="comando", profondita=0):
-        self.testo, self.commenti = testo, commenti  # `commenti`: se dentro `$(…)` un `#` nasconde il resto della riga
+        # `commenti`: se dentro `$(…)` un `#` nasconde il resto della riga. G80f: None = solo fuori dalle virgolette
+        self.testo, self.commenti = testo, commenti
         self.vuoti = vuoti  # se togliere quello che c'è in un `$(…)` diviso a metà di un testo: conta quello che viene dopo
         self.profondita, self.diverso = profondita, False
         self.i, self.fuori = 0, []
@@ -2030,6 +2111,7 @@ class _LettoreDelMac:
         self.gruppi = []
         self.inizi = [0]  # dove comincia nel testo ogni `$(…)` aperto
         self.attesi = []  # i testi annunciati dai comandi fuori da ogni `$(…)`
+        self.tolti = []  # G80f: i comandi tolti con `vuoti`
 
     def leggi(self):
         if self.profondita > _PROFONDITA + 1:  # il primo testo è già dentro il comando
@@ -2053,6 +2135,12 @@ class _LettoreDelMac:
 
     def letto(self):
         return "".join(self.fuori)
+
+    def letture(self):
+        """G80f: il comando letto così. Se `vuoti` ha tolto più comandi, anche con ognuno rimesso in fondo da solo: nella lettura
+        intera uno che non torna nasconde gli altri."""
+        letto, tolti = self.letto(), self.tolti if len(self.tolti) > 1 else ()
+        return [letto, *(f"{letto}\n: $({tolto}\n)" for tolto in tolti[:_CONTI_FINTI])]
 
     def _dentro(self, testo, dove="comando"):
         return _LettoreDelMac(testo, self.commenti, dove=dove, profondita=self.profondita + 1).leggi()
@@ -2143,7 +2231,7 @@ class _LettoreDelMac:
 
     def _commento_nel_gruppo(self, gruppo):
         """Il bash vecchio legge anche i commenti: una parentesi o un apostrofo scritti lì spostano la fine del `$(…)`."""
-        if self.commenti:
+        if self.commenti is True or (self.commenti is None and "doppie" not in self.pila):
             self._salta(self._fine_della_riga())
         else:
             gruppo[3] = True
@@ -2173,6 +2261,7 @@ class _LettoreDelMac:
         self.inizi.pop()
         if atteso or commento:  # il testo non è finito, o è finito con altre parentesi aperte
             interno = self._dentro("".join(self.fuori[da + 1:-1]))
+            self.tolti += [interno.letto()] if self.vuoti else []
             self.fuori[da + 1:], self.diverso = ["\n)" if self.vuoti else f"{interno.letto()}\n)"], True
 
 
@@ -2207,21 +2296,81 @@ def _con_il_commento(comando):
     return "\n".join(righe)
 
 
+_FORSE_NEL_VALORE = re.compile(r"\$\{[^}]*(?:[<>=]\(|'|\$\{)")  # G80f: un segno che in un valore può essere solo testo
+_CONTI_FINTI = 20  # G80f: quanti conti che non lo sono si rileggono: oltre, nel dubbio fermo
+
+
+@lru_cache(maxsize=64)
+def _lettore_dei_valori(comando):
+    """G80f: il lettore di `_coi_valori_come_testo`; None se in questo comando non cambia niente."""
+    if not _FORSE_NEL_VALORE.search(comando):
+        return None
+    lettore = _LettoreDiBlocchi(comando)
+    lettore.flussi = False
+    lettore.leggi()
+    return lettore if lettore.troppo or lettore.nel_valore or lettore.vuoti else None
+
+
+def _coi_valori_come_testo(comando):
+    """G80f: `"${X:-<(…)}"`: fra virgolette per ogni shell, e senza virgolette per molte, lì `<(` è solo testo: non comincia un
+    comando, e un `<<` che lo segue non annuncia niente. Quello che c'è scritto si guarda tutto. None se i testi sono troppi."""
+    lettore = _lettore_dei_valori(comando)
+    if lettore is None or lettore.troppo:
+        return None if lettore else []
+    return [lettore.con_i_comandi(), *lettore.spaiati]
+
+
+_VALORI_CHIUSI_PRIMA = 5  # G80f: quanti se ne rileggono: oltre, nel dubbio fermo
+
+
+def _coi_valori_chiusi_prima(comando):
+    """G80f: `"${X:-$(cat <<E` e poi, nel testo, una graffa: per il bash vecchio del Mac quella graffa chiude il valore, e le
+    righe dopo sono comandi. Il comando senza quel valore, una lettura per ognuno. None se sono troppi."""
+    letture, apre = [], comando.find("${")
+    while apre >= 0 and (chiude := comando.find("}", apre)) >= 0:
+        dentro = re.search(r"\$\(|`", valore := comando[apre:chiude])
+        if dentro and "\n" in valore[dentro.end():]:
+            letture.append(comando[:apre] + comando[chiude + 1:])
+        if len(letture) > _VALORI_CHIUSI_PRIMA:
+            return None
+        apre = comando.find("${", chiude)
+    return letture
+
+
+def _senza_conti_finti(comando):
+    """G80f: `$((ls) | sort)` non è un conto: sono due parentesi. Scritte staccate (`$( (ls) | sort)`) le legge così anche chi
+    altrimenti si fermerebbe al dubbio. None se sono troppi."""
+    if "((" not in comando:
+        return []
+    finto, letto = _blocchi_della_shell(comando).finto, comando
+    for _ in range(_CONTI_FINTI):
+        if finto is None:
+            return [letto] if letto != comando else []
+        dopo = finto + (2 if letto[finto] == "$" else 1)
+        letto = f"{letto[:dopo]} {letto[dopo:]}"
+        finto = _LettoreDiBlocchi(letto, dentro=False).leggi().finto
+    return None
+
+
 @lru_cache(maxsize=64)
 def _dove_finisce_prima(comando):
     """G80d: i modi in più di leggere un comando che ha un testo incorporato dentro `$(…)`: per una shell quel testo può finire
     prima o dopo di dove lo cerca `_blocchi_della_shell`, e quello che viene dopo parte. Il bash nuovo si ferma alla riga che
     comincia con la parola di fine e ha una parentesi chiusa, zsh e dash solo a quella uguale; il bash del Mac alla prima
     parentesi che non torna; per ksh e dash il testo può non cominciare. None se i testi uno dentro l'altro sono troppi."""
+    altre = [_senza_conti_finti(comando), _coi_valori_come_testo(comando), _coi_valori_chiusi_prima(comando)]  # G80f
+    if None in altre:
+        return None
+    altre = [lettura for letture in altre for lettura in letture]
     if not _FINE_DUBBIA.search(comando):
-        return []
+        return altre
     if _blocchi_della_shell(comando).troppo:
         return None
     try:
-        mac = [_LettoreDelMac(comando, commenti, vuoti).leggi() for commenti in (True, False) for vuoti in (False, True)]
+        mac = [_LettoreDelMac(comando, commenti, vuoti).leggi() for commenti in (True, None, False) for vuoti in (False, True)]
     except _NonSiCapisce:
         return None
-    letture = [lettore.letto() for lettore in mac if lettore.diverso] + [_con_il_commento(comando)]
+    letture = [*dict.fromkeys(lettura for lettore in mac if lettore.diverso for lettura in lettore.letture()), _con_il_commento(comando), *altre]
     if _blocchi_della_shell(comando).finisce_prima:
         altri = [_LettoreDiBlocchi(comando, presto=presto).leggi() for presto in (True, None)]
         if any(lettore.troppo for lettore in altri):
@@ -2475,6 +2624,16 @@ _CHIUDE_UN_CONTO = {"(": ")", "[": "]", ":": "}"}
 _PEZZO_DI_CONTO = _pezzi(r"\\.", r"\$\((?!\()", r"[^\\$`()\[\]{}]+")
 
 
+def _chiusura_con_i_casi(testo, inizio):
+    """G80f: come `_chiusura`, ma la parentesi di `case x in x)` non conta."""
+    return _chiusura(_coi_casi_in_bianco(testo), inizio)
+
+
+@lru_cache(maxsize=8)
+def _coi_casi_in_bianco(testo):
+    return _MODELLO.sub(lambda m: re.sub(r"\($", " ", m[1]) + " " * (m.end() - m.end(1)), testo) if "case" in testo else testo
+
+
 class _TroppiConti(Exception):
     """G80d: troppi conti aperti uno dentro l'altro per cercare dove finisce ognuno."""
 
@@ -2491,7 +2650,8 @@ def _conti(testo):
         if ultimi[apre.group()[-1]] < apre.end():
             continue
         try:
-            for chiusura in (_chiusura_della_shell, _chiusura):  # se non capisce un comando scritto lì dentro conta le parentesi
+            # se non capisce un comando scritto lì dentro conta le parentesi
+            for chiusura in (_chiusura_della_shell, _chiusura, _chiusura_con_i_casi):
                 fine, resta = _fine_di_un_conto(testo, apre, chiusura, resta)
                 if fine:
                     break
@@ -2533,6 +2693,8 @@ def _comandi_del_conto(conto):
             continue
         fuori_da = _chiusura_della_shell(conto, inizio)
         interno = conto[trovato.end():fuori_da]
+        if interno.startswith("("):  # G80f: un conto in un conto: anche i comandi scritti lì dentro si guardano uno per uno
+            fuori_da = trovato.end()
         comandi += dict.fromkeys((interno, _senza_barre(interno) if segno == "`" else interno))
     return comandi
 
@@ -3044,6 +3206,9 @@ def _con_le_stampe(testo, stato):
     return None if stampe or _SEGNAPOSTO_TROVA.search(testo) else testo
 
 
+_DOLLARO_CON_LA_BARRA = re.compile(r"\\([$`])")
+
+
 def _esegui_testo(testo, stato, profondita):
     """Un testo che una shell esegue come comando (`sh -c`, `eval`, la barra `|`, `bash <(…)`): al posto delle
     variabili scritte nel comando e di `$(…)` si mette il loro valore, poi si giudica con le stesse regole. Dentro,
@@ -3056,7 +3221,10 @@ def _esegui_testo(testo, stato, profondita):
     parole, stato["solo_parole"] = stato.get("solo_parole", False), False
     copia = _copia_dello_stato(stato)
     try:
-        return _decidi(testo, stato, profondita + 1) or (_decidi(scritto, copia, profondita + 1) if scritto else None)
+        # G80f: `eval "echo \\"\\$(…)\\""`: fra virgolette la barra davanti al dollaro la toglie già la prima shell
+        altri = dict.fromkeys(filter(None, (scritto, _DOLLARO_CON_LA_BARRA.sub(r"\1", testo))))
+        return (_decidi(testo, stato, profondita + 1)
+                or _primo_fermo([altro for altro in altri if altro != testo], copia, profondita))
     finally:
         stato["eseguito"], stato["solo_parole"] = prima, parole
 
@@ -3281,6 +3449,11 @@ def _dove_lavora_git(globali, stato):
     return _con_il_posto(dove, qui, stato["dove"])
 
 
+# G80f: le cartelle dove ci si può trovare, scritte partendo da quella della sessione (None: non si sa), quelle di prima (`cd -`)
+# e tutte quelle dove si è passati
+_VIE = ("vie", "vie_prima", "viste")
+
+
 def _con_il_posto(dove, qui, prima):
     """G57c: `dove` con la cartella in cui ci si trova davvero (`qui`, None se non si sa): se è del lucchetto o di git conta
     anche lei. `passati` ricorda in quali delle due si è già stati, `prima` compresa; `veniva` la cartella di prima."""
@@ -3288,7 +3461,8 @@ def _con_il_posto(dove, qui, prima):
     return {"git": git or dove["git"], "ganci": ganci or dove["ganci"], "qui": qui, "veniva": prima.get("qui"),
             # G57d: il lucchetto è qui, o in una cartella dentro; e la cartella da cui la sessione è partita
             "sopra": qui is None or bool(_lucchetto_sotto(qui, (qui, prima.get("inizio")))), "inizio": prima.get("inizio") or qui,
-            "passati": {*prima.get("passati", ()), *(k for k in ("git", "ganci") if prima[k] is True)}}
+            "passati": {*prima.get("passati", ()), *(k for k in ("git", "ganci") if prima[k] is True)},
+            **{k: prima[k] for k in (*_VIE, "partenza") if k in prima}}
 
 
 def _da_dove_parte(cartella):
@@ -3297,7 +3471,8 @@ def _da_dove_parte(cartella):
     if not cartella:
         return {"git": "forse", "ganci": "forse", "qui": None}
     altrove = {"git": False, "ganci": False}
-    return _con_il_posto(_con_il_posto(altrove, os.path.normpath(cartella), altrove), os.path.realpath(cartella), altrove)
+    intera = os.path.realpath(cartella)
+    return {**_con_il_posto(_con_il_posto(altrove, os.path.normpath(cartella), altrove), intera, altrove), "partenza": intera}
 
 
 def _nomina_i_ganci(parole, dove):
@@ -3551,10 +3726,280 @@ def _primo_fermo(comandi, stato, profondita):
     return None
 
 
-def _cambia_cartella(argomenti, stato):
-    """`cd` e `pushd`: ricorda se la cartella è dentro `.git` o tra i ganci ("forse" se è una variabile)."""
-    _, inizio = _opzioni_e_resto(argomenti, ())
-    cartella = _risolvi(argomenti[inizio] if inizio < len(argomenti) else "~", stato["variabili"], stato["annidati"])
+_QUI = "\1"  # G80f: davanti a una cartella già intera (`$PWD`, `$(pwd)`): non si attacca a quella di prima
+_TETTO_VIE = 16  # G80f: cartelle dove forse ci si trova: oltre, non si sa
+_NOME_VIA = re.compile(r"\$(?:\{(\w+)\}|(?!__annidato)(\w+))")
+_VIA_OSCURA = re.compile(r"[$`{}\0]|" + _QUI)
+
+
+def _partenza(dove):
+    """G80f: la cartella da cui è partita la sessione, se si sa per intero; se no niente."""
+    return dove.get("partenza") or ""
+
+
+def _cima(via, dove):
+    """G80f: la cartella del progetto che contiene `via` (`git rev-parse --show-toplevel`)."""
+    sopra = intera = os.path.join(_partenza(dove), via)
+    while sopra != os.path.dirname(sopra):
+        if os.path.exists(os.path.join(sopra, ".git")):
+            return sopra
+        sopra = os.path.dirname(sopra)
+    return intera
+
+
+def _cartella_stampata(comando, stato, via, prima, profondita):
+    """G80f: la cartella che stampa il comando di `$(…)` lanciato da `via`; None se non si sa."""
+    testo, dentro = _annidati(comando, _chiusura_della_shell)
+    try:
+        segmenti = [segmento["parole"] for segmento in _segmenti(testo) if segmento["parole"]]
+    except ValueError:
+        return None
+    da = ({**stato, "annidati": dentro}, via, prima, profondita + 1)
+    if [segmento[0] for segmento in segmenti] == ["cd", "pwd"]:  # `$(cd x && pwd)`
+        nomi = segmenti[0][1:]
+        return _cartella_sola(nomi[nomi[:1] == ["--"]:] or ["~"], da)
+    return _cartella_di_un_programma(segmenti[0], da) if len(segmenti) == 1 else None
+
+
+def _cartella_sola(nomi, da):
+    """G80f: la cartella chiamata con quel nome, se il nome è uno solo e la cartella pure; None se no."""
+    vie = _vie_di_una_parola(nomi[0], *da) if len(nomi) == 1 else (None,)
+    return _QUI + vie[0] if len(vie) == 1 and vie[0] is not None else None
+
+
+def _cartella_di_un_programma(parole, da):
+    """G80f: la cartella stampata da un programma solo: `pwd`, `git rev-parse`, `dirname x`, `echo x`."""
+    _, via, prima, _ = da
+    if parole[0] == "pwd":
+        return _QUI + via
+    if parole == ["git", "rev-parse", "--show-toplevel"]:
+        return _QUI + _cima(via, prima)
+    if parole[0] in ("dirname", "realpath", "readlink"):
+        sola = _cartella_sola([p for p in parole[1:] if not p.startswith("-")], da)
+        return _QUI + (os.path.dirname(sola[1:]) or ".") if sola and parole[0] == "dirname" else sola
+    stampa = _stampa(parole)
+    return None if stampa is None or _DINAMICO.search(stampa) else stampa
+
+
+def _via_scritta(parola, stato, via, prima, profondita, allora):
+    """G80f: la parola con il valore al posto di `$PWD`, `$OLDPWD`, `$HOME`, `$(pwd)` e simili; None se resta un pezzo che non si
+    sa. `allora` è la cartella dove si era quando quel valore è stato scritto.
+    Una variabile che il comando non scrive ha il valore che ha adesso per la sessione, se è un percorso."""
+    def nome(trovato):
+        chi = trovato[1] or trovato[2]
+        if chi in stato["variabili"]:
+            return "\0"  # un valore che riprende sé stesso, o troppo lungo
+        noti = {"PWD": _QUI + allora, "OLDPWD": _QUI + prima, "HOME": "~"}
+        fuori = os.environ.get(chi, "")
+        return noti.get(chi) or (_QUI + fuori if fuori.startswith("/") else "\0")
+
+    def numero(trovato):
+        comando = "".join(stato["annidati"][int(trovato[1]):int(trovato[1]) + 1])
+        return _cartella_stampata(comando, stato, allora, stato["dove"], profondita) or "\0"
+
+    parola = re.sub(r"^~\+(?=/|$)", "$PWD", re.sub(r"^~?-$|^~-(?=/)", "$OLDPWD", parola))
+    parola = _SEGNAPOSTO_TROVA.sub(numero, _NOME_VIA.sub(nome, parola))
+    parola = parola[1:] if (intera := parola.startswith(_QUI)) else parola
+    if _VIA_OSCURA.search(parola):
+        return None
+    return parola if intera else os.path.join("" if parola.startswith("~") else via, parola)
+
+
+# G80f: una parola che può voler dire la cartella di prima: `cd -`, `~-`, `$OLDPWD`, o un `$(…)` che la usa
+_VIA_DI_PRIMA = re.compile(r"^~?-|OLDPWD|" + _SEGNAPOSTO_TROVA.pattern)
+
+
+def _vie_di_una_lettura(letta, stato, da, coppie):
+    """G80f: dove porta una parola già letta; `da`: da dove si parte. `coppie`: le cartelle dove si può essere stati prima."""
+    via, prima, profondita = da
+    vie = []
+    for vecchia, allora in coppie:
+        scritta = _via_scritta(letta, stato, via, vecchia or _NON_SO, profondita, allora or _NON_SO)
+        vie += [scritta] if scritta is None or not _JOLLY.search(scritta) else _che_ci_sono(scritta, prima)
+    return vie
+
+
+_ULTIMA_PAROLA = re.compile(r"\$(?:_(?!\w)|\{[^\w}]*_(?!\w))")  # `$_`: l'ultima parola del comando di prima, la sa solo la shell
+
+
+_PIU_PAROLE = re.compile(r"\S\s+\S")
+_TILDE_IGNOTA = re.compile(r"~\w")
+
+
+def _con_l_ultima_parola(parola, stato):
+    """G80f: `cd $_`, o una variabile che può averne preso il valore (`D=$_; cd $D`)."""
+    return _ULTIMA_PAROLA.search(parola) or ("$" in parola and "_" in stato["variabili"])
+
+
+def _sono_piu_parole(parola, lette):
+    """G80f: più parole uscite da una sola (`cd $(echo a b)`, `cd {a,b}`): vedi `_cambia_cartella`."""
+    return ("{" in parola and len(lette) > 1) or any(_PIU_PAROLE.search(letta) for letta in lette if letta != parola)
+
+
+def _via_pulita(via):
+    """G80f: la cartella senza `..` e punti in più; None se non si sa. `~nome` che qui non esiste, in zsh può essere una variabile."""
+    return None if via is None or _TILDE_IGNOTA.match(os.path.expanduser(via)) else os.path.normpath(via)
+
+
+def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
+    """G80f: dove può portare `cd parola` partendo da `via`: ogni cartella possibile, None se una non si sa."""
+    if profondita > _PROFONDITA or _con_l_ultima_parola(parola, stato):
+        return (None,)
+    if via is None:
+        vie = _vie_di_una_parola(parola, stato, _NON_SO, prima, profondita)
+        return tuple(v if v and v.startswith(("/", "~")) else None for v in vie)
+    variabili = stato["variabili"]
+    lette = (_senza_tilde(_risolvi(parola, variabili, stato["annidati"], False), variabili), _valore_scritto(parola, stato))
+    lette = [altra for letta in dict.fromkeys(lette) for altra in _con_le_graffe_della_shell([letta]) or ["\0"]]
+    vie = []
+    for letta in lette:
+        # `W=$PWD; cd a; cd $W/b`: il valore è quello di quando è stato scritto
+        allora = (via, *prima.get("viste", ())) if letta != parola and "$" in letta else (via,)
+        vecchie = prima.get("vie_prima", (".",)) if _VIA_DI_PRIMA.search(letta) else (".",)
+        vie += _vie_di_una_lettura(letta, stato, (via, prima, profondita), itertools.product(vecchie, allora))
+    vie += [os.path.join(via, parola)] if re.match(r"~[-+](?:/|\Z)", parola) else []  # per dash è un nome come un altro
+    vie += _vie_da_cdpath([letta for letta in lette if not re.match(r"[./~]", letta)], stato, via)
+    vie += [None] if _sono_piu_parole(parola, lette) else []
+    return tuple(dict.fromkeys(_via_pulita(v) for v in vie))
+
+
+def _vie_da_cdpath(lette, stato, via):
+    """G80f: `CDPATH=x; cd y`: può essere `x/y`."""
+    scritti = [str(stato["variabili"].get("CDPATH", "")), *stato.get("scritti", {}).get("CDPATH", ())]
+    if None in scritti:
+        return [None]
+    posti = filter(None, dict.fromkeys(":".join(scritti).split(":")))
+    coppie = list(itertools.product(posti, lette))
+    oscure = any(_DINAMICO.search(p) or _DINAMICO.search(v) or _SEGNAPOSTO_TROVA.search(v) for p, v in coppie)
+    return [None] if oscure else [os.path.join(via, posto, v.lstrip("-")) for posto, v in coppie]
+
+
+_NON_SO = "\2"  # G80f: al posto di una cartella che non si sa
+
+
+def _che_ci_sono(modello, dove):
+    """G80f: le cartelle che un modello (`princ*`) prende davvero; (None,) se nessuna, o se sono troppe."""
+    partenza = _partenza(dove) or "."
+    trovate = list(itertools.islice(glob.iglob(os.path.join(partenza, os.path.expanduser(modello))), _TETTO_VIE + 1))
+    cartelle = [os.path.relpath(p, partenza) for p in trovate if os.path.isdir(p)]
+    return cartelle if cartelle and len(trovate) <= _TETTO_VIE else [None]
+
+
+def _piu_delicato(rami):
+    """G80f: fra i rami possibili quello principale, se c'è; se no il primo."""
+    rami = list(rami)
+    certi = [ramo for ramo in rami if ramo in PROTETTI and not isinstance(ramo, _ForseMain)]
+    return next(iter([*certi, *(ramo for ramo in rami if ramo in PROTETTI), *rami]), "")
+
+
+def _ramo_di_qui(stato):
+    """G80f: come `ramo_di`, ma una cartella scritta a metà (`cd a; cd b`, `cd a; git -C b`) parte da dove si è arrivati."""
+    dove, ramo_di = stato["dove"], stato["ramo_di"]
+    vie = [via for via in dove.get("vie", ()) if via is None or (via != "." and _c_e(via, dove))]
+    if not ramo_di or not vie:
+        return ramo_di
+
+    def da_qui(cartella):
+        rami = [ramo_di(cartella), *(ramo_di(os.path.normpath(os.path.join(via, cartella))) for via in vie if via is not None)]
+        if None in vie and not cartella.startswith(("/", "~")):  # non si sa dov'è: nemmeno dove porta una cartella scritta a metà
+            rami.append(_ForseMain("main"))
+        return _piu_delicato(rami)
+
+    return da_qui
+
+
+def _c_e(via, dove):
+    """G80f: se si sa da dove parte la sessione, a una cartella che non c'è non si chiede il ramo: `cd` lì non arriva."""
+    partenza = _partenza(dove)
+    return not partenza or os.path.isdir(os.path.join(partenza, os.path.expanduser(via)))
+
+
+def _poche(vie):
+    """G80f: ogni cartella una volta sola; se sono troppe non si sa più dov'è."""
+    vie = tuple(dict.fromkeys(vie))
+    return vie if len(vie) <= _TETTO_VIE else (None,)
+
+
+def _segna_le_vie(vie, prima, stato):
+    """G80f: ci si è spostati: adesso si può essere in una di `vie`."""
+    vecchie = prima.get("vie", (".",))
+    if _partenza(prima) and not all(via is not None and _c_e(via, prima) for via in vie):
+        vie = (*vie, *vecchie)  # una cartella che non c'è: si può restare dove si era
+        vecchie = tuple(dict.fromkeys((*vecchie, *prima.get("vie_prima", ()))))
+    vie, viste = _poche(vie), _poche((*prima.get("viste", ()), *vecchie))
+    stato["dove"] = {**stato["dove"], "vie": vie, "vie_prima": vecchie, "viste": viste}
+    if stato.get("ramo_di"):
+        rami = (_ForseMain("main") if via is None else stato["ramo_di"](via) for via in vie if via is None or _c_e(via, prima))
+        stato["ramo"] = _piu_delicato([stato["ramo"], *rami])
+
+
+def _popd(stato):
+    """`popd`: si torna nella cartella di prima. G80f: o in una scritta in `dirstack`."""
+    return _cambia_cartella(["."], stato) if stato["cd_a_modo_suo"] else _torna_indietro(stato, stato["dove"].get("veniva"))
+
+
+# un `cd` riscritto dal comando, una variabile che cambia il suo valore da sola (`typeset -l X=A`)
+_CD_RISCRITTO = re.compile(r"\b(?:cd|pushd|popd)(?:=|[ \t]*\([ \t]*\))|\bfunction[ \t]+(?:cd|pushd|popd)\b|"
+                           r"\b(?:typeset|declare|local|export|readonly|integer)[ \t]+-\w*[luLRZFEn]")
+# le regole di `cd` di zsh, e un modificatore: `$PWD:h` è la cartella sopra. Dato a git (`git show $B:tools/x`) non arriva a `cd`
+_REGOLE_DI_CD = re.compile(r"\bcdpath\b|\bCDPATH::|\bdirstack\b|(?i:cd_*able_*vars|extended_*glob)|\bchpwd|"
+                           r"\bunset\b[^\n;&|]*\b(?:OLDPWD|PWD|HOME)\b|\bIFS=(?=\S)(?!\S+[ \t]+read\b)|"
+                           r"\$[\w@*]+:[aAcehlpPqQrstuxgfFwW&]")
+_COMANDO_DI_GIT = re.compile(r"\bgit[ \t][^\n;&|()]*")
+_FINO_ALLA_TONDA = re.compile(r"([^\n;&|()]*)(\((?!\)))?")  # un pezzo di comando, e la parentesi che lo segue
+_CD_PRIMA_DELLA_TONDA = re.compile(r"\b(?:cd|pushd)[ \t]")
+
+
+_CHI_USA_UN_VALORE = re.compile(r"\b(?:(?:cd|pushd)[ \t]|\w+=)[^\n;&|]*")
+_DOVE_SI_SCRIVE = re.compile(r"\b(\w+)\+?=")
+
+
+def _valori_ingannevoli(comando):
+    """G80f: `cd $W; W=x`: il `cd` legge una variabile che il comando scrive solo dopo, e lì il suo valore è un altro.
+    `cd ${X:-a; cd }`: il punto e virgola è nel valore, e il comando non finisce lì."""
+    if not re.search(r"\b(?:cd|pushd)[ \t]", comando):
+        return False
+    scritte = {}
+    for scritta in _DOVE_SI_SCRIVE.finditer(comando):
+        scritte.setdefault(scritta[1], scritta.end())
+    usi = [(uso[0], uso.end()) for uso in _CHI_USA_UN_VALORE.finditer(comando)]
+    return any(testo.count("${") > testo.count("}") or any(scritte.get(nome, 0) > fine for nome in _nomi_in(testo)) for testo, fine in usi)
+
+
+def _cd_a_modo_suo(comando):
+    """G80f: il comando cambia le regole di `cd`: `cdpath` e `dirstack` di zsh, le opzioni che leggono un nome come una
+    variabile, un modello con le parentesi (`cd a(b|c)`). Dove si arriva lo sa solo la shell."""
+    senza_git = _COMANDO_DI_GIT.sub("", re.sub(r"[\"'\\]", "", comando))
+    pezzi = (m[1] for m in _FINO_ALLA_TONDA.finditer(senza_git) if m[2] and _CD_PRIMA_DELLA_TONDA.search(m[1]))
+    if _REGOLE_DI_CD.search(senza_git) or _CD_RISCRITTO.search(senza_git) or _valori_ingannevoli(comando):
+        return True
+    return any(pezzo[-1] not in " \t$<>=" or pezzo.split()[-1] in ("cd", "pushd") for pezzo in pezzi)
+
+
+def _cambia_cartella(argomenti, stato, pushd=False):
+    """`cd` e `pushd`: ricorda dove si arriva. G80f: anche quando la cartella si scrive partendo da dove ci si trova."""
+    prima, (_, inizio) = stato["dove"], _opzioni_e_resto(argomenti, ())
+    parola = argomenti[inizio] if inizio < len(argomenti) else "~"
+    vie = [v for via in prima.get("vie", (".",)) for v in _vie_di_una_parola(parola, stato, via, prima)]
+    if parola in ("$OLDPWD", "${OLDPWD}"):  # se è vuota si va a casa
+        vie += _vie_di_una_parola("~", stato, ".", prima)
+    # zsh e ksh: `cd vecchio nuovo` cambia un pezzo della cartella di adesso; `cd -1` torna a una di prima;
+    # `cd "-L $HOME"` dà errore
+    if stato["cd_a_modo_suo"] or len(argomenti) > inizio + 1 or any(re.match(r"[-+]\d+\Z|-[^$\s]*[$\s]", a) for a in argomenti):
+        vie.append(None)
+    # ksh e dash non hanno `pushd`: lì non ci si sposta. E `popd`, o `pushd +1`, può tornare qui. Con un'opzione che la shell non
+    # conosce `cd` non parte
+    if pushd or not all(re.fullmatch(r"-[PL]+|--", a) for a in argomenti[:inizio]):
+        vie += prima.get("vie", (".",))
+    _cambia_cartella_scritta(parola, stato)
+    _segna_le_vie(vie, prima, stato)
+    if "posti" in stato:
+        stato["posti"] = [(stato["ramo"], stato["dove"])]
+
+
+def _cambia_cartella_scritta(parola, stato):
+    """Ricorda se la cartella è dentro `.git` o tra i ganci ("forse" se è una variabile), e il ramo della cartella com'è scritta."""
+    cartella = _risolvi(parola, stato["variabili"], stato["annidati"])
     if _DINAMICO.search(cartella):
         prima = stato["dove"]
         stato["dove"] = _con_il_posto({"git": "forse", "ganci": "forse"}, None, prima)
@@ -3576,8 +4021,6 @@ def _cambia_cartella(argomenti, stato):
         stato["dove"].update(qui=None, veniva=None)
     if stato["ramo_di"]:
         stato["ramo"] = stato["ramo_di"](cartella)
-    if "posti" in stato:
-        stato["posti"] = [(stato["ramo"], stato["dove"])]
 
 
 def _anche_dalle_vicine(cartella, prima, dove):
@@ -3605,17 +4048,28 @@ _LANCIANO_UN_TESTO = {"script": "", "su": "", "runuser": "hook|pre-push|-delete|
 _MASSIMO_VICINE = 8  # cartelle dove forse ci si trova: oltre, nel dubbio il lucchetto è vicino
 
 
-def _resta_anche(prima, stato):
+def _resta_anche(prima, stato, solo_le_vie=False):
     """G57d: un `cd` che può non aver cambiato la cartella dei comandi dopo: si guarda anche in quella di `prima`."""
     def con_quella(dove):
+        if solo_le_vie:  # G80f: chiusa la parentesi le cartelle possibili sono quelle di prima, e basta
+            dove = {**{k: v for k, v in dove.items() if k not in _VIE}, **{k: prima[k] for k in _VIE if k in prima}}
+        elif dove.get("vie", (".",)) != prima.get("vie", (".",)):
+            dove = {**dove, "vie": _poche((*dove.get("vie", (".",)), *prima.get("vie", (".",))))}
         if dove.get("qui") == prima.get("qui") and dove.get("sopra") == prima.get("sopra"):
             return dove
         anche = dict.fromkeys(filter(None, (*dove.get("anche", ()), prima.get("qui"), *prima.get("anche", ()))))
         return {**dove, "anche": tuple(anche)[:_MASSIMO_VICINE + 1], "sopra": dove.get("sopra", True) or prima.get("sopra", True)}
 
-    stato["dove"] = con_quella(stato["dove"])
+    def ramo_con_quella(ramo, dove):
+        ramo_di = stato.get("ramo_di")
+        vie = dove.get("vie", ()) if ramo_di and prima is not dove else ()
+        return _piu_delicato([ramo, *(_ForseMain("main") if via is None else ramo_di(via) for via in vie if via is None or _c_e(via, dove))])
+
     if "posti" in stato:
-        stato["posti"] = [(ramo, con_quella(dove)) for ramo, dove in stato["posti"]]
+        posti = [(ramo, con_quella(dove)) for ramo, dove in stato["posti"]]
+        stato["posti"] = [(ramo_con_quella(ramo, dove), dove) for ramo, dove in posti]
+    stato["dove"] = con_quella(stato["dove"])
+    stato["ramo"] = ramo_con_quella(stato.get("ramo", ""), stato["dove"])
 
 
 def _cd_incerto(segmento, dove):
@@ -3623,6 +4077,7 @@ def _cd_incerto(segmento, dove):
     `cd docs &`) o porta in una cartella che non c'è."""
     qui, nuova = dove.get("qui") or "", os.path.join(tempfile.gettempdir(), "provvisoria")  # `cd "$(mktemp -d)"`: ci sarà
     return (re.search(r"\|\||&&", segmento["segno"]) or segmento["poi"] in ("|", "|&", "&") or segmento["parole"][0] in _COMINCIA
+            or segmento["parole"][0] not in _CAMBIANO_CARTELLA  # G80f: `command cd x` in zsh non sposta la shell
             or (qui.startswith("/") and qui != nuova and not os.path.isdir(qui)))
 
 
@@ -3631,7 +4086,8 @@ def _dopo_un_cd(segmento, prima, stato, sospeso):
     `sospeso` fino alla fine di quella fila."""
     if stato["dove"] is prima or not segmento["parole"] or not _cd_incerto(segmento, stato["dove"]):
         return
-    if segmento["poi"] == "&&" and "||" not in segmento["segno"]:
+    # G80f: `command cd x && …` in zsh riesce senza spostare la shell (sul Mac c'è un programma `cd`): lì il dubbio vale subito
+    if segmento["poi"] == "&&" and "||" not in segmento["segno"] and segmento["parole"][0] in (*_CAMBIANO_CARTELLA, *_COMINCIA):
         sospeso.append(prima)
     else:
         _resta_anche(prima, stato)
@@ -3645,7 +4101,7 @@ def _segui_le_tonde(segno, stato, aperte, sospeso):
         if tonda == "(":
             aperte.append(stato["dove"])
         elif aperte:
-            _resta_anche(aperte.pop(), stato)
+            _resta_anche(aperte.pop(), stato, True)
 
 
 def _testi_annidati(nome, argomenti, testi):
@@ -4100,9 +4556,9 @@ def _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs):
     if _DINAMICO.search(parole[0]) and any(p.lower() in _SOTTO_PERICOLOSI for p in argomenti):
         return ("blocca", MOTIVO_CHIARO)
     if nome in _cambiano_cartella(stato):
-        return _cambia_cartella(argomenti, stato)
+        return _cambia_cartella(argomenti, stato, nome == "pushd")
     if nome == "popd":
-        return _torna_indietro(stato, stato["dove"].get("veniva"))
+        return _popd(stato)
     testi = list(segmento["ingressi"]) + (stato["corpi"] if segmento["testo_incorporato"] else [])
     risultato = _da_eseguire(nome, argomenti, segmento, stato, profondita, da_xargs)
     if segmento["da_pipe"] and stato["prima"]:
@@ -4124,7 +4580,7 @@ def _con_la_barra(nome, argomenti, segmento, stato):
     """K99a: `echo '-X PATCH repos/a/b …' | xargs gh api`: il comando di gh con in fondo le parole che `xargs` riceve, se si leggono."""
     arriva = _stampa(stato["prima"]) if nome == "xargs" and segmento["da_pipe"] else None
     lanciati = [c for c in _comandi_lanciati(nome, argomenti) if _nome_del_programma(c) == "gh"] if arriva else []
-    return next(filter(None, (_segmento([*c, *arriva.split()], stato["ramo"], stato["ramo_di"]) for c in lanciati)), None)
+    return next(filter(None, (_segmento([*c, *arriva.split()], stato["ramo"], _ramo_di_qui(stato)) for c in lanciati)), None)
 
 
 def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
@@ -4138,7 +4594,7 @@ def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
     if nome == "git":  # `git PUSH`: git sul Mac accetta anche il sottocomando in maiuscolo
         _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
         argomenti = [*argomenti[:inizio], *(p.lower() for p in argomenti[inizio:inizio + 1]), *argomenti[inizio + 1:]]
-    return _segmento([nome, *argomenti], stato["ramo"], stato["ramo_di"])
+    return _segmento([nome, *argomenti], stato["ramo"], _ramo_di_qui(stato))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -4479,7 +4935,9 @@ def _forse_altrove(nome, stato, copia):
     stato["dove"] = {"git": qui["git"] or altro["git"], "ganci": qui["ganci"] or altro["ganci"],
                      "qui": qui.get("qui") if qui.get("qui") == altro.get("qui") else None,
                      "sopra": qui.get("sopra", True) or altro.get("sopra", True),
-                     "passati": {*qui.get("passati", ()), *altro.get("passati", ())}}
+                     "passati": {*qui.get("passati", ()), *altro.get("passati", ())},
+                     **{k: _poche((*qui.get(k, (".",)), *altro.get(k, (".",)))) for k in _VIE},
+                     **{k: qui[k] for k in ("partenza",) if k in qui}}
     if _tra(copia["ramo"] or "", _PRINCIPALI):
         stato["ramo"] = copia["ramo"]
     if "posti" in stato:
@@ -4523,8 +4981,9 @@ def _che_file(parola, stato):
         return _FORSE
     fine = letta.rpartition("/")[2]
     numeri = [int(n) for n in _SEGNAPOSTO_TROVA.findall(fine)]
-    if any(_dice_dove("".join(stato["annidati"][n:n + 1]), stato) for n in numeri):
-        return _SI
+    aperti = stato.get("aperti", ())
+    if any(_dice_dove("".join(stato["annidati"][n:n + 1]), {**stato, "aperti": (*aperti, n)}) for n in numeri if n not in aperti):
+        return _SI  # G80f: `p=$(ps -p $p)` riprende sé stesso: quel comando lo si sta già leggendo
     if not _DA_LEGGERE.search(fine) or not _nome_a_pezzi_sorvegliato(parola, fine, stato):
         return _NO
     if "$" in fine or "`" in fine:
@@ -5006,6 +5465,8 @@ def _mondi(segmento, stato):
     quando si legge quel testo."""
     # le parole del comando fra due spazi: il loro inizio e la loro fine non si attaccano a una variabile
     testi = [f" {testo} " for testo in (*segmento["parole"], *segmento["scritture"], *segmento["ingressi"], *segmento["letti"])]
+    if _CD_PRIMA_DELLA_TONDA.search(f"{' '.join(segmento['parole'])} "):  # G80f: `cd`, `cd -` e `cd ~+` le leggono senza nominarle
+        testi.append(" $HOME $OLDPWD $PWD ")
     possibili, tutti, da_vedere = {}, True, set().union(*map(_nomi_in, testi))
     while da_vedere:
         nome = da_vedere.pop()
@@ -5043,8 +5504,23 @@ def _giudica_con_ogni_valore(segmento, stato, profondita):
                 if risultato:
                     return risultato
                 dopo += [posto for posto in copia["posti"] if posto not in dopo]
-    stato["posti"] = dopo
+    stato["posti"] = _posti_uniti(dopo)
+    vie = dict.fromkeys(via for _, dove in dopo for via in dove.get("vie", (".",)))
+    if tuple(vie) != stato["dove"].get("vie", (".",)):  # G80f: chi chiude una parentesi o un `cd` incerto parte da qui
+        stato["dove"] = {**stato["dove"], "vie": _poche(vie)}
     return None
+
+
+def _posti_uniti(posti):
+    """G80f: i posti che cambiano solo per le cartelle possibili diventano uno, con tutte: se no si moltiplicano."""
+    uniti = {}
+    for ramo, dove in posti:
+        chiave = (ramo, isinstance(ramo, _ForseMain), repr({k: v for k, v in dove.items() if k not in _VIE}))
+        if chiave in uniti:
+            altro = uniti[chiave][1]
+            dove = {**altro, **{k: _poche((*altro.get(k, (".",)), *dove.get(k, (".",)))) for k in _VIE}}
+        uniti[chiave] = (ramo, dove)
+    return list(uniti.values())
 
 
 def _con_i_valori_al_loro_posto(segmento, variabili, stato):
@@ -5073,7 +5549,7 @@ def _decidi_con_ogni_valore(lettura, ramo, ramo_di, strade, dove=None):
     for _ in range(_GIRI_DEI_VALORI):
         trovati = sum(map(len, comune["scritti"].values()))
         try:
-            risultato = _decidi(lettura, {**stato, "posti": [(ramo, stato["dove"])]}, 0)
+            risultato = _decidi(lettura, {**stato, "posti": [(ramo, stato["dove"])], "rimandati": {}}, 0)
         except _TroppiValori:
             break
         if risultato or trovati == sum(map(len, comune["scritti"].values())):
@@ -5162,7 +5638,9 @@ def _con_i_posti(comando, stato, profondita):
         stato["passati"] = fuori
     if risultato or "<<" not in comando:
         return risultato
-    return _anche_dopo_un_cd(_blocchi_della_shell(comando).spaiati, passati, stato, profondita)
+    valori = _lettore_dei_valori(comando)
+    spaiati = dict.fromkeys((*_blocchi_della_shell(comando).spaiati, *(valori.spaiati if valori else ())))
+    return _anche_dopo_un_cd(spaiati, passati, stato, profondita)
 
 
 def _decidi_i_blocchi(comando, stato, profondita):
@@ -5240,11 +5718,24 @@ def _ricorda_le_virgolette(testo, stato):
         _DOPO_LA_BARRA.findall(testo), *(_nomi_in(pezzo) for pezzo in pezzi if pezzo[0] == "'"))
 
 
+def _posti(stato):
+    return stato["posti"] if "posti" in stato else [(stato["ramo"], stato["dove"])]
+
+
+_ALTROVE = (None, False, False)  # G80f: dove si passa senza che sia un posto delicato: conta per chi da lì si sposta ancora
+_SI_SPOSTANO = re.compile(r"(?<![\w.-])(?:cd|pushd|popd|chdir|-C|--chdir)(?![\w.-])")
+
+
+def _si_sposta(cosa):
+    """G80f: questo comando (un testo, o i pezzi di una funzione) cambia ancora cartella?"""
+    testo = cosa if isinstance(cosa, str) else "\n".join(parola for segmento in cosa for parola in segmento["parole"])
+    return _SI_SPOSTANO.search(testo) is not None
+
+
 def _posti_delicati(stato):
     """G80d: dove si è adesso, se è un ramo principale o una cartella di git o del lucchetto."""
-    posti = stato["posti"] if "posti" in stato else [(stato["ramo"], stato["dove"])]
     delicati = {}
-    for ramo, dove in posti:
+    for ramo, dove in _posti(stato):
         chiave = (ramo if ramo in PROTETTI else None, dove["git"], dove["ganci"])
         if any(chiave):
             delicati.setdefault(chiave, (ramo, dove))
@@ -5254,7 +5745,9 @@ def _posti_delicati(stato):
 def _anche_dopo_un_cd(dentro, passati, stato, profondita):
     """G80d: `cd x; echo $(…)`: i comandi dentro `$(…)` partono nella cartella dove è arrivato un `cd` di fuori. Si
     rileggono in ognuna di quelle delicate, senza guardare se il `cd` viene prima o dopo: può stare in una funzione."""
-    for (ramo, dove), interno in itertools.product(passati.values(), dentro):
+    for (chiave, (ramo, dove)), interno in itertools.product(passati.items(), dentro):
+        if chiave == _ALTROVE and (len(dove["vie"]) == 1 or not _si_sposta(interno)):
+            continue
         copia = {**_copia_dello_stato(stato), "ramo": ramo, "dove": dove}  # un `cd` scritto in uno non sposta gli altri
         if "posti" in stato:
             copia["posti"] = [(ramo, dove)]
@@ -5268,22 +5761,174 @@ def _anche_dopo_un_cd(dentro, passati, stato, profondita):
 # duemila. Oltre, nel dubbio fermo
 _TETTO_PEZZI = 8_000
 _GIUDICATI = [0]  # si conta da capo a ogni `_giudizi`
+_CORPI_RILETTI = [0]  # G80f: lo stesso conto, per i corpi delle funzioni riletti dopo un `cd`
 
 
-def _troppi_pezzi(segmenti):
+def _tonde_aperte(aperte, segno):
+    """G80f: quante parentesi restano aperte dopo i segni davanti a un pezzo. Quella dopo il modello di un `case` non ne chiude."""
+    for tonda in re.findall(r"[()]", segno):
+        aperte = max(0, aperte + (1 if tonda == "(" else -1))
+    return aperte
+
+
+def _chiude_la_graffa(corpo):
+    """G80f: il pezzo dove si chiude la funzione che comincia con una graffa. None se non si sa: `a=( } )`, `case x in }) …` e
+    `[[ a && } ]]` hanno una graffa che non chiude niente."""
+    aperte = tonde = casi = prove = 0
+    for j, segmento in enumerate(corpo):
+        parole, tonde = segmento["parole"], _tonde_aperte(tonde, segmento["segno"])
+        casi += parole.count("case") - (parole[:1] == ["esac"])
+        prima, prove = prove, max(0, prove + parole.count("[[") - parole.count("]]"))  # in zsh `[[ … ]]` può andare a capo
+        aperte += 0 if tonde else parole.count("{") - (parole[:1] == ["}"] and not prima)
+        if aperte <= 0:
+            return None if casi > 0 or len(parole) > 1 else j
+        if _con_un_valore_aperto(parole) or (tonde and "case" in parole):  # `( case x in a) …`: quella parentesi confonde il conto
+            return None
+    return None
+
+
+def _chiude_la_tonda(corpo, aperte):
+    """G80f: come `_chiude_la_graffa`, per una funzione fra parentesi. `case x in a)`: quella parentesi non chiude niente."""
+    for j, segmento in enumerate(corpo):
+        aperte += segmento["segno"].count("(") - segmento["segno"].count(")") if j else 0
+        if aperte <= 0:
+            return j
+        if "case" in segmento["parole"] or _con_un_valore_aperto(segmento["parole"]):
+            return None
+    return None
+
+
+_VALORE_APERTO = re.compile(r"\$\{[^}]*$|(?<!\[)\[(?!\[)[^]]*$")
+
+
+def _con_un_valore_aperto(parole):
+    """G80f: `${X#(}` e `a[x)]=1`, tagliati alla parentesi: quello che viene dopo è ancora il valore."""
+    return _VALORE_APERTO.search(" ".join(parole)) is not None
+
+
+def _dal_corpo_in_poi(segmenti, i):
+    """G80f: i pezzi da dove comincia il corpo della funzione che si apre al pezzo `i`, e i segni che ha davanti."""
+    primo = segmenti[i]
+    parole, corpo, davanti = primo["parole"], segmenti[i + 1:], ""
+    if parole[:1] == ["function"] and (len(parole) > 2 or not primo["poi"].startswith("()")):
+        corpo = [{**primo, "parole": parole[2:], "segno": ""}, *corpo]
+    while corpo and not corpo[0]["parole"]:
+        davanti, corpo = davanti + corpo[0]["segno"], corpo[1:]
+    return corpo, (davanti + (corpo[0]["segno"] if corpo else "")).removeprefix("()")
+
+
+def _corpo_di_funzione(segmenti, i, incerta):
+    """G80f: i pezzi della funzione che si apre al pezzo `i`: fino alla graffa o alla parentesi che la chiude o, se non si sa,
+    fino in fondo."""
+    corpo, davanti = _dal_corpo_in_poi(segmenti, i)
+    if incerta:
+        return corpo
+    if "(" in davanti:
+        return corpo[:_chiude_la_tonda(corpo, davanti.count("(") - davanti.count(")"))]
+    return corpo[:_chiude_la_graffa(corpo)] if corpo and corpo[0]["parole"][:1] == ["{"] else corpo
+
+
+# G80f: dove finisce una funzione non si sa se c'è una graffa fra apici da sola (`'}'`: per la shell è una parola, ma nei pezzi
+# gli apici non si vedono più), o una parentesi in un valore o in un indice (`${X%)}`, `a[x)]=1`), in un elenco con `[[` dentro
+# o in un conto che non lo è (`$(( ls ) )`), o una graffa dopo un file (`>a }`, `>}`)
+_FINE_INCERTA = re.compile(r"(['\"])\}\\*\1|\\\}|\}(?:''|\"\")|(?:''|\"\")\}|\$\{[^}({\n]*\)|\w\[(?:\[|[^][\s()]*[\s()])|"
+                           r"=\([^()]*\[\[|\(\([^()]*\)\s+\)|[<>][ \t]*(?:[^\s;&|<>()]+[ \t]+)?\}")
+
+
+def _per_dopo(segmenti, incerta):
+    """G80f: quello che la shell tiene da parte e lancia più avanti: i corpi delle funzioni (pezzi) e i testi di `trap`."""
+    corpi, testi, prima = [], [], []
+    for i, segmento in enumerate(segmenti):
+        parole = segmento["parole"]
+        if segmento["poi"].startswith("()") or parole[:1] == ["function"]:
+            corpi.append(_corpo_di_funzione(segmenti, i, incerta))
+        lette, _ = _senza_davanti(parole, {"variabili": {}})
+        if lette[:1] == ["trap"]:
+            testi += [p for p in lette[1:] if p != "--"][:1]
+        testi += _corpi_di_funzione(parole, {"prima": prima})
+        prima = parole
+    return corpi, testi
+
+
+def _tieni_da_parte(segmenti, stato):
+    """G80f: aggiunge quello che parte dopo (`_per_dopo`) a `rimandati`, uno solo per tutte le copie dello stato."""
+    corpi, testi = _per_dopo(segmenti, stato.get("fine_incerta", True))
+    rimandati = stato.setdefault("rimandati", {})
+    chiavi = [tuple((*segmento["parole"], segmento["segno"]) for segmento in corpo) for corpo in corpi]
+    for chiave, cosa in zip((*chiavi, *testi), (*corpi, *testi)):
+        if chiave not in rimandati:
+            rimandati[chiave] = (cosa, stato["annidati"], set(), _si_sposta(cosa))
+
+
+def _anche_quello_di_dopo(passati, partenza, stato, profondita):
+    """G80f: `f() { …; }; cd x; f`, `trap '…' EXIT; cd x`: una funzione, o il testo di `trap`, parte nella cartella dove si è
+    arrivati. Si rilegge in ognuna di quelle delicate, senza guardare se viene prima o dopo."""
+    tutti = itertools.product(passati.items(), list(stato["rimandati"].values()))
+    for (chiave, (ramo, dove)), (cosa, annidati, letti, si_sposta) in tutti:
+        if chiave == _ALTROVE and (not si_sposta or (len(dove["vie"]) == 1 and not isinstance(cosa, str))):
+            continue
+        posto = (chiave[1:], chiave[0] is None, dove.get("vie"))
+        gia_letto = any(altro in letti for altro in (posto, (chiave[1:], False, (None,))))  # chi non sa dov'è le prova tutte
+        if gia_letto or (chiave in partenza and not isinstance(cosa, str)):
+            continue
+        letti.add(posto)
+        copia = {**_copia_dello_stato(stato), "ramo": ramo, "dove": dove, "annidati": annidati, "rimandati": {}}
+        if "posti" in stato:
+            copia["posti"] = [(ramo, dove)]
+        risultato = _giudica_il_rimandato(cosa, copia, profondita)
+        if risultato:
+            return risultato
+    return None
+
+
+def _giudica_il_rimandato(cosa, stato, profondita):
+    """G80f: il giudizio di un testo di `trap`, o dei pezzi di una funzione con i `$(…)` che hanno dentro."""
+    if isinstance(cosa, str):
+        return _esegui_testo(cosa, stato, profondita) if cosa.strip("-") else None
+    if _troppi_pezzi(cosa, _CORPI_RILETTI):
+        return ("blocca", MOTIVO_CHIARO)
+    numeri = [int(n) for segmento in cosa for parola in segmento["parole"] for n in _SEGNAPOSTO_TROVA.findall(parola)]
+    dentro = [_senza_conto(comando, stato) for n in numeri for comando in stato["annidati"][n:n + 1]]
+    risultato, passati = _giudica_i_pezzi(cosa, stato, profondita)
+    return risultato or _anche_dopo_un_cd(dentro, passati, stato, profondita)
+
+
+def _giudica_i_pezzi(segmenti, stato, profondita):
+    """I comandi semplici, uno dopo l'altro: il primo fermo, e i posti dove si passa (vedi `_posti_delicati`)."""
+    aperte, sospeso, passati = [], [], {}
+    vie = dict.fromkeys(stato["dove"].get("vie", (".",)))  # G80f: tutte le cartelle dove si passa
+    giudica = _giudica_con_ogni_valore if "posti" in stato else _giudica_pulito
+    for segmento in segmenti:
+        letti = stato["letti_adesso"] = set()  # G91c
+        _segna_la_strada(segmento, stato)
+        _segui_le_tonde(segmento["segno"], stato, aperte, sospeso)
+        prima = stato["dove"]
+        risultato = giudica(segmento, stato, profondita)
+        _dopo_un_cd(segmento, prima, stato, sospeso)
+        stato["prima"], stato["letti_prima"] = segmento["parole"], letti
+        if risultato:
+            return risultato, passati
+        passati = {**_posti_delicati(stato), **passati}
+        vie.update(dict.fromkeys(via for _, dove in _posti(stato) for via in dove.get("vie", (".",))))
+    vie = _poche(vie)  # e ognuna può essere quella di prima (`cd -`)
+    dove = {**stato["dove"], "vie": vie, "vie_prima": vie}
+    passati[_ALTROVE] = (stato["ramo"] if None not in vie else _ForseMain("main"), dove)
+    return None, passati
+
+
+def _troppi_pezzi(segmenti, conto=_GIUDICATI):
     """G80d: conta i pezzi da giudicare; vero quando, in tutte le letture del comando, sono troppi."""
-    _GIUDICATI[0] += 1 + len(segmenti) + sum(len(segmento["parole"]) for segmento in segmenti) // 3
-    return _GIUDICATI[0] > _TETTO_PEZZI
+    conto[0] += 1 + len(segmenti) + sum(len(segmento["parole"]) for segmento in segmenti) // 3
+    return conto[0] > _TETTO_PEZZI
 
 
 def _decidi_annidati(testo, dentro, stato, profondita):
     """Il giudizio di un testo già diviso nei comandi che ha dentro (`dentro`) e in quello che resta fuori."""
-    prima, aperte, sospeso = stato["dove"], [], []
-    partenza, passati = _posti_delicati(stato), {}
+    prima, partenza = stato["dove"], _posti_delicati(stato)
     risultato = _primo_fermo([_senza_conto(interno, stato) for interno in dentro], stato, profondita)
     if risultato:
         return risultato
-    _resta_anche(prima, stato)  # G57d: `$(cd docs && pwd)` non sposta la shell
+    _resta_anche(prima, stato, True)  # G57d: `$(cd docs && pwd)` non sposta la shell
     base, numeri = len(stato["annidati"]), _numera(dentro, stato)
     testo = _SEGNAPOSTO_TROVA.sub(lambda m: _SEGNAPOSTO.format(numeri.get(int(m[1]), base + int(m[1]))), testo)
     try:
@@ -5302,21 +5947,14 @@ def _decidi_annidati(testo, dentro, stato, profondita):
         _ricorda_i_valori(testo, segmenti, stato)
     for segmento in segmenti:  # prima le variabili: `B=x; …` vale per i pezzi dopo
         _senza_davanti(segmento["parole"], {"variabili": stato["variabili"]})
-    giudica = _giudica_con_ogni_valore if "posti" in stato else _giudica_pulito
-    for segmento in segmenti:
-        letti = stato["letti_adesso"] = set()  # G91c
-        _segna_la_strada(segmento, stato)
-        _segui_le_tonde(segmento["segno"], stato, aperte, sospeso)
-        prima = stato["dove"]
-        risultato = giudica(segmento, stato, profondita)
-        _dopo_un_cd(segmento, prima, stato, sospeso)
-        stato["prima"], stato["letti_prima"] = segmento["parole"], letti
-        if risultato:
-            return risultato
-        passati = {**_posti_delicati(stato), **passati}
+    _tieni_da_parte(segmenti, stato)
+    risultato, passati = _giudica_i_pezzi(segmenti, stato, profondita)
+    if risultato:
+        return risultato
     if stato.get("passati") is not None:
         stato["passati"].update(passati)
-    return _anche_dopo_un_cd(dentro, {k: v for k, v in passati.items() if k not in partenza}, stato, profondita)
+    return (_anche_dopo_un_cd(dentro, {k: v for k, v in passati.items() if k not in partenza}, stato, profondita)
+            or _anche_quello_di_dopo({**partenza, **passati}, partenza, stato, profondita))
 
 
 # G89: la barra rovescia a fine riga (anche con il ritorno del carrello davanti all'a capo) fa incollare le righe;
@@ -5421,11 +6059,13 @@ def _giudizi(comando, ramo_corrente, ramo_di, dove):
         yield from _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove)
     except _TroppoLungo:
         yield ("blocca", MOTIVO_CHIARO)
+    except RecursionError:  # G80f
+        yield ("blocca", MOTIVO_INTRECCIATO)
 
 
 def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
     """Le letture di `_giudizi`, nel loro ordine."""
-    _GIUDICATI[0] = 0
+    _GIUDICATI[0] = _CORPI_RILETTI[0] = 0
     incollato = _righe_incollate(comando)
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
     letture = dict.fromkeys((*testi, *map(_dollaro_tradotto, testi),
@@ -5505,7 +6145,9 @@ def _stato_nuovo(comando, ramo, ramo_di, dove=None):
     """Lo stato con cui comincia la lettura pulita di un comando.
     K71: l'asterisco di un invio è libero solo nel caso stretto (una riga, nessun `#`, parola tutta fra apici)."""
     return {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo, "ramo_di": ramo_di,
-            "dove": dove or {"git": False, "ganci": False, "qui": ""}, "stella_nuda": not _stella_libera(comando), "rilette": [0]}
+            "dove": dove or {"git": False, "ganci": False, "qui": ""}, "stella_nuda": not _stella_libera(comando), "rilette": [0],
+            "rimandati": {}, "cd_a_modo_suo": _cd_a_modo_suo(comando or ""),
+            "fine_incerta": _FINE_INCERTA.search(comando or "") is not None}
 
 
 def _decidi_una_lettura(comando, ramo_corrente, ramo_di, dove=None):
