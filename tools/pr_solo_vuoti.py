@@ -2,6 +2,8 @@
 
 Un file vuoto è di 0 byte o fatto solo di spazi. Le cancellazioni non contano.
 """
+from __future__ import annotations
+
 import re
 import subprocess
 
