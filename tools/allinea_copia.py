@@ -217,8 +217,21 @@ def _segna(stato: dict, adesso: float, tipo: str, frase: str) -> str:
     return frase
 
 
+def _allarme_dell_aiutante() -> str | None:
+    """O22: una frase se chi manda i giri pubblici da qui ha scritto qualcosa che non è nostro (o se l'allarme non vede)."""
+    from tools import giri_da_oracle  # qui dentro: quel modulo legge lo stato scritto da questo
+    if notifica_mac.sotto_prova():
+        return None
+    try:
+        return giri_da_oracle.sorveglia()
+    except giri_da_oracle.ReteMuta:  # la rete spesso torna da sola: si riguarda al giro dopo
+        return None
+    except giri_da_oracle.NonPronto as guaio:
+        return str(guaio)
+
+
 def giro(casa: Path = RADICE, registri: Path | None = None, esegui=subprocess.run, adesso: float | None = None,
-         gestore: str | None = None, invia=None, n8n=_n8n_risponde) -> list[str]:
+         gestore: str | None = None, invia=None, n8n=_n8n_risponde, allarme=_allarme_dell_aiutante) -> list[str]:
     """Un giro intero. Dice le righe rosse (nessuna: tutto bene) e scrive lo stato per chi lo chiede."""
     adesso = time.time() if adesso is None else adesso
     registri = registri or sistema.cartella_registri()
@@ -232,6 +245,9 @@ def giro(casa: Path = RADICE, registri: Path | None = None, esegui=subprocess.ru
     stato["programmi"] = programmi_voluti.vecchi(esegui)
     for riga in stato["programmi"]:
         avvisa(f"programma-{riga}", f"{riga}. Non lo aggiorno da solo.", registri, invia)
+    if guaio := allarme():  # va fra le frasi che il Mac legge e manda a Titolare: da qui gli avvisi non partono
+        stato["programmi"] = [*stato["programmi"], guaio]
+        rosse.append(f"Giri pubblici: {guaio}.")
     dorme = chi_lavora(casa) != "linux"
     stato["accesi"] = accesi(gestore or sistema.gestore_servizi(), esegui, n8n) if dorme else []
     stato["chiavi"], stato["guardati"] = chiavi_in_casa(casa, stato.get("guardati")) if dorme else ([], {})
