@@ -954,7 +954,7 @@ docs/guida/avvio-servizi.md
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
 # 28/12/2026 · sessione L476, ordine O05c · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/recinto.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
-# tools/recinto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L476, ordine O05c); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+# tools/recinto.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L476, ordine O05c); riaperto e richiuso lo stesso giorno per le correzioni del controllore e di Sonar
 docs/guida/recinto.md
 docs/architettura/05-qualita-e-rilascio.md
 # 28/12/2026 · sessione L362, ordine G80d · Titolare il 28/12 alle 9:53, sulla scheda per il guardiano: «Sì, solo per questo lavoro»

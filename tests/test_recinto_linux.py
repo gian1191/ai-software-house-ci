@@ -850,7 +850,8 @@ class ChiaviPerGitTest(unittest.TestCase):
                        f"[http]\n\textraheader = X-Api-Key: {lunga}\n", f"[core]\n\tsshCommand = sshpass -p {lunga} ssh\n",
                        f"[core]\n\tsshCommand = sshpass -p'{lunga}' ssh\n", f'[remote "o"]\n\turl = nome:{lunga}@esempio.invalid:p\n',
                        f'[remote "o"] pushurl = "nome:{lunga}@esempio.invalid:p"\n', f"[github]\n\toauthToken = {lunga}\n",
-                       f"[alias]\n\tentra = !entra --password={lunga}\n"):
+                       f"[alias]\n\tentra = !entra --password={lunga}\n", indirizzo("https", f"{CHIAVE_MESCOLATA}%3A"),
+                       f'[url "a\\"b]="] token = {lunga}\n'):
             with self.subTest(foglio=foglio):
                 (self.git / "config").write_text(foglio)
                 self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
@@ -867,6 +868,16 @@ class ChiaviPerGitTest(unittest.TestCase):
             with self.subTest(foglio=foglio):
                 (self.git / "config").write_text(foglio)
                 self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+
+    def test_una_riga_lunghissima_fatta_apposta_non_rallenta_la_ricerca(self):
+        # Prima della correzione alcune di queste duravano da 7 a 40 secondi. Il tetto è largo: su una macchina occupata regge.
+        for pezzo in ("a://", "%3a", "a://b?", "a://%3a", "?token", "&a.b-", "[a", '["x"', " ", "\t=", "pass ", "sshpass -e ", " --file", "a:b@", '\\"', "store "):
+            for inizio in ("", "x = ", "a://", "[x"):
+                with self.subTest(pezzo=pezzo, inizio=inizio):
+                    (self.git / "config").write_text(inizio + pezzo * 30_000 + "\n")
+                    partenza = time.process_time()
+                    recinto.chiavi_per_git(self.git)
+                    self.assertLess(time.process_time() - partenza, 5)
 
     def test_dopo_una_riga_spezzata_il_numero_resta_giusto(self):
         (self.git / "config").write_text(f"[sendemail]\n\tx = 1 # nota \\\n\tsmtpPass = {CHIAVE_FINTA}\n")

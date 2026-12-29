@@ -826,13 +826,16 @@ IMPOSTAZIONI_DI_GIT = ("config", "config.worktree", "worktrees/*/config.worktree
 # Una chiave lì dentro (O05b, O05c). Dovunque nel foglio, commenti compresi: un indirizzo con la parola segreta
 # («https://nome:<chiave>@sito») o con una chiave dopo il «?», una parola che comincia come le chiavi dei siti più usati,
 # `sshpass -p`. Un nome da solo («ssh://git@github.com») non è una chiave, nemmeno se è lungo: vedi `_forma_di_chiave`.
-_INDIRIZZO_CON_CHIAVE = re.compile(r"\w://[^\s/@:\"']*(?::|%3a)[^\s/@\"']+@", re.IGNORECASE)
-_NOME_NELL_INDIRIZZO = re.compile(r"\w://([^\s/@:\"']+)@")
-_CHIAVE_DOPO_LA_DOMANDA = re.compile(r"://[^\s\"']*[?&][\w.-]*(?:token|key|passw(?:or)?d|secret|signature|auth)=[^\s&\"'$%<]", re.IGNORECASE)
+# Le ricerche qui sotto non tornano mai indietro sullo stesso testo: una riga lunghissima, fatta apposta, non le rallenta.
+_CHI_ENTRA = re.compile(r"\w://([^\s/@\"']*)@")
+_DUE_PUNTI = re.compile(r":|%3a", re.IGNORECASE)
+_DOPO_LA_DOMANDA = re.compile(r"[?&]([\w.-]*)=(?![&$%<]|$)")
+_NOMI_DOPO_LA_DOMANDA = ("token", "key", "password", "passwd", "secret", "signature", "auth")
 _CHIAVE_DI_UN_SITO = re.compile(r"\b(?:gh[pousr]_|github_pat_|glpat-|npm_|ATBB|ATATT)[A-Za-z0-9_-]{12,}")
 _CHIAVE_PER_SSHPASS = re.compile(r"\bsshpass\s+(?:-[ev]\s+)*-p\s*[\"'\\]*[^\s\"'\\$`%<]")
 # Solo al suo posto: una riga «nome = valore» delle impostazioni (non una scorciatoia di `[alias]`, non una descrizione)…
-_RIGA_DI_IMPOSTAZIONE = re.compile(r"^\s*(?:\[(?:[^\]\"]|\"[^\"]*\")*\]\s*)?([A-Za-z][\w-]*)\s*=\s*(.*)$")
+_TITOLO_DI_SEZIONE = re.compile(r"\[[^\]\"]*(?:\"(?:[^\"\\]|\\.)*\"\s*)?\]")
+_NOME_DI_IMPOSTAZIONE = re.compile(r"[A-Za-z][\w-]*")
 _NOME_DI_PAROLA_SEGRETA = re.compile(r"(?:(?<!ask)pass|passwd|password|passphrase|token|secret|api-?key)$", re.IGNORECASE)
 _NON_E_UNA_PAROLA_SEGRETA = re.compile(r"[\"'\\]*(?:$|[$!#;]|(?:true|false|yes|no|on|off)[\"']?\s*(?:[#;]|$))", re.IGNORECASE)
 _INTESTAZIONE_CON_CHIAVE = re.compile(r"auth|token|cookie|key|secret|passw", re.IGNORECASE)
@@ -1159,19 +1162,39 @@ def _forma_di_chiave(parola: str) -> bool:
     return len(segni) >= _CHIAVE_LUNGA_ALMENO and (cambi * 4 >= len(segni) or fra_numeri_e_lettere >= 4)
 
 
+def _chiave_in_un_indirizzo(riga: str) -> bool:
+    """Vero se nella riga c'è un indirizzo con una chiave: «https://nome:<chiave>@sito», una chiave al posto del nome,
+    o una chiave dopo il «?»."""
+    for chi in _CHI_ENTRA.findall(riga):
+        if any(_DUE_PUNTI.split(chi, maxsplit=1)[1:]) or (":" not in chi and _forma_di_chiave(chi)):
+            return True
+    for parola in re.split(r"[\s\"']", riga):
+        if any(nome.lower().endswith(_NOMI_DOPO_LA_DOMANDA) for nome in _DOPO_LA_DOMANDA.findall(parola.partition("://")[2])):
+            return True
+    return False
+
+
+def _impostazione(riga: str) -> tuple[str, str] | None:
+    """Il nome (senza maiuscole) e il valore di una riga «nome = valore», anche dopo il titolo di una sezione."""
+    riga = riga.strip()
+    titolo = _TITOLO_DI_SEZIONE.match(riga)
+    nome, uguale, valore = riga[titolo.end() if titolo else 0:].partition("=")
+    nome = nome.strip()
+    return (nome.lower(), valore.strip()) if uguale and _NOME_DI_IMPOSTAZIONE.fullmatch(nome) else None
+
+
 def _chiave_nella_riga(riga: str, sezione: str) -> str | None:
     """Che tipo di chiave c'è in una riga delle impostazioni di git, a parole; None se non ce n'è."""
-    nomi = _NOME_NELL_INDIRIZZO.findall(riga)
-    if _INDIRIZZO_CON_CHIAVE.search(riga) or _CHIAVE_DOPO_LA_DOMANDA.search(riga) or any(map(_forma_di_chiave, nomi)):
+    if _chiave_in_un_indirizzo(riga):
         return "una chiave in un indirizzo"
     if _CHIAVE_DI_UN_SITO.search(riga):
         return "una parola che ha la forma di una chiave"
     if _CHIAVE_PER_SSHPASS.search(riga):
         return "una password in un comando"
-    impostazione = _RIGA_DI_IMPOSTAZIONE.match(riga)
+    impostazione = _impostazione(riga)
     if impostazione is None or _TESTO_LIBERO.match(riga):
         return None
-    nome, valore = impostazione[1].lower(), impostazione[2]
+    nome, valore = impostazione
     if nome == "extraheader" and _INTESTAZIONE_CON_CHIAVE.search(valore):
         return "l'intestazione con cui si entra in un sito"
     if nome in ("url", "pushurl") and _INDIRIZZO_CORTO_CON_CHIAVE.match(valore):
@@ -1209,9 +1232,9 @@ def _fogli_nominati(foglio: Path, partenze: tuple[Path, ...]) -> list[Path]:
     nomi = []
     for _, sezione, riga in _righe_di_git(foglio):
         nomi += _FOGLIO_DELLE_CREDENZIALI.findall(riga) if "store" in riga else []
-        impostazione = _RIGA_DI_IMPOSTAZIONE.match(riga)
-        if sezione in ("include", "includeif") and impostazione and impostazione[1].lower() == "path":
-            nomi.append(re.split(r"\s[#;]", impostazione[2])[0].strip().strip('"'))
+        impostazione = _impostazione(riga)
+        if sezione in ("include", "includeif") and impostazione and impostazione[0] == "path":
+            nomi.append(re.split(r"\s[#;]", impostazione[1])[0].strip().strip('"'))
     return [_vero(partenza / os.path.expanduser(nome)) for nome in nomi if "\0" not in nome for partenza in (foglio.parent, *partenze)]
 
 
