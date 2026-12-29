@@ -4,6 +4,8 @@
 Ogni chiamata a Claude rilegge tutto il contesto: un contesto di 500k token riletto 300 volte
 fa 150 milioni. Per questo conta il contesto attuale, non solo il totale:
 - UserPromptSubmit: blocca se il totale supera SOGLIA_TOKEN o il contesto supera SOGLIA_CONTESTO;
+  prima ancora, oltre AVVISO_TOKEN o AVVISO_CONTESTO, AVVISA Claude (senza bloccare) di scrivere un biglietto
+  di consegna corto, salvare il lavoro e chiudere, così una sessione nuova riparte dal biglietto;
 - PreToolUse su Monitor, ScheduleWakeup, CronCreate: con un contesto oltre SOGLIA_CONTESTO
   non si resta in ascolto (ogni risveglio rileggerebbe tutto).
 """
@@ -18,6 +20,9 @@ import comune
 
 SOGLIA_TOKEN = 50_000_000
 SOGLIA_CONTESTO = 200_000
+AVVISO_TOKEN = 20_000_000
+AVVISO_CONTESTO = 120_000
+BIGLIETTI_CLOUD = "/mnt/project-files/riordino-ux/biglietti"
 ATTESE = ("Monitor", "ScheduleWakeup", "CronCreate")
 CODA_BYTES = 512 * 1024
 MOTIVO_ATTESA = ("Contesto troppo grande per restare in ascolto: ogni risveglio lo rilegge tutto. "
@@ -97,6 +102,34 @@ def decidi(totale_token, eccezione, soglia=SOGLIA_TOKEN, contesto=0):
     return None
 
 
+def cartella_biglietti(cwd):
+    """Dove scrivere il biglietto: la cartella condivisa del progetto nel cloud, sennò work/biglietti della casa."""
+    if os.path.isdir(BIGLIETTI_CLOUD):
+        return BIGLIETTI_CLOUD
+    comune_git = comune.git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if comune_git:
+        return str(Path(comune_git.strip()).parent / "work" / "biglietti")
+    return "work/biglietti nella cartella della casa"
+
+
+def testo_consegna(cartella):
+    return ("Avviso di risparmio (sessione_troppo_lunga): questa sessione è lunga e ogni passo rilegge tutta la "
+            "storia. Prima fai quello che ti è stato appena chiesto. Poi, al primo punto tranquillo, senza lasciare "
+            "a metà una prova o un salvataggio: "
+            f"1) scrivi un biglietto di consegna CORTO (al massimo 40 righe; schema: `git show origin/cervello:biglietti/biglietto-modello.md`) "
+            f"in {cartella}/<sigla o tema>-AAAA-MM-GG-HHMM.md, mai chiavi o parole private; "
+            "2) salva il lavoro (commit e push del ramo) e le note che servono; "
+            "3) nell'ultimo messaggio scrivi il percorso del biglietto e chiedi di ripartire da una sessione nuova "
+            "che legge solo quel biglietto; poi fermati. Se il biglietto c'è già, aggiornalo e chiudi.")
+
+
+def decidi_avviso(totale_token, contesto, eccezione, cwd):
+    """('consegna', testo) se la sessione è lunga ma non ancora da bloccare."""
+    if eccezione or (totale_token <= AVVISO_TOKEN and contesto <= AVVISO_CONTESTO):
+        return None
+    return ("consegna", testo_consegna(cartella_biglietti(cwd)))
+
+
 def decidi_attesa(contesto, eccezione):
     if eccezione or contesto <= SOGLIA_CONTESTO:
         return None
@@ -125,11 +158,11 @@ def da_evento(evento):
         return None
     totale = somma_token(righe)
     eccezione = eccezione_attiva(cwd)
-    risultato = decidi(totale, eccezione, contesto=contesto_attuale(righe))
-    if risultato and evento.get("hook_event_name") == "UserPromptSubmit":
-        # Per UserPromptSubmit, comune.rispondi vuole l'evento "Stop"
+    contesto = contesto_attuale(righe)
+    risultato = decidi(totale, eccezione, contesto=contesto)
+    if risultato:
         return ("blocca", risultato[1])
-    return risultato
+    return decidi_avviso(totale, contesto, eccezione, cwd)
 
 
 if __name__ == "__main__":

@@ -108,8 +108,9 @@ def carica_token(cartelle: tuple[Path, ...] | None = None) -> str:
 
 
 def _chiedi(token: str, percorso: str, **parametri) -> dict:
+    # O22: senza chiave niente autenticazione, perché a una chiave vuota Sonar risponde 401. Lo usa solo Oracle, per la copia pubblica
     try:
-        r = requests.get(f"{BASE}/{percorso}", params=parametri, auth=(token, ""), timeout=30)
+        r = requests.get(f"{BASE}/{percorso}", params=parametri, auth=(token, "") if token else None, timeout=30)
         r.raise_for_status()
         return r.json()
     except (requests.RequestException, ValueError) as errore:
