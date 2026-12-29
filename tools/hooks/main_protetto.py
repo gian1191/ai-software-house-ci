@@ -3857,7 +3857,7 @@ def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
         allora = (via, *prima.get("viste", ())) if letta != parola and "$" in letta else (via,)
         vecchie = prima.get("vie_prima", (".",)) if _VIA_DI_PRIMA.search(letta) else (".",)
         vie += _vie_di_una_lettura(letta, stato, (via, prima, profondita), itertools.product(vecchie, allora))
-    vie += [os.path.join(via, parola)] if parola.startswith(("~+/", "~-/")) else []  # per dash è un nome come un altro
+    vie += [os.path.join(via, parola)] if re.match(r"~[-+](?:/|\Z)", parola) else []  # per dash è un nome come un altro
     vie += _vie_da_cdpath([letta for letta in lette if not re.match(r"[./~]", letta)], stato, via)
     vie += [None] if _sono_piu_parole(parola, lette) else []
     return tuple(dict.fromkeys(_via_pulita(v) for v in vie))
@@ -3983,8 +3983,9 @@ def _cambia_cartella(argomenti, stato, pushd=False):
     vie = [v for via in prima.get("vie", (".",)) for v in _vie_di_una_parola(parola, stato, via, prima)]
     if parola in ("$OLDPWD", "${OLDPWD}"):  # se è vuota si va a casa
         vie += _vie_di_una_parola("~", stato, ".", prima)
-    # zsh e ksh: `cd vecchio nuovo` cambia un pezzo della cartella di adesso; `cd -1` torna a una di prima
-    if stato["cd_a_modo_suo"] or len(argomenti) > inizio + 1 or any(re.fullmatch(r"[-+]\d+|-.*\$.*", a) for a in argomenti):
+    # zsh e ksh: `cd vecchio nuovo` cambia un pezzo della cartella di adesso; `cd -1` torna a una di prima;
+    # `cd "-L $HOME"` dà errore
+    if stato["cd_a_modo_suo"] or len(argomenti) > inizio + 1 or any(re.match(r"[-+]\d+\Z|-[^$\s]*[$\s]", a) for a in argomenti):
         vie.append(None)
     # ksh e dash non hanno `pushd`: lì non ci si sposta. E `popd`, o `pushd +1`, può tornare qui. Con un'opzione che la shell non
     # conosce `cd` non parte

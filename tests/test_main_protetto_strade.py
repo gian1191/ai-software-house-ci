@@ -649,9 +649,9 @@ class TestDoveSiArriva(ComeLaShell):
                                       "a=(b c); cd $a[1]:h", "cd ./$W; W=lato; cd ./lato", "X=$W/a; W=lato; cd $X"))
         self.fermati_per_la_cartella(("cd(){ builtin cd a; }; cd lato", "function cd { ls; }; cd lato", "typeset -l X=A; cd $X", "chpwd(){ ls; }; cd lato", "'cd' la(t)o",
                                       "setopt extendedglob; cd lato#", "unset OLDPWD; cd -", "IFS=/; cd $PWD", "X=a; cd ${X:-b; cd; }", "X=a; cd ${X:-${#X}b; cd }"))
-        self.fermi_dopo_un_cd(("cd principale; cd -x ..; @", "HOME=principale; cd $OLDPWD; @"))
+        self.fermi_dopo_un_cd(("cd principale; cd -x ..; @", 'cd principale; cd "-L $HOME"; @', "cd principale; cd ~-; cd lato/echo; @", "cd principale; cd ~+; @", "HOME=principale; cd $OLDPWD; @"))
         for comando in (f"cd lato; git show $B:tools/x; {SALVA}", f"W=lato; cd $W; W=$W/a; {SALVA}", "cd lato; git commit -m 'cdpath (di zsh)'",
-                        "cd lato; git commit -m 'cd e pushd (G80f)'", "cd -P lato; ls; cd -L ..; git commit -m x", "cd lato; while IFS= read -r a; do ls; done; git commit -m x"):
+                        "cd lato; git commit -m 'cd e pushd (G80f)'", "cd -P lato; ls; cd -L ..; git commit -m x", "cd lato; cd -; git commit -m x", "cd lato; cd ~-; git commit -m x", "cd lato; while IFS= read -r a; do ls; done; git commit -m x"):
             with self.subTest(comando=comando):
                 self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
 
