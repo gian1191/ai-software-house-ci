@@ -36,7 +36,7 @@ _RIPETUTE = re.compile(r"\b(\d+(?:\.\d+)?)% Duplication on New Code")
 _STATO_MAIN = re.compile(r"^Stato di main \(copia anonimizzata\) ([0-9a-f]{8})\b")
 _ORA_DEL_REGISTRO = re.compile(r"^\S+Z ", re.MULTILINE)
 _PROVA_ROSSA = re.compile(r"^(?:FAIL|ERROR): (\S+)")
-_RIGA = re.compile(r'^  File "[^"]*?/((?:tests|tools)/[^"]+)", line (\d+)')
+_RIGA = re.compile(r'^  File "([^"]+)", line (\d+)')
 
 
 @dataclass(frozen=True)
@@ -152,6 +152,16 @@ def leggi_voto(controllo: dict) -> Voto:
                 None if da_rivedere is None else int(da_rivedere), numero(_COPERTURA), numero(_RIPETUTE))
 
 
+def _posto(riga: str) -> str:
+    """«tests/x.py:12» se la riga del registro nomina un file della casa, se no niente."""
+    if trovata := _RIGA.match(riga):
+        for cartella in ("tests", "tools"):
+            _, dentro, resto = trovata[1].partition(f"/{cartella}/")
+            if dentro:
+                return f"{cartella}/{resto}:{trovata[2]}"
+    return ""
+
+
 def rosse_nel_registro(registro: str) -> list[str]:
     """«tests/x.py:12 — nome della prova» per ogni prova rossa: l'ultima riga nei file della casa prima del blocco dopo."""
     voci: list[str] = []
@@ -161,8 +171,8 @@ def rosse_nel_registro(registro: str) -> list[str]:
             if nome:
                 voci.append(f"{dove or 'file non scritto nel registro'} — {pulita(nome)}")
             nome, dove = trovata[1], ""
-        elif nome and (posto := _RIGA.match(riga)) and (posto[1].startswith("tests/") or not dove):
-            dove = f"{posto[1]}:{posto[2]}"
+        elif nome and (posto := _posto(riga)) and (posto.startswith("tests/") or not dove):
+            dove = posto
     return list(dict.fromkeys(voci))
 
 

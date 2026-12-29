@@ -16,6 +16,7 @@ REGISTRO_ROSSO = """2026-12-29T09:22:23.5646767Z FAIL: test_due (tests.test_x.Un
 2026-12-29T09:22:23.5650554Z   File "/home/runner/work/ci/ci/tools/x.py", line 7, in prima
 2026-12-29T09:22:23.5650554Z   File "/home/runner/work/ci/ci/tests/test_x.py", line 185, in test_due
 2026-12-29T09:22:23.5650554Z   File "/home/runner/work/ci/ci/tools/x.py", line 9, in dopo
+2026-12-29T09:22:23.5650554Z   File "/usr/lib/python3.14/unittest/case.py", line 3, in fuori
 2026-12-29T09:22:23.5655171Z AssertionError: 1 != 2
 2026-12-29T09:22:23.5646767Z ERROR: test_tre (tests.test_x.Uno.test_tre)
 """
