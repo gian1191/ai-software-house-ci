@@ -687,6 +687,13 @@ class TestDoveSiArriva(ComeLaShell):
         pezzi = ("a[x)]=1", "a[b[x)]]=1", "a[! [[ x)]]=1", "local a=([[ x ) ])", "ls <(${X%)} ls)", "ls <(a[) &&]=1)", "g() ( ls $(( ) )) )", "case x in a) ls;; esac")
         self.fermi_dopo_un_cd([f"f() (\n{pezzo}\n@\n); cd principale; f" for pezzo in pezzi])
 
+    def test_una_funzione_fra_parentesi_mai_chiusa(self):
+        """La shell non la lancerebbe. Nel dubbio la funzione arriva in fondo al testo, e si giudica in tutte le cartelle dove si passa."""
+        self.fermi_dopo_un_cd(("f() (\n@\ncd principale; f", "f() ( (ls)\n@\ncd principale; f", "f() (\nls\n@\ncd lato; cd ../principale; f"))
+        for comando in (f"f() (\n{SALVA}\ncd lato; f", "f() (\ngit status\ncd principale; f"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(mp.decidi(comando, "ai/x", ramo_di))
+
     def test_una_parola_troppo_annidata(self):
         self.assertEqual(mp._vie_di_una_parola("lato", {}, ".", {}, mp._PROFONDITA + 1), (None,))
 

@@ -85,6 +85,7 @@ class LettoreDelleMosseTest(unittest.TestCase):
 
 
 CHIAVE_FINTA = "chiave" + "-tutta-finta" * 3
+CHIAVE_MESCOLATA = "aB3" * 8  # finta, ma con la forma di quelle vere: lettere piccole, grandi e numeri mescolati
 
 
 def indirizzo(modo: str, chi: str) -> str:
@@ -289,6 +290,33 @@ class StanzaTest(unittest.TestCase):
                 self.assertNotIn(CHIAVE_FINTA, str(errore.exception))  # il motivo finisce nei registri: la chiave no
                 (git / "config").write_text(indirizzo("https", "nome"))
                 self.stanza()
+
+    def test_con_una_chiave_in_un_foglio_nominato_da_git_il_recinto_rifiuta_solo_se_nella_stanza_si_vede(self):
+        # O05c: `credential.helper = store --file=…` fa scrivere la chiave a git in un altro foglio.
+        git = self.lavoro / ".git"
+        git.mkdir()
+        fuori = self.utente / "Documenti" / "credenziali"
+        for foglio, detto in ((fuori, str(fuori)), (git / "mie", ".git/mie"), (self.lavoro / "mie", "mie")):
+            with self.subTest(detto=detto):
+                foglio.write_text(f"https://nome:{CHIAVE_FINTA}@esempio.invalid\n")
+                (git / "config").write_text(f"[credential]\n\thelper = store --file={detto}\n")
+                if foglio == fuori:  # la cartella personale è chiusa: lì git la può tenere
+                    self.assertFalse(si_legge(self.stanza(), fuori))
+                    continue
+                with self.assertRaises(recinto.LavoroNonAmmesso) as errore:
+                    self.stanza()
+                self.assertIn(f"in {foglio}, alla riga 1 c'è una chiave in un indirizzo", str(errore.exception))
+                self.assertNotIn(CHIAVE_FINTA, str(errore.exception))
+                foglio.unlink()
+
+    def test_in_una_copia_di_lavoro_il_foglio_nominato_dal_progetto_si_cerca_nel_lavoro(self):
+        progetto = self.tmp / "progetto"
+        self.copia_di_lavoro(progetto)
+        (progetto / ".git" / "config").write_text("[credential]\n\thelper = store --file=mie\n")
+        self.stanza()
+        (self.lavoro / "mie").write_text(f"https://nome:{CHIAVE_FINTA}@esempio.invalid\n")
+        with self.assertRaisesRegex(recinto.LavoroNonAmmesso, "/mie, alla riga 1 "):
+            self.stanza()
 
     def test_una_chiave_in_un_deposito_che_nella_stanza_non_si_vede_non_ferma_niente(self):
         altra = self.tmp / "altra"
@@ -773,14 +801,14 @@ class ChiaviPerGitTest(unittest.TestCase):
     def test_ogni_modo_di_scrivere_una_chiave_si_vede(self):
         lunga = CHIAVE_FINTA
         for foglio in (indirizzo("https", f"nome:{lunga}"), indirizzo("https", f"x-access-token:{lunga}"), indirizzo("HTTPS", f":{lunga}"),
-                       indirizzo("https", lunga), indirizzo("http", "nome:corta"), indirizzo("https", f"nome:{lunga[:9]}\\\n{lunga[9:]}"),
+                       indirizzo("https", CHIAVE_MESCOLATA), indirizzo("http", "nome:corta"), indirizzo("https", f"nome:{lunga[:9]}\\\n{lunga[9:]}"),
                        f'[url "https://nome:{lunga}@esempio.invalid/"]\n\tinsteadOf = gh:\n', f"[http]\n\tproxy = http://n:{lunga}@proxy.invalid:80\n",
                        f'[http "https://esempio.invalid/"]\n\textraHeader = AUTHORIZATION: basic {lunga}\n',
                        f"[http]\n\textraheader = PRIVATE-TOKEN: {lunga}\n", f"[sendemail]\n\tsmtpPass = {lunga}\n",
                        f'[credential]\n\thelper = "!f() {{ echo password={lunga}; }}; f"\n'):
             with self.subTest(foglio=foglio):
                 (self.git / "config").write_text(foglio)
-                self.assertEqual(recinto.chiavi_per_git(self.git), [self.git / "config"])
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
 
     def test_gli_indirizzi_di_tutti_i_giorni_non_sono_chiavi(self):
         (self.git / "config").write_text(
@@ -788,7 +816,7 @@ class ChiaviPerGitTest(unittest.TestCase):
             "\turl = https://github.com/nome/progetto.git\n\turl = https://esempio.invalid:8443/a@b\n\turl = /cartella/p.git\n"
             "[user]\n\temail = nome@example.com\n[http]\n\textraheader = X-Prova: ciao\n[credential]\n\thelper = store\n"
             '\thelper = "!f() { echo password=$GITHUB_TOKEN; echo password=\\"$X\\"; }; f"\n[branch "token"]\n\tremote = origin\n')
-        self.assertEqual(recinto.chiavi_per_git(self.git), [])
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
 
     def test_si_guardano_anche_le_copie_di_lavoro_e_i_sottoprogetti(self):
         fogli = [self.git / nome for nome in ("config.worktree", "worktrees/c/config.worktree", "modules/a/config", "modules/a/modules/b/config")]
@@ -797,19 +825,137 @@ class ChiaviPerGitTest(unittest.TestCase):
             foglio.write_text(indirizzo("https", f"nome:{CHIAVE_FINTA}"))
         self.assertEqual(sorted(recinto.chiavi_per_git(self.git)), sorted(fogli))
 
+    def test_un_nome_lungo_una_scorciatoia_o_una_descrizione_non_sono_chiavi(self):
+        # O05c: prima il recinto si fermava anche qui, parlando di una chiave che non c'era.
+        for foglio in (indirizzo("https", "mario-rossi-sviluppatore-2024"), indirizzo("https", "MarioRossiSviluppatore2024"),
+                       indirizzo("https", "nome.cognome%40esempio.invalid"), "[alias]\n\ttoken = config --get x\n\tpass = !git push\n",
+                       '[branch "ai/x"]\n\tdescription = prova del token = lungo\n\tmerge = refs/heads/ai/pass=x\n',
+                       '[remote "o"]\n\tfetch = +refs/heads/ai/token=x:refs/remotes/o/ai/token=x\n', "[gitweb]\n\tdescription = password=vedi\n",
+                       "# pass = vedi foglio\n; token = nel portachiavi\n", '[branch "ai/l1-pass=x"]\n\tremote = origin\n',
+                       "[core]\n\taskPass = /usr/bin/ssh-askpass\n[http]\n\tsslCertPasswordProtected = true\n",
+                       "[sendemail]\n\tsmtpPass =\n[x]\n\ttoken = !leggi-la\n\ttoken = $X\n",
+                       '[credential]\n\thelper = "!f() { printf \\"password=%s\\" \\"$X\\"; }; f"\n[core]\n\tsshCommand = sshpass -e ssh\n',
+                       indirizzo("https", "nome").replace("p.git", "p.git?token=$X&ref=main")):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(recinto.chiavi_per_git(self.git), {})
+
+    def test_le_chiavi_scritte_in_modi_rari_si_vedono(self):
+        # O05c: prima quasi tutte passavano.
+        lunga, di_un_sito = CHIAVE_FINTA, "glpat" + "-" + "aB3" * 5
+        for foglio in (indirizzo("https", di_un_sito), indirizzo("https", f"nome%3A{lunga}"), f"# la vecchia era {di_un_sito}\n",
+                       indirizzo("https", "nome").replace("p.git", f"p.git?private_token={lunga}"),
+                       indirizzo("https", "nome").replace("p.git", f"p.git?a=b&access_token={lunga}"),
+                       f'[url "https://esempio.invalid/p.git?api_key={lunga}"]\n\tinsteadOf = gh:\n',
+                       f"[http]\n\textraheader = X-Api-Key: {lunga}\n", f"[core]\n\tsshCommand = sshpass -p {lunga} ssh\n",
+                       f"[core]\n\tsshCommand = sshpass -p'{lunga}' ssh\n", f'[remote "o"]\n\turl = nome:{lunga}@esempio.invalid:p\n',
+                       f'[remote "o"] pushurl = "nome:{lunga}@esempio.invalid:p"\n', f"[github]\n\toauthToken = {lunga}\n",
+                       f"[alias]\n\tentra = !entra --password={lunga}\n", indirizzo("https", f"{CHIAVE_MESCOLATA}%3A"),
+                       f'[url "a\\"b]="] token = {lunga}\n'):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+
+    def test_una_chiave_che_si_vedeva_prima_si_vede_ancora(self):
+        # Controllo della 1172: con la prima stesura di O05c queste non si vedevano più, e nella stanza si leggevano.
+        lunga = CHIAVE_FINTA
+        for foglio in (indirizzo("https", "abcdefg2hijklm3nopqrst4uvwxyz5abcdefghi6jklmnopqrstu"),  # lettere piccole e pochi numeri
+                       "[sendemail]\n\tsmtpPass = on-my-way-finta\n", "[sendemail]\n\tsmtpPass = no.finta\n",
+                       f"[sendemail]\n# cartella C:\\\n\tsmtpPass = {lunga}\n", f"[sendemail]\n\tx = C:\\\\\n\tsmtpPass = {lunga}\n",
+                       f"[sendemail]\n\tx = 1 # nota \\\n\tsmtpPass = {lunga}\n", f"[alias]\n\tx = y # nota \\\n[sendemail]\n\tpass = {lunga}\n",
+                       f"[sendemail]\n\tsmtpPass = {lunga}\\", indirizzo("https", "aBcDeF" * 4), f'[url "a]b"] token = {lunga}\n',
+                       f'[credential]\n\thelper = "!f() {{ echo token = {lunga}; }}; f"\n'):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / "config"])
+
+    def test_una_riga_lunghissima_fatta_apposta_non_rallenta_la_ricerca(self):
+        # Prima della correzione alcune di queste duravano da 7 a 40 secondi. Il tetto è largo: su una macchina occupata regge.
+        for pezzo in ("a://", "%3a", "a://b?", "a://%3a", "?token", "&a.b-", "[a", '["x"', " ", "\t=", "pass ", "sshpass -e ", " --file", "a:b@", '\\"', "store "):
+            for inizio in ("", "x = ", "a://", "[x"):
+                with self.subTest(pezzo=pezzo, inizio=inizio):
+                    (self.git / "config").write_text(inizio + pezzo * 30_000 + "\n")
+                    partenza = time.process_time()
+                    recinto.chiavi_per_git(self.git)
+                    self.assertLess(time.process_time() - partenza, 5)
+
+    def test_dopo_una_riga_spezzata_il_numero_resta_giusto(self):
+        (self.git / "config").write_text(f"[sendemail]\n\tx = 1 # nota \\\n\tsmtpPass = {CHIAVE_FINTA}\n")
+        self.assertEqual(recinto.chiavi_per_git(self.git), {self.git / "config": "alla riga 3 c'è una parola segreta"})
+
+    def test_le_chiavi_che_ancora_non_si_vedono(self):
+        """Limiti scelti e scritti nella guida: da fuori sono uguali a un nome o a una parola qualunque. Se una di queste
+        diventa rossa perché il recinto ora la vede, va tolta da qui e dalla guida."""
+        for foglio in (indirizzo("https", "abc123def456"), indirizzo("https", "soltantoletterepiccolesenzanumeri"),
+                       "# password = parola\n", "[alias]\n\tentra = !entra --password parola\n",
+                       "[sendemail]\n\tsmtpPass = !finta\n\tsmtpPass = $finta\n\tsmtpPass = \"#finta\"\n"):
+            with self.subTest(foglio=foglio):
+                (self.git / "config").write_text(foglio)
+                self.assertEqual(recinto.chiavi_per_git(self.git), {})
+        guida = (Path(recinto.__file__).resolve().parent.parent / "docs" / "guida" / "recinto.md").read_text(encoding="utf-8")
+        self.assertEqual(guida.count("Chiavi che il recinto non riconosce"), 1)
+
+    def test_dice_in_quale_riga_sta_e_che_cos_e_ma_non_la_chiave(self):
+        (self.git / "config").write_text(f"[core]\n\teditor = uno \\\n due\n[http]\n\textraheader = X-Api-Key: {CHIAVE_FINTA}\n")
+        self.assertEqual(recinto.chiavi_per_git(self.git),
+                         {self.git / "config": "alla riga 5 c'è l'intestazione con cui si entra in un sito"})
+
+    def test_si_seguono_i_fogli_che_le_impostazioni_nominano(self):
+        # O05c: con `store --file` git scrive la chiave in un altro foglio; `include.path` porta ad altre impostazioni.
+        credenziali = f"https://nome:{CHIAVE_FINTA}@esempio.invalid\n"
+        (self.git / "sotto").mkdir()
+        for impostazioni, dove, dentro in (
+                ("[credential]\n\thelper = store --file=.git/mie\n", "mie", credenziali),
+                ('[credential]\n\thelper = "store --file .git/mie"\n', "mie", credenziali),
+                (f'[credential]\n\thelper = "!git credential-store --file \\"{self.git}/mie\\""\n', "mie", credenziali),
+                ("[include]\n\tpath = sotto/altre\n", "sotto/altre", f"[x]\n\ttoken = {CHIAVE_FINTA}\n"),
+                ("[include]\n\tpath = sotto/altre ; una nota\n", "sotto/altre", f"[x]\n\ttoken = {CHIAVE_FINTA}\n"),
+                ('[includeIf "gitdir:/x"]\n\tpath = "sotto/altre"\n', "sotto/altre", f"[x]\n\ttoken = {CHIAVE_FINTA}\n")):
+            with self.subTest(impostazioni=impostazioni):
+                (self.git / "config").write_text(impostazioni)
+                self.assertEqual(recinto.chiavi_per_git(self.git), {})  # il foglio nominato non c'è
+                (self.git / dove).write_text(dentro)
+                self.assertEqual(list(recinto.chiavi_per_git(self.git)), [self.git / dove])
+                (self.git / dove).unlink()
+        (self.git / "config").write_text('[difftool "x"]\n\tpath = programma\n')  # un `path` qualunque non è un foglio di impostazioni
+        (self.git / "programma").write_text(credenziali)
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
+
+    def test_un_foglio_nominato_dal_lavoro_si_cerca_anche_nel_lavoro(self):
+        lavoro = self.git.parent / "lavoro"
+        lavoro.mkdir()
+        (self.git / "config").write_text("[credential]\n\thelper = store --file=mie\n")
+        (lavoro / "mie").write_text(f"https://nome:{CHIAVE_FINTA}@esempio.invalid\n")
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
+        self.assertEqual(list(recinto.chiavi_per_git(self.git, lavoro)), [lavoro / "mie"])
+
+    def test_fogli_nominati_in_modo_strano_non_fermano_niente(self):
+        (self.git / "config").write_text("[include]\n\tpath = config\n\tpath =\n\tpath = a\0b\n\tpath = " + "x" * 9000 + "\n\tpath = ~nessuno/x\n"
+                                         "\tpath = /dev/zero\n[credential]\n\thelper = store --file=.git\n")
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
+
+    @unittest.skipUnless(shutil.which("git"), "serve git")
+    def test_git_vero_scrive_la_chiave_nel_foglio_nominato_e_il_recinto_la_vede(self):
+        ambiente = {"PATH": os.environ["PATH"], "HOME": str(self.git.parent), "GIT_CONFIG_NOSYSTEM": "1"}
+        for parole, testo in ((["init", "-q", "."], None), (["config", "credential.helper", "store --file=.git/mie"], None),
+                              (["credential", "approve"], f"protocol=https\nhost=esempio.invalid\nusername=n\npassword={CHIAVE_FINTA}\n\n")):
+            subprocess.run(["git", *parole], cwd=self.git.parent, env=ambiente, input=testo, text=True, check=True, timeout=60)
+        self.assertIn(CHIAVE_FINTA, (self.git / "mie").read_text())
+        self.assertEqual(recinto.chiavi_per_git(self.git), {self.git / "mie": "alla riga 1 c'è una chiave in un indirizzo"})
+
     def test_un_foglio_che_non_si_apre_o_che_non_c_e_non_ferma_niente(self):
-        self.assertEqual(recinto.chiavi_per_git(self.git), [])
-        self.assertEqual(recinto.chiavi_per_git(self.git / "non-esiste"), [])
+        self.assertEqual(recinto.chiavi_per_git(self.git), {})
+        self.assertEqual(recinto.chiavi_per_git(self.git / "non-esiste"), {})
         (self.git / "config").write_text(indirizzo("https", f"nome:{CHIAVE_FINTA}"))
         with mock.patch.object(Path, "read_text", side_effect=PermissionError("chiuso")):
-            self.assertEqual(recinto.chiavi_per_git(self.git), [])
+            self.assertEqual(recinto.chiavi_per_git(self.git), {})
 
     def test_in_questo_progetto_l_indirizzo_non_ha_chiavi(self):
         """Rossa se nell'indirizzo del progetto vero, su questo computer, c'è una chiave: va tolta con `git remote set-url`."""
         radice = Path(recinto.__file__).resolve().parent.parent
         for git in (radice / ".git", recinto._git_del_progetto(radice)):
             if git is not None:  # in una copia senza `.git`, o dove il recinto lo tiene chiuso, non c'è niente da leggere
-                self.assertEqual([str(foglio) for foglio in recinto.chiavi_per_git(git)], [])
+                self.assertEqual(recinto.chiavi_per_git(git), {})
 
     def test_la_casa_non_scrive_mai_una_chiave_in_un_indirizzo(self):
         """Nessun programma della casa compone «https://chiave@sito» né salva l'intestazione con la chiave nelle impostazioni di git."""
@@ -909,30 +1055,46 @@ class SegnapostoDiGitTest(unittest.TestCase):
             self.assertTrue(self.git.is_dir())  # chi è stato rifiutato non tocca il segnaposto del primo
         self.assertFalse(self.git.exists())
 
-    def attesa(self, silenzio, durata=0.6):
-        """Che cosa scrive chi trova il lavoro occupato e aspetta `durata` secondi."""
-        scritto = io.StringIO()
+    def attesa(self, silenzio, basta):
+        """Che cosa scrive chi trova il lavoro occupato. Il lucchetto si apre quando `basta(scritto, giri)` dice di sì (O05c:
+        un segnale, non un tempo fisso: su una macchina occupata chi aspetta può partire tardi), o dopo un minuto."""
+        scritto, giri, dorme = io.StringIO(), [], time.sleep
+
+        def giro(secondi):  # chi aspetta dorme fra un tentativo e l'altro: ogni sonno è un tentativo fallito, avviso compreso
+            giri.append(secondi)
+            dorme(0.001)
 
         def secondo():
             with recinto._solo_nel_lavoro(self.lavoro, "linux"):
                 pass
 
-        with mock.patch.object(recinto, "SILENZIO_DELL_ATTESA_SECONDI", silenzio), contextlib.redirect_stderr(scritto):
+        with mock.patch.object(recinto, "SILENZIO_DELL_ATTESA_SECONDI", silenzio), contextlib.redirect_stderr(scritto), \
+                mock.patch.object(recinto.time, "sleep", side_effect=giro):
             with recinto._solo_nel_lavoro(self.lavoro, "linux"):
                 filo = threading.Thread(target=secondo)
                 filo.start()
-                filo.join(durata)
-            filo.join(30)
+                tetto = time.monotonic() + 60
+                while not basta(scritto.getvalue(), len(giri)) and time.monotonic() < tetto:
+                    dorme(0.01)
+            filo.join(60)
+        self.assertFalse(filo.is_alive())  # aperto il lucchetto, chi aspettava è partito
         return scritto.getvalue()
 
     def test_chi_aspetta_lo_scrive_una_volta_sola(self):
-        scritto = self.attesa(silenzio=0.1)
+        dopo = []  # i tentativi già fatti quando l'avviso è comparso: poi se ne aspettano altri venti, per vedere che non lo ripete
+
+        def scritto_e_poi_venti_giri(scritto, giri):
+            if scritto and not dopo:
+                dopo.append(giri)
+            return bool(dopo) and giri >= dopo[0] + 20
+
+        scritto = self.attesa(0.1, scritto_e_poi_venti_giri)
         self.assertEqual(scritto.count("\n"), 1, scritto)
         self.assertIn(f"in {self.lavoro} gira già un altro comando. Aspetto", scritto)
         self.assertIn("al massimo 60 minuti", scritto)
 
     def test_un_attesa_corta_non_scrive_niente(self):
-        self.assertEqual(self.attesa(silenzio=60), "")
+        self.assertEqual(self.attesa(3600, lambda _scritto, giri: giri >= 20), "")
         self.assertLessEqual(recinto.SILENZIO_DELL_ATTESA_SECONDI, 10)  # «pochi secondi»
 
     def test_l_ora_di_partenza_si_prende_dopo_l_attesa(self):
@@ -1123,32 +1285,35 @@ class StanzaVeraTest(StanzaVeraMixin, unittest.TestCase):
         dentro = self.gira("echo si > $TMPDIR/x.txt && echo si > $HOME/y.txt && echo si > /dev/null && cat $TMPDIR/x.txt")
         self.assertEqual((dentro.returncode, dentro.stdout), (0, "si\n"), dentro.stderr)
 
-    def guarda_le_provvisorie(self):
-        (self.tmp / "accanto.txt").write_text("FILE-NELLA-PROVVISORIA-IN-COMUNE")
-        esito = self.gira(f"cat {self.tmp}/accanto.txt; ls {self.tmp}; echo ---; ls {tempfile.gettempdir()}")
+    def guarda_le_provvisorie(self, casa=None):
+        """Che cosa si vede della provvisoria in comune del sistema da un lavoro che sta lì dentro, con la casa data.
+
+        O05c: il lavoro nasce apposta lì. Con TMPDIR spostato (così fanno le prove di unione su Oracle) `mkdtemp` lo
+        metterebbe altrove, e di quella cartella non si proverebbe più niente."""
+        comune = Path(recinto.PROVVISORIE_COMUNI_LINUX[0]).resolve()
+        tmp = Path(tempfile.mkdtemp(dir=comune))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "lavoro").mkdir()
+        (tmp / "accanto.txt").write_text("FILE-NELLA-PROVVISORIA-IN-COMUNE")
+        with mock.patch.dict(os.environ, {"ASH_HOME": str(casa)} if casa else {}):
+            casa = recinto.casa_della_casa()
+            esito = self.gira(f"cat {tmp}/accanto.txt; ls {tmp}; echo ---; ls {comune}", tmp / "lavoro")
         self.assertNotIn("FILE-NELLA-PROVVISORIA", esito.stdout)
-        lavoro, comune = esito.stdout.split("---")
+        lavoro, visto = esito.stdout.split("---")
         self.assertEqual(lavoro.split(), ["lavoro"])  # della cartella sopra il lavoro si vede solo il passaggio verso il lavoro
-        return comune.split(), esito.stderr
+        if comune in casa.parents:  # con la casa lì dentro la stanza la svuota e la ferma: non si elenca nemmeno il passaggio
+            self.assertEqual(visto.split(), [])
+            self.assertRegex(esito.stderr, rf"{re.escape(str(comune))}'?: Permission denied")
+        else:
+            self.assertEqual(visto.split(), [tmp.name])  # anche qui solo il passaggio
 
     def test_le_provvisorie_in_comune_non_si_vedono(self):
-        comune, errori = self.guarda_le_provvisorie()
-        if recinto_finto._in_una_provvisoria_comune(recinto.casa_della_casa()):
-            self.casa_in_una_provvisoria(comune, errori)  # così prova la casa prima di pubblicare: lei stessa sta lì
-        else:
-            self.assertEqual(comune, [self.tmp.name])  # anche qui solo il passaggio
-
-    def casa_in_una_provvisoria(self, comune, errori):
-        """Con la casa in una provvisoria in comune la stanza la svuota e la ferma: non si elenca nemmeno il passaggio."""
-        self.assertEqual(comune, [])
-        self.assertRegex(errori, rf"{re.escape(tempfile.gettempdir())}'?: Permission denied")
+        self.guarda_le_provvisorie()  # con la casa vera: prima di pubblicare è una copia che può stare proprio lì
 
     def test_le_provvisorie_in_comune_non_si_vedono_nemmeno_se_la_casa_sta_li(self):
-        casa = Path(tempfile.mkdtemp()).resolve()
+        casa = Path(tempfile.mkdtemp(dir=recinto.PROVVISORIE_COMUNI_LINUX[0])).resolve()
         self.addCleanup(shutil.rmtree, casa, ignore_errors=True)
-        with mock.patch.dict(os.environ, {"ASH_HOME": str(casa)}):
-            comune, errori = self.guarda_le_provvisorie()
-        self.casa_in_una_provvisoria(comune, errori)
+        self.guarda_le_provvisorie(casa)
 
     def test_il_codice_della_casa_si_legge_e_le_sue_parti_private_no(self):
         casa = recinto.casa_della_casa()
