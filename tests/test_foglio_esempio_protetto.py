@@ -1,10 +1,11 @@
-"""K95h, K98a, K98b e K99h: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
+"""K95h, K98a, K98b, K99h e G100: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
 
 Da `house-config.example.json` la casa copia il foglio dei progetti che non ne hanno uno. Il sì a quel foglio c'è già solo
 se il progetto non aveva un foglio e l'esempio è proprio quello conosciuto; e l'esempio sta fra i file protetti.
 Da `templates/progetto_nuovo/` nascono le impostazioni di Claude e il controllo su GitHub di un progetto nuovo: sono protetti
 allo stesso modo, e se uno non è quello conosciuto la casa si ferma prima di scrivere. Protetti anche i lavori del Mac.
-Il sì serve per accendere: quello che un foglio spegne (Claude, il simulatore) è spento da subito.
+Il sì serve per accendere: quello che un foglio spegne (Claude, il simulatore) è spento da subito. Così anche i numeri del
+lavoro: fino al sì possono solo scendere.
 """
 import hashlib
 import json
@@ -211,7 +212,7 @@ class SpegnereNonAspettaIlSiTest(FoglioFinto):
             self.foglio_casa(models=dict.fromkeys(accese, tutti))
             prima = self.claude_che_parte()
             self.assertIn(orch.DEV, prima)
-            for limiti in ({}, {"max_tokens": 4000}, {"chain": ["m1"]}):
+            for limiti in ({}, {"max_tokens": 1000}, {"chain": ["m1"]}):
                 for altro in ({}, {accese[0]: {"roles": [orch.PENTEST, *prima]}}):
                     foglio = {"models": {"roles": {orch.PENTEST: limiti, "Nuovo": limiti}, **altro}}
                     with self.subTest(accese=accese, limiti=limiti, altro=altro):
@@ -233,7 +234,7 @@ class SpegnereNonAspettaIlSiTest(FoglioFinto):
         self.assertEqual(self.claude_che_parte({"models": {"roles": {"Nuovo": {}}}}), prima)
         senza_pagare = self.claude_che_parte({"models": {"anthropic": {"roles": []}}})
         self.assertEqual(senza_pagare, {ruolo: ["claude-code/opus"] for ruolo in prima})  # tolto uno, l'altro resta al suo posto
-        solo_noto = {"models": {"roles": {orch.PENTEST: {"max_tokens": 4000}}}}
+        solo_noto = {"models": {"roles": {orch.PENTEST: {"max_tokens": 1000}}}}
         self.assertEqual(self.claude_che_parte(solo_noto), prima)
         for foglio in (solo_noto, {}, None):
             self.assertNotIn("avviso_foglio", self.config(foglio))  # non chiede niente in più: niente da approvare
@@ -286,6 +287,91 @@ class SpegnereNonAspettaIlSiTest(FoglioFinto):
         config = self.config(foglio)
         self.assertIn("la ricerca delle chiavi", config.pop("avviso_foglio"))
         self.assertEqual(config, self.vera)
+
+
+class NumeriDelLavoroTest(FoglioFinto):
+    """G100: quanto lavora un aiutante lo dicono dei numeri. Fino al sì il foglio di un progetto li può solo abbassare."""
+
+    # scritti qui apposta, e non letti da orchestrator.py: se uno sparisce dall'elenco la prova se ne accorge
+    NUMERI = (("workflow", "max_cycles"), ("workflow", "auto_resume"), ("workflow", "recursion_limit"), ("context", "max_files"),
+              ("context", "budget_chars"), ("context", "whole_file_chars"), ("context", "radius_lines"), ("context", "max_reads"),
+              ("images", "max_images"), ("memory", "k"), ("memory", "lessons_k"))
+    LIMITI = {"max_history": orch.model_gateway.MAX_HISTORY_MESSAGES, "max_chars": orch.model_gateway.MAX_CHARS_PER_MESSAGE,
+              "max_tokens": orch.model_gateway.MAX_OUTPUT_TOKENS}
+    # non sono numeri in meno: niente, un testo, un sì, sotto zero (in un elenco vuol dire «quasi tutti»), con la virgola
+    STRANI = (None, "1", True, -1, 1.5, float("nan"), float("inf"), [], {})
+
+    def setUp(self):
+        super().setUp()
+        self.vera = self.config()
+
+    def limite(self, config: dict, ruolo: str, voce: str) -> int:
+        """Il limite che vale davvero: se manca, o è zero, lo sceglie model_gateway."""
+        return config["models"]["roles"].get(ruolo, {}).get(voce) or self.LIMITI[voce]
+
+    def test_un_numero_piu_alto_aspetta_il_si(self):
+        for sezione, voce in self.NUMERI:
+            casa = self.vera[sezione][voce]
+            for chiesto in (casa + 1, 10**9, *self.STRANI):
+                with self.subTest(voce=voce, chiesto=chiesto):
+                    config = self.config({sezione: {voce: chiesto}})
+                    self.assertIn(f"({sezione}.{voce})", config.pop("avviso_foglio"))
+                    self.assertEqual(config, self.vera)
+            with self.subTest(voce=voce, si=True):
+                approvata = self.approvata({sezione: {voce: casa + 1}})
+                self.assertEqual(approvata[sezione][voce], casa + 1)
+                self.assertNotIn("avviso_foglio", approvata)
+
+    def test_un_numero_piu_basso_vale_da_subito(self):
+        for sezione, voce in self.NUMERI:
+            for chiesto in (0, 1, self.vera[sezione][voce]):
+                with self.subTest(voce=voce, chiesto=chiesto):
+                    config = self.config({sezione: {voce: chiesto}})
+                    self.assertEqual(config[sezione][voce], chiesto)
+                    self.assertNotIn("avviso_foglio", config)
+
+    def test_i_limiti_di_un_aiutante_possono_solo_scendere(self):
+        """Anche per chi la casa non nomina, e per i limiti che la casa non scrive: lì vale quello di model_gateway."""
+        for ruolo in (orch.PM, orch.DEV, orch.QA_MOBILE, orch.PENTEST, "Nuovo"):
+            for voce in self.LIMITI:
+                casa = self.limite(self.vera, ruolo, voce)
+                for chiesto in (casa + 1, 10**9, 0, *self.STRANI):
+                    foglio = {"models": {"roles": {ruolo: {voce: chiesto}}}}
+                    with self.subTest(ruolo=ruolo, voce=voce, chiesto=chiesto):
+                        config = self.config(foglio)
+                        self.assertEqual(self.limite(config, ruolo, voce), casa)
+                        self.assertIn("(models.roles)", config["avviso_foglio"])
+                for chiesto in (1, casa):
+                    with self.subTest(ruolo=ruolo, voce=voce, chiesto=chiesto):
+                        config = self.config({"models": {"roles": {ruolo: {voce: chiesto}}}})
+                        self.assertEqual(self.limite(config, ruolo, voce), chiesto)
+                        self.assertNotIn("avviso_foglio", config)
+                alto = self.approvata({"models": {"roles": {ruolo: {voce: casa + 1}}}})
+                self.assertEqual(self.limite(alto, ruolo, voce), casa + 1)
+
+    def test_si_misura_dal_foglio_della_casa(self):
+        """La casa può avere numeri suoi, più alti o più bassi di quelli di partenza, o non averne uno leggibile."""
+        self.foglio_casa(workflow={"max_cycles": 9, "auto_resume": None}, models={"roles": {orch.DEV: {"max_tokens": 2000}}})
+        config = self.config({"workflow": {"max_cycles": 7, "auto_resume": 1}, "models": {"roles": {orch.DEV: {"max_tokens": 5000}}}})
+        self.assertEqual((config["workflow"]["max_cycles"], config["workflow"]["auto_resume"]), (7, None))
+        self.assertEqual(config["models"]["roles"][orch.DEV]["max_tokens"], 2000)
+
+    def test_un_numero_tolto_non_porta_via_le_altre_voci(self):
+        foglio = {"workflow": {"max_cycles": 99, "auto_resume": 1}, "context": {"max_reads": 99, "max_files": 2},
+                  "models": {"roles": {orch.DEV: {"max_tokens": 10**6, "max_chars": 500, "chain": ["m1"]}}}}
+        config = self.config(foglio)
+        self.assertEqual((config["workflow"]["max_cycles"], config["workflow"]["auto_resume"]), (3, 1))
+        self.assertEqual((config["context"]["max_reads"], config["context"]["max_files"]), (2, 2))
+        self.assertEqual(config["models"]["roles"][orch.DEV], {**self.vera["models"]["roles"][orch.DEV], "max_chars": 500, "chain": ["m1"]})
+
+    def test_il_foglio_della_casa_in_memoria_non_si_tocca(self):
+        casa = orch._config_della_casa(self.progetto)
+        prima = json.dumps(casa)
+        foglio = {"workflow": {"max_cycles": 99}, "memory": {"lessons_k": 1}, "models": {"roles": {orch.DEV: {"max_tokens": 10**6}}}}
+        scritto = json.dumps(foglio)
+        for altro in (foglio, {}, {"context": None}, {"models": {"roles": None}}):
+            orch.foglio_del_progetto(casa, altro, self.progetto)
+        self.assertEqual((json.dumps(casa), json.dumps(foglio)), (prima, scritto))
 
 
 class NatoDaiModelliTest(unittest.TestCase):

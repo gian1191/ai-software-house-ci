@@ -964,3 +964,7 @@ docs/guida/prove-di-regola.md
 # orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L478, ordine K99h)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 28/12/2026 · sessione L481, ordine G100 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 28/12 (scheda nel thread, solo per questo lavoro)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
+# orchestrator.py · permesso chiuso il 28/12/2026: lavoro finito (sessione L481, ordine G100)
