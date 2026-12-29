@@ -13,7 +13,7 @@ from tools.hooks import sessione_troppo_lunga, test_mirati_hook as mirati_hook
 HOOK = ["attese_ravvicinate", "cartella_condivisa", "casa_al_lavoro", "codice_a_mano", "comandi_distruttivi_hook",
         "dati_privati", "doc_nei_messaggi", "documentazione", "lavori_pesanti", "lavoro_non_salvato", "main_protetto",
         "nomi_ordine", "ordine_valido",
-        "pulizia_automatica", "pulizia_rami", "registro_novita", "revisione_land", "revisione_protetta",
+        "protezioni_accese", "pulizia_automatica", "pulizia_rami", "registro_novita", "revisione_land", "revisione_protetta",
         "server_ufficio", "sessione_troppo_lunga", "soldi", "sonar_falsi_positivi", "test_mirati_hook",
         "testi_italiano", "unioni_ferme", "usa_la_casa"]
 

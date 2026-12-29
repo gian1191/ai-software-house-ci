@@ -12,6 +12,8 @@ Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
 
 7. **Pulizia**: le PR che non servono vanno sempre chiuse e subito dopo si cancella il loro branch; ogni branch non più necessario (dopo unione o chiusura PR) va cancellato. Mai cancellare `main` né rami con lavoro non unito e non abbandonato: in dubbio chiedere.
 
+8. **Mai togliere una protezione** (Titolare, 29/12/2026), nemmeno per un momento e nemmeno per una prova. Protezione vuol dire: i guardiani in `tools/hooks/` e il loro elenco in `.claude/settings.json`, la guardia delle cancellazioni di Claude nel cloud (`rm-guard` nel PATH: non si toglie, non si scavalca mettendo `/usr/bin` davanti), il recinto, la coda dei lavori pesanti (`LOAD_GUARD_OFF=1` scritto a mano), i permessi di Claude (`disableAllHooks`, «salta i permessi»). Se una protezione blocca il lavoro: fermarsi e chiedere a Titolare. Vale anche dove i guardiani non partono (thread e controllori nel cloud): lì questa regola scritta è l'unica difesa.
+
 I rami `ai-house/*` e le cartelle `runs/` sono della casa (orchestrator): non toccarli.
 Test: `.venv/bin/python -m tools.prove_di_regola` più le prove dei file toccati. La suite intera la fa la copia pubblica.
 

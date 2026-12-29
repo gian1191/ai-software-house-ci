@@ -165,6 +165,17 @@
         ]
       },
       {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/tools/hooks/protezioni_accese.py",
+            "timeout": 20,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Read|Edit|Write|NotebookEdit|Grep|Glob",
         "hooks": [
           {

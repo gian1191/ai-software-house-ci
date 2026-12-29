@@ -989,6 +989,10 @@ tools/pr_bozze_ferme.py
 tools/mypy_tetto.txt
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/03-cosa-contiene.md
+# .claude/settings.json · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# tools/hooks/settings.esempio.json · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# tools/hooks/protezioni_accese.py · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
+# .claude/collegamento-minimo.txt · permesso chiuso il 29/12/2026: lavoro finito (thread «Bloccare chi toglie le protezioni», sì di Titolare 29/12 13:59)
 # 29/12/2026 · sessione L485, ordine O22 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per la chiave su Oracle il suo sì è del 29/12 (scheda nel thread)
 # tools/controlli_pubblici.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
 # tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
@@ -999,3 +1003,5 @@ docs/guida/portiere-copia-pubblica.md
 # stesso lavoro (L485, O22): per i due file qui sotto il sì di Titolare è del 29/12 (scheda nel thread, solo per questo lavoro)
 # tools/sonar_copertura.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
 # tools/workspace.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
+# 29/12/2026 (sessione L58, ordine O09): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/solo_mac_elenco.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L58, ordine O09)
