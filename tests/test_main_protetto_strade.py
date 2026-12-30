@@ -798,6 +798,166 @@ class TestTempiDelleCartelle(ComeLaShell):
         self.fermati(("cd $X; f(){ " * 40,), mp.MOTIVO_CHIARO, rami=("ai/x",))
 
 
+class ConLeCartelle(ComeLaShell):
+    """G101: come alla porta vera, con cartelle che ci sono e altre che non ci sono: `principale` è su main, il resto su ai/x."""
+
+    def setUp(self):
+        posto = tempfile.TemporaryDirectory()
+        self.addCleanup(posto.cleanup)
+        self.casa = os.path.realpath(posto.name)
+        for nome in ("w/sub", "w/sotto", "lato", "principale/sotto"):
+            os.makedirs(os.path.join(self.casa, nome))
+        self.w = os.path.join(self.casa, "w")
+
+    def ramo_di(self, cartella):
+        intera = os.path.normpath(os.path.join(self.w, os.path.expanduser(cartella)))
+        if not os.path.isdir(intera.removesuffix("/.git")) or not intera.startswith(self.casa + "/"):
+            return ""
+        return "main" if intera.startswith(self.casa + "/principale") else "ai/x"
+
+    def giudica(self, comando):
+        with mock.patch.dict(os.environ, {"HOME": self.casa}):
+            os.environ.pop("X", None)
+            return mp.decidi(comando, "ai/x", self.ramo_di, mp._da_dove_parte(self.w))
+
+    def tutti_fermi(self, comandi, *motivi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                risposta = self.giudica(comando)
+                self.assertIsNotNone(risposta, comando)
+                self.assertTrue(risposta[1].startswith(motivi or ("",)), (comando, risposta))
+
+    def tutti_liberi(self, comandi):
+        for comando in comandi:
+            with self.subTest(comando=comando):
+                self.assertIsNone(self.giudica(comando), comando)
+
+
+class TestCartelleCheNascono(ConLeCartelle):
+    """G101: una cartella che il comando stesso crea, sposta o cambia: il guardiano non sa dove porta."""
+
+    CREANO = ("ln -s ../principale n", "ln -sfn ../principale n", "mv ../principale n", "cp -a ../principale n", "cp -as ../principale n",
+              "cp --recursive ../principale n", "cp ../principale n -R", "O=-r; cp $O ../principale n", "cp `echo -r` ../principale n",
+              "rsync -a ../principale/ n", "git worktree add n main", "git -C ../principale worktree add ../w/n main", "git worktree add ../main",
+              "git clone ../principale n", "gh repo clone a/b n", "C=ln; $C -s ../principale n", "l''n -s ../principale n", "/bin/ln -s ../principale n",
+              "env ln -s ../principale n", "eval 'ln -s ../principale n'", "sh -c 'ln -s ../principale n'", "echo a | xargs -I% ln -s % n",
+              "{ln,-s,../principale,n}", "$(echo ln) -s ../principale n", "find ../principale -maxdepth 0 -exec ln -s {} n \\;",
+              "f(){ ln -s ../principale n; }; f", "python3 -c \"import os; os.symlink('../principale', 'n')\"",
+              "tar -cf - ../principale | tar -xf -", "/bin/l? -s ../principale n", "git worktree add --lock -b ai/y n", "git worktree add -b main n ai/y")
+
+    def test_ci_si_entra(self):
+        for poi in ("; cd n; git commit -m x", " && cd ./n/sotto && git commit -m x", "\n(cd n; git push)", "; git -C n commit -m x",
+                    "; env -C n git commit -m x", "; git --git-dir=n/.git commit -m x"):
+            self.tutti_fermi([crea + poi for crea in self.CREANO], mp.MOTIVO_CARTELLA, mp.MOTIVO_CHIARO)
+
+    def test_al_posto_di_una_che_c_e(self):
+        self.tutti_fermi([f"{prima}; cd sub; git commit -m x" for prima in (
+            "rm -rf sub; ln -s ../principale sub", "mv sub via; mv ../principale sub", "D=sub; rm -rf $D; ln -s ../principale $D", "rm -rf su*; ln -s ../principale sub",
+            "ln -sfn ../principale sub", "cp -r ../principale/. sub", "rsync -a ../principale/ sub", "rm -rf SUB; ln -s ../principale sub",
+            "python3 -c \"import shutil; shutil.move('../principale', 'sub')\"; ln -s a b; rm -rf sub")], mp.MOTIVO_CARTELLA)
+
+    def test_tolta_con_git(self):
+        self.tutti_fermi([f"{toglie}; ln -s ../principale sub; cd sub; git commit -m x" for toglie in (
+            "git rm -rqf sub", "git mv sub via", "git -C . rm -r sub")], mp.MOTIVO_CARTELLA)
+        self.tutti_fermi(("git rm -rqf sub; cp -a ../principale sub; cd sub; git commit -m x", "cat <<E | xargs rmdir\nsub\nE\ncp -a ../principale \"$(cat f)\"; cd sub; git commit -m x"))
+        self.tutti_liberi(("git mv sub/a.md sub/b.md && cd sub && git commit -m x", "git rm -q a.md && cd sub && git commit -m 'rm sub'"))
+
+    def test_una_copia_che_la_riempie(self):
+        self.tutti_fermi([f"{copia}; cd ../w/sub; git commit -m x" for copia in (
+            "cp -r ../principale/.git sub", "cp -rT ../principale sub", "cp -r --no-target-directory ../principale sub",
+            "cd ../principale; cp -r . ../w/sub", "mv ../principale/.git sub", "cp --ar ../principale/. sub")])
+        self.tutti_liberi(("cp -r docs sub/ && cd sub && git commit -m x", "cp -r a.md docs . && cd sub && git commit -m x"))
+
+    def test_si_torna_su_da_un_collegamento_nuovo(self):
+        self.tutti_fermi([f"ln -s ../principale/sotto n; {entra}" for entra in (
+            "git -C n/.. commit -m x", "cd -P n/..; git commit -m x", "git -C ./n/../. commit -m x")], mp.MOTIVO_CARTELLA)
+        self.tutti_fermi(("ln -s a b; cd " + "sub/../" * 60 + "sub; git commit -m x",), mp.MOTIVO_CARTELLA)
+        self.tutti_liberi(("ln -s a b; cd sub/..; git commit -m x", "ln -s a b; git -C ../w/sub/.. commit -m x"))
+
+    def test_chi_la_crea_scritto_in_altri_modi(self):
+        self.tutti_fermi([f"{crea}; cd n; git commit -m x" for crea in (
+            "echo `ln -s ../principale n`", "C=n; command l$C -s ../principale n", "C=n; if l$C -s ../principale n; then ls; fi",
+            "C=n; { l$C -s ../principale n; }", "C=n; timeout 5 l$C -s ../principale n", "cp --ar ../principale n",
+            "C=n; >f l$C -s ../principale n", "C=n; ! l$C -s ../principale n", "C=n; time l$C -s ../principale n",
+            "ruby -e 'FileUtils.ln_s \"../principale\", \"n\"'", "python3 -c 'Path(\"../principale\").replace(\"n\")'")])
+
+    def test_una_tolta_e_non_ci_si_entra(self):
+        self.tutti_fermi(("rm -rf sub; cd sub || cd ../principale; git commit -m x", "rm -rf sub; cd sub || cd ../principale; git -C . commit -m x", "cd ../principale; rmdir sotto; cd sotto; cd ../w; git commit -m x; cd ../lato",
+                          "D=sub; mv $D via; cd $D || cd ../principale && git push"))
+        self.tutti_liberi(("rm -rf sub; cd sub || cd ../lato; git commit -m x", "cd ../principale; rm -f a.md; cd ../lato; git commit -m x"))
+
+    def test_un_modello_puo_prenderla(self):
+        self.tutti_fermi(("ln -s ../principale soa; cd so*; git commit -m x", "cd s*; cd ../principale/s*; git commit -m x",
+                          "cd s*; cd ..; cd principale/sotto; git -C . commit -m x"))
+
+    def test_una_cartella_vuota_sta_nel_progetto_sopra(self):
+        self.tutti_fermi([f"{crea}; {entra}" for crea in ("mkdir -p ../principale/a/b", "install -d ../principale/a/b", "mk''dir ../principale/a")
+                          for entra in ("cd ../principale/a; git commit -m x", "git -C ../principale/a commit -m x")], mp.MOTIVO_MAIN)
+
+    def test_restano_liberi(self):
+        self.tutti_liberi((
+            "mkdir -p n && cd n && git commit -m x", "mkdir n && cd n && git init && git commit -m x", "cp a.md sub/ && cd sub && git commit -m x",
+            "mv sub/a.md sub/b.md && cd sub && git commit -m x", "ln -s a b; cd sub && git commit -m x", "rm -rf build && cd sub && git commit -m x",
+            "git worktree add ../n -b ai/y && cd ../n && git commit -m x", "git worktree add -q ../n ai/y; git -C ../n commit -m x",
+            "git worktree add -b ai/y ../n origin/main && cd ../n && git push origin ai/y", "cd nonce && git commit -m 'mv a b'",
+            "T=$(mktemp -d); cp a.md $T; cd $T && git init -q && git commit -m x", "cd ../lato && cp -r sub sub2 && git add -A && git commit -m x",
+            "[ -d n ] && cd n && git commit -m x", "{ cd n; git commit -m x; }", "ln -s ../principale n; cd n; git status"))
+
+
+class TestCartellaDettaAGit(ConLeCartelle):
+    """G101: `git -C`, `--git-dir` e `GIT_DIR` si leggono come la cartella di `cd`."""
+
+    def test_non_si_sa(self):
+        self.tutti_fermi([f"git {dove} commit -m x" for dove in ('-C "$X"', "-C $X", '-C "$(cat f)"', '-C "$X/lato"', '--git-dir="$X"', '--git-dir "$X/.git"')]
+                         + ['git -C "$X" merge ai/y', 'git -C "$X" push', "GIT_DIR=$X git commit -m x"], mp.MOTIVO_CARTELLA, mp.MOTIVO_CHIARO)
+
+    def test_si_sa(self):
+        self.tutti_fermi(("git -C .. -C principale commit -m x", "git --git-dir=../principale/.git commit -m x", "D=../principale; git -C \"$D\" commit -m x",
+                          "git -C ../lato --git-dir ../principale/.git commit -m x",
+                          "git --git-dir=principale/.git -C .. commit -m x", "git --git-dir principale/.git -C sub -C ../.. commit -m x",
+                          "GIT_DIR=principale/.git git -C .. commit -m x", "GIT_DIR=../principale/.git git commit -m x",
+                          "export GIT_DIR=../principale/.git; git commit -m x", 'env -C "$PWD/../principale" git commit -m x', "git -C $PWD/../principale push"))
+
+    def test_restano_liberi(self):
+        self.tutti_liberi(('git -C "$PWD" commit -m x', "git -C ../lato commit -m x", 'D=../lato; git -C "$D" add . && git -C "$D" commit -m x',
+                           'git -C "$X" status', 'git -C "$X" fetch origin', "git --git-dir=.git commit -m x", "GIT_DIR=.git git commit -m x",
+                           "git --git-dir=.git -C ../lato commit -m x", "GIT_DIR=.git git -C ../lato commit -m x",
+                           'env -C "$PWD/../lato" git commit -m x', "git -C -strana commit -m x"))
+
+
+class TestValoriForseNonScritti(ConLeCartelle):
+    """G101: una variabile nominata ma forse mai scritta: `cd` va dove porta la parola senza quel valore."""
+
+    def test_la_variabile_resta_vuota(self):
+        self.tutti_fermi([f"{prima} cd ../principale$X; git commit -m x" for prima in (
+            "(X=/zz);", "X=/zz | cat;", "false && X=/zz;", "X=/zz true;", "if false; then X=/zz; fi;", "f(){ X=/zz; };", "X=/zz &", "echo $(X=/zz);",
+            "X=/zz; unset X;", "bash -c 'X=/zz';", "trap 'X=/zz' EXIT;", "X+=/zz;", "X=/sotto; X+=/zz;")])
+        self.tutti_fermi(("f() { local X=/zz; cd ../principale${X}; git commit -m x; }; f",
+                          "sh -c 'HOME=../principale; X+=/sotto; cd -- $X; G=git; false && G=echo; $G commit -m x'",
+                          "PWD=../principale; cd -; pushd ../lato; cd //$PWD/../principale; git commit -m x"))
+
+    def test_una_variabile_vuota_porta_a_casa(self):
+        self.tutti_fermi(("HOME=../principale; X+=/sotto; cd $X; G=git; false && G=echo; $G commit -m x", "X=; X+=/zz; cd ../principale$X; git commit -m x"))
+
+    def test_una_parentesi_da_sola_dopo_il_confronto(self):
+        self.tutti_fermi(("f() (\n[[ [[ =~ ) ]]\ngit commit -m x\n)\ncd ../principale\nf",
+                          "[[ x =~ ) ]]; cd sub; git commit -m x"))
+
+    def test_tanti_nomi(self):
+        self.tutti_fermi(("".join(f"A{n}=/zz; " for n in range(60)) + "cd ../principale$A59; git commit -m x",))
+
+    def test_restano_liberi(self):
+        self.tutti_liberi(("D=../lato; cd $D; git commit -m x", 'f(){ local d=../lato; cd "$d" && git commit -m x; }; f', "X=sub; cd ../w/$X && git commit -m x",
+                           "false || D=sub; cd $D; git commit -m x", "X=../principale; X=../lato; cd $X; git status"))
+
+    def test_scritta_di_sicuro(self):
+        for comando, dubbia in (("X=a; cd $X", False), ("export X=a; cd $X", False), ("Y=1 X='a b'; cd $X", False), ("X=a && cd $X", False),
+                                ("X=$(pwd); cd $X", False), ("{ X=a; }; cd $X", True), ("{ X=a; cd $X", True), ("(X=a); cd $X", True), ("echo; X=a b; cd $X", True)):
+            with self.subTest(comando=comando):
+                self.assertIs("X" in mp._forse_non_scritte(comando), dubbia)
+        self.assertEqual(mp._forse_non_scritte("(X=a); ls"), {})
+
+
 class TestUnioniSulPosto(ComeLaShell):
     """Stando su main non si unisce niente a mano (scelta di Titolare, 28/12/2026). Aggiornare main con la sua copia si può."""
 

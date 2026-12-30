@@ -162,6 +162,10 @@ jobs:
           name: coverage-python
           path: coverage-reports/coverage-python.xml
           if-no-files-found: error
+      - name: Copertura dei fogli di prova
+        # Sonar non misura le prove: per un lavoro di sole prove il 100% si conta qui, e se manca una riga il giro è rosso.
+        if: ${{ github.event_name == 'pull_request' }}
+        run: python -m tools.copertura_prove --base "$BASE_CONTROLLI"
       - name: Analisi SonarCloud con copertura
         # SonarCloud (piano gratuito) analizza solo main e le PR: su sviluppo l'invio verrebbe rifiutato.
         if: ${{ env.SONAR_TOKEN != '' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') }}

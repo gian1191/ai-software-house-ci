@@ -28,9 +28,11 @@ exclude = ["riferimenti/", "skills-sorgenti/", "work/", "runs/", "databases/"]
 [tool.coverage.run]
 # Si misura solo il codice nostro (gli stessi file di sonar.sources); percorsi relativi alla radice, così Sonar li ritrova
 # (con «source» i tre file in radice finivano con un percorso che Sonar non risolveva e contavano 0%).
-include = ["tools/*", "youtube_tool/*", "orchestrator.py", "model_gateway.py", "start_house.py", "scripts/check_ios_simulator.py"]
+# Anche le prove lasciano i loro dati: li legge tools/copertura_prove.py. Nel rapporto per Sonar non entrano (vedi «report»).
+include = ["tools/*", "youtube_tool/*", "orchestrator.py", "model_gateway.py", "start_house.py", "scripts/check_ios_simulator.py", "tests/*"]
 relative_files = true
-omit = ["tests/*", "*/__pycache__/*"]
+omit = ["*/__pycache__/*"]
 
 [tool.coverage.report]
+omit = ["tests/*", "*/__pycache__/*"]
 skip_empty = true

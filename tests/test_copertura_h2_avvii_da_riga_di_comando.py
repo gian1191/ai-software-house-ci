@@ -12,7 +12,7 @@ STRUMENTI = [
     "tools/pulizia_non_pronti.py", "tools/pulizia_sessioni_inutili.py", "tools/pulizia_sessioni_superate.py",
     "tools/pulizia_tutta.py", "tools/revisore_cli.py", "tools/rimetti_non_pronti.py", "tools/sblocca_attese.py",
     "tools/sonar_gate_main.py", "tools/sonar_main.py", "tools/spezzatore.py", "tools/sync_skills_globali.py",
-    "tools/test_mirati_land.py", "tools/copertura_righe_nuove.py", "scripts/check_ios_simulator.py", "start_house.py",
+    "tools/test_mirati_land.py", "tools/copertura_righe_nuove.py", "tools/copertura_prove.py", "scripts/check_ios_simulator.py", "start_house.py",
 ]
 
 
