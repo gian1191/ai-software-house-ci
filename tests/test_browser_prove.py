@@ -18,6 +18,21 @@ from tools import render_check as rc
 SENZA_MAC = mock.patch.object(rc, "CHROME", "/non/esiste")
 
 
+class TabConRete(FakeTab):
+    """Una pagina finta che, aprendosi, chiede cose alla rete."""
+
+    def __init__(self, richieste, **k):
+        super().__init__(**k)
+        self.richieste = richieste
+
+    def on(self, _evento, funzione):
+        self.funzione = funzione
+
+    def goto(self, *_a, **_k):
+        for url, tipo in self.richieste:
+            self.funzione(SimpleNamespace(url=url, resource_type=tipo))
+
+
 class BrowserDiPlaywrightTest(unittest.TestCase):
     """Chrome del Mac assente, browser di Playwright (finto) presente."""
 
@@ -54,6 +69,26 @@ class BrowserDiPlaywrightTest(unittest.TestCase):
                 yield lanci
 
         return con()
+
+    def test_con_un_pezzo_dalla_rete_non_si_giudica_e_non_si_scrive(self):
+        trovate = ["immagine rotta: mia.png", "le 3 schede non hanno tutte la loro foto"]
+        tab = TabConRete([("https://esempio.invalid/foto.jpg", "image")], found=trovate, wide=True)
+        with self._con(tab):
+            problemi = rc.render_problems(self.dir)
+            self.assertEqual(rc.repair_contrast(self.dir), 0)
+            self.assertEqual(rc.repair_overflow(self.dir), 0)
+        self.assertEqual(problemi, ["[desktop] immagine rotta: mia.png", "[telefono] immagine rotta: mia.png"])
+
+    def test_i_caratteri_dalla_rete_e_i_file_locali_non_contano(self):
+        tab = TabConRete([("https://esempio.invalid/a.woff2", "font"), ("file:///tmp/a.png", "image")],
+                         found=["qualcosa"])
+        with self._con(tab):
+            self.assertIn("[desktop] qualcosa", rc.render_problems(self.dir))
+
+    def test_il_browser_che_parte(self):
+        with self._con(FakeTab()) as lanci:
+            self.assertTrue(rc.c_e_un_browser())
+        self.assertEqual(len(lanci), 1)
 
     def test_le_tre_funzioni_guardano_la_pagina(self):
         guasta = ["immagine rotta: foto.png"]

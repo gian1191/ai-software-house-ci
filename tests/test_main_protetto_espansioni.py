@@ -458,9 +458,21 @@ class TestIlCdCheForseNonParte(Base):
                 self.assertEqual((mp.da_evento(evento) or [None])[0], "blocca", fermo)
                 evento["tool_input"]["command"] = f"cd m; cd ../l; cd ../l/manca/..; cd -; {SALVA}"  # `cd -` torna a prima di prima
                 self.assertEqual((mp.da_evento(evento) or [None])[0], "blocca")
-            for libero in (f"cd m; cd ../l; cd s; cd -; {SALVA}", f"cd m; cd ../l/s/..; {SALVA}", f"cd l; {SALVA}", f"cd l; for i in 1 2; do cd s; ls; cd ..; done; {SALVA}"):
+            for libero in (f"cd m; cd ../l; cd s; cd -; {SALVA}", f"cd m; cd ../l/s/..; {SALVA}", f"cd l; {SALVA}"):
                 evento["tool_input"]["command"] = libero
                 self.assertIsNone(mp.da_evento(evento), libero)
+
+    def test_un_ciclo_che_torna_su_dalla_porta_vera(self):
+        # Le cartelle qui sono solo nomi: il giudizio cambia con i livelli sopra la partenza, e quelli della cartella
+        # provvisoria sono pochi su Linux e tanti sul Mac (`/var/folders/…/T/…`).
+        posto = "/casa-finta/lavoro"
+        ci_sono = {"/", "/casa-finta", posto, *(f"{posto}/{d}" for d in ("l", "l/s", "m", "m/s"))}
+        with mock.patch.object(mp.os.path, "isdir", lambda via: os.path.normpath(via) in ci_sono), \
+                mock.patch.object(mp.comune, "git", lambda cartella, *_: "main" if os.path.normpath(cartella).startswith(posto + "/m") else "ai/x"):
+            def giudizio(comando):
+                return mp.da_evento({"tool_name": "Bash", "cwd": posto, "tool_input": {"command": comando}})
+            self.assertIsNone(giudizio(f"cd l; for i in 1 2; do cd s; ls; cd ..; done; {SALVA}"))
+            self.assertEqual((giudizio(f"cd m; for i in 1 2; do cd s; ls; cd ..; done; {SALVA}") or [None])[0], "blocca")
 
 
 if __name__ == "__main__":

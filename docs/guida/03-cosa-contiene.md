@@ -83,6 +83,8 @@ Il ramo dove si pubblica ora si legge da un solo posto (`tools/ramo_base.py`): l
 
 Anche le pulizie dei rami, delle PR superate e delle sessioni controllano «già unito» sul ramo dove la casa pubblica, non più scritto a mano come main.
 
+Prima di buttare una sessione vecchia, la casa ci guarda dentro. Due ordini che cominciano con la stessa frase non sono più presi per lo stesso ordine. Prima di cancellare un ramo ne fa sempre una copia, con il nome `archivio/…`. Se la copia non riesce, o se c'è lavoro non salvato, non butta niente. Una sessione accesa resta sempre, anche se tace da un po'. Un ramo con lavoro nuovo resta, anche se la sua vecchia richiesta è chiusa.
+
 I controlli di qualità sulle righe nuove e i promemoria automatici (documentazione, revisione prima della pubblicazione) guardano anch'essi il ramo dove si pubblica.
 
 Per chi clona il progetto (main) restano il README e questa guida; la documentazione tecnica completa vive solo nel ramo di sviluppo.
