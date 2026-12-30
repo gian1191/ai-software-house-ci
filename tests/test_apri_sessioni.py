@@ -59,7 +59,8 @@ class Banco(unittest.TestCase):
         self.vive = []
         self.addCleanup(lambda: [chiave.close() for chiave in self.vive])
         self.enterContext(mock.patch.dict(os.environ, {"LOAD_GUARD_DIR": str(self.base / "coda")}))
-        for nome in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):  # le prove possono girare dentro una sessione di Claude
+        # le prove possono girare dentro una sessione di Claude, o dentro la coda: lì i posti (qui finti) non si prenderebbero
+        for nome in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "LOAD_GUARD_OFF"):
             os.environ.pop(nome, None)
         self.occupato = self.enterContext(mock.patch.object(load_guard, "busy_reason", return_value=None))
         self.piano(sessione("L20", 2, ["O2"], ["tools/b.py"]), sessione("L10", 1, ["O1"], ["tools/a.py"]))
@@ -326,6 +327,13 @@ class Posti(Banco):
         giri.write_text("{}", encoding="utf-8")
         self.gira(600)
         self.assertEqual(self.partite, ["L10", "L20"])
+
+    def test_conta_i_posti_presi_da_altri(self):
+        self.assertEqual(apri_sessioni._posti_presi(), 0)
+        with open(load_guard._dir() / "pesante.0.lock", "a", encoding="utf-8") as posto:
+            fcntl.flock(posto, fcntl.LOCK_EX)
+            self.assertEqual(apri_sessioni._posti_presi(), 1)
+        self.assertEqual(apri_sessioni._posti_presi(), 0)  # contare non li tiene occupati
 
     def test_al_massimo_cinque_richieste(self):
         for numero in range(1, 6):
