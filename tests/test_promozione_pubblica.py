@@ -123,7 +123,8 @@ class CollegamentiTest(Base):
              mock.patch("tools.promozione_allinea.porta_main_in_sviluppo", return_value="allineato"):
             righe = promozione_giro.passo(self.cartella, ora=10000.0, esegui=git)
         self.assertIs(viste["blocco"], pp.motivo_sonar)
-        self.assertEqual(viste["ci"].func, pp.motivo_ci)
+        self.assertIsInstance(viste["ci"].__self__, promozione_giro.ProveInsieme)  # C112: legge la copia con motivo_ci
+        self.assertIs(viste["ci"].__self__, viste["verifica"].__self__)
         self.assertIn("non riletto", righe[1])
 
 

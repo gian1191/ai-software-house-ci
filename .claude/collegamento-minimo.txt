@@ -1049,3 +1049,7 @@ docs/guida/checklist-telegram.md
 tools/giri_da_soli.py
 docs/architettura/controlli-pubblici.md
 docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · sessione L516, ordine C112 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/promozione_giro.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L516, ordine C112)
+docs/architettura/promozione-pubblica.md
+docs/guida/promozione-pubblica.md
