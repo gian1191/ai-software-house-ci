@@ -187,13 +187,25 @@ class SoloIlClone(unittest.TestCase):
         self.assertEqual(len(accesi), 1)
         self.assertIn("com.ai-software-house.checklist.plist", accesi[0])
 
+    def test_le_sessioni_si_accendono_solo_sul_mac(self):  # O36
+        a = Progetto(self, "launchd")
+        self.assertEqual(a.fai("installa", "sessioni").returncode, 0)
+        accesi = [r for r in a.di("launchctl") if " bootstrap " in r]  # solo-mac: ok (comando finto)
+        self.assertEqual(len(accesi), 1)
+        self.assertIn("com.ai-software-house.sessioni.plist", accesi[0])
+        b = Progetto(self, "systemd")
+        esito = b.fai("installa", "sessioni")
+        self.assertNotEqual(esito.returncode, 0)
+        self.assertIn("arriva col trasloco", esito.stderr.lower())
+        self.assertEqual(b.di("systemctl"), [])
+
     def test_sul_mac_non_serve_e_una_parola_sbagliata_si_dice(self):
         a = Progetto(self, "launchd")
         self.assertIn("Sul Mac non serve", a.fai("installa", "clone").stderr)
         self.assertEqual(a.di("launchctl"), [])  # solo-mac: ok (comando finto)
         esito = a.fai("installa", "tutto")
         self.assertEqual(esito.returncode, 2)
-        self.assertIn("[clone | giri | prove | checklist]", esito.stderr)
+        self.assertIn("[clone | giri | prove | checklist | sessioni]", esito.stderr)
 
 
 class QualeCasaEQuandoSiFerma(unittest.TestCase):

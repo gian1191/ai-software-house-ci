@@ -10,18 +10,19 @@
 # restano spenti finché lì la casa dorme. Con «giri» (ordine O24) vale solo per il servizio che lancia i giri pubblici.
 # Con «prove» (ordine O26) vale solo per il servizio che fa la prova di unione delle richieste pronte, sempre su Oracle.
 # Con «checklist» (ordine O35) vale solo per il servizio che manda la checklist su Telegram: si accende su un computer solo.
+# Con «sessioni» (ordine O36) vale solo per il servizio che apre le sessioni di Claude: per ora solo sul Mac.
 set -uo pipefail
 
 comando="${1:-}"
 gruppo="${2:-casa}"
 case "$comando" in
   installa|togli|stato) ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri | prove | checklist]" >&2; exit 2 ;;
+  *) echo "Uso: $0 installa | togli | stato [clone | giri | prove | checklist | sessioni]" >&2; exit 2 ;;
 esac
 case "$gruppo" in
   casa) quali=() ;;
-  clone|giri|prove|checklist) quali=("$gruppo") ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri | prove | checklist]" >&2; exit 2 ;;
+  clone|giri|prove|checklist|sessioni) quali=("$gruppo") ;;
+  *) echo "Uso: $0 installa | togli | stato [clone | giri | prove | checklist | sessioni]" >&2; exit 2 ;;
 esac
 
 muori() { echo "$1" >&2; exit 1; }
@@ -47,6 +48,8 @@ gestore="$("$python" -m tools.sistema gestore)" || muori "Non riesco a chiedere 
   muori "Sul Mac non si accende: i giri da soli li lancia solo la macchina Oracle, così non si fanno due volte."
 [[ "$gruppo:$gestore" != prove:launchd ]] ||
   muori "Sul Mac non si accende: la prova di unione da sola la fa solo la macchina Oracle."
+[[ "$gruppo:$comando:$gestore" != sessioni:installa:systemd ]] ||
+  muori "Su questa macchina non si accende: la chiave di GitHub legge e basta, una sessione non potrebbe consegnare. Arriva col trasloco (O08)."
 
 # Solo «installa» scrive i file: agli altri bastano i nomi. Dove stanno lo decide tools/servizi_elenco.py
 # (il posto fisso del gestore, dentro la cartella dell'utente): da qui non gli si passa nessuna cartella.

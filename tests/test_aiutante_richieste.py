@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from tools import aiutante_richieste as ar
+from tools import cerca_chiavi
 from tools import giri_da_oracle as gdo
 
 _VERA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -52,6 +53,7 @@ class Base(unittest.TestCase):
         self.cartella = Path(temporanea.name).resolve() / "portiere"
         self.github = GitHubFinto()
         for toppa in (mock.patch.object(ar.sistema, "nome", return_value="linux"),
+                      mock.patch.object(ar, "CHIAVE", "richieste.finta"),  # nel recinto del Mac un .pem non si legge, nemmeno se è finto
                       mock.patch.object(gdo.Aiutante.__init__, "__defaults__", (lambda *a, **k: self.github(*a, **k),))):
             toppa.start()
             self.addCleanup(toppa.stop)
@@ -120,6 +122,11 @@ class Permesso(Base):
         chiesto = [dati for passo, dati in self.github.fatte if passo.startswith("POST") and dati]
         self.assertEqual(chiesto, [{"repositories": ["ai-software-house"], "permissions": {"pull_requests": "write"}}])
         self.assertEqual(self.github.fatte[-1][0], "DELETE installation/token")
+
+
+class NomeVero(unittest.TestCase):
+    def test_il_nome_vero_e_da_chiave_e_i_guardiani_lo_riconoscono(self):
+        self.assertTrue(cerca_chiavi.nome_da_chiave(ar.CHIAVE))
 
 
 class DalTerminale(unittest.TestCase):
