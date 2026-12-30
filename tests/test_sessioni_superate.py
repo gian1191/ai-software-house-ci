@@ -11,6 +11,21 @@ def _s(nome, status, last, task="ordine uno"):
     return {"session": nome, "status": status, "last": last, "started": last, "task": task, "project": "p"}
 
 
+def _scrivi_ordine(runs, nome, *testi):
+    """events.jsonl come lo scrive la casa: il testo intero dell'ordine sta nel dettaglio di session_start."""
+    (runs / nome).mkdir(exist_ok=True)
+    righe = [json.dumps({"phase": "session_start", "session": nome, "detail": t}, ensure_ascii=False) for t in testi]
+    (runs / nome / "events.jsonl").write_text("\n".join(righe) + "\n", encoding="utf-8")
+
+
+def _con_ordini(prova, **testi):
+    tmp = tempfile.TemporaryDirectory()
+    prova.addCleanup(tmp.cleanup)
+    for nome, testo in testi.items():
+        _scrivi_ordine(Path(tmp.name), nome, testo)
+    return Path(tmp.name)
+
+
 def _git(codice, uscita):
     def esegui(comando, **_):
         esegui.chiamato = comando
@@ -80,13 +95,64 @@ class TestStatiVivi(unittest.TestCase):
 
     def test_anche_il_gruppo_dello_stesso_ordine_rispetta_lo_stato(self):
         runs = self._con_stato("da rifare")
+        for nome in ("a", "b"):
+            _scrivi_ordine(runs, nome, "ordine uno. Tutto il testo")
         sommari = [_s("a", "non approvata", 1), _s("b", "approvata", 2)]
         self.assertEqual(sup.superate(sommari, lambda n: False, runs_dir=runs), [])
 
 
+class TestStessoOrdineDavvero(unittest.TestCase):
+    """B90: la prima frase non basta; conta il file dell'ordine o il testo intero."""
+
+    DUE = (_s("a", "approvata", 1), _s("b", "approvata", 2))
+
+    def nomi(self, runs, sommari=DUE):
+        return sorted(v["session"] for v in sup.superate(list(sommari), lambda n: False, runs_dir=runs))
+
+    def test_stessa_prima_frase_ma_testo_diverso(self):
+        self.assertEqual(self.nomi(_con_ordini(self, a="ordine uno. Fai la porta", b="ordine uno. Fai la finestra")), [])
+
+    def test_stesso_testo_intero(self):
+        self.assertEqual(self.nomi(_con_ordini(self, a="ordine uno. Fai la porta", b="ordine uno.\nFai la  porta")), ["a"])
+
+    def test_stesso_file_d_ordine_anche_se_il_testo_e_stato_ritoccato(self):
+        runs = _con_ordini(self, a="ordine uno. Fai la porta", b="ordine uno. Fai la porta rossa")
+        (runs / "ordini-casa").mkdir()
+        (runs / "ordini-casa" / "fila-porta.log").write_text("🧵 Sessione: a\n🧵 Sessione: b\n", encoding="utf-8")
+        self.assertEqual(self.nomi(runs), ["a"])
+
+    def test_un_terzo_ordine_simile_non_nasconde_la_coppia_vera(self):
+        runs = _con_ordini(self, a="ordine uno. Porta", b="ordine uno. Porta", c="ordine uno. Finestra")
+        self.assertEqual(self.nomi(runs, (*self.DUE, _s("c", "approvata", 3))), ["a"])
+
+    def test_il_rifacimento_porta_il_testo_dell_ordine_di_prima(self):
+        runs = _con_ordini(self, a="ordine uno. Porta", b="rifai\nORDINE ORIGINALE:\nordine uno. Porta")
+        self.assertEqual(self.nomi(runs), ["a"])
+
+    def test_nel_dubbio_restano_tutte_e_due(self):
+        self.assertEqual(sup.superate(list(self.DUE), lambda n: False), [])  # senza la cartella delle sessioni
+        self.assertEqual(self.nomi(_con_ordini(self, a="ordine uno. Porta")), [])  # di «b» non si sa niente
+        lungo = "ordine uno. Porta\n" + sup.TAGLIATO
+        self.assertEqual(self.nomi(_con_ordini(self, a=lungo, b=lungo)), [])  # testo tagliato: non è intero
+        rotto = _con_ordini(self, a="ordine uno. Porta", b="ordine uno. Porta")
+        (rotto / "b" / "events.jsonl").write_text('{"phase": "session_start", rotta\n', encoding="utf-8")
+        self.assertEqual(self.nomi(rotto), [])
+
+    def test_ripresa_senza_testo_e_altri_eventi_non_contano(self):
+        runs = _con_ordini(self, a="ordine uno. Porta", b="ordine uno. Porta")
+        with (runs / "a" / "events.jsonl").open("a", encoding="utf-8") as f:
+            f.write('{"phase": "say", "text": "ciao"}\n{"phase": "session_start", "resumed": true}\n')
+        self.assertEqual(self.nomi(runs), ["a"])
+
+    def test_il_segno_di_taglio_e_quello_che_scrive_la_casa(self):
+        from tools import visual_office
+        self.assertIn(sup.TAGLIATO, Path(visual_office.__file__).read_text(encoding="utf-8"))
+
+
 class TestSuperate(unittest.TestCase):
     def test_stesso_ordine_con_approvata_piu_nuova(self):
-        voci = sup.superate([_s("a", "non approvata", 1), _s("b", "approvata", 2)], lambda n: False)
+        runs = _con_ordini(self, a="ordine uno. Tutto il testo", b="ordine uno. Tutto il testo")
+        voci = sup.superate([_s("a", "non approvata", 1), _s("b", "approvata", 2)], lambda n: False, runs_dir=runs)
         self.assertEqual([v["session"] for v in voci], ["a"])
 
     def test_codice_gia_in_main(self):

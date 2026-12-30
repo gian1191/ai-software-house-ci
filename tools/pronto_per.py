@@ -167,7 +167,7 @@ def main(sistema: str | None = None, ha=sportello.ha, ambiente=None, casa: Path 
     if not (casa / ".venv" / "bin" / "python").exists():
         righe.append("Manca la cartella .venv del progetto: ufficio e pulizia non possono partire. Dalla cartella del "
                      f"progetto: {PYTHON_NUOVO.get(sistema, PYTHON_NUOVO['mac'])[1]}")
-    righe += _python(sistema, versione or sys.version_info, casa)
+    righe += _python(sistema, versione or sys.version_info[:2], casa)
     righe += mancanti(sistema, ha, chiavi, servizi)
     righe += [f"{AVVISO} {riga}" for riga in programmi or []]
     pronto = all(riga.startswith(AVVISO) for riga in righe)

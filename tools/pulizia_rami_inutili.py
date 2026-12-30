@@ -4,7 +4,10 @@ Due casi, per rami `ai/*` e `ai-house/*`:
   a) la casa ha già unito il lavoro con il commit «Unione PR N (ramo)» in origin/main
      (poi main è cambiato e la prova «unirlo non cambia niente» dà conflitto);
   b) la PR del ramo è chiusa senza unione da almeno 24 ore (superata o rifiutata),
-     senza PR aperte, senza processo vivo e senza ordini in fila che citano il ramo.
+     senza PR aperte, senza processo vivo e senza ordini in fila che citano il ramo;
+     solo se la PR ha visto tutto il lavoro del ramo (la punta del ramo è il suo commit, o uno di prima).
+
+Prima di ogni cancellazione il ramo si salva nel tag `archivio/<ramo>`: senza copia non si cancella.
 
 Mai toccati: lavoro recente (ultimo commit < 24 ore), PR aperta o unita, processo vivo,
 cartella in uso o non pulita, rami senza PR con lavoro non in main.
@@ -48,7 +51,7 @@ def unioni_in_main(cartella: Path, esegui=subprocess.run) -> dict[int, tuple[str
 def leggi_pr(cartella: Path, esegui=subprocess.run) -> list[dict] | None:
     """Tutte le PR (aperte, chiuse, unite). None se gh non risponde."""
     esito = esegui(["gh", "pr", "list", "--state", "all", "--limit", "500", "--json",
-                    "number,state,headRefName,closedAt,mergedAt"],
+                    "number,state,headRefName,headRefOid,closedAt,mergedAt"],
                    cwd=str(cartella), capture_output=True, text=True, timeout=120)
     if esito.returncode != 0:
         return None
@@ -119,10 +122,48 @@ def ordini_in_fila(runs: Path) -> str:
         return ""
 
 
-def _motivo_per_togliere(ramo, ultimo, unioni, pr, fila, superato=None):
+def _non_visto(ramo: str, pr: list[dict], cartella: Path, esegui=subprocess.run) -> str | None:
+    """Perché il ramo resta anche se la sua PR è chiusa; None se una PR chiusa ha visto tutto il suo lavoro."""
+    punta = _punta(ramo, cartella, esegui)
+    visti = [p.get("headRefOid") for p in pr_del_ramo(ramo, pr) if p["state"] == "CLOSED" and p.get("headRefOid")]
+    if not punta or not visti:
+        return "non so che lavoro ha visto la richiesta chiusa"
+    if punta in visti:
+        return None
+    esiti = [_git(["merge-base", "--is-ancestor", punta, visto], cartella, esegui).returncode for visto in visti]
+    if 0 in esiti:
+        return None
+    # 1 = non è un antenato; altro = git non conosce il commit della richiesta
+    return "ha lavoro che la richiesta non ha visto" if set(esiti) == {1} else "non so che lavoro ha visto la richiesta chiusa"
+
+
+def _punta(ramo: str, cartella: Path, esegui=subprocess.run) -> str:
+    """Il commit in punta al ramo locale; "" se git non lo dice."""
+    esito = _git(["rev-parse", "--verify", "-q", f"refs/heads/{ramo}"], cartella, esegui)
+    return esito.stdout.strip() if esito.returncode == 0 else ""
+
+
+def _copia(ramo: str, cartella: Path, esegui=subprocess.run) -> bool:
+    """Salva il ramo nel tag `archivio/<ramo>` (il lavoro si rivede con `git show archivio/<ramo>`).
+
+    Se quel nome tiene già una copia diversa non la sovrascrive: aggiunge le prime 8 cifre del commit."""
+    punta = _punta(ramo, cartella, esegui)
+    if not punta:
+        return False
+    for tag in (f"archivio/{ramo}", f"archivio/{ramo}-{punta[:8]}"):
+        presente = _git(["rev-parse", "--verify", "-q", f"refs/tags/{tag}^{{commit}}"], cartella, esegui)
+        if presente.returncode == 0 and presente.stdout.strip() == punta:
+            return True
+        if presente.returncode != 0:
+            return _git(["tag", tag, punta], cartella, esegui).returncode == 0
+    return False
+
+
+def _motivo_per_togliere(ramo, ultimo, unioni, pr, fila, superato=None, non_visto=None):
     """Ritorna (motivo per togliere, None) oppure (None, motivo per lasciare).
 
-    `superato`: funzione ramo -> motivo|None, usata solo per i rami senza PR e fermi da più di 72 ore."""
+    `superato`: funzione ramo -> motivo|None, usata solo per i rami senza PR e fermi da più di 72 ore.
+    `non_visto`: funzione ramo -> motivo per lasciare|None, chiesta prima di togliere un ramo con la PR chiusa."""
     if unito_dalla_casa(ramo, ultimo, unioni):
         return "la casa l'ha già unito in main («Unione PR»)", None
     if pr is None:
@@ -138,7 +179,8 @@ def _motivo_per_togliere(ramo, ultimo, unioni, pr, fila, superato=None):
         return None, "senza PR, lavoro non in main (da rilanciare, non cancello)"
     if not decidi_pr_chiusa(ramo, True, ore, False, False, ramo in fila):
         return None, "PR chiusa da poco o ramo citato da un ordine in fila"
-    return "la sua PR è chiusa senza unione (superata o rifiutata)", None
+    lascia = non_visto(ramo) if non_visto else None
+    return (None, lascia) if lascia else ("la sua PR è chiusa senza unione (superata o rifiutata)", None)
 
 
 def passo(cartella: Path, esegui=subprocess.run, applica: bool = True) -> list[str]:
@@ -172,7 +214,8 @@ def passo(cartella: Path, esegui=subprocess.run, applica: bool = True) -> list[s
             lascia = "cartella in uso"
         else:
             togli, lascia = _motivo_per_togliere(
-                ramo, ultimo, unioni, pr, fila, lambda r: ramo_superato.ramo_superato(r, cartella, esegui))
+                ramo, ultimo, unioni, pr, fila, lambda r: ramo_superato.ramo_superato(r, cartella, esegui),
+                lambda r: _non_visto(r, pr or [], cartella, esegui))
         if togli and percorso:
             stato = _git(["status", "--porcelain"], Path(percorso), esegui)
             if stato.returncode != 0 or stato.stdout.strip():
@@ -184,11 +227,9 @@ def passo(cartella: Path, esegui=subprocess.run, applica: bool = True) -> list[s
             dove = f"la cartella {percorso} e " if percorso else ""
             righe.append(f"Toglierei {dove}il ramo {ramo}: {togli}.")
             continue
-        if "(superato)" in togli:
-            # copia di sicurezza: il lavoro resta raggiungibile con git show archivio/<ramo>
-            if _git(["tag", "-f", f"archivio/{ramo}", ramo], cartella, esegui).returncode != 0:
-                lasciati.setdefault("non riesco a fare la copia di sicurezza", []).append(ramo)
-                continue
+        if not _copia(ramo, cartella, esegui):
+            lasciati.setdefault("non riesco a fare la copia di sicurezza", []).append(ramo)
+            continue
         if percorso:
             if _git(["worktree", "remove", percorso], cartella, esegui).returncode != 0:
                 lasciati.setdefault("non riesco a togliere la cartella", []).append(ramo)
