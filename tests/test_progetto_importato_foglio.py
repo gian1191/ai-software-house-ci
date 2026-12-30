@@ -338,6 +338,8 @@ DELICATE = {
     ("context", "max_files"): 99, ("context", "budget_chars"): 10**6, ("context", "whole_file_chars"): 10**6,
     ("context", "radius_lines"): 999, ("context", "max_reads"): 99, ("images", "max_images"): 99,
     ("memory", "k"): 99, ("memory", "lessons_k"): 99, ("models", "roles", orch.DEV, "max_tokens"): 10**6,
+    ("workflow", "pipeline_separata"): True, ("images", "enabled"): True, ("memory", "enabled"): True, ("memory", "lessons"): True,
+    ("models", "terse_output"): False,
 }
 
 
@@ -370,7 +372,8 @@ class SiDalTerminale(FoglioFinto):
 class ColSiDiTitolareTest(SiDalTerminale):
     def setUp(self):
         super().setUp()
-        self.foglio_casa(checks={"words": ["cliente"]}, models={"claude_code": {"roles": [orch.PM]}, "router": {}})
+        self.foglio_casa(checks={"words": ["cliente"]}, models={"claude_code": {"roles": [orch.PM]}, "router": {}, "terse_output": True},
+                         images={"enabled": False}, memory={"enabled": False, "lessons": False})
 
     def test_senza_il_si_nessuna_voce_delicata_cambia_la_casa(self):
         vera = self.config()

@@ -1069,3 +1069,7 @@ tools/servizi_installa.sh
 docs/architettura/avvio-servizi.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/sessioni-da-sole.md
+# 30/12/2026 · sessione L487, ordine G103 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 30/12 (scheda nel thread, solo per questo lavoro)
+# orchestrator.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L487, ordine G103)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
