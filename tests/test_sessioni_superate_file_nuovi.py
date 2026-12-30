@@ -1,41 +1,58 @@
+"""B90: «già unita» solo se unire il ramo non cambia niente. Git vero, su un deposito di prova."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from tools import sessioni_superate as sup
 
 
-def _git(diff, presenti, codice_diff=0):
-    def esegui(comando, **_):
-        if comando[:2] == ["git", "cherry"]:
-            return SimpleNamespace(returncode=0, stdout="+ aaa\n")
-        if comando[:2] == ["git", "rev-parse"]:
-            return SimpleNamespace(returncode=1, stdout="")
-        if comando[:2] == ["gh", "pr"]:
-            return SimpleNamespace(returncode=0, stdout="[]")
-        if comando[:2] == ["git", "diff"]:
-            return SimpleNamespace(returncode=codice_diff, stdout=diff)
-        if comando[:2] in (["git", "ls-tree"], ["git", "show"]):
-            return SimpleNamespace(returncode=1, stdout="")
-        file = comando[-1].split(":", 1)[1]
-        return SimpleNamespace(returncode=0 if file in presenti else 1, stdout="")
+class GiaInMain(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.casa = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        for chiave, valore in (("user.email", "prova@example.com"), ("user.name", "Prova"), ("commit.gpgsign", "false")):
+            self.git("config", chiave, valore)
+        self.salva({"vecchio.txt": "1\n"})
+        self.git("branch", "ai-house/s")
 
-    return esegui
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.casa, check=True, capture_output=True, text=True).stdout
 
+    def salva(self, file):
+        for nome, testo in file.items():
+            (self.casa / nome).write_text(testo, encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "lavoro " + " ".join(file))
 
-class TestFileNuoviGiaInMain(unittest.TestCase):
-    def test_file_aggiunti_gia_in_main(self):
-        diff = "A\ttools/a.py\nA\ttests/test_a.py\nM\ttools/b.py\n"
-        self.assertTrue(sup.in_main_git("s1", esegui=_git(diff, {"tools/a.py", "tests/test_a.py"})))
+    def gia_in_main(self, ramo, main):
+        """Il ramo porta certi file; main ne riceve altri con un'altra richiesta."""
+        self.git("checkout", "-q", "ai-house/s")
+        self.salva(ramo)
+        self.git("checkout", "-q", "main")
+        self.salva({**main, "altro.txt": "di un altro\n"})
+        self.git("update-ref", "refs/remotes/origin/main", "main")
 
-    def test_un_file_aggiunto_manca_in_main(self):
-        diff = "A\ttools/a.py\nA\ttests/test_a.py\n"
-        self.assertFalse(sup.in_main_git("s1", esegui=_git(diff, {"tools/a.py"})))
+        def esegui(comando, **kw):
+            if comando[0] == "gh":
+                return SimpleNamespace(returncode=0, stdout="[]")
+            return subprocess.run(comando, **{**kw, "cwd": self.casa})
+        return sup.in_main_git("s", esegui)
 
-    def test_nessun_file_aggiunto(self):
-        self.assertFalse(sup.in_main_git("s1", esegui=_git("M\ttools/b.py\n", {"tools/b.py"})))
+    def test_stesso_file_nuovo_con_lo_stesso_testo(self):
+        self.assertTrue(self.gia_in_main({"nuovo.txt": "n\n"}, {"nuovo.txt": "n\n"}))
 
-    def test_errore_di_git(self):
-        self.assertFalse(sup.in_main_git("s1", esegui=_git("", set(), codice_diff=128)))
+    def test_file_gia_presente_ma_cambia_anche_un_altro_file(self):
+        self.assertFalse(self.gia_in_main({"nuovo.txt": "n\n", "vecchio.txt": "2\n"}, {"nuovo.txt": "n\n"}))
+
+    def test_stesso_nome_ma_testo_diverso(self):
+        self.assertFalse(self.gia_in_main({"nuovo.txt": "mio\n"}, {"nuovo.txt": "suo\n"}))
+
+    def test_un_file_che_main_non_ha(self):
+        self.assertFalse(self.gia_in_main({"nuovo.txt": "n\n"}, {}))
 
 
 if __name__ == "__main__":
