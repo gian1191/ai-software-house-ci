@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -78,8 +79,12 @@ class PassoTest(unittest.TestCase):
     def tearDown(self):
         self.t.cleanup()
 
+    def punta(self, ramo):
+        return subprocess.run(["git", "rev-parse", ramo], cwd=self.c, capture_output=True, text=True, check=True).stdout.strip()
+
     def pr_chiusa(self, ore, stato="CLOSED"):
-        self.pr = [{"number": 9, "state": stato, "headRefName": "ai-house/x", "closedAt": iso(ore), "mergedAt": None}]
+        """La richiesta di ai-house/x, che ha visto il ramo com'è adesso."""
+        self.pr = [{"number": 9, "headRefOid": self.punta("ai-house/x"), "state": stato, "headRefName": "ai-house/x", "closedAt": iso(ore), "mergedAt": None}]
 
     def esegui(self, cmd, **kw):
         if cmd[0] == "gh":
@@ -94,7 +99,6 @@ class PassoTest(unittest.TestCase):
         g(self.c, "checkout", "-q", "-b", nome, "main")
         (self.c / file).write_text(nome)
         g(self.c, "add", ".")
-        import os
         env = {**os.environ, "GIT_COMMITTER_DATE": data, "GIT_AUTHOR_DATE": data}
         g(self.c, "commit", "-qm", f"lavoro {nome}", env=env)
         g(self.c, "checkout", "-q", "main")
@@ -122,6 +126,56 @@ class PassoTest(unittest.TestCase):
         self.pr_chiusa(30)
         self.passo()
         self.assertNotIn("ai-house/x", rami(self.c))
+        self.assertEqual(self.punta("archivio/ai-house/x"), self.pr[0]["headRefOid"])  # B91: la copia c'è
+
+    def altro_commit(self, ore=48):
+        data = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - ore * 3600))
+        g(self.c, "checkout", "-q", "ai-house/x")
+        g(self.c, "commit", "-q", "--allow-empty", "-m", "ancora", env={**os.environ, "GIT_COMMITTER_DATE": data})
+        g(self.c, "checkout", "-q", "main")
+
+    def test_ramo_con_lavoro_che_la_richiesta_non_ha_visto_resta(self):
+        self.ramo_vecchio("ai-house/x")
+        self.pr_chiusa(30)
+        self.altro_commit()
+        righe = self.passo()
+        self.assertIn("ai-house/x", rami(self.c))
+        self.assertTrue(any("ha lavoro che la richiesta non ha visto" in r and "ai-house/x" in r for r in righe), righe)
+
+    def test_ramo_rimasto_indietro_rispetto_alla_richiesta_si_toglie(self):
+        self.ramo_vecchio("ai-house/x")
+        prima = self.punta("ai-house/x")
+        self.altro_commit()
+        self.pr_chiusa(30)
+        g(self.c, "branch", "-f", "ai-house/x", prima)
+        self.passo()
+        self.assertNotIn("ai-house/x", rami(self.c))
+
+    def test_se_non_si_sa_cosa_ha_visto_la_richiesta_il_ramo_resta(self):
+        self.ramo_vecchio("ai-house/x")
+        for visto in (None, "0" * 39 + "1"):  # gh non lo dice; oppure un commit che qui non c'è
+            self.pr_chiusa(30)
+            self.pr[0]["headRefOid"] = visto
+            righe = self.passo()
+            self.assertIn("ai-house/x", rami(self.c))
+            self.assertTrue(any("non so che lavoro ha visto" in r for r in righe), righe)
+
+    def test_una_copia_di_prima_non_si_sovrascrive(self):
+        self.ramo_vecchio("ai-house/x")
+        self.pr_chiusa(30)
+        punta, prima = self.punta("ai-house/x"), self.punta("main")
+        g(self.c, "tag", "archivio/ai-house/x", "main")
+        self.passo()
+        self.assertEqual(self.punta("archivio/ai-house/x"), prima)
+        self.assertEqual(self.punta(f"archivio/ai-house/x-{punta[:8]}"), punta)
+
+    def test_senza_un_nome_libero_per_la_copia_il_ramo_resta(self):
+        self.ramo_vecchio("ai-house/x")
+        self.pr_chiusa(30)
+        for nome in ("archivio/ai-house/x", f"archivio/ai-house/x-{self.punta('ai-house/x')[:8]}"):
+            g(self.c, "tag", nome, "main")
+        self.passo()
+        self.assertIn("ai-house/x", rami(self.c))
 
     def test_lascia_pr_chiusa_da_poco(self):
         self.ramo_vecchio("ai-house/x")

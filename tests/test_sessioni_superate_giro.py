@@ -24,6 +24,10 @@ class Finto:
             return SimpleNamespace(returncode=0, stdout=uscita)
         if comando[:3] == ["gh", "pr", "close"]:
             return SimpleNamespace(returncode=0 if self.chiusura_ok else 1, stdout="")
+        if comando[:2] == ["git", "for-each-ref"]:
+            return SimpleNamespace(returncode=0, stdout="c1\n")
+        if comando[:2] == ["git", "ls-remote"]:  # il ramo e la sua copia ci sono già, allo stesso commit
+            return SimpleNamespace(returncode=0, stdout=f"c1\t{comando[-1]}\n")
         return SimpleNamespace(returncode=0, stdout="")
 
 
