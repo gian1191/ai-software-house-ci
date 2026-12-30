@@ -128,8 +128,9 @@ class PassoTest(unittest.TestCase):
         self.assertNotIn("ai-house/x", rami(self.c))
         self.assertEqual(self.punta("archivio/ai-house/x"), self.pr[0]["headRefOid"])  # B91: la copia c'è
 
-    def altro_commit(self, ore=48):
-        data = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - ore * 3600))
+    def altro_commit(self):
+        """Un commit in più, con una data fissa e lontana: la prova non dipende dall'orologio."""
+        data = "2001-01-01T00:00:00"
         g(self.c, "checkout", "-q", "ai-house/x")
         g(self.c, "commit", "-q", "--allow-empty", "-m", "ancora", env={**os.environ, "GIT_COMMITTER_DATE": data})
         g(self.c, "checkout", "-q", "main")
