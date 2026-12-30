@@ -164,13 +164,18 @@ Che cosa fa, in ordine:
 5. se è verde, fa le sei prove che GitHub non può fare. Durano pochi secondi. Scrive in un **secondo commento** quali ha
    fatto e quali no. Le altre non le rifà.
 
+Prima di tutto, su ogni richiesta aperta mette anche il **foglio dei fatti** per il controllore. È un commento che comincia
+con `fatti: …`. Dice quali file protetti cambiano, se cambiano i controlli di GitHub, di quanto il ramo è indietro e com'è
+andato il giro. Non dà mai un giudizio. Se un fatto cambia, corregge lo stesso commento. Per un lavoro riservato dice solo
+quanti sono i file protetti, senza nomi.
+
 Le frasi `verde della copia pubblica: sì` e `Sonar: 0 segnalazioni nuove` ci sono solo se sono vere. Se non è sicuro
 scrive «non so», mai «verde».
 
 **Quando non parte.** Le protezioni restano tutte. Il giro aspetta, o non parte, se:
 
 - manca l'etichetta `pronta-…` del controllore, o è di una versione vecchia. Così si fa un giro solo, sul lavoro già
-  riletto. Finché aspetta non scrive niente sulla richiesta;
+  riletto. Finché aspetta, sulla richiesta c'è solo il foglio dei fatti;
 - l'allarme dell'aiutante è acceso, o non si riesce a guardarlo;
 - ci sono già 3 giri insieme, contando quelli del Mac;
 - il lavoro cambia i controlli di GitHub (lo fa solo il Mac);
