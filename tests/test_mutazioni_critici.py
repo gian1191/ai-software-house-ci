@@ -67,6 +67,28 @@ class TestMutazioni(unittest.TestCase):
             self.assertTrue((copia / "tools" / "calcolo.py").is_file())
             self.assertFalse((copia / "runs").exists())
 
+    def test_la_copia_non_porta_le_chiavi(self):
+        """Il recinto vieta di leggere `.env`: se è nella copia, le prove che lo caricano muoiono prima di partire."""
+        chiavi = [".env", ".ENV", ".env.locale", "telegram.env", "finta.pem", "finta.key", "finta.p12"]
+        with tempfile.TemporaryDirectory() as d:
+            radice, copia = finto_repo(Path(d) / "r"), Path(d) / "c"
+            self.assertEqual(mc._da_non_copiare(str(radice), [*chiavi, ".env.example", "jest.env.js", "tools"]), set(chiavi))
+            (radice / "sotto").mkdir()
+            for nome in (".env", "sotto/.env", ".env.example"):
+                (radice / nome).write_text("CHIAVE=finta\n", encoding="utf-8")
+            mc.copia_repo(radice, copia)
+            self.assertEqual(sorted(str(p.relative_to(copia)) for p in copia.rglob("*.env*")), [".env.example"])
+            self.assertTrue((radice / ".env").is_file())  # nella casa resta dov'è
+
+    def test_prove_che_non_partono_dicono_perche(self):
+        rotta = "raise PermissionError('lettura vietata')\n"
+        with tempfile.TemporaryDirectory() as d:
+            esito = mc.prova_modulo(finto_repo(Path(d) / "r", prova="# calcolo\n" + rotta), "tools/calcolo.py", GIORNO, 8)
+        self.assertTrue(esito["base_rossa"])
+        self.assertEqual(esito["base_motivo"], "non partite: codice 1, PermissionError: lettura vietata")
+        self.assertIn("Perché: stanotte si sono fermate prima di partire",
+                      mc._avviso_base(["tools/calcolo.py"], {"tools/calcolo.py": esito}))
+
     def test_le_prove_passano(self):
         with tempfile.TemporaryDirectory() as d:
             radice = finto_repo(Path(d) / "r")

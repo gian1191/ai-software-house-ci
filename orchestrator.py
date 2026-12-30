@@ -416,6 +416,15 @@ NUMERI_DEL_LAVORO: dict[tuple, str] = {
     ("memory", "k"): "più ricordi da leggere",
     ("memory", "lessons_k"): "più lezioni da leggere",
 }
+# G103: e gli interruttori del lavoro. Voce → (come si chiama, il verso che fa lavorare di meno, che cosa vale se nessuno
+# la scrive). Fino al sì il foglio di un progetto li può girare solo in quel verso.
+INTERRUTTORI_DEL_LAVORO: dict[tuple, tuple[str, bool, bool]] = {
+    ("workflow", "pipeline_separata"): ("più aiutanti in fila", False, False),
+    ("images", "enabled"): ("le immagini", False, False),
+    ("memory", "enabled"): ("i ricordi delle altre sessioni", False, False),
+    ("memory", "lessons"): ("le lezioni delle altre sessioni", False, True),
+    ("models", "terse_output"): ("risposte più lunghe", True, False),
+}
 # G74d: voci che il foglio di un progetto cambia solo dopo il sì di Titolare (`--approva`): pubblicare, il nome che sceglie
 # i ricordi, i soldi, i controlli della casa, il simulatore (lavora fuori dal recinto) e il compito. Restano libere le
 # altre di Sonar: senza pubblicare non c'è una richiesta da giudicare, si legge e basta.
@@ -441,6 +450,7 @@ COL_SI: dict[tuple, str] = {
     ("workflow", "task"): "il compito scritto nel foglio",
     ("workflow", "mode"): "ricerca o sviluppo",
     **NUMERI_DEL_LAVORO,
+    **{percorso: nome for percorso, (nome, _, _) in INTERRUTTORI_DEL_LAVORO.items()},
 }
 # G100: lo stesso per i limiti di un aiutante. Se la casa non ne scrive uno, o scrive zero, vale quello di model_gateway.
 LIMITI_DI_PARTENZA = {"max_history": model_gateway.MAX_HISTORY_MESSAGES, "max_chars": model_gateway.MAX_CHARS_PER_MESSAGE,
@@ -495,13 +505,23 @@ def _in_meno(chiesto: Any, della_casa: Any, minimo: int = 0) -> bool:
     return type(chiesto) is int and isinstance(della_casa, (int, float)) and minimo <= chiesto <= della_casa
 
 
-def _solo_numeri_in_meno(foglio: dict, casa: dict) -> dict:
-    """Il foglio senza i numeri che farebbero lavorare di più gli aiutanti: lì resta la casa. È una copia, i due fogli
-    non si toccano."""
+def _non_costa(percorso: tuple, chiesto: Any, casa: dict) -> bool:
+    """Vero se la voce, scritta così, non fa lavorare gli aiutanti più della casa. Un interruttore si legge come lo legge
+    la casa quando lavora: pieno è acceso, vuoto è spento."""
+    if percorso not in INTERRUTTORI_DEL_LAVORO:
+        return _in_meno(chiesto, _valore(casa, percorso))
+    _, meno, se_manca = INTERRUTTORI_DEL_LAVORO[percorso]
+    sezione, voce = percorso
+    return bool(chiesto) in (meno, bool((casa.get(sezione) or {}).get(voce, se_manca)))
+
+
+def _solo_lavoro_in_meno(foglio: dict, casa: dict) -> dict:
+    """Il foglio senza i numeri e gli interruttori che farebbero lavorare di più gli aiutanti: lì resta la casa. È una
+    copia, i due fogli non si toccano."""
     foglio = dict(foglio)
-    for sezione, voce in NUMERI_DEL_LAVORO:
+    for sezione, voce in (*NUMERI_DEL_LAVORO, *INTERRUTTORI_DEL_LAVORO):
         scritta = foglio.get(sezione)
-        if isinstance(scritta, dict) and voce in scritta and not _in_meno(scritta[voce], _valore(casa, (sezione, voce))):
+        if isinstance(scritta, dict) and voce in scritta and not _non_costa((sezione, voce), scritta[voce], casa):
             foglio[sezione] = {nome: valore for nome, valore in scritta.items() if nome != voce}
     return foglio
 
@@ -626,11 +646,11 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     Il foglio può averlo scritto chiunque. Quello che scrive per gli aiutanti si aggiunge soltanto, nel recinto; le
     abilità della casa restano tutte. Le voci di COL_SI contano solo se `approvato`: lo decide la casa con il suo
     ricordo (foglio_approvato), mai un segno scritto nel foglio, che può copiare chiunque. Quello che spengono, o
-    restringono, vale anche prima (SPEGNIBILI), e così i numeri del lavoro più bassi (NUMERI_DEL_LAVORO).
+    restringono, vale anche prima (SPEGNIBILI), e così il lavoro in meno (NUMERI_DEL_LAVORO, INTERRUTTORI_DEL_LAVORO).
     """
     config = _per_un_altro(config, cartella)
     if not approvato:
-        foglio = _solo_numeri_in_meno(foglio, config)
+        foglio = _solo_lavoro_in_meno(foglio, config)
     modelli = foglio.get("models")
     if isinstance(modelli, dict):
         ruoli = _solo_limiti(modelli["roles"]) if isinstance(modelli.get("roles"), dict) else {}
@@ -647,7 +667,7 @@ def foglio_del_progetto(config: dict, foglio: dict, cartella: Path, approvato: b
     regole = [(percorso, lambda _: False) for percorso in SOLO_DELLA_CASA] + [*VALORI_NORMALI]
     mai = [percorso for percorso, va_bene in regole if _rimetti(nuovo, config, percorso, va_bene)]
     if not approvato:
-        for percorso in COL_SI.keys() - {*CON_CLAUDE, *NUMERI_DEL_LAVORO}:
+        for percorso in COL_SI.keys() - {*CON_CLAUDE, *NUMERI_DEL_LAVORO, *INTERRUTTORI_DEL_LAVORO}:
             _rimetti(nuovo, config, percorso)
         noti = list(_valore(config, ("models", "roles")) or [])
         _togli_subito(nuovo, foglio, noti)
