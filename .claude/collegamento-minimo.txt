@@ -1069,6 +1069,8 @@ tools/servizi_installa.sh
 docs/architettura/avvio-servizi.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/sessioni-da-sole.md
+# 30/12/2026 · sessione L382, ordine G80e · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L382, ordine G80e)
 # 30/12/2026 · sessione L496, ordine O27 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/giri_del_mac.py
 tools/giri_da_soli.py
@@ -1105,5 +1107,9 @@ docs/guida/checklist-telegram.md
 docs/architettura/avvio-servizi.md
 # 30/12/2026 · sessione L483, ordine G101 · Titolare il 30/12 alle 10:36, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
 # tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L483, ordine G101); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+# 30/12/2026 · sessione L41, ordine O04c · Titolare il 30/12 alle 21:59, sulla scheda per il guardiano dell'ufficio: «Sì, anche per chi riaccende»
+# tools/hooks/server_ufficio.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L41, ordine O04c); riaperto e richiuso lo stesso giorno per la correzione del controllore
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
