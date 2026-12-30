@@ -2,10 +2,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.render_check import CHROME, render_problems
+from tools import render_check
+from tools.render_check import render_problems
+
+C_E_UN_BROWSER = render_check.c_e_un_browser()
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class RenderCheckTest(unittest.TestCase):
     def page(self, html):
         tmp = tempfile.TemporaryDirectory()
@@ -29,7 +32,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class ContrastTest(unittest.TestCase):
     def check(self, html):
         with tempfile.TemporaryDirectory() as tmp:
@@ -43,7 +46,7 @@ class ContrastTest(unittest.TestCase):
         self.assertEqual(self.check('<body style="background:#fff"><p style="color:#111">Testo normale qui</p></body>'), [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class VeiledPhotoTest(unittest.TestCase):
     def found(self, html):
         with tempfile.TemporaryDirectory() as tmp:
@@ -61,7 +64,7 @@ class VeiledPhotoTest(unittest.TestCase):
         self.assertEqual(self.found(varied), [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class RepairContrastTest(unittest.TestCase):
     def test_ripara_testo_chiaro_su_sfondo_chiaro(self):
         from tools.render_check import repair_contrast
@@ -82,7 +85,7 @@ class RepairContrastTest(unittest.TestCase):
             self.assertEqual(Path(tmp, "index.html").read_text(), html)
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class DuplicateLabelTest(unittest.TestCase):
     def found(self, html):
         with tempfile.TemporaryDirectory() as tmp:
@@ -98,7 +101,7 @@ class DuplicateLabelTest(unittest.TestCase):
                                     '<tr><td>Martedì – Domenica</td><td>19:00</td></tr></table></section></body>'), [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class CardPhotosTest(unittest.TestCase):
     CARDS = ('<body><section><div>%s</div></section></body>')
     PHOTO = 'url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)'
@@ -128,7 +131,7 @@ class CardPhotosTest(unittest.TestCase):
         self.assertEqual(self.found(self.CARDS % cards, need=False), [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class ScrimRepairTest(unittest.TestCase):
     def test_testo_scuro_su_foto_scura_si_ripara_con_un_velo(self):
         from tools.render_check import repair_contrast
@@ -141,7 +144,7 @@ class ScrimRepairTest(unittest.TestCase):
             self.assertEqual([f for f in render_problems(tmp) if "leggibile" in f], [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class BareSectionTest(unittest.TestCase):
     CSS = ("<style>body{margin:0;font-family:sans-serif}.a{padding:96px 0}.c{max-width:1000px;margin:0 auto}"
            ".n{padding:0}</style>")
@@ -160,7 +163,7 @@ class BareSectionTest(unittest.TestCase):
         self.assertEqual(self.found("a"), [])
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class ContrastInlineAndButtonsTest(unittest.TestCase):
     def problems(self, html):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,7 +188,7 @@ class ContrastInlineAndButtonsTest(unittest.TestCase):
         self.assertFalse(any("pulsanti" in f for f in self.problems(html)))
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class RepairOverflowTest(unittest.TestCase):
     def test_ripara_lo_scorrimento_orizzontale_su_telefono(self):
         from tools.render_check import repair_overflow
@@ -208,7 +211,7 @@ class RepairOverflowTest(unittest.TestCase):
             self.assertEqual(Path(tmp, "index.html").read_text(), html)
 
 
-@unittest.skipUnless(Path(CHROME).exists(), "Chrome non installato")
+@unittest.skipUnless(C_E_UN_BROWSER, render_check.MANCA_BROWSER)
 class PseudoElementPhotoTest(unittest.TestCase):
     def test_foto_in_un_pseudo_elemento_conta_come_foto(self):
         html = ('<style>body{margin:0}.hero{position:relative;height:500px;color:#fff;background:#223}'

@@ -162,6 +162,8 @@ Se la promozione si ferma per «segnalazioni nuove su Sonar», il messaggio ora 
 Quando Sonar trova problemi nuovi su sviluppo, la casa ti avvisa su Mac e Telegram con file, riga e regola, e ferma gli altri lavori finché non si correggono. I rapporti stanno in al massimo 3 file (`runs/sonar-segnalazioni-*.txt`): il più vecchio viene sovrascritto.
 
 **Questo computer è pronto?** Prima di accendere la casa su un Mac o su Oracle scrivi `python -m tools.pronto_per`.
+
+**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
 Risponde «Questo computer è pronto», oppure elenca cosa manca, una riga per volta, con cosa fare. Le righe che
 cominciano con «Avviso:» sono solo da sapere. Delle chiavi guarda se ci sono, senza mai mostrarle. Su Oracle le due
 chiavi di Telegram devono stare nel file `~/.config/ai-software-house/ambiente.env`: altrove non valgono, perché la
