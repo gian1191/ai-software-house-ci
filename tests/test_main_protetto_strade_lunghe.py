@@ -516,9 +516,11 @@ class TestStradeLunghe(Base):
         # (G59: `git "$@"` in una funzione lo ferma da sola la lettura che divide le parole come la shell: spenta anche lei)
         # (K98c: così la rete sui segni scritti a lettere, `printf 'git\\tpush …'`)
         # (G80f: e il giudizio di quello che parte più tardi)
+        # (G80e: e la lettura delle espansioni, che legge anche `set -- …; $1` e `read A <<< …`)
         with (mock.patch.object(mp, "_giudica_le_strade", lambda *_: None),
               mock.patch.object(mp, "_rete_con_le_lettere_tradotte", lambda *_: None),
               mock.patch.object(mp, "_anche_quello_di_dopo", lambda *_: None),
+              mock.patch.object(mp, "_con_le_espansioni", lambda *_: None),
               mock.patch.object(mp, "_nome_del_comando_ignoto", lambda *_: "")):
             for famiglia, almeno in ((NOMI_CORTI, 10), (PASSAGGI, 25), (ALTRI_FILE, 11), (INTERPRETI, 14),
                                      (ALTRI_PROGRAMMI, 25), (NOMI_ALTROVE, 12), (DALLA_BARRA, 10), (SOPRANNOMI, 9),

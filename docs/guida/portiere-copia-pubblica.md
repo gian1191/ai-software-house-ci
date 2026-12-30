@@ -5,6 +5,10 @@ controlla che dentro non ci siano chiavi o dati tuoi, lo manda alla copia pubbli
 o «in attesa». Accanto c'è una **sentinella**: ogni 20 minuti guarda se in `sviluppo` è arrivato lavoro nuovo e,
 se sì, lo manda al controllo pubblico e ti scrive «Sviluppo verde» oppure «Sviluppo non promuovibile».
 
+La sentinella scrive solo quando c'è una risposta vera. Se i controlli stanno ancora girando, tace e riguarda al
+giro dopo. Prima di scriverti controlla anche se quel lavoro è già stato pubblicato in `main`: in quel caso tace.
+Esempio: i controlli finiscono alle 14:45 ma il lavoro è uscito alle 14:42, quindi non ti arriva niente.
+
 Fino all'8/12/2026 tutti e due vivevano in una cartella nascosta del Mac (`~/.house-notify`), senza prove.
 Adesso stanno nel progetto, con le loro prove:
 
