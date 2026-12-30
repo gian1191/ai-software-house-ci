@@ -1069,6 +1069,8 @@ tools/servizi_installa.sh
 docs/architettura/avvio-servizi.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/sessioni-da-sole.md
+# 30/12/2026 · sessione L382, ordine G80e · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L382, ordine G80e)
 # 30/12/2026 · sessione L496, ordine O27 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/giri_del_mac.py
 tools/giri_da_soli.py
