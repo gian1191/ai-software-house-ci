@@ -102,9 +102,10 @@ class Principale(unittest.TestCase):
         self.linux = self.utente / pronto_per.AMBIENTE_LINUX
         self.linux.parent.mkdir(parents=True)
 
-    def lancia(self, nome: str, ambiente: dict | None = None, ha=tutto) -> tuple[int, str]:
+    def lancia(self, nome: str, ambiente: dict | None = None, ha=tutto, versione=(3, 14)) -> tuple[int, str]:
         uscita = io.StringIO()
-        codice = pronto_per.main(nome, ha, ambiente or {}, self.casa, self.utente, uscita)
+        codice = pronto_per.main(nome, ha, ambiente or {}, self.casa, self.utente, uscita,
+                                versione=versione)
         self.assertNotIn(SEGRETO, uscita.getvalue())
         return codice, uscita.getvalue()
 
@@ -161,6 +162,84 @@ class Principale(unittest.TestCase):
         self.assertEqual(len(testo.splitlines()), 2)
         self.assertIn("FREELLMAPI_API_KEY", testo)
         self.assertIn("DATABASE_URL", testo)
+
+    def test_su_linux_una_riga_con_export_nel_file_dei_servizi_non_vale(self):  # O06b: systemd la butta via
+        self.env(self.progetto, pronto_per.CHIAVI)
+        self.env(self.linux, pronto_per.CHIAVI_LINUX[1:], f"export TELEGRAM_BOT_TOKEN={SEGRETO}\n")
+        codice, testo = self.lancia("linux", TELEGRAM)
+        self.assertEqual(codice, 1)
+        self.assertNotIn("è pronto", testo)
+        self.assertIn("senza «export»", testo)
+        self.assertIn("la riga di TELEGRAM_BOT_TOKEN", testo)
+        self.assertIn("Manca la chiave TELEGRAM_BOT_TOKEN", testo)
+
+    def test_su_linux_export_non_vale_anche_se_la_chiave_c_e_gia_altrove(self):
+        self.env(self.progetto, pronto_per.CHIAVI)
+        self.env(self.linux, pronto_per.CHIAVI_LINUX, f"export DATABASE_URL={SEGRETO}\n  export\tSONAR_TOKEN={SEGRETO}\n")
+        codice, testo = self.lancia("linux")
+        self.assertEqual(codice, 1)
+        self.assertIn("la riga di DATABASE_URL", testo)
+        self.assertIn("la riga di SONAR_TOKEN", testo)
+
+    def test_un_nome_strano_dopo_export_non_si_ripete(self):
+        self.env(self.progetto, pronto_per.CHIAVI)
+        self.env(self.linux, pronto_per.CHIAVI_LINUX, f"export {SEGRETO} altro=1\n")
+        codice, testo = self.lancia("linux")
+        self.assertEqual(codice, 1)
+        self.assertIn("senza «export»", testo)
+
+    def test_su_linux_le_altre_chiavi_valgono_anche_solo_nel_file_dei_servizi(self):
+        self.env(self.linux, pronto_per.CHIAVI + pronto_per.CHIAVI_LINUX)
+        self.assertEqual(self.lancia("linux"), (0, f"Questo computer è pronto\n{IPHONE}\n"))
+
+    def test_python_vecchio_che_fa_girare_la_lista(self):
+        self.env(self.progetto, pronto_per.CHIAVI)
+        codice, testo = self.lancia("mac", versione=(3, 12))
+        self.assertEqual(codice, 1)
+        self.assertNotIn("è pronto", testo)
+        self.assertIn("Python 3.12", testo)
+        self.assertIn("brew install python@3.14", testo)
+
+    def test_python_vecchio_dentro_venv(self):
+        self.env(self.progetto, pronto_per.CHIAVI)
+        self.env(self.linux, pronto_per.CHIAVI_LINUX)
+        for riga in ("version = 3.12.3\n", "version_info = 3.12.3\n"):
+            with self.subTest(riga):
+                (self.casa / ".venv" / "pyvenv.cfg").write_text(f"home = /usr/bin\n{riga}", encoding="utf-8")
+                codice, testo = self.lancia("linux", versione=(3, 14))
+                self.assertEqual(codice, 1)
+                self.assertIn(".venv è fatta con Python 3.12", testo)
+                self.assertIn("uv venv --python 3.14", testo)
+        (self.casa / ".venv" / "pyvenv.cfg").write_text("version_info = 3.14.6\n", encoding="utf-8")
+        self.assertEqual(self.lancia("linux", versione=(3, 14))[0], 0)
+
+    def test_venv_di_cui_non_si_capisce_la_versione(self):
+        self.env(self.progetto, pronto_per.CHIAVI)
+        (self.casa / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        codice, testo = self.lancia("mac")
+        self.assertEqual(codice, 1)
+        self.assertIn("con quale Python", testo)
+
+    def test_su_un_altro_sistema_non_parla_di_python(self):
+        codice, testo = self.lancia("altro", versione=(3, 12))
+        self.assertEqual(codice, 1)
+        self.assertNotIn("Python", testo)
+
+    def test_il_foglio_di_venv_che_non_si_legge(self):
+        foglio = self.casa / ".venv" / "pyvenv.cfg"
+        foglio.touch()
+        vero = Path.read_text
+
+        def leggi(percorso, *argomenti, **parole):
+            if percorso == foglio:
+                raise PermissionError(SEGRETO)
+            return vero(percorso, *argomenti, **parole)
+
+        self.env(self.progetto, pronto_per.CHIAVI)
+        with mock.patch.object(Path, "read_text", leggi):
+            codice, testo = self.lancia("mac")
+        self.assertEqual(codice, 1)
+        self.assertIn("con quale Python", testo)
 
     def test_l_ambiente_del_processo_vale_anche_se_nel_file_e_vuota(self):
         self.env(self.progetto, (), "SONAR_TOKEN=\n")
