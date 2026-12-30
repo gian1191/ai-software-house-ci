@@ -1073,6 +1073,14 @@ docs/guida/sessioni-da-sole.md
 # orchestrator.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L487, ordine G103)
 docs/architettura/06-configurazione-e-verifiche.md
 docs/guida/02-come-si-usa.md
+# 30/12/2026 · sessione L488, ordine S36 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per i file protetti il suo sì è del 30/12 («Sì, aggiungilo», scheda nel thread, solo per questo lavoro)
+# tools/hooks/gia_fatto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L488, ordine S36)
+# tools/hooks/settings.esempio.json · permesso chiuso il 30/12/2026: lavoro finito (sessione L488, ordine S36)
+# .claude/settings.json · permesso chiuso il 30/12/2026: lavoro finito (sessione L488, ordine S36)
+CLAUDE.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/08-elenco-moduli.md
+docs/architettura/controlli-pubblici.md
 # 30/12/2026 · sessione L520, ordine O40 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/giri_da_soli.py
 docs/architettura/controlli-pubblici.md
