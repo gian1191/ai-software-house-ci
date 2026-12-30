@@ -2782,6 +2782,8 @@ def _nuovo_segmento(da_pipe):
 def _segna_il_canale(segmento, segno, canale, file):
     """G96c: `< file` è un file letto; `> /dev/null` butta via la stampa del comando."""
     segmento["letti"] += [file] if segno == "<" else []
+    if segno.endswith("&") and not re.fullmatch(r"[012]-?|-", file):  # G80e: `<&9`, `<&$Z`: se il canale non è aperto il comando non parte
+        segmento["canale_dubbio"] = True
     segmento["zitto"] = segmento["zitto"] or (">" in segno and canale == "1" and file == "/dev/null")
 
 
@@ -3252,10 +3254,29 @@ def _da_distendere(testo, stato):
     return _con_le_stampe(testo, stato) if nude & _nomi_in(testo) else None
 
 
+def _espansa_fra_virgolette(parola, stato):
+    """G80e: `trap 'rm -f $t ${x:-}' EXIT`: di `parola` cambiano solo espansioni che stanno sempre fra virgolette."""
+    cambiano = _nomi_in(parola) & set(stato["variabili"])
+    return "espansioni" in stato and bool(cambiano) and cambiano <= set(stato["espansioni"]) - stato["nude"]
+
+
+def _file_ignoto(percorso, stato):
+    """G80e: in un testo fra virgolette spezzato qui (vedi `_parole_lette`) un file di cui non si sa niente (`rm -f $t`) non ferma:
+    da solo, `trap 'rm -f $t' EXIT` è libero."""
+    return stato.get("fra_virgolette", False) and _solo_una_variabile(percorso)
+
+
+def _giudica_una_scrittura(percorso, stato):
+    """Il motivo per fermare chi scrive in `percorso`, o None."""
+    return None if _file_ignoto(percorso, stato) else _giudica_file(percorso, stato["dove"])
+
+
 def _parole_lette(parole, stato, profondita):
     """`C='git push …'; $C`: una parola con una variabile scritta nel comando diventa il suo valore, e la shell la
     spezza in più parole. Se cambia qualcosa, si giudica di nuovo il comando con i valori; `$(…)` come nome del
     comando diventa quello che stampa. Ritorna ("blocca", motivo), "uguale" se non c'è niente da rileggere, o None."""
+    if "espansioni" in stato and _lancia_una_stampa(parole, stato):
+        return ("blocca", MOTIVO_CHIARO)
     risolte = [_risolvi(p, stato["variabili"], stato["annidati"]) for p in parole]
     cambiate = [r != p and (i == 0 or any(c.isspace() for c in r)) for i, (p, r) in enumerate(zip(parole, risolte))]
     if _SEGNAPOSTO_TROVA.fullmatch(risolte[0]):
@@ -3273,10 +3294,32 @@ def _parole_lette(parole, stato, profondita):
         return ("blocca", MOTIVO_CHIARO)
     intere = " ".join([risolte[0] if cambiate[0] else shlex.quote(risolte[0]), *map(shlex.quote, risolte[1:])])
     prima, stato["solo_parole"] = stato.get("solo_parole", False), True  # G80c: vedi `_valori_del_comando`
+    fuori = stato.get("fra_virgolette", False)
+    stato["fra_virgolette"] = fuori or any(cambiata and _espansa_fra_virgolette(p, stato) for p, cambiata in zip(parole, cambiate))
     try:
         return _decidi(spezzate, stato, profondita + 1) or _decidi(intere, stato, profondita + 1)
     finally:
-        stato["solo_parole"] = prima
+        stato["solo_parole"], stato["fra_virgolette"] = prima, fuori
+
+
+def _lancia_una_stampa(parole, stato):
+    """G80e: il comando, o il testo dato a `eval`, `sh -c` e `source`, è `${C:-ls}`, e C è quello che stampa un comando che non si
+    calcola: come `$C`. Cercare un programma (`$(command -v python3)`) non conta."""
+    lanciano = parole[0] in ("eval", "source", ".") or _e_shell(os.path.basename(parole[0]))
+    for i, trovata in enumerate(map(_VARIABILE.fullmatch, parole if lanciano else parole[:1])):
+        letta = stato["espansioni"].get(trovata[1]) if trovata else None
+        if letta is None or (i == 0 and trovata[1] not in stato["nude"]) or letta["segno"].strip(":") == "+":
+            continue
+        if any(_stampa_ignota(valore, stato) for valore in stato["scritti"].get(letta["nome"], ())):
+            return True
+    return False
+
+
+def _stampa_ignota(valore, stato):
+    """G80e: il valore è quello che stampa un comando che non si calcola, e che non cerca solo un programma."""
+    numero = _SEGNAPOSTO_TROVA.fullmatch(valore or "")
+    comando = "".join(stato["annidati"][int(numero[1]):][:1]) if numero else ""
+    return numero is not None and not _CERCA_UN_PROGRAMMA.fullmatch(comando) and _con_le_stampe(valore, stato) is None
 
 
 def _parole_distese(parole, stato):
@@ -3468,6 +3511,7 @@ def _dove_lavora_git(globali, stato):
 # G80f: le cartelle dove ci si può trovare, scritte partendo da quella della sessione (None: non si sa), quelle di prima (`cd -`)
 # e tutte quelle dove si è passati
 _VIE = ("vie", "vie_prima", "viste")
+_SENZA_VIE = {"vie": (".",), "vie_prima": (".",), "viste": ()}  # G80e: finché non c'è un `cd`
 
 
 def _con_il_posto(dove, qui, prima):
@@ -4004,6 +4048,19 @@ def _torna_su_da_una_nuova(via, stato, dove):
                for i, pezzo in enumerate(pezzi) if i)
 
 
+def _passa_da_una_che_manca(via, da, dove):
+    """G80e: `cd ../x/manca/..`: bash e zsh non ci vanno, se `manca` non c'è: si resta in `da`."""
+    pezzi, inizio = via.split("/")[:_TETTO_PEZZI_DI_UNA_VIA] if via else [], 1
+    if da and via and via.startswith(da + "/"):
+        inizio += da.count("/") + 1  # `da` è dove si è già: non si controlla di nuovo
+    return any(pezzi[i] == ".." and pezzi[i - 1] not in ("", ".", "..") and not _c_e("/".join(pezzi[:i]), dove) for i in range(inizio, len(pezzi)))
+
+
+def _se_una_manca(vie, da, dove):
+    """G80e: `da`, se una delle `vie` passa da una cartella che non c'è."""
+    return [da] if any(_passa_da_una_che_manca(via, da, dove) for via in vie) else []
+
+
 def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
     """G80f: dove può portare `cd parola` partendo da `via`: ogni cartella possibile, None se una non si sa."""
     if profondita > _PROFONDITA or _con_l_ultima_parola(parola, stato):
@@ -4020,6 +4077,7 @@ def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
     vie += [os.path.join(via, parola)] if re.match(r"~[-+](?:/|\Z)", parola) else []  # per dash è un nome come un altro
     vie += _vie_da_cdpath([letta for letta in lette if not re.match(r"[./~]", letta)], stato, via)
     vie += [None] if _sono_piu_parole(parola, lette) else []
+    vie += _se_una_manca(vie, via, prima)
     return _con_quelle_che_nascono(vie, stato, prima)
 
 
@@ -4087,10 +4145,11 @@ def _poche(vie):
 
 def _segna_le_vie(vie, prima, stato):
     """G80f: ci si è spostati: adesso si può essere in una di `vie`."""
-    vecchie = prima.get("vie", (".",))
+    vecchie = tuple(prima.get("vie", (".",)))
     tolte = stato.get("cartelle_tolte", ())
     if _partenza(prima) and not all(via is not None and _c_e(via, prima) and not _e_fra(via, tolte, stato, False) for via in vie):
         vie = (*vie, *vecchie)  # una cartella che non c'è: si può restare dove si era
+    if set(vie) & set(vecchie):  # G80e: e se si resta, `cd -` porta ancora dove portava prima
         vecchie = tuple(dict.fromkeys((*vecchie, *prima.get("vie_prima", ()))))
     vie, viste = _poche(vie), _poche((*prima.get("viste", ()), *vecchie))
     stato["dove"] = {**stato["dove"], "vie": vie, "vie_prima": vecchie, "viste": viste}
@@ -4101,7 +4160,12 @@ def _segna_le_vie(vie, prima, stato):
 
 def _popd(stato):
     """`popd`: si torna nella cartella di prima. G80f: o in una scritta in `dirstack`."""
-    return _cambia_cartella(["."], stato) if stato["cd_a_modo_suo"] else _torna_indietro(stato, stato["dove"].get("veniva"))
+    if stato["cd_a_modo_suo"]:
+        return _cambia_cartella(["."], stato)
+    # G80e: la cartella messa da parte può non essere l'ultima (`pushd a; cd b; popd`): vale ognuna di quelle già viste
+    viste = (*stato["dove"].get("vie", (".",)), *stato["dove"].get("viste", ()))
+    _torna_indietro(stato, stato["dove"].get("veniva"))
+    return _resta_anche({**stato["dove"], "vie": viste}, stato)
 
 
 # un `cd` riscritto dal comando, una variabile che cambia il suo valore da sola (`typeset -l X=A`)
@@ -4110,6 +4174,8 @@ _CD_RISCRITTO = re.compile(r"\b(?:cd|pushd|popd)(?:=|[ \t]*\([ \t]*\))|\bfunctio
 # le regole di `cd` di zsh, e un modificatore: `$PWD:h` è la cartella sopra. Dato a git (`git show $B:tools/x`) non arriva a `cd`
 _REGOLE_DI_CD = re.compile(r"\bcdpath\b|\bCDPATH::|\bdirstack\b|(?i:cd_*able_*vars|extended_*glob)|\bchpwd|"
                            r"\bunset\b[^\n;&|]*\b(?:OLDPWD|PWD|HOME)\b|\b(?:OLD)?PWD=|=~[^\n()\];=]*\)|\bIFS=(?=\S)(?!\S+[ \t]+read\b)|"
+                           r"\bextdebug\b|(?i:\brestricted)|\bset[ \t]+-\w*r|"
+                           r"\b(?:enable[ \t]+-\w*n|disable)[^\n;&|]*[ \t](?:cd|pushd|popd)\b|"
                            r"\$[\w@*]+:[aAcehlpPqQrstuxgfFwW&]")
 _COMANDO_DI_GIT = re.compile(r"\bgit[ \t][^\n;&|()]*")
 _FINO_ALLA_TONDA = re.compile(r"([^\n;&|()]*)(\((?!\)))?")  # un pezzo di comando, e la parentesi che lo segue
@@ -4263,8 +4329,8 @@ def _resta_anche(prima, stato, solo_le_vie=False):
     def con_quella(dove):
         if solo_le_vie:  # G80f: chiusa la parentesi le cartelle possibili sono quelle di prima, e basta
             dove = {**{k: v for k, v in dove.items() if k not in _VIE}, **{k: prima[k] for k in _VIE if k in prima}}
-        elif dove.get("vie", (".",)) != prima.get("vie", (".",)):
-            dove = {**dove, "vie": _poche((*dove.get("vie", (".",)), *prima.get("vie", (".",))))}
+        elif any(dove.get(k) != prima.get(k) for k in _VIE):  # G80e: anche quelle di prima (`cd a &`, poi `cd -`)
+            dove = {**dove, **{k: _poche((*dove.get(k, _SENZA_VIE[k]), *prima.get(k, _SENZA_VIE[k]))) for k in _VIE}}
         if dove.get("qui") == prima.get("qui") and dove.get("sopra") == prima.get("sopra"):
             return dove
         anche = dict.fromkeys(filter(None, (*dove.get("anche", ()), prima.get("qui"), *prima.get("anche", ()))))
@@ -4282,10 +4348,23 @@ def _resta_anche(prima, stato, solo_le_vie=False):
     stato["ramo"] = ramo_con_quella(stato.get("ramo", ""), stato["dove"])
 
 
+_A_LATO = re.compile(r"\n*(?:\|(?!\|)|&(?!&))")  # G80e: quello che c'è davanti gira in un'altra shell: `cd x | …`, `cd x &` e a capo
+_DOPO_UNA_BARRA = re.compile(r"(?<!\|)\|&?\n*$")
+
+
+def _apre_un_file(segmento):
+    """G80e: il comando apre un file, o un canale, che può non esserci: allora non parte."""
+    return not {*segmento["scritture"], *segmento["letti"]} <= {"/dev/null"} or segmento.get("canale_dubbio", False)
+
+
 def _cd_incerto(segmento, dove):
     """G57d: il `cd` può non partire (`false || cd docs`, `[ -d x ] && cd x`, `then cd docs`), vale solo per sé (`cd docs | x`,
     `cd docs &`) o porta in una cartella che non c'è."""
     qui, nuova = dove.get("qui") or "", os.path.join(tempfile.gettempdir(), "provvisoria")  # `cd "$(mktemp -d)"`: ci sarà
+    # G80e: anche dopo una barra (`ls | cd x`), o se apre un file: quando il file non si apre, `cd` non parte
+    # e subito dopo una parentesi: in zsh `if ((0)) cd x` non ha bisogno di `then`
+    if segmento["segno"].endswith(")") or _DOPO_UNA_BARRA.search(segmento["segno"]) or _A_LATO.match(segmento["poi"]) or _apre_un_file(segmento):
+        return True
     return (re.search(r"\|\||&&", segmento["segno"]) or segmento["poi"] in ("|", "|&", "&") or segmento["parole"][0] in _COMINCIA
             or segmento["parole"][0] not in _CAMBIANO_CARTELLA  # G80f: `command cd x` in zsh non sposta la shell
             or (qui.startswith("/") and qui != nuova and not os.path.isdir(qui)))
@@ -4303,15 +4382,132 @@ def _dopo_un_cd(segmento, prima, stato, sospeso):
         _resta_anche(prima, stato)
 
 
-def _segui_le_tonde(segno, stato, aperte, sospeso):
-    """G57d: `(cd docs); find .`: chiusa la parentesi si torna dov'era la shell prima; finita la fila di `&&` vale il dubbio."""
+def _segui_le_tonde(segno, stato, aperte, sospeso, modello=False):
+    """G57d: `(cd docs); find .`: chiusa la parentesi si torna dov'era la shell prima; finita la fila di `&&` vale il dubbio.
+    G80e: la parentesi dopo un `modello` di `case` (`case x in a)`) non chiude una sottoshell: si resta anche dove si è."""
     while sospeso and segno != "&&":
         _resta_anche(sospeso.pop(), stato)
     for tonda in re.sub("[^()]", "", segno):
         if tonda == "(":
             aperte.append(stato["dove"])
+        elif aperte and modello:
+            _resta_anche(aperte[-1], stato)
         elif aperte:
             _resta_anche(aperte.pop(), stato, True)
+
+
+# G80e: chi apre un blocco, e la parola che lo chiude; in zsh anche una graffa (`if [[ a ]] { …; }`)
+_FINE_DEI_BLOCCHI = {"if": ("fi", "}"), "case": ("esac",), "{": ("}",),
+            **dict.fromkeys(("while", "until", "for", "select", "foreach", "repeat"), ("done", "end", "}"))}
+_PRIMA_DI_UN_NOME = ("coproc", "function")  # `coproc NOME { …; }`, `function f { …; }`
+_CHIUDONO = {parola for chiude in _FINE_DEI_BLOCCHI.values() for parola in chiude}
+_SEGNALI_DI_OGNI_COMANDO = {"DEBUG", "ERR", "ZERR", "RETURN", "CHLD", "SIGCHLD"}
+_TETTO_RIPETIZIONI = 8  # quante volte si rilegge un ciclo che cambia cartella: oltre, non si sa dove si arriva
+
+
+class _Blocchi:
+    """G80e: i blocchi aperti (`if`, i cicli, `case`, `{ …; }`) mentre si leggono i pezzi di un comando. Quello che c'è dentro
+    può non partire, o partire più volte: un `cd` scritto lì, anche non per primo, lascia possibili tutte le cartelle."""
+
+    def __init__(self, segmenti, stato, profondita):
+        self.segmenti, self.stato, self.profondita = segmenti, stato, profondita
+        self.file: dict = {}  # per ogni livello, la cartella dove comincia l'ultima fila di `&&`: `cd a && cd b &` non sposta niente
+        self.aperti: list = []  # la parola che apre, dove comincia, se può non partire, le cartelle da non dimenticare
+
+    def modello(self, i):
+        """Vero se la parentesi davanti al pezzo `i` chiude il modello di un `case` (`case x in a) …`), non una sottoshell."""
+        prima = self.segmenti[i - 1] if i and self.aperti and self.aperti[-1][0] == "case" else None
+        return prima is not None and self.segmenti[i]["segno"].startswith(")") and (
+            "case" in prima["parole"] or re.search(r";[;&|]|\($", prima["segno"]) is not None)
+
+    def prima_di(self, i, sospeso):
+        """Prima di giudicare il pezzo `i`: chiude, divide e apre i blocchi che dicono i segni e le sue prime parole."""
+        segno = self.segmenti[i]["segno"]
+        if re.search(r";[;&|]", segno):
+            self._un_altro_ramo()
+        if not re.search(r"(?:&&|\||\(\))\n*$", segno):
+            self.file[len(self.aperti)] = self.stato["dove"]
+        parole = self.segmenti[i]["parole"]
+        for parola in parole:
+            if parola in _CHIUDONO:
+                return self._chiude(parola, i, sospeso)
+            if parola in ("else", "elif"):
+                self._un_altro_ramo()
+            if parola in _FINE_DEI_BLOCCHI:
+                self._apre(parola, i, sospeso)
+            if parola not in _COMINCIA and parole[0] not in _PRIMA_DI_UN_NOME:
+                break
+        return None
+
+    def dopo(self, i, prima):
+        """Dopo il pezzo `i`: se finisce con `&`, tutta la fila di `&&` è partita in un'altra shell. `prima`: dov'era un blocco."""
+        if re.match(r"\n*&(?!&)", self.segmenti[i]["poi"]):
+            _resta_anche(self.file.get(len(self.aperti), prima), self.stato)
+        parole = self.segmenti[i]["parole"]
+        if "trap" in parole and _SEGNALI_DI_OGNI_COMANDO.intersection(map(str.upper, parole)) and re.search(r"\b(?:cd|pushd|popd)\b|\$", " ".join(parole)):
+            _resta_anche({**self.stato["dove"], "vie": (None,)}, self.stato)  # `trap 'cd x' DEBUG`: ci si sposta a ogni comando
+
+    def _apre(self, parola, i, sospeso):
+        """Un blocco fra graffe parte di sicuro solo se comincia il comando: non dopo `&&`, `|`, `f()` o un'altra parola."""
+        segmento = self.segmenti[i]
+        di_una_funzione = i > 0 and self.segmenti[i - 1]["parole"][:1] == ["function"] and len(self.segmenti[i - 1]["parole"]) == 2  # la graffa a capo
+        forse = parola != "{" or segmento["parole"][0] != "{" or segmento["segno"].strip(";\n") != "" or di_una_funzione
+        # `cd a && { …; }`: se `cd` non parte non parte nemmeno il blocco, e si resta dove si era
+        self.aperti.append((parola, i, forse, [self.stato["dove"], *sospeso]))
+        self.file[len(self.aperti)] = self.stato["dove"]
+
+    def _un_altro_ramo(self):
+        """`else`, `elif`, `;;`: il ramo appena letto può non essere partito."""
+        if self.aperti:
+            cartelle = self.aperti[-1][3]
+            cartelle.append(self.stato["dove"])
+            _resta_anche(cartelle[0], self.stato)
+
+    def _chiude(self, parola, i, sospeso):
+        """La fine di un blocco: da qui valgono anche le cartelle di prima e quelle dei suoi rami."""
+        posto = next((n for n in range(len(self.aperti) - 1, -1, -1) if parola in _FINE_DEI_BLOCCHI[self.aperti[n][0]]), None)
+        if posto is None:
+            return None
+        apre, inizio, forse, cartelle = self.aperti[posto]
+        del self.aperti[posto:]
+        if apre == "{" and self.aperti and self.segmenti[inizio]["segno"].endswith(")") and "done" in _FINE_DEI_BLOCCHI[self.aperti[-1][0]]:
+            _, inizio, _, altre = self.aperti.pop()  # `for i (1 2) { …; }` di zsh: la graffa chiude il ciclo
+            apre, cartelle = "for", [*altre, *cartelle]
+        risultato = self._ancora(self.segmenti[inizio:i], cartelle[0]) if "done" in _FINE_DEI_BLOCCHI[apre] else None
+        poi = self.segmenti[i]["poi"]
+        # `{ …; } < file`: se il file non si apre il blocco non parte
+        forse = forse or _apre_un_file(self.segmenti[i])
+        if apre == "{" and poi == "&&" and "||" not in self.segmenti[inizio]["segno"]:
+            sospeso += cartelle if forse else []  # `[ -d x ] && { cd x; } && …`: dopo `&&` il blocco è partito
+        elif forse or _A_LATO.match(poi):
+            for dove in cartelle:
+                _resta_anche(dove, self.stato)
+        return risultato
+
+    def _vie(self, dove):
+        """Le cartelle possibili; se si sa da dove parte la sessione, intere: a forza di `cd ..` si arriva in cima e ci si resta."""
+        partenza = _partenza(dove)
+        return {via if via is None or not partenza else os.path.normpath(os.path.join(partenza, os.path.expanduser(via)))
+                for via in dove.get("vie", (".",))}
+
+    def _ancora(self, corpo, prima):
+        """Il corpo di un ciclo, riletto da dove arriva: `for i in 1 2; do git …; cd ../x; done`."""
+        viste = self._vie(prima)
+        for _ in range(_TETTO_RIPETIZIONI if _partenza(prima) else 3):  # senza la partenza non si sa quali cartelle ci sono davvero
+            adesso = self._vie(self.stato["dove"])
+            if adesso <= viste:
+                return None
+            if _troppi_pezzi(corpo, _CORPI_RILETTI):
+                return ("blocca", MOTIVO_CHIARO)
+            viste |= adesso
+            copia = _copia_dello_stato(self.stato)
+            risultato, _ = _giudica_i_pezzi(corpo, copia, self.profondita)
+            if risultato:
+                return risultato
+            _resta_anche(copia["dove"], self.stato)
+        if _partenza(prima) and not self._vie(self.stato["dove"]) <= viste:
+            _resta_anche({**self.stato["dove"], "vie": (None,)}, self.stato)
+        return None
 
 
 def _testi_annidati(nome, argomenti, testi):
@@ -4588,8 +4784,8 @@ def _motivo_del_comando(nome, argomenti, testi, stato, da_xargs):
     motivo = motivo or _codice_a_github(nome, argomenti, testi)
     scritti, toccati = _bersagli(nome, argomenti)
     for bersaglio, config in [*((b, True) for b in scritti), *((b, False) for b in toccati)]:
-        motivo = motivo or _giudica_file(_risolvi(bersaglio, stato["variabili"], stato["annidati"]),
-                                              stato["dove"], config)
+        percorso = _risolvi(bersaglio, stato["variabili"], stato["annidati"])
+        motivo = motivo or (None if _file_ignoto(percorso, stato) else _giudica_file(percorso, stato["dove"], config))
     for bersaglio in _altri_bersagli(nome, argomenti):  # G57
         percorso = _risolvi(bersaglio, stato["variabili"], stato["annidati"])
         motivo = motivo or (None if _solo_una_variabile(percorso) else _giudica_file(percorso, stato["dove"]))
@@ -4681,7 +4877,7 @@ def _giudica_un_inizio(segmento, stato, profondita, da_xargs):
     for programma in programmi:
         risultato = risultato or _esegui_testo(programma, stato, profondita)
     for bersaglio in segmento["scritture"]:
-        motivo = _giudica_file(_risolvi(bersaglio, stato["variabili"], stato["annidati"]), stato["dove"])
+        motivo = _giudica_una_scrittura(_risolvi(bersaglio, stato["variabili"], stato["annidati"]), stato)
         risultato = risultato or (("blocca", motivo) if motivo else None)
     if risultato or not parole:
         return risultato
@@ -5630,8 +5826,16 @@ def _ricorda_i_valori(testo, segmenti, stato):
     """G80c: segna ogni valore che il testo scrive in una variabile, in qualunque posto del comando stia. `scritti` è uno
     solo per tutte le copie dello stato."""
     trovati = [(nome, _IGNOTO) for nome in _elenchi_scritti(testo)]
+    if "espansioni" in stato:  # G80e
+        stato["funzioni"].update(itertools.chain(filter(None, itertools.chain(*_NOME_DI_FUNZIONE.findall(testo))), _SPOSTA.findall(testo)))
     for segmento in segmenti:
         trovati += _valori_del_comando(segmento["parole"], stato.get("solo_parole"))
+        if "espansioni" in stato:
+            trovati += _valori_in_piu(segmento, stato["funzioni"])
+    if "espansioni" in stato:
+        trovati += _elenchi_letti(testo)
+        dati = stato["scritti"].get("__argomenti", ())  # `for a; do`, `getopts`: gli argomenti che si sono visti
+        trovati = [(nome, v) for nome, valore in trovati for v in (dati if valore == _GLI_ARGOMENTI else (valore,))]
     _segna(trovati, stato)
 
 
@@ -5669,6 +5873,25 @@ def _valori_possibili(nome, stato):
     return valori, tutti and len(valori) <= _TETTO_VALORI
 
 
+def _valori_letti(nome, stato):
+    """G80e: come `_valori_possibili`; nella lettura delle espansioni, anche quelle (`${C:-ls}`) e i valori divisi con un segno
+    scelto dal comando (`IFS=_`)."""
+    if "espansioni" not in stato:
+        return _valori_possibili(nome, stato)
+    if nome in stato["espansioni"]:
+        valori, tutti = _valori_espansi(nome, stato)
+    else:
+        valori, tutti = _valori_possibili(nome, stato)
+        # le espansioni si sciolgono qui: `h=${h:-a}; h=${h:-b}` ha pochi valori, ma troppi modi di combinarli
+        valori = [s for v in valori for s in (_valori_sciolti(v, stato, nome) if v and "${espansa_" in v else [v])]
+    if stato["rinvii"]:  # `declare -n R=C`: R è un altro nome di C, e chi scrive R scrive C
+        valori += [v for altri in stato["scritti"].values() if nome in altri for v in altri if v != nome]
+        valori += [v for altro in valori if altro in stato["scritti"] and altro != nome for v in stato["scritti"][altro]]
+    divisi = [_diviso(v, segni) for segni in stato["separatori"] for v in valori if v]
+    valori = list(dict.fromkeys((*valori, *divisi)))
+    return valori, tutti and len(valori) <= _TETTO_VALORI
+
+
 def _puo_nominare(testi, stato):
     """G80c: mettendo insieme i testi in un modo qualunque può venire fuori git, gh, o un file che git legge? Serve solo
     quando i valori sono troppi per provarli tutti. Conta anche un pezzo di nome attaccato a una variabile (`${A}it`), e un
@@ -5695,7 +5918,7 @@ def _mondi(segmento, stato):
         nome = da_vedere.pop()
         if nome in possibili or nome not in stato["scritti"]:
             continue
-        possibili[nome], completi = _valori_possibili(nome, stato)
+        possibili[nome], completi = _valori_letti(nome, stato)
         tutti = tutti and completi
         testi += [v for v in stato["scritti"][nome] if v]
         da_vedere |= set().union(*(_nomi_in(v) for v in possibili[nome] if v))
@@ -5758,14 +5981,20 @@ def _con_i_valori_al_loro_posto(segmento, variabili, stato):
     return [segmento, {**segmento, "parole": risolte}]
 
 
-def _decidi_con_ogni_valore(lettura, ramo, ramo_di, strade, dove=None):
+def _decidi_con_ogni_valore(lettura, ramo, ramo_di, strade, dove=None, espansioni=None):
     """G80c: legge il comando una volta per trovare i valori scritti, poi lo rilegge con tutti. Se rileggendo se ne trovano
     altri (un testo che scrive una variabile, eseguito solo con un certo valore), si ricomincia con anche quelli. G91c: intanto
     segna in `strade` dove può arrivare ogni testo."""
     comune = {"strade": strade, "piu_avanti": True, "visti": set(), "annidati": [], "numeri": {}, "scritti": {}, "fuori": set(),
               "nude": set(), "fra_apici": set()}
+    if espansioni:  # G80e
+        comune.update(espansioni=espansioni.lette, separatori=espansioni.separatori, rinvii=espansioni.rinvii, aperte_ora=set(), gia_espanse={}, funzioni=set(),
+                      scritti={nome: [f"${{{letta['nome']}}}", letta["parola"]] for nome, letta in espansioni.lette.items()})
+        _segna([(letta["nome"], letta["parola"]) for letta in espansioni.lette.values() if letta["segno"].strip(":") == "="], comune)  # `: ${C:=x}`
     strade.stato.update({**_stato_nuovo(lettura, ramo, ramo_di, dove), **comune})
-    risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo, ramo_di, dove), **comune}, 0)
+    # G80e: qui si cercano solo i valori: le espansioni restano com'erano scritte
+    scritte = {nome: letta["intera"] for nome, letta in espansioni.lette.items()} if espansioni else {}
+    risultato = _decidi(lettura, {**_stato_nuovo(lettura, ramo, ramo_di, dove), **comune, "variabili": scritte}, 0)
     if risultato or not comune["scritti"]:
         return risultato
     stato = {**_stato_nuovo(lettura, ramo, ramo_di, dove), **comune}
@@ -5778,6 +6007,517 @@ def _decidi_con_ogni_valore(lettura, ramo, ramo_di, strade, dove=None):
         if risultato or trovati == sum(map(len, comune["scritti"].values())):
             return risultato
     return ("blocca", MOTIVO_CHIARO)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G80e: `${C:-ls}`, `${C%x}`, `${!N}`: il valore di una variabile, preso con qualcosa in più dopo il nome fra le graffe. Le
+# letture di prima lo lasciano com'è scritto. Qui ogni espansione diventa una variabile con un nome suo, che può avere tutti i
+# valori che la shell le darebbe, e il comando si rilegge come in G80c. È una lettura in più: può solo fermare.
+# ---------------------------------------------------------------------------------------------------------------
+_NOME_DI_ESPANSIONE = "espansa__{}__"
+_PEZZO_DI_ESPANSIONE = re.compile(r"\\.|\$\{|\}|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+_UNA_ESPANSIONE = re.compile(r"(?P<regole>\([^()]*\))?[=~^]*!?(?:\$\{)?(?P<nome>\w+|[@*])\}?(?P<indice>\[[^]]*\])?"
+                         r"(?P<segno>:?[-=+?]|%%?|\#\#?|/[/#%]?|\^\^?|,,?|~~?|@(?=\w$)|:(?=[aAcehlpPqQrstuxgfFwW&]|$)|:|$)"
+                         r"(?P<parola>.*)", re.S)
+_TETTO_ESPANSIONI = 3_000  # espansioni da calcolare in un comando: oltre, nel dubbio fermo
+_TETTO_ESPANSIONE = 6_000  # lettere di un valore usato senza virgolette: oltre, nel dubbio fermo
+_TETTO_RICERCA = 300_000  # lettere da rileggere per trovare dove finisce ogni espansione: oltre, nel dubbio fermo
+_TETTO_CAMBI = 200  # pezzi da togliere con un modello che ha degli asterischi (`${C//x*y}`)
+_SEGNI_PER_DIVIDERE = "_,:/.+@%=|;#~^-"  # quando il segno scelto non si legge (`IFS=$X`), con le parole di una lettera sola
+_UNA_LETTERA = re.compile(r"(?<![^\s'\"\\=])[^\s'\"\\$`{}()](?![^\s'\";&|)])")
+_TETTO_SEGNI = 40
+_TESTO_DATO = r"(?:\$?'(?:[^'\\]|\\.)*'|\$?\"(?:[^\"\\]|\\.)*\"|\\.|[^\s;&|()'\"\\])+"
+_SEGNI_SCELTI = (re.compile(rf"\bIFS=({_TESTO_DATO})"), re.compile(rf"\bIFS[ \t]+in[ \t]+({_TESTO_DATO})"),
+                 re.compile(r"\b(?:xargs|read|mapfile|readarray)\b[^\n;&|]*?[ \t](?:-\w*d|--delimiter)[ \t=]*(" + _TESTO_DATO + ")"))
+_RISERVA = re.compile(r"\$\{\w+:?[-=]([^{}]*)\}")
+_SEGNO_DI_ZSH = re.compile(r"\$\{\(\w*s([^\w\s])(.+?)\1[^()]*\)")
+_PEZZO_DI_MODELLO = re.compile(r"\*+|\[[!^]?\]?(?:\[[:.=][^]]*\]|[^]])*\]|.", re.S)
+_IN_UNA_CLASSE = re.compile(r"\[[:.=]([^]]*?)[:.=]\]|(.)", re.S)
+_CLASSI = {"digit": "0-9", "alpha": "a-zA-Z", "upper": "A-Z", "lower": "a-z", "alnum": "a-zA-Z0-9", "space": r"\s", "blank": r" \t",
+           "word": r"\w", "xdigit": "0-9a-fA-F", "punct": r"!-/:-@\[-`{-~", "print": " -~", "graph": "!-~", "cntrl": r"\x00-\x1f"}
+_IL_PRESO = "\ue0ff"
+_LETTERE_NASCOSTE = 0xE000  # le lettere che Unicode lascia libere
+_MODELLO_OSCURO = re.compile(r"[$`(|]")  # un modello che non si legge: una variabile, `@(a|b)` di ksh, `(a|b)` di zsh
+_FINE_DI_UN_ORDINE = re.compile(r"\w+")
+_PEZZO_DI_ELENCO = re.compile(rf"({_TESTO_DATO})|#[^\n]*|.", re.S)
+_NOME_DI_FUNZIONE = re.compile(r"(?:\bfunction[ \t]+([\w.:-]+)|(?<![\w$])([\w.:-]+)[ \t]*\([ \t]*\))")
+_UN_RINVIO = re.compile(r"\b(?:nameref|(?:declare|typeset|local)\b[^\n;&|]*[ \t]-\w*n)")
+# i valori che solo questa lettura conosce: `set -- …; $1`, `printf -v C …; $C`, `A=(…); $A`
+_SENZA_ESPANSIONI = re.compile(r"\bset\b.*\$\{?\d|\bprintf\b[^\n;&|]*[ \t]-v|\w=\(|\bprint\b|\$\{?_\b|=~|\bfor\s+\w+\s*(?:[;\n]|do\b|in\b[^;\n]*\$\{?@)", re.S)
+_TUTTO_L_ELENCO = ("[@]", "[*]")
+_IFS_RIEMPITA = re.compile(r"\b(?:read|printf)\b[^\n;&|]*[ \t]IFS\b")
+_GRAFFE_LETTE = "$( "
+_OGNI_GRAFFA = re.compile(r"\$\{(?=[\s|])|[{}]")  # `${ echo x; }` e `${| REPLY=x; }`: un comando, non una variabile
+_CERCA_UN_PROGRAMMA = re.compile(r"\s*(?:command -v|which|type -[pP])(?: (?!g(?:it|h)\b)[\w.-]+)+(?: 2> ?/dev/null)?(?: \|\| (?:true|echo (?!g(?:it|h)\b)[\w./-]+))?\s*")
+_GLI_ARGOMENTI = "${__argomenti}"
+_SPOSTA = re.compile(r"\bshift\b()")  # segnato fra le funzioni con il nome vuoto: `shift 2` non è una funzione chiamata
+_RIEMPITE_DA_UN_MODELLO = ("BASH_REMATCH", "match", "MATCH")
+_SENZA_UN_TAGLIO = ("-", "=", "+", "?", "")  # `${C:-x}`: la variabile com'è, o la parola di riserva
+_FRA_APICI_O_NO = re.compile(r"'([^']*)'|\"((?:[^\"\\]|\\.)*)\"", re.S)
+_UNA_RIGA = re.compile(r"[^\n'\"]+")
+_UN_PEZZO_DI_RIGA = re.compile(r"[^\n'\";|&()<>`]+")
+_PAROLE_SALTATE = 8  # le prime parole di un testo che non ne fanno parte: `echo xgit …`, `read a b <<< 'x git …'`
+_UN_GESTO = re.compile(r"\b(?:push|merge|commit|branch|update-ref|send-pack|api|symbolic-ref|repo|auth|fast-import|config|graphql|alias)\b")
+_TETTO_LETTERE_GEMELLE = 15_000  # lettere, in tutto, dei testi tagliati da rileggere: oltre, nel dubbio fermo
+_TETTO_DA_TAGLIARE = 600_000  # lettere da rileggere per trovare quei tagli: oltre, nel dubbio fermo
+_PAROLE_DI_GIT = r"(?:git|gh|push|pr|merge|commit|branch|update-ref|send-pack|api)"
+
+
+class _Espansioni:
+    """G80e: un comando con le espansioni al posto delle variabili: i suoi `testi`, che cosa vuol dire ogni nome nuovo (`lette`), i
+    segni che dividono le parole (`separatori`), e i testi con le parole già divise."""
+
+    def __init__(self, comando, separatori):
+        self.lette: dict = {}
+        self.numeri: dict = {}
+        self.separatori = separatori
+        self.rinvii = _UN_RINVIO.search(comando) is not None
+        self.da_cercare = _TETTO_RICERCA
+        # `${Q:-$(${C:-ls})}`: il comando nella parola di riserva si legge lasciando com'è l'espansione che lo contiene
+        self.testi = list(dict.fromkeys(self._riscrivi(comando, intere) for intere in (False, True)))
+        self.divisi = [_diviso(testo, segni) for testo in self.testi for segni in self.separatori]
+        self.troppi, self.da_tagliare = False, _TETTO_DA_TAGLIARE
+        self.gemelli = [testo for testo in self._gemelli() if testo not in (comando, *self.testi) and _un_ordine(testo)]
+
+    def _gemelli(self):
+        """Il comando con le variabili senza niente in più (`${C}` al posto di `${C#x}`) e, uno per volta, con i testi che ha scritti già
+        tagliati come dice l'espansione. Serve quando la variabile la riempie qualcosa che non si legge (`while read C`, `$REPLY`, una
+        pipe): allora vale quello che le letture di prima dicono della variabile semplice."""
+        if not self.lette:
+            return []
+        trovati = list(dict.fromkeys(self._semplice(testo, con_la_riserva) for testo in self.testi for con_la_riserva in (False, True)))
+        tagli, segni = self._tagli(), "".join(sorted(frozenset().union(*self.separatori)))
+        lettere = -sum(map(len, trovati))
+        for testo in trovati:  # cresce: un testo tagliato si può tagliare ancora (`C=${C#x}; ${C%y}`)
+            self.da_tagliare -= len(testo) * len(tagli)
+            self.troppi = self.da_tagliare < 0 or lettere + sum(map(len, trovati)) > _TETTO_LETTERE_GEMELLE
+            if self.troppi:
+                break
+            nuovi = (nuovo for taglio in tagli for nuovo in _testi_tagliati(testo, taglio, segni))
+            trovati += [nuovo for nuovo in dict.fromkeys(nuovi) if nuovo not in trovati]
+        return trovati
+
+    def _tagli(self):
+        """Le espansioni che cambiano il valore, una per ogni modo di cambiarlo: `${C#x}` e `${D#x}` tagliano uguale."""
+        tagliano = [t for t in self.lette.values()
+                    if t["segno"].strip(":") not in _SENZA_UN_TAGLIO or t["segno"] == ":" or t["indice"] or t["regole"]]
+        return list({(t["indice"], t["segno"], t["parola"], t["regole"], t["nome"] in _RIEMPITE_DA_UN_MODELLO): t for t in tagliano}.values())
+
+    def _semplice(self, testo, con_la_riserva):
+        """Il testo con ogni espansione ridotta alla sua variabile o, `con_la_riserva`, alla parola che c'è dopo il segno."""
+        for nome, letta in reversed(self.lette.items()):
+            riserva = con_la_riserva and letta["segno"].strip(":") in _SENZA_UN_TAGLIO and re.search(r"[$`]", letta["parola"])
+            testo = testo.replace("${" + nome + "}", letta["parola"] if riserva else "${" + letta["nome"] + "}")
+        return testo
+
+    def _riscrivi(self, testo, intere):
+        pezzi, fatto, i = [], 0, testo.find("${")
+        while i >= 0:
+            fine = self._fine(testo, i)
+            if fine is None:
+                i = testo.find("${", i + 2)
+                continue
+            dentro = self._riscrivi(testo[i + 2:fine - 1], intere)
+            pezzi += [testo[fatto:i], "${" + dentro + "}" if intere and re.search(r"\$\((?!\()|`", dentro) else self._una(dentro)]
+            fatto, i = fine, testo.find("${", fine)
+        return "".join((*pezzi, testo[fatto:]))
+
+    def _una(self, dentro):
+        """Il nome nuovo di un'espansione; se è solo una variabile, o non si sa leggere, resta com'è."""
+        if dentro == "!#":  # l'ultimo argomento
+            dentro = "@:-"
+        letta = _UNA_ESPANSIONE.fullmatch(dentro)
+        if not letta or dentro == letta["nome"]:
+            return "${" + dentro + "}"
+        if dentro not in self.numeri:
+            self.numeri[dentro] = _NOME_DI_ESPANSIONE.format(len(self.numeri))
+            self.lette[self.numeri[dentro]] = {**letta.groupdict(default=""), "intera": f"${{{letta['nome']}-}}"}
+        return "${" + self.numeri[dentro] + "}"
+
+    def _fine(self, testo, i):
+        """Dove finisce l'espansione che comincia a `i`; None se non si chiude, o se si è già cercato troppo."""
+        aperte = 1
+        for pezzo in _PEZZO_DI_ESPANSIONE.finditer(testo, i + 2) if self.da_cercare > 0 else ():
+            aperte += {"${": 1, "}": -1}.get(pezzo.group(), 0)
+            if not aperte or pezzo.end() - i > self.da_cercare:
+                break
+        else:
+            self.da_cercare -= len(testo) - i
+            return None
+        self.da_cercare -= pezzo.end() - i
+        return None if aperte else pezzo.end()
+
+
+def _e_un_elenco(letta):
+    """G80e: l'espansione prende tutti i valori di un elenco (`${A[@]}`, `$@`)."""
+    return letta["nome"] in ("@", "*") or letta["indice"] in _TUTTO_L_ELENCO
+
+
+def _un_ordine(testo):
+    """G80e: il testo ha un nome di git o gh e il nome di un loro comando che scrive."""
+    return ("git" in testo or "gh" in testo or "hub" in testo) and _UN_GESTO.search(testo) is not None
+
+
+def _testi_tagliati(testo, taglio, segni):
+    """G80e: il testo con ogni pezzo scritto che può essere il valore di una variabile cambiato come dice il `taglio`: quello fra
+    virgolette, una riga, un pezzo di riga senza le prime parole, anche diviso con i `segni` scelti dal comando. Conta solo un cambio che lascia un ordine di git o gh."""
+    fatto = _per_un_modello(taglio["parola"]) if taglio["segno"][:1] in ("#", "%", "/") else _senza_apici(taglio["parola"])
+    pezzi = [m.span(m.lastindex) for m in _FRA_APICI_O_NO.finditer(testo)]
+    posti = [pezzi, [m.span() for m in _UNA_RIGA.finditer(testo)]]
+    if segni:
+        posti.append([m.span() for m in re.finditer(rf"[^\n'\"{re.escape(segni)}]+", testo)])
+    in_riga = [(m.start(), [p.span() for p in re.finditer(r"\S+", m.group())]) for m in _UN_PEZZO_DI_RIGA.finditer(testo)]
+    posti += [[(inizio + parole[n][0], inizio + parole[-1][1]) for inizio, parole in in_riga if len(parole) > n] for n in range(_PAROLE_SALTATE)]
+    for scelti in posti:
+        tagliati = [(da, a, _valori_tagliati(testo[da:a], taglio, fatto)) for da, a in scelti]
+        tagliati = [uno for uno in tagliati if uno[2]]
+        for quale in range(max((len(valori) for *_, valori in tagliati), default=0)):
+            nuovo, i = "", 0
+            for da, a, valori in tagliati:
+                nuovo, i = nuovo + testo[i:da] + valori[min(quale, len(valori) - 1)], a
+            yield nuovo + testo[i:]
+
+
+def _valori_tagliati(valore, taglio, parola):
+    """G80e: i valori cambiati dal `taglio` che sono ancora un ordine di git o gh."""
+    try:
+        nuovi = _da_ogni_git(valore) if taglio["nome"] in _RIEMPITE_DA_UN_MODELLO else _cambiati(valore, {**taglio, "nome": ""}, [parola])
+    except _TroppiValori:  # `${C/$x/$y}`: non si sa che cosa cambia
+        nuovi = _da_ogni_git(valore)
+    return [nuovo for nuovo in dict.fromkeys(nuovi) if nuovo != valore and _un_ordine(nuovo)][:_PAROLE_SALTATE]
+
+
+def _con_le_espansioni(comando, separatori):
+    """G80e: il comando riletto con le sue espansioni; None se non ne ha, e nemmeno un segno scelto per dividere le parole."""
+    comando = _come_annidati(comando)
+    lette = _Espansioni(comando, separatori)
+    return lette if lette.da_cercare <= 0 or lette.lette or _GRAFFE_LETTE in comando or lette.separatori or lette.rinvii or _SENZA_ESPANSIONI.search(comando) else None
+
+
+def _come_annidati(comando):
+    """G80e: `${ echo x; }` e `${| REPLY=x; }` di ksh, mksh e bash 5.3 scritti come `$(…)`."""
+    aperte, cambi = [], []
+    for graffa in _OGNI_GRAFFA.finditer(comando):
+        if graffa.group() != "}":
+            aperte.append(graffa)
+        elif aperte and aperte[-1].group() == "{":
+            aperte.pop()
+        elif aperte:
+            aperta = aperte.pop()
+            con_reply = comando.startswith("|", aperta.end())
+            cambi += [(aperta.start(), aperta.end() + con_reply, _GRAFFE_LETTE), (graffa.start(), graffa.end(), " echo $REPLY)" if con_reply else ")")]
+    pezzi, i = [], 0
+    for da, a, nuovo in sorted(cambi):
+        pezzi += [comando[i:da], nuovo]
+        i = a
+    return "".join((*pezzi, comando[i:]))
+
+
+def _senza_apici(testo):
+    """G80e: una parola come la riceve la shell: `$'\\x5f'` tradotto, virgolette e barre tolte."""
+    return re.sub(r"\\(.)|[\"']", r"\1", _dollaro_tradotto(testo) if "$'" in testo else testo, flags=re.S)
+
+
+def _separatori(comando):
+    """G80e: i segni che il comando sceglie per dividere le parole: `IFS=_`, `xargs -d _`, `read -d _`, `${(s:_:)C}`. Sono
+    gruppi: quelli scritti, tutti insieme, e, se uno non si legge, ognuno di quelli possibili."""
+    testi = [trovato[1] for scelti in _SEGNI_SCELTI for trovato in scelti.finditer(comando)]
+    testi = [_RISERVA.sub(r"\1", _senza_apici(testo)) for testo in testi] + [m[2] for m in _SEGNO_DI_ZSH.finditer(comando)]
+    oscuri = _IFS_RIEMPITA.search(comando) is not None or any(testo.startswith("`") or re.search(r"\$$", testo) for testo in testi)
+    for nome in set().union(*map(_nomi_in, testi)) - {"IFS"}:
+        valori = [_senza_apici(m[1]) for m in re.finditer(rf"\b{nome}=({_TESTO_DATO})", comando)]
+        oscuri = oscuri or not valori or any("$" in v or "`" in v for v in valori)
+        testi += valori
+    scritti = frozenset("".join(_VARIABILE.sub("", testo) for testo in testi)) - frozenset(" \t\r\n'\"\\$`{}()")
+    possibili = dict.fromkeys((*_SEGNI_PER_DIVIDERE, *_UNA_LETTERA.findall(comando))) if oscuri else ()
+    return [gruppo for gruppo in (scritti, *possibili) if gruppo][:_TETTO_SEGNI]
+
+
+def _diviso(testo, segni):
+    """G80e: il testo con uno spazio al posto dei `segni` che dividono le parole, nelle parole che possono essere un comando."""
+    segno = "[" + re.escape("".join(sorted(segni))) + "]"
+    un_comando = re.compile(rf"(?:^|(?<=\W)|(?<=_)|{segno}){_PAROLE_DI_GIT}{segno}", re.I)
+    return re.sub(r"[^\s'\"`$(){}]+", lambda m: re.sub(segno, " ", m.group()) if un_comando.search(m.group()) else m.group(), testo)
+
+
+def _di_un_elenco(nome, parole):
+    """G80e: i valori di un elenco: ogni parola, e le parole insieme, da ognuna fino in fondo (`${A[@]:1}`)."""
+    return [(nome, parola) for parola in parole] + [(nome, " ".join(parole[i:])) for i in range(min(len(parole) - 1, _TETTO_VIE))]
+
+
+def _elenchi_letti(testo):
+    """G80e: i valori di `A=(…)` e `A+=(…)`, com'è scritto il testo."""
+    trovati = []
+    for inizio in re.finditer(r"\b(\w+)\+?=\(", testo):
+        parole = []
+        for pezzo in _PEZZO_DI_ELENCO.finditer(testo, inizio.end()):
+            if pezzo.group() in ("(", ")") or len(parole) > _TETTO_VALORI:
+                break
+            if pezzo[1]:
+                parole.append(re.sub(r"^\[[^]]*\]\+?=", "", _senza_apici(pezzo[1])))
+        trovati += _di_un_elenco(inizio[1], parole)
+    return trovati
+
+
+def _argomenti_dati(parole, funzioni):
+    """G80e: i valori di `$1`, `$2`, … e `$@`, che danno `set -- …`, `sh -c '…' nome …` e una funzione chiamata per nome."""
+    lette, _ = _senza_davanti(parole, {"variabili": {}})
+    if lette[:1] == ["set"]:
+        dati = lette[lette.index("--") + 1:] if "--" in lette else lette[1 + (lette[1:2] == ["-"]):]
+    elif lette[:1] and lette[0] in funzioni:
+        dati = lette[1:]
+    elif lette[:1] and _e_shell(os.path.basename(lette[0])) and _comando_della_shell(lette[1:]) in lette:
+        dati = lette[lette.index(_comando_della_shell(lette[1:])) + 2:]
+    else:
+        return []
+    dati = dati[:_TETTO_VALORI]
+    numeri = [(str(n), dato) for n, dato in enumerate(dati, 1)]
+    if "" in funzioni:  # dopo `shift` ogni argomento può essere diventato uno di quelli prima
+        numeri += [(str(n), dato) for n in range(1, 10) for dato in dati[n:]]
+    return numeri + [(nome, valore) for nome in ("@", "*", "__argomenti") for _, valore in _di_un_elenco(nome, dati)]
+
+
+def _valori_in_piu(segmento, funzioni):
+    """G80e: gli argomenti (`_argomenti_dati`), quello che `read A <<< "…"` legge, `printf -v A …`, `A[2]=…` e
+    `set -A A …`."""
+    parole = segmento["parole"]
+    trovati = _argomenti_dati(parole, funzioni)
+    trovati += [(scritto[1], scritto[2]) for scritto in (re.fullmatch(r"(\w+)\[[^]]*\]\+?=(.*)", p, re.S) for p in parole) if scritto]
+    trovati += [("_", parola) for parola in parole[1:][-1:] if _un_ordine(parola)]
+    for i in range(len(parole)):
+        trovati += _riempite_dagli_argomenti(parole, i) or _riempite_da(parole, i, segmento["ingressi"])
+    return trovati
+
+
+def _riempite_dagli_argomenti(parole, i):
+    """G80e: le variabili che la parola numero `i` riempie con gli argomenti: `for a; do`, `for a in "$@"`, `getopts`."""
+    if parole[i] == "for" and (len(parole) == i + 2 or parole[i + 2:] in (["in", "$@"], ["in", "${@}"], ["in", "$*"])):
+        return [("".join(parole[i + 1:i + 2]), _GLI_ARGOMENTI)]
+    return [("OPTARG", _GLI_ARGOMENTI)] if parole[i] == "getopts" else []
+
+
+def _riempite_da(parole, i, ingressi):
+    """G80e: i valori che la parola numero `i` fa scrivere: `[[ x =~ y ]]`, `print -v`, `read`, `set -A`, `printf -v`."""
+    parola, dopo = parole[i], parole[i + 1:]
+    if parola == "=~":
+        return [(nome, v) for nome in _RIEMPITE_DA_UN_MODELLO for t in parole[i - 1:i] for v in (t, *_da_ogni_git(t))]
+    if parola in _LEGGONO_VARIABILI:
+        return [(nome, letto) for nome in dopo if re.fullmatch(r"[A-Za-z_]\w*", nome) for letto in ingressi]
+    if parola == "-A" and "set" in parole[:i]:
+        return _di_un_elenco("".join(dopo[:1]), dopo[1:])
+    if re.fullmatch(r"-\w*v", parola) and "print" in parole[:i]:
+        return [("".join(dopo[:1]), " ".join(dopo[1 + (dopo[1:2] == ["--"]):]))]
+    if parola.startswith("-v") and parole[i - 1] == "printf":
+        nome, *dati = [parola[2:], *dopo] if parola[2:] else dopo or [""]
+        return [(nome, stampa) for stampa in (_stampa_printf(dati),) if stampa is not None]
+    return []
+
+
+def _valori_sciolti(testo, stato, tranne, giri=3):
+    """G80e: i testi che un valore può diventare, con le variabili e i `$(…)` che ha dentro. Al massimo `_TETTO_VALORI`."""
+    testo = _con_le_stampe(testo, stato) or testo
+    nome = next((n for n in sorted(_nomi_in(testo)) if n in stato["scritti"] and n != tranne), None) if giri else None
+    if nome is None:
+        return [testo]
+    sciolti = []
+    for valore in filter(None, _valori_letti(nome, stato)[0]):
+        nuovo = _VARIABILE.sub(lambda m, v=valore: v if nome in m.groups() else m.group(), testo)
+        if len(nuovo) <= _LUNGHEZZA:
+            sciolti += _valori_sciolti(nuovo, stato, tranne, giri - 1)
+        if len(sciolti) > _TETTO_VALORI:
+            break
+    return sciolti or [testo]
+
+
+def _valori_espansi(nome, stato):
+    """G80e: i valori che un'espansione può dare, e se ci sono tutti: quelli della sua variabile, com'erano e cambiati come dice
+    l'espansione, e la parola che ha di riserva (`${C:-ls}`)."""
+    letta, aperte = stato["espansioni"][nome], stato["aperte_ora"]
+    if nome in aperte:
+        return [letta["intera"]], True
+    chiave = (nome, frozenset(aperte), sum(map(len, stato["scritti"].values())))
+    if chiave not in stato["gia_espanse"]:
+        if len(stato["gia_espanse"]) >= _TETTO_ESPANSIONI:
+            raise _TroppiValori
+        stato["gia_espanse"][chiave] = _valori_da_espandere(nome, letta, stato)
+    return stato["gia_espanse"][chiave]
+
+
+def _valori_da_espandere(nome, letta, stato):
+    """G80e: il lavoro di `_valori_espansi`, fatto una volta sola per ogni espansione."""
+    stato["aperte_ora"].add(nome)
+    try:
+        parole = _valori_sciolti((_per_un_modello if letta["segno"][:1] in ("#", "%", "/") else _senza_apici)(letta["parola"]), stato, nome)
+        prima, tutti = _valori_della_variabile(letta, stato, nome)
+    finally:
+        stato["aperte_ora"].discard(nome)
+    if nome in stato["nude"] and any(v is not _IGNOTO and len(v) > _TETTO_ESPANSIONE for v in prima):
+        raise _TroppiValori  # senza virgolette ogni parola del valore è una parola del comando: troppe da rileggere in tempo
+    # se la variabile non si sa, l'espansione resta com'era scritta: quella la giudicano già le letture di prima
+    prima = [letta["intera"] if v is _IGNOTO or _SEGNAPOSTO_TROVA.fullmatch(v) else v for v in prima]
+    valori = list(prima)
+    while True:  # `C=${C#x}; C=${C#x}`, o un ciclo: la stessa espansione, una dopo l'altra
+        nuovi = [n for v in prima if v != letta["intera"] for n in _cambiati(v, letta, parole)]
+        prima = [n for n in dict.fromkeys(nuovi) if n not in valori]
+        valori += prima
+        if not prima or len(valori) > _TETTO_VALORI:
+            break
+    if letta["segno"].strip(":") in ("-", "=", "+"):
+        valori += [letta["intera"] if "$(" in parola or "`" in parola else parola for parola in parole]
+    return list(dict.fromkeys(valori)), tutti and len(valori) <= _TETTO_VALORI
+
+
+def _valori_della_variabile(letta, stato, nome):
+    """G80e: i valori della variabile di un'espansione e, se uno è il nome di un'altra (`${!N}`, `${(P)N}`, `declare -n R=C`), anche i suoi."""
+    if letta["nome"] not in stato["scritti"]:
+        return [_IGNOTO], True
+    trovati, tutti = _valori_letti(letta["nome"], stato)
+    valori = [s for v in trovati for s in (_valori_sciolti(v, stato, nome) if v else [v])]
+    for altro in [v for v in valori if v in stato["scritti"]]:
+        valori += [s for v in _valori_letti(altro, stato)[0] for s in (_valori_sciolti(v, stato, nome) if v else [v])]
+    return list(dict.fromkeys(valori)), tutti
+
+
+def _per_un_modello(parola):
+    """G80e: la parola di `${C#…}` senza virgolette e barre. I segni che avevano davanti una barra, o le virgolette intorno, valgono
+    solo per sé (`\\*`, `'*'`): diventano lettere che nessun modello usa (vedi `_lettere_vere`)."""
+    def nascosti(testo):
+        return re.sub(r"[^\w$`{}\s]", lambda m: chr(_LETTERE_NASCOSTE + ord(m[0])) if m[0] < "\x7f" else m[0], testo)
+
+    return re.sub(r"\\(.)|'([^']*)'|\"((?:[^\"\\]|\\.)*)\"", lambda m: nascosti(m[1] or m[2] or m[3] or ""), parola, flags=re.S)
+
+
+def _lettere_vere(testo):
+    """G80e: il testo con i segni nascosti da `_per_un_modello` com'erano."""
+    return re.sub(r"[\ue000-\ue07f]", lambda m: chr(ord(m[0]) - _LETTERE_NASCOSTE), testo)
+
+
+def _una_lettera(scritta):
+    """G80e: un pezzo di modello che prende una lettera sola (`?`, `[a-z]`, `[[:digit:]]`, `x`), come espressione."""
+    if len(scritta) < 3:
+        return "." if scritta == "?" else re.escape(_lettere_vere(scritta))
+    dentro = _IN_UNA_CLASSE.sub(lambda m: _CLASSI.get(m[1], re.escape(m[1]) if len(m[1]) == 1 else "") if m[1] else m[2] if m[2] == "-" else re.escape(_lettere_vere(m[2])),
+                                re.sub("^[!^]", "", scritta[1:-1]))
+    letta = f"[{'^' if scritta[1] in '!^' else ''}{dentro}]"
+    try:
+        re.compile(letta)
+    except re.error:
+        return "."
+    return letta
+
+
+class _Modello:
+    """G80e: un modello della shell (`*x`, `[a-z]?`): i pezzi fra un asterisco e l'altro. Si cerca un pezzo dopo l'altro, senza mai
+    tornare indietro: il tempo non cresce con il numero degli asterischi."""
+
+    def __init__(self, scritto, rovescio=False):
+        pezzi: list = [[]]
+        for lettera in _PEZZO_DI_MODELLO.findall(scritto):
+            if lettera[0] == "*":
+                pezzi.append([])
+            else:
+                pezzi[-1].append(_una_lettera(lettera))
+        if rovescio:
+            pezzi = [pezzo[::-1] for pezzo in pezzi[::-1]]
+        self.ultimo = len(pezzi[-1])
+        self.pezzi = [re.compile("".join(pezzo), re.S) for pezzo in pezzi]
+
+    def prende(self, valore, da=0):
+        """Dove può finire il pezzo di `valore` che comincia a `da`: la fine più vicina e la più lontana; None se non c'è."""
+        trovato = self.pezzi[0].match(valore, da)
+        for pezzo in self.pezzi[1:]:
+            trovato = trovato and pezzo.search(valore, trovato.end())
+        if not trovato or len(self.pezzi) == 1:
+            return trovato and (trovato.end(), trovato.end())
+        lontano = next(i for i in range(len(valore) - self.ultimo, -1, -1) if i <= trovato.start() or self.pezzi[-1].match(valore, i))
+        return trovato.end(), max(trovato.end(), lontano + self.ultimo)
+
+    def cambia(self, valore, nuovo, quante):
+        """`${C/x*y/z}`: il valore con `nuovo` al posto dei primi `quante` pezzi presi (0: tutti)."""
+        if len(self.pezzi) == 1:
+            return self.pezzi[0].sub(lambda m: nuovo.replace(_IL_PRESO, m[0]), valore, count=quante) if self.ultimo else valore
+        fatto, i = "", 0
+        for _ in range(quante or _TETTO_CAMBI):
+            inizio = self.pezzi[0].search(valore, i)
+            preso = inizio and self.prende(valore, inizio.start())
+            if not preso or preso[1] == i:
+                break
+            fatto, i = fatto + valore[i:inizio.start()] + nuovo.replace(_IL_PRESO, valore[inizio.start():preso[1]]), preso[1]
+        return fatto + valore[i:]
+
+
+def _cambiati(valore, letta, parole):
+    """G80e: il valore di una variabile cambiato come dice l'espansione, in ogni modo che le shell conoscono."""
+    segno, nuovi = letta["segno"], []
+    if _e_un_elenco(letta) and " " in valore and segno[:1] != ":":  # `${A[@]#x}`: si cambia ogni parola, non tutto il valore
+        cambiate = [_cambiati(pezzo, {**letta, "nome": "", "indice": ""}, parole) or [pezzo] for pezzo in valore.split()[:_TETTO_VALORI]]
+        nuovi += [" ".join(uno[min(i, len(uno) - 1)] for uno in cambiate) for i in (0, 1)]
+    for parola in parole:
+        if segno[:1] in ("%", "#", "/"):
+            nuovi += _senza_un_pezzo(valore, segno, parola)
+        elif segno == ":":
+            nuovi += _pezzo_del_valore(valore, parola)
+    if letta["indice"]:
+        nuovi += _pezzo_del_valore(valore, letta["indice"].strip("[]").replace(",", ":"), da_uno=True)
+    if segno[:1] in ("^", ",", "~", "@") or re.search("[LU]", letta["regole"]) or re.match("&?[lu]", letta["parola"]):
+        nuovi += [valore.lower(), valore.upper(), valore.swapcase(), valore[:1].swapcase() + valore[1:]]
+    return nuovi
+
+
+def _da_ogni_git(valore):
+    """G80e: quando non si sa quanto si toglie davanti, il comando può cominciare da ogni git o gh."""
+    return [valore[trovato.start():] for trovato in re.finditer("git|gh", valore, re.I)][:8]
+
+
+def _pezzo_oscuro(valore, segno):
+    """G80e: quello che resta quando il modello non si legge: da ogni git, o fino a ogni parola. Se si toglie in mezzo non si sa."""
+    if segno[0] == "#" or segno == "/#":
+        return _da_ogni_git(valore)
+    if segno[0] == "%" or segno == "/%":
+        fini = [trovato.end() for trovato in _FINE_DI_UN_ORDINE.finditer(valore)][:-_TETTO_VIE - 1:-1]
+        return [valore[:fine] for fine in (*fini, *range(max(0, len(valore) - _TETTO_VIE), len(valore)))]
+    if re.search(rf"\b{_PAROLE_DI_GIT}\b", valore):
+        raise _TroppiValori
+    return []
+
+
+def _senza_un_pezzo(valore, segno, parola):
+    """G80e: `${C#x}`, `${C%x}`, `${C/x/y}`."""
+    modello, _, nuovo = parola.partition("/") if segno[0] == "/" else (parola, "", "")
+    nuovo = _lettere_vere(nuovo)
+    if _MODELLO_OSCURO.search(modello):
+        return _pezzo_oscuro(valore, segno)
+    if segno in ("/#", "/%"):
+        return [nuovo + v if segno == "/#" else v + nuovo for v in _senza_un_pezzo(valore, segno[1], modello)]
+    if segno[0] == "#":
+        return [valore[fine:] for fine in _Modello(modello).prende(valore) or ()]
+    if segno[0] == "%":
+        return [valore[:len(valore) - fine] for fine in _Modello(modello, True).prende(valore[::-1]) or ()]
+    nuovi = dict.fromkeys((nuovo, nuovo.replace("&", _IL_PRESO)))  # bash 5.2: `&` è il pezzo che il modello ha preso
+    return [_Modello(modello).cambia(valore, n, quante) for n in nuovi for quante in (0, 1)] if modello else []
+
+
+def _pezzo_del_valore(valore, scritto, da_uno=False):
+    """G80e: `${C:2:9}`, `${C[3,-1]}` di zsh, che conta `da_uno`, e `${C:s/x/y/}`. Se i numeri non si leggono, da ogni git o gh."""
+    cambio = re.fullmatch(r"g?s(\W)(.*?)\1(.*?)(?:\1.*)?", scritto, re.S)
+    if cambio:
+        return [valore.replace(cambio[2], cambio[3]), valore.replace(cambio[2], cambio[3], 1)] if cambio[2] else []
+    if not scritto.strip("@*"):
+        return []
+    return _dal_posto(valore, [n.strip(" ()") or "0" for n in scritto.split(":")], da_uno)
+
+
+def _dal_posto(valore, numeri, da_uno):
+    """G80e: il pezzo del valore che comincia e finisce dove dicono i `numeri`; contano `da_uno` gli indici di zsh."""
+    if not all(re.fullmatch(r"-?\d{1,6}", n) for n in numeri[:2]):
+        interi = _da_ogni_git(valore)
+        return interi if len(numeri) < 2 else [v for intero in interi for v in (intero, *_pezzo_oscuro(intero, "%"))]
+    inizio, fine = int(numeri[0]), int(numeri[1]) if len(numeri) > 1 else None
+    if da_uno:
+        inizio -= inizio > 0
+        return [valore[inizio:][:1]] if fine is None else [valore[inizio:len(valore) + 1 + fine if fine < 0 else fine]]
+    resto = valore[inizio:]
+    return [resto if fine is None else resto[:fine]]
 
 
 # un pezzo di testo per volta: una barra con la sua lettera, un testo fra virgolette, `${`, o un segno solo
@@ -6121,13 +6861,16 @@ def _giudica_i_pezzi(segmenti, stato, profondita):
     aperte, sospeso, passati = [], [], {}
     vie = dict.fromkeys(stato["dove"].get("vie", (".",)))  # G80f: tutte le cartelle dove si passa
     giudica = _giudica_con_ogni_valore if "posti" in stato else _giudica_pulito
-    for segmento in segmenti:
+    blocchi = _Blocchi(segmenti, stato, profondita)  # G80e
+    for i, segmento in enumerate(segmenti):
         letti = stato["letti_adesso"] = set()  # G91c
         _segna_la_strada(segmento, stato)
-        _segui_le_tonde(segmento["segno"], stato, aperte, sospeso)
+        _segui_le_tonde(segmento["segno"], stato, aperte, sospeso, blocchi.modello(i))
+        risultato = blocchi.prima_di(i, sospeso)
         prima = stato["dove"]
-        risultato = giudica(segmento, stato, profondita)
+        risultato = risultato or giudica(segmento, stato, profondita)
         _dopo_un_cd(segmento, prima, stato, sospeso)
+        blocchi.dopo(i, prima)
         stato["prima"], stato["letti_prima"] = segmento["parole"], letti
         if risultato:
             return risultato, passati
@@ -6270,6 +7013,7 @@ def decidi(comando, ramo_corrente, ramo_di=None, dove=None):
     G96c: nelle ultime due letture, e alla fine nei testi che un altro programma rilegge, è fermo anche dare a git o
     gh un altro nome (vedi `_altro_nome`).
     G91c: e infine si guarda se un testo può diventare un comando dopo più passi (vedi `_giudica_le_strade`).
+    G80e: e si rilegge con il valore che danno le espansioni delle variabili (vedi `_con_le_espansioni`).
     Il giudizio è il primo fermo di `_giudizi`, che li dà tutti in quest'ordine."""
     return next(_giudizi(comando or "", ramo_corrente, ramo_di, dove), None)
 
@@ -6306,6 +7050,16 @@ def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
             yield ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
     yield from filter(None, (_altro_nome_nel_testo(lettura, ramo_corrente, ramo_di) for lettura in letture))
     yield from filter(None, (_giudica_le_strade(*coppia, ramo_corrente, ramo_di) for coppia in strade.items()))
+    separatori = _separatori(comando)  # G80e: dal testo com'è scritto: `-d ';'` nelle altre letture è già cambiato
+    for espansioni in filter(None, (_con_le_espansioni(lettura, separatori) for lettura in letture)):
+        for lettura in dict.fromkeys((*espansioni.testi, *espansioni.divisi, *espansioni.gemelli)):
+            passi = _Strade(lettura)
+            risultato = (("blocca", MOTIVO_CHIARO) if espansioni.da_cercare <= 0 or espansioni.troppi else
+                         _decidi_con_ogni_valore(lettura, ramo_corrente, ramo_di, passi, dove, espansioni)
+                         or _giudica_le_strade(lettura, passi, ramo_corrente, ramo_di)
+                         or (_decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove) if lettura not in espansioni.testi else None))
+            if risultato:
+                yield ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
 
 
 # K98c: `"$x"git`, `$1git`: tolte le virgolette non si vede più dove finisce il nome della variabile

@@ -77,17 +77,19 @@ def _aspetta_che_nasca(file_pid: str) -> int:
 def _conta_solo_il_lavoro(file_pid: str | None = None):
     """Contano solo i pezzi del lavoro: il suo gruppo e quello del figlio che scrive il suo numero in `file_pid`.
 
-    Il tempo del lavoro parte quando quel figlio è nato: se il computer è carico ci mette di più."""
-    gruppi, aspetta = set(), limite_tempo._aspetta
+    Il tempo del lavoro parte quando quel figlio è nato: se il computer è carico ci mette di più.
+    L'ora della nascita finisce nell'elenco che restituisce: serve a chi misura quanto ci mette a spegnerlo."""
+    gruppi, aspetta, nato = set(), limite_tempo._aspetta, []
 
     def segna(p, secondi, noti):
         gruppi.add(p.pid)
         if file_pid:
             gruppi.add(_aspetta_che_nasca(file_pid))
+        nato.append(time.monotonic())
         return aspetta(p, secondi, noti)
 
     with mock.patch.object(limite_tempo, "_aspetta", side_effect=segna), _conta_solo_i_gruppi(gruppi):
-        yield
+        yield nato
 
 
 class LimiteTempoTest(unittest.TestCase):
@@ -103,7 +105,8 @@ class LimiteTempoTest(unittest.TestCase):
         chi_sono = "import os,sys; open(sys.argv[1],'w').write(f'{os.getpid()} {os.getsid(0)}')"
         with tempfile.TemporaryDirectory() as cartella:
             risposta = Path(cartella) / "risposta"
-            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", chi_sono, str(risposta)], 60)
+            codice = limite_tempo.esegui_con_limite([sys.executable, "-c", chi_sono, str(risposta)], 60,
+                                                   env=dict(os.environ))
             self.assertEqual(codice, 0)
             numero, sessione = risposta.read_text().split()
         self.assertEqual(sessione, numero, "il comando sta nella sessione di chi lo ha lanciato")
@@ -161,16 +164,16 @@ class FiglioStaccatoTest(unittest.TestCase):
     def test_figlio_staccato_non_resta_acceso(self):
         with tempfile.TemporaryDirectory() as cartella:
             file_pid = os.path.join(cartella, "pid")
-            inizio = time.time()
-            with _conta_solo_il_lavoro(file_pid):
+            with _conta_solo_il_lavoro(file_pid) as nato:
                 codice = limite_tempo.esegui_con_limite([sys.executable, "-c", CODICE_STACCATO, file_pid], 1)
+            fine = time.monotonic()
             pid = _leggi_numero(file_pid)
             vivo = _esiste(pid)
             if vivo:  # non lasciarlo acceso nemmeno se la prova è rossa
                 os.kill(pid, signal.SIGKILL)
             self.assertFalse(vivo, "il figlio staccato è ancora acceso")
             self.assertEqual(codice, limite_tempo.CODICE_SCADUTO)
-            self.assertLess(time.time() - inizio, 8)
+            self.assertLess(fine - nato[0], 8)  # G92f: si conta da quando il pezzo è nato, non da prima
 
     def test_figlio_staccato_trovato_anche_solo_col_segno(self):
         # Senza l'elenco preso allo scadere resta il segno nell'ambiente, che il figlio eredita.
