@@ -14,6 +14,8 @@ Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
 
 8. **Mai togliere una protezione** (Titolare, 29/12/2026), nemmeno per un momento e nemmeno per una prova. Protezione vuol dire: i guardiani in `tools/hooks/` e il loro elenco in `.claude/settings.json`, la guardia delle cancellazioni di Claude nel cloud (`rm-guard` nel PATH: non si toglie, non si scavalca mettendo `/usr/bin` davanti), il recinto, la coda dei lavori pesanti (`LOAD_GUARD_OFF=1` scritto a mano), i permessi di Claude (`disableAllHooks`, «salta i permessi»). Se una protezione blocca il lavoro: fermarsi e chiedere a Titolare. Vale anche dove i guardiani non partono (thread e controllori nel cloud): lì questa regola scritta è l'unica difesa.
 
+9. **Un controllo si fa una volta sola** (Titolare, 29 e 30/12/2026). Se è già verde da qualche parte (giro pubblico di GitHub, Mac, Oracle, cloud) sullo stesso identico codice, non si rifà: si usa quel risultato, con il link. Codice cambiato anche di una riga = si rifà. Fra Mac e Linux si rifanno solo le prove che cambiano da un sistema all'altro (`python3 tools/hooks/gia_fatto.py elenco`). Prima di lanciare un giro pubblico il ramo prende dentro `sviluppo`, così GitHub prova lo stesso codice che verrà unito. Lo ricorda il guardiano `tools/hooks/gia_fatto.py`; dove i guardiani non partono vale questa regola scritta. Un motivo vero per rifare si scrive davanti al comando: `RIFARE="motivo"`.
+
 I rami `ai-house/*` e le cartelle `runs/` sono della casa (orchestrator): non toccarli.
 Test: `.venv/bin/python -m tools.prove_di_regola` più le prove dei file toccati. La suite intera la fa la copia pubblica.
 

@@ -96,6 +96,8 @@ La bilancia lavora dentro il recinto. Può rispondere tre cose.
   ti arriva un avviso: basta lasciare il Mac acceso e senza altri lavori per qualche ora.
 - **Ogni foglio ha il suo avviso.** Se ieri è caduto un foglio e oggi ne cade un altro, te lo dice con il nome, anche se
   l'errore è dello stesso tipo. Un foglio che resta rotto per giorni te lo dice una volta sola.
+- **Se si rompe di nuovo, te lo ridice.** Un foglio aggiustato che dopo un po' ricade è un guasto nuovo: ti arriva un altro
+  avviso, anche se era stato aggiustato solo il giorno prima.
 - **Tanti fogli insieme, un avviso solo.** Se ne cadono dieci, leggi i nomi dei primi cinque e quanti sono gli altri.
 - **Un foglio che blocca tutto non ferma gli altri.** Dopo due tentativi andati male lo conta come caduto e va avanti.
 
