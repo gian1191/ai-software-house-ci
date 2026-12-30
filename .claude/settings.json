@@ -161,6 +161,10 @@
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/land_verde_pubblico.py\"; [ -f \"$f\" ] || exit 2; python3 \"$f\" || exit 2",
             "timeout": 20,
             "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/gia_fatto.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       },
@@ -248,6 +252,15 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/testi_italiano.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/gia_fatto.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           }
         ]
       }

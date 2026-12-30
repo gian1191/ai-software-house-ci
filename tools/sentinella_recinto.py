@@ -16,7 +16,8 @@ alfabetico. Se alla fine di una giornata un foglio aspetta da più di GIORNI_PER
 Quando avvisa (S22g): un guasto è «lo stesso» se sono uguali il foglio E la causa. Il campanello di misura_rotta guarda solo
 la causa, e due fogli diversi fermati su due file diversi gli sembrano uguali: il secondo cadeva in silenzio. Perché non
 piovano avvisi, i fogli caduti si raccolgono e partono insieme: i nuovi e i cambiati appena sono stati guardati tutti, gli
-altri a fine giro, o al primo passaggio del giorno dopo se il giro non è finito.
+altri a fine giro, o al primo passaggio del giorno dopo se il giro non è finito. Un foglio che resta rotto si dice una volta
+sola; se viene riparato e poi si rompe di nuovo, si dice di nuovo (S22h).
 """
 from __future__ import annotations
 
@@ -224,6 +225,8 @@ def _giro(cwd: Path, copia: Path, dati: dict, prova, orologio) -> list[str]:
         dati["da_dire"].pop(foglio, None)
         if uscita is not None:
             righe.append(_caduto(dati, foglio, uscita, foglio in novita))
+        else:  # sta in piedi: se un giorno ricade è un guasto nuovo (S22h)
+            dati["segnalati"] = {causa: giorno for causa, giorno in dati["segnalati"].items() if not causa.startswith(f"{foglio}: ")}
         if dati["finito"]:
             righe.append(f"Sentinella del recinto: giro di oggi finito, {len(dati['fatti'])} fogli in "
                          f"{dati['secondi'] / 60:.0f} minuti, {len(dati['caduti'])} caduti.")
@@ -241,9 +244,10 @@ def passo(cwd: Path, oggi: str, applica: bool = False, prova=prova_nel_recinto, 
     righe = []
     if dati["giorno"] != oggi:
         righe = _giro_lungo(cwd, dati)
-        _avvisa(cwd, dati)  # ieri il giro non è finito: chi è caduto non aspetta la fine di quello di oggi
         restano = ("iniziato", "fogli", "da_dire", "segnalati", "in_corso")
         dati = {**_nuovo(oggi), **{chiave: dati[chiave] for chiave in restano}}
+        # Ieri il giro non è finito: chi è caduto non aspetta la fine di quello di oggi. Detto oggi, vale da oggi (S22h).
+        _avvisa(cwd, dati)
         _scrivi(cwd / "runs" / STATO, dati)
     if dati["finito"]:
         _avvisa(cwd, dati)  # di solito non c'è niente: serve se l'avviso di fine giro non era partito

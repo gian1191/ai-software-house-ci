@@ -358,14 +358,41 @@ class UnAvvisoPerOgniFoglioCaduto(AGiorni):
         self.assertEqual(len(self.partiti), 1)
 
     def test_se_torna_dopo_piu_di_sette_giorni_di_silenzio_avvisa_di_nuovo(self):
-        for giorno, testo in (("01", CADE), ("02", VERDE), ("08", CADE), ("09", VERDE), ("16", CADE)):
-            self.foglio("test_b.py", testo)
+        self.foglio("test_b.py", CADE)
+        for giorno in ("01", "08", "16"):  # mai riparato: nei giorni in mezzo il Mac è rimasto spento
             self.giorno(f"202612{giorno}")
         self.assertEqual(len(self.partiti), 2)  # il giorno 1 e il 16; l'8 sono passati sette giorni giusti
-        self.foglio("test_b.py", VERDE)
+        (self.copia / "tests" / "test_b.py").unlink()
         self.foglio("test_c.py", CADE)
         self.giorno("20261230")
         self.assertEqual(list(self.stato()["segnalati"].values()), ["20261230"])  # quello scaduto non resta nel registro
+
+    def test_un_foglio_riparato_che_si_rompe_di_nuovo_avvisa_di_nuovo(self):
+        for giorno in range(1, 21):  # rotto il giorno 1, sano il 2, rotto dal 3 in poi
+            self.foglio("test_b.py", VERDE if giorno == 2 else CADE)
+            self.giorno(f"202612{giorno:02}")
+            self.assertEqual(len(self.partiti), 1 if giorno < 3 else 2, f"giorno {giorno}")
+        self.assertIn("cade la prova test_b (PermissionError", self.avvisi()[1])
+
+    def test_un_foglio_riparato_non_fa_ridire_gli_altri(self):
+        for nome in ("test_a.py", "test_ab.py", "test_b.py"):
+            self.foglio(nome, CADE)
+        self.giorno("20261201")
+        self.foglio("test_a.py", VERDE)
+        self.giorno("20261202")
+        self.assertEqual(sorted(causa.split(":")[0] for causa in self.stato()["segnalati"]), ["tests/test_ab.py", "tests/test_b.py"])
+        self.foglio("test_a.py", CADE)
+        self.giorno("20261203")
+        self.assertEqual(len(self.partiti), 2)
+        self.assertIn("cade la prova test_a (", self.avvisi()[1])
+
+    def test_l_avviso_rimasto_indietro_col_mac_spento_a_lungo_non_si_ripete(self):
+        self.foglio("test_a.py", CADE)
+        self.giorno("20261201", quanti=2)  # il Mac si spegne a metà giro, prima dell'avviso
+        self.assertEqual(self.partiti, [])
+        self.giorno("20261212")  # l'avviso parte adesso; poi, nello stesso giorno, il foglio cade ancora
+        self.assertEqual(self.stato()["caduti"], ["tests/test_a.py"])
+        self.assertEqual(len(self.partiti), 1)
 
     def test_dieci_fogli_nuovi_caduti_insieme_sono_un_avviso_anche_in_piu_passaggi(self):
         self.giorno("20261223")

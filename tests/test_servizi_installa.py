@@ -199,13 +199,24 @@ class SoloIlClone(unittest.TestCase):
         self.assertIn("arriva col trasloco", esito.stderr.lower())
         self.assertEqual(b.di("systemctl"), [])
 
+    def test_il_pezzo_dei_giri_del_mac_solo_sul_mac(self):  # O27
+        a = Progetto(self, "launchd")
+        self.assertEqual(a.fai("installa", "giri-mac").returncode, 0)
+        accesi = [r for r in a.di("launchctl") if " bootstrap " in r]  # solo-mac: ok (comando finto)
+        self.assertEqual(len(accesi), 1)
+        self.assertIn("com.ai-software-house.giri-mac.plist", accesi[0])
+        self.assertEqual(a.fai("stato", "giri-mac").stdout, "com.ai-software-house.giri-mac: acceso\n")
+        b = Progetto(self, "systemd")
+        self.assertIn("solo il Mac", b.fai("installa", "giri-mac").stderr)
+        self.assertEqual(b.di("systemctl"), [])
+
     def test_sul_mac_non_serve_e_una_parola_sbagliata_si_dice(self):
         a = Progetto(self, "launchd")
         self.assertIn("Sul Mac non serve", a.fai("installa", "clone").stderr)
         self.assertEqual(a.di("launchctl"), [])  # solo-mac: ok (comando finto)
         esito = a.fai("installa", "tutto")
         self.assertEqual(esito.returncode, 2)
-        self.assertIn("[clone | giri | prove | checklist | sessioni]", esito.stderr)
+        self.assertIn("[clone | giri | giri-mac | prove | checklist | sessioni]", esito.stderr)
 
 
 class QualeCasaEQuandoSiFerma(unittest.TestCase):
