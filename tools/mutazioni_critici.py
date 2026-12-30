@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import datetime
+import fnmatch
 import io
 import json
 import os
@@ -40,6 +41,9 @@ CRITICI = ("tools/rami_protetti.py", "tools/ramo_base.py", "tools/land_checks.py
 QUANTE, SOGLIA, LIMITE, LIMITE_BASE = 8, 0.6, 600, 300  # mutazioni per modulo, quota minima scoperta, secondi massimi
 ORE_NOTTE = range(0, 7)
 ESCLUSE = ("runs", "work", ".venv", "venv", "node_modules", "riferimenti", "skills-sorgenti", "__pycache__")
+# i file con le chiavi non finiscono nella copia: lì non servono, e il recinto ne vieta la lettura, così le prove che
+# caricano `.env` morivano prima di partire. `.env.example` sta su GitHub e resta.
+CHIAVI = (".env", ".env.*", "*.env", *(f"*.{e}" for e in recinto.ESTENSIONI_DELLE_CHIAVI))
 CONTRARI = {"==": "!=", "!=": "==", "<": ">=", ">=": "<", ">": "<=", "<=": ">", "and": "or", "or": "and",
             "True": "False", "False": "True", "in": "not in"}
 # opzioni dei comandi: le prove li sostituiscono con dei finti, quindi nessuna prova può vedere un cambio lì
@@ -128,18 +132,32 @@ def prove_cadute(uscita: str, massimo: int = 5) -> list[str]:
 
 
 def base(prove: list[str], copia: Path, limite: float = LIMITE_BASE) -> tuple[str, list[str]]:
-    """Le prove prima di ogni cambio: ("", []) se passano; se no il motivo («rosse» o «lente») e le prime cadute."""
+    """Le prove prima di ogni cambio: ("", []) se passano; se no il motivo («rosse», «lente» o «non partite: …»)
+    e le prime cadute."""
     try:
         esito = _lancia(prove, copia, limite)
     except subprocess.TimeoutExpired:
         return "lente", []
     except recinto.RecintoMancante as errore:  # K46: senza recinto le prove non partono
         return f"non eseguito: {errore}", []
-    return ("", []) if esito.returncode == 0 else ("rosse", prove_cadute(esito.stderr))
+    if esito.returncode == 0:
+        return "", []
+    cadute = prove_cadute(esito.stderr)
+    if cadute:
+        return "rosse", cadute
+    # nessuna prova caduta: Python si è fermato prima; l'ultima riga dell'errore dice perché
+    ultima = next((r.strip() for r in reversed(esito.stderr.splitlines()) if r.strip()), "nessun errore scritto")
+    return f"non partite: codice {esito.returncode}, {ultima[:300]}", []
+
+
+def _da_non_copiare(cartella: str, nomi: list[str]) -> set[str]:
+    """Le cartelle escluse e i file con le chiavi, anche scritti con le maiuscole."""
+    chiavi = {n for n in nomi if n.lower() != ".env.example" and any(fnmatch.fnmatch(n.lower(), c) for c in CHIAVI)}
+    return chiavi | set(shutil.ignore_patterns(*ESCLUSE)(cartella, nomi))
 
 
 def copia_repo(radice: Path, arrivo: Path) -> None:
-    shutil.copytree(radice, arrivo, symlinks=True, ignore=shutil.ignore_patterns(*ESCLUSE))
+    shutil.copytree(radice, arrivo, symlinks=True, ignore=_da_non_copiare)
 
 
 def prova_modulo(copia: Path, modulo: str, giorno: datetime.date, quante: int = QUANTE,
@@ -246,6 +264,8 @@ def _avviso_base(rosse: list[str], esiti: dict) -> str:
         perche = "stanotte non sono partite, il recinto mancava"
     elif all(motivo == "lente" for motivo in motivi):
         perche = "stanotte ci hanno messo troppo tempo"
+    elif all(motivo.startswith("non partite") for motivo in motivi):
+        perche = "stanotte si sono fermate prima di partire"
     else:
         perche = "stanotte erano rosse già prima dei miei cambi"
     coda = f": {prima.rsplit('.', 1)[-1]}" if prima else ""
