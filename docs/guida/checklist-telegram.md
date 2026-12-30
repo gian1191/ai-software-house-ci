@@ -21,6 +21,9 @@ Tu: niente
 **Che cosa è una novità.** Un giro finito, una prova finita, un lavoro entrato in `sviluppo` o in `main`, un lavoro nuovo. E
 anche un lavoro che resta uguale da più di mezz'ora: te lo dice una volta sola. L'ora che passa non è una novità.
 
+**Che cosa trovi in ogni messaggio.** Solo i lavori ancora aperti e le novità. Un lavoro entrato in `sviluppo` resta in lista
+finché aspetta di andare in `main`. Quando arriva in `main` te lo dice **una volta**: nel messaggio dopo non c'è più.
+
 **Che cosa non dice.** Se non riesce a leggere GitHub o la VPS scrive «non so»: mai «verde», mai «ferma». Di un lavoro
 riservato scrive solo «un lavoro della casa».
 

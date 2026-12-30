@@ -15,7 +15,11 @@ class TestConfigurazioneCoverage(unittest.TestCase):
 
     def test_si_misura_il_codice_e_non_le_prove(self):
         self.assertIn("tools/*", self.coverage["run"]["include"])
-        self.assertIn("tests/*", self.coverage["run"]["omit"])
+        self.assertIn("tests/*", self.coverage["report"]["omit"])
+
+    def test_le_prove_lasciano_i_dati_per_il_loro_conto(self):
+        self.assertIn("tests/*", self.coverage["run"]["include"])
+        self.assertNotIn("tests/*", self.coverage["run"]["omit"])
 
     def test_i_percorsi_misurati_esistono(self):
         for voce in self.coverage["run"]["include"]:
