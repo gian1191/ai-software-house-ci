@@ -5,8 +5,8 @@
 
 Guarda soltanto: le richieste aperte e i loro giri (le letture di O24, tools/esito_giro.py), gli ultimi lavori entrati, il
 prossimo della fila e che cosa gira sul Mac e sulla macchina Oracle. Ogni riga dice dove. Se la checklist è uguale
-all'ultima mandata non manda niente; la ricorda solo se è partita, se no riprova al giro dopo. L'ora si scrive nel
-messaggio ma non si confronta: il tempo che passa da solo non è una novità. Lo è un lavoro fermo da mezz'ora, detto una volta.
+all'ultima mandata non manda niente; la ricorda solo se è partita, se no riprova al giro dopo. Un lavoro resta finché è
+aperto, cioè finché non è in main; l'arrivo in main si dice una volta e poi il lavoro sparisce. L'ora si scrive nel messaggio ma non si confronta: il tempo che passa da solo non è una novità. Lo è un lavoro fermo da mezz'ora, detto una volta.
 
 Quello che non si riesce a leggere è «non so», mai «verde» e mai «ferma». Un lavoro riservato è solo «un lavoro della casa».
 La checklist è una sola e la manda un computer solo. Dal Mac legge anche la macchina Oracle, con il collegamento che c'è
@@ -41,7 +41,7 @@ TITOLO = "Checklist dei lavori"
 STRADA = "Casa: unioni"
 FINE = "Tu: niente"
 RIGHE = 10  # più il titolo e la riga «Tu»: 12 in tutto
-ENTRATI = 3  # quanti lavori già entrati si nominano
+ENTRATI = 3  # quanti lavori entrati si nominano quando non si sa ancora che cosa è in main
 FERMO = 30 * 60  # secondi: un lavoro uguale da così tanto è una novità
 FATTO, CORSO, DOPO = "✓", "✱", "○"
 RISERVATO = "un lavoro della casa"
@@ -208,10 +208,12 @@ class Checklist:
     vps: Macchina | None
     attese: dict[str, Any]  # numero della richiesta → [come sta, da quando]
     adesso: float
+    segno: list[Any] | None = None  # [quando, numero] dell'ultimo lavoro già detto in main
 
     def __post_init__(self) -> None:
         self.esegui = _una_volta(self.esegui)
-        self.fatti: list[str] = []
+        self.arrivati: list[str] = []  # in main da poco: si dicono una volta sola
+        self.fatti: list[str] = []  # in sviluppo: restano finché non sono in main
         self.corso: list[str] = []
         self.dopo: list[str] = []
 
@@ -241,30 +243,50 @@ class Checklist:
             del self.attese[chiusa]
         return set(richieste)
 
-    def _in_main(self, commit: object, promosso: str | None) -> str:
+    def _e_in_main(self, commit: object, promosso: str | None) -> bool | None:
+        """None se non si riesce a sapere."""
         if promosso is None:
-            return "in sviluppo; in main non so"
+            return None
         try:
             confronto = verde_per_unire._json(self.esegui, f"repos/{PRIVATO}/compare/{verde_per_unire._sha(commit, 'un lavoro entrato')}...{promosso}?per_page=1")
         except NonLetto:
-            return "in sviluppo; in main non so"
-        return "in main" if confronto.get("status") in ("ahead", "identical") else "in sviluppo, non ancora in main"
+            return None
+        return confronto.get("status") in ("ahead", "identical")
 
     def entrate(self) -> None:
+        """I lavori entrati dopo il segno. Chi è in main ci porta tutti i più vecchi: da lì in giù non si chiede a GitHub.
+
+        Senza segno (la prima volta) quello che è già in main non è una novità: si mette il segno e non si dice.
+        """
         percorso = f"repos/{PRIVATO}/pulls?state=closed&base={BASE}&sort=updated&direction=desc&per_page=50"
-        unite = sorted((pr for pr in esito_giro._elenco(self.esegui, percorso) if pr.get("merged_at")), key=lambda pr: (str(pr["merged_at"]), int(pr["number"])), reverse=True)
+        unite: list[list[Any]] = sorted(([str(pr["merged_at"]), int(pr["number"]), pr] for pr in esito_giro._elenco(self.esegui, percorso) if pr.get("merged_at")),
+                       key=lambda unita: unita[:2], reverse=True)
         promosso = None
         with contextlib.suppress(NonLetto):
             messaggio = str(esito_giro._dentro(verde_per_unire._json(self.esegui, f"repos/{PRIVATO}/commits/main"), "commit", "message"))
             promosso = trovato[1] if (trovato := _PROMOSSO.match(messaggio)) else None
-        self.fatti += [f"{nome(pr)}: {self._in_main(pr.get('merge_commit_sha'), promosso)}" for pr in unite[:ENTRATI]]
+        prima = self.segno
+        if prima is not None:
+            unite = [unita for unita in unite if unita[:2] > prima]
+        elif promosso is None:
+            unite = unite[:ENTRATI]
+        dentro: bool | None = False
+        for quando, numero, pr in unite:
+            if dentro is not True:
+                dentro = self._e_in_main(pr.get("merge_commit_sha"), promosso)
+                if dentro:
+                    self.segno = [quando, numero]
+            if not dentro:
+                self.fatti.append(f"{nome(pr)}: in sviluppo" + ("; in main non so" if dentro is None else ", non ancora in main"))
+            elif prima is not None:
+                self.arrivati.append(f"{nome(pr)}: in main")
 
     def prossimo(self) -> None:
         foglio = verde_per_unire._testo_base64(verde_per_unire._json(self.esegui, PORTINERIA), "la portineria").decode("utf-8", errors="replace")
         if (trovato := _PROSSIMO.search(foglio)) and not any(riga.startswith(f"{trovato[2]}, ") for riga in self.corso):
             self.dopo.append(f"{trovato[2]}, sessione {trovato[1]}")
 
-    def testo(self, mac: list[str]) -> str:
+    def guarda(self, mac: list[str]) -> None:
         aperte: set[int] | None = None
         try:
             aperte = self.aperte()
@@ -277,8 +299,15 @@ class Checklist:
         elif aperte is not None:
             self.corso += [f"{RISERVATO}: prova di unione in corso (VPS)" for _ in self.vps.corre - aperte]
         self.corso += mac
-        posto = max(0, RIGHE - len(self.corso) - len(self.dopo))
-        righe = [*(f"{FATTO} {riga}" for riga in self.fatti[:posto]), *(f"{CORSO} {riga}" for riga in self.corso), *(f"{DOPO} {riga}" for riga in self.dopo)]
+
+    def testo(self, arrivati: bool = True) -> str:
+        """La checklist. Senza gli arrivati in main è la parte che resta: è quella che si confronta al giro dopo."""
+        fatti = [*(self.arrivati if arrivati else []), *self.fatti]
+        posto = max(1, RIGHE - len(self.corso) - len(self.dopo))
+        if len(fatti) > posto:
+            nominati = fatti[:posto - 1]
+            fatti = [*nominati, f"{'e altri ' if nominati else ''}{len(fatti) - len(nominati)} lavori già entrati"]
+        righe = [*(f"{FATTO} {riga}" for riga in fatti), *(f"{CORSO} {riga}" for riga in self.corso), *(f"{DOPO} {riga}" for riga in self.dopo)]
         if len(righe) > RIGHE:
             righe = [*righe[:RIGHE - 1], f"{CORSO} e altri {len(righe) - RIGHE + 1}"]
         return "\n".join([*(righe or [f"{FATTO} nessun lavoro aperto"]), FINE])
@@ -296,8 +325,14 @@ def con_l_ora(testo: str, adesso: float) -> str:
     return f"{TITOLO}, ore {datetime.fromtimestamp(adesso, ROMA):%H:%M}\n{testo}"
 
 
-def prepara(esegui: Callable, attese: dict[str, Any], adesso: float) -> str:
-    """Guarda i computer e GitHub e scrive la checklist."""
+def _segno(ricordo: dict[str, Any]) -> list[Any] | None:
+    """Il segno scritto nel registro; None se manca o è rovinato."""
+    segno = ricordo.get("in_main")
+    return segno if isinstance(segno, list) and [type(pezzo) for pezzo in segno] == [str, int] else None
+
+
+def prepara(esegui: Callable, ricordo: dict[str, Any], adesso: float) -> Checklist:
+    """Guarda i computer e GitHub e prepara la checklist."""
     da_mac = sistema.nome() == "mac"
     vps = macchina(_uscita(DA_LONTANO if da_mac else DA_QUI, esegui))
     mac = sul_mac(_uscita(["ps", "-axo", "args="], esegui)) if da_mac else []
@@ -306,7 +341,9 @@ def prepara(esegui: Callable, attese: dict[str, Any], adesso: float) -> str:
             chiedi = pila.enter_context(aiutante_richieste.collegato(esegui=esegui)) if giri_da_oracle.pronto() else esegui
         except giri_da_oracle.NonPronto:
             chiedi = esegui  # senza l'aiutante GitHub dirà di no, e la checklist dirà «non so»
-        return Checklist(chiedi, vps, attese, adesso).testo(mac)
+        lista = Checklist(chiedi, vps, dict(ricordo.get("attese") or {}), adesso, _segno(ricordo))
+        lista.guarda(mac)
+        return lista
 
 
 def main(argv: list[str] | None = None, registri: Path | None = None, esegui: Callable = subprocess.run, manda: Callable[[str], bool] = su_telegram) -> int:
@@ -316,7 +353,7 @@ def main(argv: list[str] | None = None, registri: Path | None = None, esegui: Ca
         return 2
     registro = (registri or sistema.cartella_registri()) / REGISTRO
     if argv:
-        print(con_l_ora(prepara(esegui, dict(leggi_json(registro).get("attese") or {}), time.time()), time.time()))
+        print(con_l_ora(prepara(esegui, leggi_json(registro), time.time()).testo(), time.time()))
         return 0
     ora = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(registro.with_suffix(".blocco"), "w", encoding="utf-8") as blocco:
@@ -326,11 +363,14 @@ def main(argv: list[str] | None = None, registri: Path | None = None, esegui: Ca
             print(f"{ora} Un altro giro è già in corso.")
             return 0
         ricordo = leggi_json(registro)
-        attese = dict(ricordo.get("attese") or {})
-        testo = prepara(esegui, attese, time.time())
-        nuova = testo != ricordo.get("mandata")
-        partita = nuova and manda(con_l_ora(testo, time.time()))
-        scrivi_json(registro, {"attese": attese, "mandata": testo if partita else ricordo.get("mandata")})
+        lista = prepara(esegui, ricordo, time.time())
+        resta = lista.testo(arrivati=False)
+        nuova = bool(lista.arrivati) or resta != ricordo.get("mandata")
+        partita = nuova and manda(con_l_ora(lista.testo(), time.time()))
+        # Il segno va avanti solo con quello che è stato detto; la prima volta non c'è niente da dire e si scrive subito.
+        detto = partita or not lista.arrivati
+        scrivi_json(registro, {"attese": lista.attese, "mandata": resta if partita else ricordo.get("mandata"),
+                               "in_main": lista.segno if detto else ricordo.get("in_main")})
     print(f"{ora} " + ("Checklist mandata." if partita else "Telegram non l'ha presa: riprovo al prossimo giro." if nuova else "Niente di nuovo."))
     return 1 if nuova and not partita else 0
 
