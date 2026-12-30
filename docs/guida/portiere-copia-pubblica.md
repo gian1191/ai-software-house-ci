@@ -193,6 +193,47 @@ la sua chiave potrebbe scrivere commenti o chiudere richieste: per lui non c'è 
 | Vedere se il secondo aiutante funziona | `python -m tools.aiutante_richieste stato`, sulla macchina |
 | Leggere com'è andato un giro | `python -m tools.esito_giro <numero>`, da qualunque computer |
 
+## Anche il Mac fa da solo il suo pezzo (O27)
+
+Due cose Oracle non le può fare. Prima le faceva una sessione di Claude sempre aperta sul Mac. Adesso le fa un programmino
+del Mac, ogni 10 minuti, quando il Mac è acceso:
+
+1. **Dopo una promozione** aggiorna il `main` della copia pubblica. Di solito ci mette pochi minuti.
+2. **Fa i giri delle richieste con l'etichetta `giro-mac`.** L'esito arriva sulla richiesta, scritto come quello di Oracle.
+   Se il giro è verde fa anche le prove sul Mac, e scrive com'è andata in un secondo commento.
+
+Mac e Oracle non fanno mai insieme lo stesso lavoro. Le prove aspettano se il Mac è occupato, e girano nel recinto.
+I commenti del Mac hanno il tuo nome, perché usano il tuo collegamento a GitHub. In fondo c'è scritto «un programmino sul Mac».
+Il `main` del progetto vero non lo tocca mai.
+
+| Che cosa vuoi | Riga, sul Mac |
+| --- | --- |
+| Accendere | `tools/servizi_installa.sh installa giri-mac` |
+| Vedere se è acceso | `tools/servizi_installa.sh stato giri-mac` |
+| Spegnere | `tools/servizi_installa.sh togli giri-mac` |
+
+## La prova di unione parte da sola (O26)
+
+Prima di unire un lavoro si prova che stia bene insieme a tutto il resto. Dura circa mezz'ora. Prima una sessione di Claude
+restava accesa ad aspettare. Adesso lo fa la macchina Oracle.
+
+1. Il controllore dice «pronta» e il giro pubblico è verde.
+2. Sulla richiesta si mette l'etichetta `pronta-` seguita dalle prime 8 cifre dell'ultimo salvataggio. Per esempio
+   `pronta-e1fc7782`. Se arriva un salvataggio nuovo, quell'etichetta non vale più.
+3. La macchina fa la prova. Se ci sono più lavori pronti, li prova insieme. Se insieme sono rossi, li prova uno per uno.
+4. Alla fine scrive un commento: `prova di unione: exit 0, albero …` vuol dire che va bene. Sotto ci sono le ultime righe.
+
+**Non unisce mai.** Unisce ancora il thread del file, che prima legge i file protetti.
+
+Se intanto `sviluppo` cambia, la macchina lo dice e rifà la prova una volta sola. Per rifarla tu: togli l'etichetta, aspetta
+dieci minuti e rimettila.
+
+| Che cosa vuoi | Riga, sulla macchina |
+| --- | --- |
+| Accendere | `tools/servizi_installa.sh installa prove` |
+| Vedere se è acceso | `tools/servizi_installa.sh stato prove` |
+| Spegnere | `tools/servizi_installa.sh togli prove` |
+
 ## Cosa non è ancora cambiato
 
 Sul Mac girano ancora i programmi vecchi: lo scambio con un richiamo di una riga è l'ordine C74, che aspetta il

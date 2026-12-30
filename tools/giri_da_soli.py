@@ -11,8 +11,8 @@ ne scavalca nessuna. A ogni giro:
 3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo;
 4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
 Non parte: con l'allarme acceso; con già 3 giri insieme; se il lavoro cambia .github/workflows; se la richiesta ha
-l'etichetta `giro-mac` (la fa il Mac); se su quel ramo sta già girando un giro. Con il main della copia indietro si parte lo
-stesso: ci pensa `giri_da_oracle` (ordine O23). Le richieste che arrivano da una copia di altri non si guardano.
+l'etichetta `giro-mac` (la fa il Mac, tools/giri_del_mac.py); se su quel ramo sta già girando un giro. Con il main della
+copia indietro si parte lo stesso: ci pensa `giri_da_oracle` (O23). Le richieste da una copia di altri non si guardano.
 
 Le prove del punto 4 girano nel recinto, una suite alla volta (`tools/load_guard.py`), nella copia `work/prove-<numero>`: il
 lavoro unito a sviluppo. Se il posto è occupato si riprova al giro dopo. Le copie restano lì: qui non si cancella niente.
@@ -53,6 +53,7 @@ from tools.verde_per_unire import BASE, COPIA, PRIVATO, NonLetto
 REGISTRO = "ai-software-house-giri.json"
 INSIEME = 3  # giri nello stesso momento, contando anche quelli del Mac (Titolare: «senza farla andare in crash»)
 ETICHETTA_MAC = "giro-mac"
+MACCHINA = "sulla macchina Oracle"
 CONTROLLI = ".github/workflows/"
 PRIMA_DI_LEGGERE = 30 * 60  # secondi: un giro ne dura 20-25
 TROPPO = 3 * 3600  # dopo tre ore senza fine lo si dice, e basta
@@ -87,11 +88,21 @@ class Giro:
     lancia: Callable = controlli_pubblici.per_ramo
     allarme: Callable = giri_da_oracle.sorveglia
     casa: Path = verde_per_unire.CASA
+    mac: bool = False  # O27: gli stessi passi, fatti dal Mac per le richieste con ETICHETTA_MAC
+    prova: Callable | None = None  # che cosa si prova qui dopo un verde; None: SOLO_QUI
     dette: list[str] = field(default_factory=list)
     guai: bool = False
 
     def __post_init__(self) -> None:
         self.voci: dict[str, dict[str, Any]] = leggi_json(self.registro)
+
+    @property
+    def di_chi(self) -> str:
+        return "del Mac" if self.mac else "della macchina Oracle"
+
+    @property
+    def dove(self) -> str:
+        return "sul Mac" if self.mac else MACCHINA
 
     def salva(self) -> None:
         scrivi_json(self.registro, self.voci)
@@ -145,14 +156,14 @@ def _commit_mandato(ramo: str, esegui: Callable) -> str:
 
 # --- 1. leggere e scrivere ----------------------------------------------------------------------------------------
 
-def _scrivi_commento(numero: int, voce: dict[str, Any], esegui: Callable) -> None:
+def _scrivi_commento(numero: int, voce: dict[str, Any], esegui: Callable, dove: str = MACCHINA) -> None:
     """Un commento solo per salvataggio e per esito: se c'è già (il registro può perdersi) non se ne scrive un altro."""
     segno = f"<!-- giri-da-soli {voce['sha']} {voce['esito']} -->"
     percorso = f"repos/{PRIVATO}/issues/{numero}/comments"
     if any(segno in str(gia.get("body")) for gia in esito_giro._elenco(esegui, f"{percorso}?per_page=100")):
         return
     testo = (f"{segno}\n{voce['testo']}\n\n_Salvataggio {voce['sha'][:8]}, unito a {BASE} di quel momento. "
-             "Scritto da un programmino sulla macchina Oracle, senza Claude._")
+             f"Scritto da un programmino {dove}, senza Claude._")
     try:
         fatto = esegui(["gh", "api", "-X", "POST", percorso, "--input", "-"], input=json.dumps({"body": testo}),
                        capture_output=True, text=True, timeout=verde_per_unire.ATTESA_GH, check=False)
@@ -195,7 +206,7 @@ def leggi_e_scrivi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int |
         try:
             _leggi_una(giro, numero, voce)
             if voce.get("scritto") is False:
-                _scrivi_commento(numero, voce, giro.esegui)
+                _scrivi_commento(numero, voce, giro.esegui, giro.dove)
                 voce["scritto"] = True
         except NonLetto as errore:
             giro.di(f"{numero}: {errore}. Riprovo al prossimo giro.", guaio=True)
@@ -283,15 +294,15 @@ def usa_i_verdi(giro: Giro, richieste: dict[int, dict[str, Any]]) -> None:
 
 # --- 3. lanciare --------------------------------------------------------------------------------------------------
 
-def perche_no(numero: int, scheda: dict[str, Any], occupati: set[str], esegui: Callable) -> str | None:
-    """Il motivo per cui questa richiesta non si lancia adesso; None se si può."""
-    if ETICHETTA_MAC in scheda["etichette"]:
+def perche_no(numero: int, scheda: dict[str, Any], occupati: set[str], esegui: Callable, mac: bool = False) -> str | None:
+    """Il motivo per cui questa richiesta non si lancia adesso; None se si può. Il Mac può anche ciò che Oracle lascia a lui."""
+    if not mac and ETICHETTA_MAC in scheda["etichette"]:
         return "ha l'etichetta giro-mac, la fa il Mac"
     if controlli_pubblici.ramo_copia(scheda["ramo"]) in occupati:
         return "su questo ramo sta già girando un giro"
     if len(occupati) >= INSIEME:
         return f"ci sono già {len(occupati)} giri insieme, aspetta"
-    if cambia_i_controlli(numero, esegui):
+    if not mac and cambia_i_controlli(numero, esegui):
         return "cambia i controlli di GitHub, il suo giro lo fa solo il Mac"
     return None
 
@@ -358,7 +369,7 @@ def lancia(giro: Giro, richieste: dict[int, dict[str, Any]]) -> None:
                                         if giro.adesso - voce.get("lanciato", 0) < APPENA_PARTITO}
     for numero in nuove:
         try:
-            if motivo := perche_no(numero, richieste[numero], occupati, giro.esegui):
+            if motivo := perche_no(numero, richieste[numero], occupati, giro.esegui, giro.mac):
                 giro.di(f"{numero}: non lancio, {motivo}.")
             elif _lancia_una(giro, numero, richieste[numero]):
                 occupati.add(controlli_pubblici.ramo_copia(richieste[numero]["ramo"]))
@@ -398,24 +409,31 @@ def _saltate(uscita: str) -> set[str]:
     return saltate
 
 
+def righe_rosse(uscita: str) -> list[str]:
+    rosse = esito_giro.rosse_nel_registro(uscita) or ["non si capisce quale: guarda il registro sulla macchina"]
+    return ["", "Rosse:", *(f"- {voce}" for voce in rosse[:esito_giro.MASSIMO])]
+
+
 def _racconta(uscita: str, verdi: bool, link: str) -> str:
     saltate = _saltate(uscita)
     righe = [f"**Prove della macchina Oracle: {'verdi' if verdi else 'rosse'}.** Sono quelle che GitHub non può fare.", ""]
     righe += [f"- {'saltata anche qui' if nome in saltate else 'fatta'}: {frase}" for nome, frase in SOLO_QUI.items()]
     if not verdi:
-        rosse = esito_giro.rosse_nel_registro(uscita) or ["non si capisce quale: guarda il registro sulla macchina"]
-        righe += ["", "Rosse:", *(f"- {voce}" for voce in rosse[:esito_giro.MASSIMO])]
+        righe += righe_rosse(uscita)
     return "\n".join([*righe, "", f"Tutte le altre prove le ho saltate: sono già verdi su GitHub ({link})."])
 
 
-def _prova_qui(giro: Giro, numero: int, voce: dict[str, Any]) -> str:
-    """Lancia solo SOLO_QUI, nel recinto, e dà il testo per la richiesta."""
-    cartella = _copia_unita(giro.casa, numero, voce)
-    with recinto.chiuso([sys.executable, "-m", "unittest", "-v", *SOLO_QUI], cartella) as dentro:
-        fatto = subprocess.run(dentro.argv, cwd=cartella, env=ambiente_pulito.ambiente(dentro.casa_finta), check=False,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=LIMITE_PROVE)
-    giro.di(f"{numero}: prove della macchina {'verdi' if fatto.returncode == 0 else 'rosse'}.", guaio=fatto.returncode != 0)
-    return _racconta(fatto.stdout, fatto.returncode == 0, voce["link"])
+def nel_recinto(cartella: Path, moduli: list[str], limite: int = LIMITE_PROVE) -> subprocess.CompletedProcess[str]:
+    """Quelle prove, chiuse nel recinto, con l'ambiente pulito e senza chiavi."""
+    with recinto.chiuso([sys.executable, "-m", "unittest", "-v", *moduli], cartella) as dentro:
+        return subprocess.run(dentro.argv, cwd=cartella, env=ambiente_pulito.ambiente(dentro.casa_finta), check=False,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=limite)
+
+
+def _prova_qui(giro: Giro, numero: int, voce: dict[str, Any]) -> tuple[bool, str]:
+    """Lancia solo SOLO_QUI: vero se sono verdi, e il testo per la richiesta."""
+    fatto = nel_recinto(_copia_unita(giro.casa, numero, voce), list(SOLO_QUI))
+    return fatto.returncode == 0, _racconta(fatto.stdout, fatto.returncode == 0, voce["link"])
 
 
 def _prove_di_una(giro: Giro, numero: int, voce: dict[str, Any]) -> None:
@@ -423,15 +441,17 @@ def _prove_di_una(giro: Giro, numero: int, voce: dict[str, Any]) -> None:
     prove = voce.setdefault("prove", {"tentativi": 0})
     try:
         if "testo" not in prove:
-            prove["testo"] = _prova_qui(giro, numero, voce)
+            verdi, prove["testo"] = (giro.prova or _prova_qui)(giro, numero, voce)
+            giro.di(f"{numero}: prove {giro.di_chi} {'verdi' if verdi else 'rosse'}.", guaio=not verdi)
     except (NonLetto, recinto.RecintoMancante, OSError, ValueError, subprocess.SubprocessError) as errore:
         prove["tentativi"] += 1
-        giro.di(f"{numero}: prove della macchina non eseguite: {errore}", guaio=True)
+        giro.di(f"{numero}: prove {giro.di_chi} non eseguite: {errore}", guaio=True)
         if prove["tentativi"] < TENTATIVI:
             return
-        prove["testo"] = f"**Prove della macchina Oracle: non eseguite.** {esito_giro.pulita(errore, 400)}"
+        prove["testo"] = f"**Prove {giro.di_chi}: non eseguite.** {esito_giro.pulita(errore, 400)}"
     try:
-        _scrivi_commento(numero, {"sha": voce["sha"], "esito": "prove", "testo": prove["testo"]}, giro.esegui)
+        _scrivi_commento(numero, {"sha": voce["sha"], "esito": "prove-mac" if giro.mac else "prove", "testo": prove["testo"]},
+                         giro.esegui, giro.dove)
         prove["scritto"] = True
     except NonLetto as errore:
         giro.di(f"{numero}: {errore}. Riprovo al prossimo giro.", guaio=True)
@@ -444,11 +464,11 @@ def prove_qui(giro: Giro, solo: int | None = None) -> None:
             continue
         posto = load_guard._try_take("suite")  # senza aspettare: una prova lunga di altri non deve fermare i giri
         if posto is None:
-            giro.di(f"{chiave}: un'altra suite sta girando, le prove della macchina aspettano il prossimo giro.")
+            giro.di(f"{chiave}: un'altra suite sta girando, le prove {giro.di_chi} aspettano il prossimo giro.")
             return
         try:
             if motivo := load_guard.busy_reason():
-                giro.di(f"{chiave}: le prove della macchina aspettano, {motivo}.")
+                giro.di(f"{chiave}: le prove {giro.di_chi} aspettano, {motivo}.")
                 return
             _prove_di_una(giro, int(chiave), voce)
         finally:
@@ -459,7 +479,10 @@ def prove_qui(giro: Giro, solo: int | None = None) -> None:
 # --- riga di comando ----------------------------------------------------------------------------------------------
 
 def un_giro(giro: Giro, solo: int | None = None) -> None:
-    richieste = aperte(giro.esegui, solo)
+    passi(giro, aperte(giro.esegui, solo), solo)
+
+
+def passi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int | None = None) -> None:
     leggi_e_scrivi(giro, richieste, solo)
     usa_i_verdi(giro, richieste)
     lancia(giro, richieste)
@@ -475,17 +498,24 @@ def _numero(argv: list[str]) -> int | None:
     raise ValueError
 
 
-def main(argv: list[str] | None = None, registri: Path | None = None) -> int:
+def _su_oracle(registro: Path, solo: int | None) -> Giro:
+    with aiutante_richieste.collegato() as esegui:
+        giro = Giro(esegui, registro, time.time())
+        un_giro(giro, solo)
+        return giro
+
+
+def dal_comando(argv: list[str] | None, registro: Path, fermo: str | None, fai: Callable[[Path, int | None], Giro], uso: str | None) -> int:
+    """Un giro alla volta su questo computer, con le frasi nel registro. `fermo`: perché qui non deve partire."""
     try:
         solo = _numero(sys.argv[1:] if argv is None else argv)
     except ValueError:
-        print(__doc__, file=sys.stderr)
+        print(uso, file=sys.stderr)
         return 2
     ora = time.strftime("%Y-%m-%d %H:%M:%S")
-    if not giri_da_oracle.pronto():
-        print(f"{ora} NON FATTO: i giri da soli partono solo dalla macchina Oracle, con l'aiutante dei giri al suo posto.")
+    if fermo:
+        print(f"{ora} NON FATTO: {fermo}.")
         return 1
-    registro = (registri or sistema.cartella_registri()) / REGISTRO
     with open(registro.with_suffix(".blocco"), "w", encoding="utf-8") as blocco:
         try:
             fcntl.flock(blocco, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -493,15 +523,18 @@ def main(argv: list[str] | None = None, registri: Path | None = None) -> int:
             print(f"{ora} Un altro giro è già in corso.")
             return 0
         try:
-            with aiutante_richieste.collegato() as esegui:
-                giro = Giro(esegui, registro, time.time())
-                un_giro(giro, solo)
+            giro = fai(registro, solo)
         except (giri_da_oracle.NonPronto, NonLetto) as errore:
             print(f"{ora} NON FATTO: {errore}.")
             return 1
     for riga in giro.dette or ["Niente da fare."]:
         print(f"{ora} {riga}")
     return 1 if giro.guai else 0
+
+
+def main(argv: list[str] | None = None, registri: Path | None = None) -> int:
+    fermo = None if giri_da_oracle.pronto() else "i giri da soli partono solo dalla macchina Oracle, con l'aiutante dei giri al suo posto"
+    return dal_comando(argv, (registri or sistema.cartella_registri()) / REGISTRO, fermo, _su_oracle, __doc__)
 
 
 if __name__ == "__main__":
