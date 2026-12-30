@@ -39,6 +39,8 @@ SALVATAGGIO = "b" * 40
 RAMO = "refs/heads/casa/claude-x"
 _VERA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = _VERA.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+LANCIA_GIT = gdo.workspace.lancia_git
+CHIAVE_FINTA = "aiutante.finta"  # nel recinto del Mac un file .pem non si legge, nemmeno se è finto
 
 
 def fagotto(**cambi) -> str:
@@ -98,12 +100,14 @@ class GitHubFinto:
 
 
 class Cartella(unittest.TestCase):
+    chiave = CHIAVE_FINTA
+
     def setUp(self):
         temporanea = tempfile.TemporaryDirectory()
         self.addCleanup(temporanea.cleanup)
         self.cartella = Path(temporanea.name).resolve() / "portiere"
         self.github = GitHubFinto()
-        for toppa in (mock.patch.object(gdo.sistema, "nome", return_value="linux"),
+        for toppa in (mock.patch.object(gdo.sistema, "nome", return_value="linux"), mock.patch.object(gdo, "CHIAVE", self.chiave),
                       mock.patch.object(gdo.Aiutante.__init__, "__defaults__", (lambda *a, **k: self.github(*a, **k),))):
             toppa.start()
             self.addCleanup(toppa.stop)
@@ -289,11 +293,19 @@ class AllarmeTest(Cartella):
         self.assertIsNone(gdo.sorveglia(self.cartella))  # senza chiave non c'è niente da sorvegliare
 
 
+class CasaConChiaveFinta(type(Path())):
+    """La cartella personale: chi cerca la chiave scaricata col nome vero (.pem) trova il foglio finto, che nel recinto si legge."""
+
+    def glob(self, modello):
+        assert modello == "*.private-key.pem"
+        return super().glob("*.private-key.finta")
+
+
 class FagottoTest(Cartella):
     def test_dal_mac_alla_macchina(self):
         elenchi = {"parole-private.txt": "Parolafinta\tUtente\nretefinta\trete", "privati.txt": "Segretissimo", "ammessi.txt": "abc"}
         valori = {VERA: "valore-del-env", "corta-123": "valore-del-env", "computer-di-mario": "dato-del-mac"}
-        casa = self.cartella / "utente"
+        casa = CasaConChiaveFinta(self.cartella / "utente")
         (casa / "Downloads").mkdir(parents=True)
         terminale = mock.Mock(isatty=lambda: False)
         detti: list[str] = []
@@ -305,7 +317,7 @@ class FagottoTest(Cartella):
             self.assertEqual((codice, detto), (1, ""))
             self.assertIn("Generate a private key", errori)  # l'errore resta sul Mac, non va alla macchina
             regola.assert_not_called()
-            (casa / "Downloads" / "aiutante.private-key.pem").write_text(PEM, encoding="utf-8")
+            (casa / "Downloads" / "aiutante.private-key.finta").write_text(PEM, encoding="utf-8")
             codice, testo, errori = self.lancia("prepara", ingresso="123\n")
             self.assertEqual(self.lancia("prepara", ingresso="boh\n")[0], 1)
         self.assertEqual(codice, 0)
@@ -364,12 +376,22 @@ class FagottoTest(Cartella):
             gdo.chiudi_i_rami(lambda *_, **__: SimpleNamespace(returncode=1, stdout="must be unique", stderr="HTTP 422"))
 
 
+def git_nel_recinto(dove, *parole, **scelte):
+    """`lancia_git` vero. Nel recinto sopra le cartelle provvisorie c'è un `.git` finto, e `init` si fermerebbe lì: il deposito nasce prima."""
+    if parole[0] == "init":
+        subprocess.run(["git", "init", "-q", str(dove)], check=True, capture_output=True, timeout=120)
+    return LANCIA_GIT(dove, *parole, **scelte)
+
+
 class BancoOracle(Banco):
     """Il giro intero, con git vero: `Banco` è quello delle prove del portiere."""
 
     def setUp(self):
         super().setUp()
         self.github = GitHubFinto()
+        for toppa in (mock.patch.object(gdo, "CHIAVE", CHIAVE_FINTA), mock.patch.object(gdo.workspace, "lancia_git", git_nel_recinto)):
+            toppa.start()
+            self.addCleanup(toppa.stop)
         gdo.ricevi(fagotto(chiave=PEM), self.casa, self.github)
         self.ambienti = []
         finto = giro.esegui
@@ -704,7 +726,8 @@ class PortiereTest(unittest.TestCase):
             foglio.write_text('[credential "https://github.com"]\n\thelper = "!echo password=vecchia #"\n', encoding="utf-8")
             (Path(d) / "gh").write_text('#!/bin/sh\necho "password=$GH_TOKEN"\n', encoding="utf-8")
             (Path(d) / "gh").chmod(0o755)
-            base = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "HOME": d, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c", "GIT_CONFIG_GLOBAL": str(foglio), "GIT_TERMINAL_PROMPT": "0"}
+            base = {"PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "HOME": d, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b", "GIT_CONFIG_VALUE_0": "c", "GIT_CONFIG_GLOBAL": str(foglio), "GIT_TERMINAL_PROMPT": "0",
+                    "GIT_CEILING_DIRECTORIES": str(Path(d).resolve().parent)}  # nel recinto sopra c'è un `.git` finto
             visto = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\nusername=x\n\n", text=True,
                                    capture_output=True, env=gdo.Portiere(PERMESSO, None, None)._con_il_permesso(base), cwd=d, check=False)
         self.assertIn(f"password={PERMESSO}", visto.stdout, visto.stderr)
@@ -785,6 +808,7 @@ class ControlliPubbliciTest(Cartella):
 
 class ChiaviLontaneTest(Cartella):
     """Lo specchio non le manda e non le tocca; se finiscono altrove qualcuno le vede."""
+    chiave = gdo.CHIAVE  # qui conta il nome vero
 
     def test_lo_specchio_non_le_manda_e_non_le_riceve(self):
         utente = self.cartella / "utente"
