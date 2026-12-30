@@ -113,7 +113,7 @@ def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subproce
         return f"{sha[:8]} già controllato e avvisato"
     motivo = controlla(sha)
     fermo = FERMO_DA.search(motivo or "")
-    bloccato = fermo is not None and int(fermo[1]) >= GIRI_FERMO
+    bloccato = fermo if fermo and int(fermo[1]) >= GIRI_FERMO else None
     if not bloccato:
         (CARTELLA / "fermo").unlink(missing_ok=True)  # il portiere non è fermo (o ha ricominciato a contare)
         if isinstance(motivo, Attesa):
@@ -122,7 +122,7 @@ def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subproce
         segna_ultimo(sha)
         return f"{sha[:8]} già pubblicato in main, non avviso"
     if bloccato:
-        return portiere_fermo(sha, motivo, int(fermo[1]), fermo[2], avvisa)
+        return portiere_fermo(sha, motivo, int(bloccato[1]), bloccato[2], avvisa)
     if motivo is None:
         avvisa("Sviluppo verde", f"{sha[:8]}: copertura e Sonar a posto, si può promuovere")
     else:
