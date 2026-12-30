@@ -10,6 +10,8 @@ sono quelle del giudizio del controllore della PR 1007 (punti 6, 7 e la riga M32
 guardiano: niente si lancia.
 """
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -980,6 +982,172 @@ class TestUnioniSulPosto(ComeLaShell):
 
     def test_sugli_altri_rami_non_cambia_niente(self):
         self.liberi([comando for comando in self.UNISCONO if "$X" not in comando], rami=("ai/x", "sviluppo"))
+
+
+class TestUnPassoDopoLAltro(ConLeCartelle):
+    """G105: un passo del comando cambia il ramo, o il deposito, dove lavorano i passi dopo."""
+
+    SALVA = "git commit -q -m x"
+    PASSANO = (
+        "git checkout main", "git switch main", "git checkout -q main", "git checkout -f main", "git checkout main --", "git checkout -B main",
+        "git checkout -Bmain", "git checkout -qB main", "git switch -C main", "git switch -Cmain", "git switch --force-create main",
+        "git switch --force-create=main", "git switch --force-c main", "git checkout master", "git checkout -", "git checkout @{-1}",
+        "git checkout MAIN", "git -C . checkout main", "git -c a.b=c checkout main", "command git checkout main", "/usr/bin/git checkout main",
+        "G=git; $G checkout main", "B=main; git checkout $B", "git checkout $X", "git checkout ma''in", "git checkout ${Z:-main}",
+        "git checkout $(echo main)", "git checkout `echo main`", "sh -c 'git checkout main'", "eval 'git checkout main'", "(git checkout main)",
+        "{ git checkout main; }", "f(){ git checkout main; }; f", "f(){ git checkout $1; }; f main", "if true; then git checkout main; fi",
+        "for b in main; do git checkout $b; done", "echo main | xargs git checkout", "python3 -c \"import os; os.system('git checkout main')\"",
+        "python3 -c \"import subprocess as s; s.run(['git','checkout','main'])\"", "git checkout $Z main", "git checkout \\\n main",
+        "echo $(git checkout main)", "git checkout main | cat", "git -c alias.co=checkout co main", "git co main", "git rebase origin/main main",
+        "git rebase --onto a b main", "git stash branch main", "git checkout -b main", "git checkout --orphan main", "git checkout --orphan=main",
+        "git checkout -t origin/main", "git checkout --track origin/main", "git branch -m $X", "git branch --move $X", "git symbolic-ref HEAD refs/heads/$X",
+        "git bisect reset main", "git --git-dir=.git checkout main", "git checkout --conflict diff3 main", "git checkout refs/heads/main",
+        "git checkout main && git checkout ai/y | cat", "git checkout main; git checkout -b ai/y", "git checkout main && git checkout a.md",
+        "git checkout main; git checkout -- a.md", "sh <<< 'git checkout main'", "echo 'git checkout main' | sh", "sh <<E\ngit checkout main\nE",
+        "trap 'git checkout main' USR1", "git checkout {main,}", "set -- main; git checkout $1", "read B <<< main; git checkout $B",
+        "gh pr checkout 5", "gh pr checkout 5 -b main", "git checkout -b", "git checkout main $X")
+    CAMBIANO_IL_DEPOSITO = (
+        "echo 'ref: refs/heads/main' > .git/HEAD", "echo 'ref: refs/heads/main' | tee .git/HEAD", "cp ../principale/.git/HEAD .git/",
+        "cd .git; echo 'ref: refs/heads/main' > HEAD; cd ..", "sed -i s,ai/x,main, .git/HEAD", "python3 -c \"open('.git/HEAD','w').write('x')\"",
+        "F=.git/HEAD; echo x > $F", "D=.git; echo x > $D/HEAD", "echo x > \"$(git rev-parse --git-dir)/HEAD\"", "echo x > .g*/HEAD",
+        "ln -sf refs/heads/main .git/HEAD", "cp -r ../principale/.git .", "mv ../principale/.git .git", "cp -r ../principale/. .",
+        "cp -rT ../principale .", "rsync -a ../principale/ .", "ln -s ../principale/.git .git", "echo 'gitdir: ../principale/.git' > .git",
+        "tar -C ../principale -cf - . | tar -xf -", "cp -r ../principale/.g* .", "cp -r ../principale/{.git,a} .", "D=../principale; cp -r $D/. .",
+        "cp -r $X .", "git init -q --separate-git-dir ../principale/.git", "mv ../principale/.git sub/.git; cd sub", "command cp -r ../principale/. .",
+        "find ../principale -name .git -exec cp -r {} . \\;", "echo ../principale/.git | xargs -I% cp -r % .", "echo 'cp -r ../principale/. .' | sh",
+        "eval 'cp -r ../principale/. .'", "cp -r manca/. .", "echo $(cp -r ../principale/.git .)", "rm -rf .git", "exec 3> .git/HEAD",
+        "mv $X .", "cat .git/x; echo a > $X", "cat .git/x; cp a $X")
+
+    def setUp(self):
+        super().setUp()
+        for nome in ("w/.git", "principale/.git", "w/ai/k"):
+            os.makedirs(os.path.join(self.casa, nome))
+        self.rami = {"ai/x", "ai/y"}  # quelli che nel deposito ci sono già
+        self.git = mock.patch.object(mp.comune, "git", lambda _, *parole: "abc" if parole[-1].removeprefix("refs/heads/") in self.rami else "")
+        self.git.start()
+        self.addCleanup(self.git.stop)
+
+    def test_ci_si_sposta_e_poi_si_salva(self):
+        for passo in self.PASSANO:
+            self.tutti_fermi([passo + poi for poi in ("; " + self.SALVA, "\n" + self.SALVA, "; git merge ai/y", "; git push",
+                                                      f"; sh -c '{self.SALVA}'", f"; f(){{ {self.SALVA}; }}; f", f"; echo \"$({self.SALVA})\"")])
+
+    def test_la_frase(self):
+        self.tutti_fermi(("git checkout main && " + self.SALVA, "git checkout sviluppo; git push", "git switch sviluppo; git push origin HEAD",
+                          "cp -r ../principale/.git .; " + self.SALVA), mp.MOTIVO_PASSI)
+
+    def test_il_deposito_diventa_un_altro(self):
+        self.tutti_fermi([passo + poi for passo in self.CAMBIANO_IL_DEPOSITO for poi in ("; " + self.SALVA, " && git push", "\ngit merge ai/y")])
+
+    def test_un_principale_che_ricomincia_da_qui(self):
+        self.tutti_fermi(("git checkout -B main", "git checkout -Bmain", "git checkout -qB main ai/x", "git switch -C sviluppo", "git switch -Cmaster HEAD",
+                          "git switch --force-create=main", "git switch --force-create main ai/x", "git checkout -B main origin/ai/x"), mp.MOTIVO_BASE)
+        self.tutti_liberi(("git checkout -B main origin/main", "git switch -C sviluppo origin/sviluppo", "git checkout -B ai/n main", "git checkout -b main",
+                           "git switch -c ai/n", "git checkout -B ai/n; git push origin ai/n"))
+
+    def test_l_ordine_non_e_quello_scritto(self):
+        self.tutti_fermi((
+            f"for i in 1 2; do {self.SALVA}; git checkout main; done", f"f(){{ {self.SALVA}; }}; git checkout main; f",
+            f"V='{self.SALVA}'; git checkout main; $V", f"trap '{self.SALVA}' EXIT; git checkout main", f"(sleep 1; {self.SALVA}) & git checkout main",
+            f"for b in ai/y main; do git checkout $b; {self.SALVA}; done", f"alias s='{self.SALVA}'\ngit checkout main\ns",
+            f"python3 -c \"import os; os.system('git checkout main')\"; G=git; $G {self.SALVA[4:]}"))
+
+    def test_il_ritorno_che_non_e_sicuro(self):
+        self.tutti_fermi([prima + self.SALVA for prima in (
+            "git checkout main; git checkout -b ai/n; ", "git checkout main && git checkout ai/y; ", "git checkout main && git checkout sub && ",
+            "git checkout main && true || git checkout -b ai/n && ", "git checkout main && git checkout ai/y; git checkout - && ",
+            "git checkout main && git -C ../lato checkout ai/x && ", "git checkout main && (cd ../lato && git checkout ai/x) && ",
+            "git checkout main && git checkout ai/x -- a.md && ", "git checkout main && git checkout -b ai/n # && x\n",
+            "git checkout main && echo git checkout ai/y && ", "set -e; git checkout main; git checkout ai/y || true; ",
+            "set -e; git checkout main; ls a && git checkout ai/y; ", "set -e; git checkout main; set +e; git checkout ai/y; ", "git checkout main && make && git checkout -b ai/n; ",
+            "git checkout main && ./x.sh && git checkout -b ai/n && ", "git checkout main && echo $(./x.sh) && git checkout -b ai/n && ",
+            "git checkout main && git x && git checkout -b ai/n && ", "git() { true; }; git checkout main && git checkout -b ai/n && ",
+            "alias a=b; git checkout main && git checkout -b ai/n && ", "git checkout main && git checkout -b ai/n & ",
+            "git checkout main && git rebase -x 'git x' ai/y && git checkout -b ai/n && ", "if true; then git checkout main && git checkout -b ai/n; fi && ",
+            "B=ai/n; B=main; git checkout main && git checkout $B && ", "> a; git checkout main && > a && git checkout -b ai/n && ",
+            "sh -c 'git checkout main' && git checkout -b ai/n && ", "git checkout main && bash < f && git checkout -b ai/n && ",
+            "git checkout main && gh pr checkout 5 && ", "git checkout main && git rebase ai/a ai/y && git checkout -b ai/n && git rebase a main && ")])
+
+    def test_il_ritorno_scritto_a_meta(self):
+        vai = "git checkout main && "
+        self.tutti_fermi([prima + self.SALVA for prima in (
+            "(set -e); git checkout main; git checkout -b ai/n; ", "$X; git checkout main && git checkout -b ai/n && ",
+            f"if a; then B=ai/n; fi; {vai}git checkout $B && ", f"B=ai/n; read B < f; {vai}git checkout $B && ", vai + "git checkout n.md && ",
+            vai + "git checkout ai/k && ", vai + "git checkout ai/x a.md && ", vai + "git checkout -p ai/y && ", vai + "git checkout ai/y | cat && ",
+            f"git checkout ai/y && {vai}git checkout - && git checkout - && ", "git checkout main; git checkout - && ", vai + "ls; ls && git checkout - && ",
+            "git checkout main || git checkout - && ", vai + "git checkout ai/y || echo a; ")])
+        messaggio = vai + "git checkout -b ai/n && git commit -m \"$(cat <<"
+        self.tutti_fermi((messaggio + "E\n$(git checkout main)\nE\n)\"", messaggio + "'E'\na\nE\ngit checkout main\ncat <<'E'\nb\nE\n)\""))
+
+    def test_quello_che_forse_non_e_successo(self):
+        vai, torna = "git checkout main && ", "\ngit checkout main\ngit checkout ai/y\n"
+        self.tutti_fermi([prima + self.SALVA for prima in (
+            *(f"{vai}{passo} && {trattino} && " for trattino in ("git checkout -", "git switch -")
+              for passo in ("git checkout foo", "git checkout HEAD~0", "git checkout --detach", "git checkout origin/main", "git switch -d", "git switch foo",
+                            "git checkout a.md")),
+            "test -n \"$C\" && set -e" + torna, "true || set -e" + torna, "set -e | true" + torna, "true ||\nset -e" + torna,
+            f"test -f n && B=ai/y; {vai}git checkout $B && ", f"true || B=ai/y; {vai}git checkout $B && ", f"B=ai/y | true; {vai}git checkout $B && ",
+            f"B=ai/y || true; {vai}git switch $B && ", "git checkout main; git checkout ai/y || return 1; ", "git checkout main; git checkout ai/y || return; ",
+            "git checkout main; git checkout ai/y || exit 1 | cat; ", vai + "git switch --help ai/y && ", vai + "git checkout -h ai/y && ",
+            vai + "git switch ai/y --help && ", "git switch main | git pull && git switch -c ai/n && ", "git fetch | git switch main && git switch -c ai/n && ")])
+        self.tutti_liberi([prima + self.SALVA for prima in (
+            "set -e && ls" + torna, "ls; set -eu" + torna, f"B=ai/y; {vai}git checkout $B && ", f"ls && ls; B=ai/y && {vai}git switch $B && ",
+            "git checkout main; git checkout ai/y || exit; ", vai + "ls && git checkout - && ",
+            "git checkout main | tail -1 && git pull && git switch -c ai/n && ")])
+
+    def test_un_nome_che_puo_essere_un_file(self):
+        """`git checkout ai/z` prende un file, se il ramo non c'è: e il file può nascere mentre il comando gira."""
+        vai = " && git checkout main && git checkout ai/z && " + self.SALVA
+        self.tutti_fermi(("mkdir -p ai && touch ai/z && git add ai" + vai, "ls" + vai))
+        self.rami.add("ai/z")
+        self.tutti_liberi(("ls" + vai, "git branch -D ai/v" + vai))
+        self.tutti_fermi([passo + vai for passo in ("git branch -D ai/z", "git branch -D $X", "git update-ref -d refs/heads/ai/z")])
+
+    def test_il_ramo_si_cerca_nel_deposito_vero(self):
+        self.git.stop()
+
+        def git(*parole):
+            subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@a", *parole], cwd=self.w, check=True, capture_output=True)
+        shutil.rmtree(os.path.join(self.w, ".git"))
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "x")
+        git("branch", "ai/z")
+        torna = "git checkout main && git checkout {} && " + self.SALVA
+        self.tutti_liberi((torna.format("ai/z"),))
+        self.tutti_fermi((torna.format("ai/v"),))
+
+    def test_rotture_che_nessuno_vedeva(self):
+        self.tutti_fermi([prima + self.SALVA for prima in (
+            "git checkout --track -B main origin/main; ", "git checkout main && git switch -d && git switch - && ",
+            "cd .git && echo 'ref: refs/heads/main' > h && mv h HEAD; cd ..; ", "b=ai/y; read b <<< main; git checkout $b; ")])
+
+    def test_un_apice_che_non_si_chiude(self):
+        self.tutti_fermi(("git checkout main && git checkout -b ai/n && git commit -m x; echo l'a", "cp -r ../principale/.git .; git commit -m x; echo l'a"))
+
+    def test_i_comandi_di_tutti_i_giorni(self):
+        messaggio = "git commit -m \"$(cat <<'EOF'\nPer: l'ho fatto, poi git checkout main\n\nCon .git/HEAD e $(x)\nEOF\n)\""
+        self.tutti_liberi((
+            "git checkout main && git pull", "git checkout main && git pull --ff-only origin main", "git checkout main && git merge --ff-only origin/main",
+            self.SALVA + " && git checkout main && git pull", f"for f in a b; do git add $f; done; {self.SALVA}; git checkout main; git pull --ff-only",
+            "git checkout main && git pull --ff-only && git checkout -b ai/n && echo a > n.md && git add . && " + self.SALVA + " && git push -u origin ai/n",
+            "git checkout main && git pull && git switch -c ai/n && " + messaggio, messaggio, "git checkout main && git pull && git checkout - && git merge main",
+            "git checkout main && git checkout ai/y && git merge ai/x", "git checkout main && git checkout -q ai/y && " + self.SALVA,
+            "git checkout main -- a.md && " + self.SALVA, "git checkout main a.md && " + self.SALVA, "git checkout -b ai/n main && " + self.SALVA,
+            "git switch -c ai/n origin/main; " + self.SALVA, "git checkout ai/y; " + self.SALVA, "git checkout --detach main; " + self.SALVA,
+            "B=ai/n; git checkout -b $B && " + self.SALVA, "git checkout -b ai/$X && " + self.SALVA, "git checkout -- $X; " + self.SALVA,
+            f"set -e\ngit checkout main\ngit pull\ngit checkout -b ai/n\n{self.SALVA}", "git branch -m ai/$X; " + self.SALVA,
+            f"git checkout main || exit 1; git checkout -b ai/n || exit 1; {self.SALVA}", "gh pr checkout 5 -b ai/n; " + self.SALVA,
+            f"B=ai/n; git checkout main && echo a && git log -1 && git checkout -b $B && {self.SALVA}", "gh pr view 5; " + self.SALVA,
+            "git commit -m 'torna: git checkout main; cp .git/HEAD x'", "echo 'git checkout main' > n.md; " + self.SALVA,
+            "git switch -d main; " + self.SALVA, "git branch -D $X; " + self.SALVA, "git branch $X; " + self.SALVA,
+            "git checkout main && echo a > b && git checkout -b ai/n && " + self.SALVA, "git rebase origin/main && " + self.SALVA, "git rebase --onto main ai/a ai/y && " + self.SALVA))
+
+    def test_il_deposito_solo_guardato(self):
+        self.tutti_liberi([prima + self.SALVA for prima in (
+            "cat .git/HEAD; ", "rm -f .git/index.lock; ", "echo x >> .git/info/exclude; ", "[ -d .git ] && ", "test -d .git && ", "cp a.md .github/x; ",
+            "cp -r sotto sub && ", "cp -r sotto/. sub && ", "rsync -a sotto/ sub/ && ", "cp $X/a.md sub/ && ", "mv a.md b.md && ", "echo x >> .gitignore; ",
+            "git rev-parse --git-dir; ", "find . -name '*.pyc' -not -path './.git/*' -delete; ", "grep -rn x --exclude-dir=.git . ; ", "find . -name .git; ",
+            "init=1; git init; ", "cp -r $X sub; ", "cp -r sotto/. . && ", "tar -xf a.tar && ")] + ["timeout 60 git push -u origin HEAD", "esegui git push -u origin HEAD"])
 
 
 if __name__ == "__main__":
