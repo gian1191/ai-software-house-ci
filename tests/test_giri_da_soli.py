@@ -1,7 +1,9 @@
 """O24: la macchina Oracle lancia da sola i giri pubblici, si ferma quando deve e scrive un commento solo."""
 import contextlib
 import fcntl
+import importlib
 import io
+import re
 import runpy
 import subprocess
 import sys
@@ -33,6 +35,9 @@ class Base(unittest.TestCase):
         pulito = mock.patch.dict(controlli_pubblici._PROVATI, clear=True)
         pulito.start()
         self.addCleanup(pulito.stop)
+        self.ferme = mock.patch.object(giri_da_soli, "prove_qui")  # le prove della macchina hanno la loro classe
+        self.ferme.start()
+        self.addCleanup(self.ferme.stop)
 
     def per_ramo(self, ramo, base, attesa):
         self.lanciati.append((ramo, base, attesa))
@@ -51,6 +56,287 @@ class Base(unittest.TestCase):
         self.assertEqual(self.lanciati, [])
         self.assertIn(frase, " ".join(giro.dette))
         return giro
+
+
+class GiaVerde(Base):
+    """O25: un giro finito e verde sulla stessa punta, lanciato da altri, si usa e non si rifà."""
+
+    def setUp(self):
+        super().setUp()
+        self.github.richiesta()
+        self.stessi = mock.Mock(return_value=True)  # il confronto vero dei file ha la sua classe
+        pezzo = mock.patch.object(giri_da_soli, "_stessi_file", self.stessi)
+        pezzo.start()
+        self.addCleanup(pezzo.stop)
+
+    def test_verde_di_altri_nessun_lancio_e_un_commento(self):
+        self.github.giro(quando=INIZIO + 30)
+        for _ in range(3):
+            self.gira(dopo=MEZZORA)
+        self.assertEqual(self.lanciati, [])
+        testo, = self.github.commenti[1]
+        self.assertIn("verde della copia pubblica: sì (https://github.com/", testo)
+        self.assertIn("lanciato da altri: non l'ho rifatto", testo)
+
+    def test_vale_anche_per_il_mac_con_l_allarme_acceso_e_col_posto_pieno(self):
+        self.github.richieste[0]["labels"] = [{"name": "giro-mac"}]
+        self.allarme = lambda: "una scrittura estranea"
+        self.github.giro()
+        self.gira()
+        self.assertEqual((self.lanciati, len(self.github.commenti[1])), ([], 1))
+
+    def test_nel_dubbio_si_lancia(self):
+        casi = {
+            "rosso": lambda: self.github.giro(fine="failure"),
+            "sonar non pulito": lambda: self.github.giro(sonar=SONAR_PULITO.replace("0 New", "1 New")),
+            "vecchio": lambda: self.github.giro(quando=INIZIO - 1),
+            "verde e poi rosso": lambda: (self.github.giro(), self.github.giro(commit=ALTRO, fine="failure", quando=INIZIO + 90)),
+            "file di un'altra punta": lambda: (self.github.giro(), self.stessi.configure_mock(return_value=False)),
+            "non si legge quando è arrivato": lambda: (self.github.giro(), self.github.guasti.add("activity?")),
+            "non si leggono i file": lambda: (self.github.giro(), self.stessi.configure_mock(side_effect=giri_da_soli.NonLetto("no"))),
+        }
+        for nome, prepara in casi.items():
+            with self.subTest(nome):
+                self.github = GitHubFinto()
+                self.github.richiesta()
+                self.lanciati.clear()
+                self.stessi.configure_mock(return_value=True, side_effect=None)
+                (self.registri / "giri.json").unlink(missing_ok=True)
+                prepara()
+                giro = self.gira()
+                self.assertEqual(len(self.lanciati), 1)
+                self.assertEqual("non so se c'è già" in " ".join(giro.dette), nome.startswith("non si legg"))
+
+    def test_se_il_ramo_si_muove_mentre_si_guarda_non_si_usa(self):
+        self.github.giro()
+        vera = self.github.risposta
+        spostata = {"head": {"ref": "ai/l1-tema", "sha": ALTRO}, "base": {"ref": "sviluppo"}}
+        self.github.risposta = lambda p: spostata if p.endswith("pulls/1") else vera(p)
+        self.gira()
+        self.assertEqual(len(self.lanciati), 1)
+
+
+class ConGit(Base):
+    """Un progetto vero sul disco: `fonte` è GitHub, `casa` è la copia della macchina."""
+
+    def setUp(self):
+        super().setUp()
+        self.casa = self.registri / "casa"
+        self.fonte = self.registri / "fonte"
+        self.git(self.registri, "init", "-q", "-b", "sviluppo", str(self.fonte))
+        self.salva("uno")
+        self.git(self.registri, "clone", "-q", str(self.fonte), str(self.casa))
+        self.git(self.fonte, "checkout", "-q", "-b", "ai/l1-tema")
+
+    def git(self, cartella, *parole):
+        comando = ["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false", *parole]
+        return subprocess.run(comando, cwd=cartella, check=True, capture_output=True, text=True).stdout.strip()
+
+    def salva(self, nome, testo=None):
+        file = self.fonte / nome
+        file.parent.mkdir(exist_ok=True)
+        file.write_text(testo or nome)
+        self.git(self.fonte, "add", nome)
+        self.git(self.fonte, "commit", "-q", "-m", nome)
+        return self.git(self.fonte, "rev-parse", "HEAD")
+
+
+class StessiFile(ConGit):
+    """Il giro di altri vale solo se ha provato proprio i file di questa richiesta."""
+
+    FOGLIO = "tools/foglio.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.git(self.fonte, "checkout", "-q", "sviluppo")
+        self.salva(giri_da_soli.promuovi.MANIFESTO, "tools/\n")
+        self.salva(self.FOGLIO, "a\nb\nc\nd\ne\n")
+        self.git(self.fonte, "checkout", "-q", "-B", "ai/l1-tema")
+        self.sha = self.salva(self.FOGLIO, "a\nb\nc\nd\ne\nmio\n")
+        self.salvato = self.nella_copia()
+
+    def nella_copia(self, sviluppo="sviluppo", ramo="ai/l1-tema"):
+        """L'albero che la copia pubblica avrebbe: il ramo unito a sviluppo."""
+        albero = self.git(self.fonte, "merge-tree", "--write-tree", sviluppo, ramo)
+        righe = self.git(self.fonte, "ls-tree", "-r", albero).splitlines()
+        return {riga.partition("\t")[2]: ("100644", riga.split()[2]) for riga in righe}
+
+    def stessi(self):
+        giro = giri_da_soli.Giro(self.github, self.registri / "giri.json", self.adesso, casa=self.casa)
+        chiesta = mock.Mock(testa=self.sha, ramo="ai/l1-tema")
+        with mock.patch.object(giri_da_soli.verde_per_unire, "_albero", return_value=self.salvato), \
+             mock.patch.object(giri_da_soli.pubblico_giro, "parole_private", return_value=[]):
+            return giri_da_soli._stessi_file(giro, chiesta, COMMIT)
+
+    def test_gli_stessi(self):
+        self.assertTrue(self.stessi())
+
+    def test_anche_se_dopo_sviluppo_ha_cambiato_lo_stesso_file(self):  # la 1185 e la 1188 del 29/12
+        self.git(self.fonte, "checkout", "-q", "sviluppo")
+        self.salva(self.FOGLIO, "di un altro\na\nb\nc\nd\ne\n")
+        self.assertNotEqual(self.nella_copia(), self.salvato)
+        self.assertTrue(self.stessi())
+
+    def test_di_un_altra_punta(self):
+        self.sha = self.salva(self.FOGLIO, "a\nb\nc\nd\ne\nmio, corretto\n")
+        self.assertFalse(self.stessi())
+
+    def test_un_file_tolto_deve_mancare_anche_nella_copia(self):
+        self.git(self.fonte, "rm", "-q", self.FOGLIO)
+        self.git(self.fonte, "commit", "-q", "-m", "tolto")
+        self.sha = self.git(self.fonte, "rev-parse", "HEAD")
+        self.assertFalse(self.stessi())
+        self.salvato = self.nella_copia()
+        self.assertTrue(self.stessi())
+
+    def test_in_conflitto_con_sviluppo_o_senza_file_pubblici(self):
+        self.git(self.fonte, "checkout", "-q", "-B", "ai/l1-tema", "sviluppo")
+        self.sha = self.salva("fuori.txt")
+        self.assertFalse(self.stessi())
+        self.sha = self.salva(self.FOGLIO, "tutto mio\n")
+        self.git(self.fonte, "checkout", "-q", "sviluppo")
+        self.salva(self.FOGLIO, "tutto suo\n")
+        self.salvato = {}
+        self.assertFalse(self.stessi())
+
+
+class ProveQui(ConGit):
+    """O25: dopo un verde la macchina fa solo le prove che GitHub non fa."""
+
+    def setUp(self):
+        super().setUp()
+        self.ferme.stop()
+        self.sha = self.salva("due")
+        self.github.richiesta(sha=self.sha)
+        self.github.giro()
+        self.comandi: list[list[str]] = []
+        self.uscita, self.codice = "Ran 6 tests\nOK\n", 0
+        self.posto = mock.Mock()
+        for bersaglio, nome, valore in (
+                (giri_da_soli, "_stessi_file", lambda *_: True), (giri_da_soli.recinto, "chiuso", self.chiuso), (giri_da_soli.load_guard, "busy_reason", lambda: None),
+                (giri_da_soli.load_guard, "_try_take", mock.Mock(side_effect=lambda _tipo: self.posto))):
+            pezzo = mock.patch.object(bersaglio, nome, valore)
+            pezzo.start()
+            self.addCleanup(pezzo.stop)
+
+    @contextlib.contextmanager
+    def chiuso(self, comando, cartella):
+        self.comandi.append(comando)
+        self.assertEqual(sorted(voce.name for voce in cartella.iterdir() if voce.name != ".git"), self.attesi)
+        finto = f"import sys; print({self.uscita!r}); sys.exit({self.codice})"
+        yield mock.Mock(argv=[sys.executable, "-c", finto], casa_finta=self.registri)
+
+    attesi = ["due", "uno"]
+
+    def gira(self, solo=None, dopo=0):
+        self.adesso += dopo
+        giro = giri_da_soli.Giro(self.github, self.registri / "giri.json", self.adesso, self.per_ramo, self.allarme, self.casa)
+        giri_da_soli.un_giro(giro, solo)
+        return giro
+
+    def test_dopo_un_verde_partono_solo_quelle_e_si_scrive_quali(self):
+        nomi = list(giri_da_soli.SOLO_QUI)
+        self.uscita = f"test_x ({nomi[0]})\nUna frase. ... ok\ntest_y ({nomi[1]}) ... skipped 'manca'\nOK\n"
+        self.gira()
+        self.assertEqual([comando[1:] for comando in self.comandi], [["-m", "unittest", "-v", *nomi]])
+        giri_da_soli.load_guard._try_take.assert_called_once_with("suite")
+        self.posto.release.assert_called_once_with()
+        _, testo = self.github.commenti[1]
+        self.assertIn("**Prove della macchina Oracle: verdi.**", testo)
+        self.assertIn(f"- fatta: {giri_da_soli.SOLO_QUI[nomi[0]]}", testo)
+        self.assertIn(f"- saltata anche qui: {giri_da_soli.SOLO_QUI[nomi[1]]}", testo)
+        self.assertIn("sono già verdi su GitHub (https://github.com/", testo)
+        self.gira(dopo=MEZZORA)
+        self.assertEqual((len(self.comandi), len(self.github.commenti[1])), (1, 2))
+        self.assertTrue((self.casa / "work" / "prove-1").is_dir())  # la copia resta
+
+    def test_senza_verde_niente_prove(self):
+        self.github.giro(commit=ALTRO, fine="failure", quando=INIZIO + 90)
+        self.allarme = lambda: "una scrittura estranea"
+        self.gira()
+        self.assertEqual(self.comandi, [])
+
+    def test_una_richiesta_sola(self):
+        self.gira(solo=2)
+        self.assertEqual(self.comandi, [])
+        giro = self.gira(solo=1)
+        giro.voci["1"]["prove"] = {"tentativi": 0}
+        giri_da_soli.prove_qui(giro, solo=2)
+        self.assertEqual(len(self.comandi), 1)
+
+    def test_rosse_con_file_e_riga(self):
+        self.uscita, self.codice = 'FAIL: test_x (tests.test_x.Uno.test_x)\n  File "/a/work/prove-1/tests/test_x.py", line 7, in x\n', 1
+        giro = self.gira()
+        self.assertTrue(giro.guai)
+        self.assertIn("rosse.**", self.github.commenti[1][1])
+        self.assertIn("- tests/test_x.py:7 — `test_x`", self.github.commenti[1][1])
+        self.assertIn("non si capisce quale", giri_da_soli._racconta("", False, "x"))
+
+    def test_posto_occupato_o_macchina_carica_si_riprova(self):
+        self.posto = None
+        self.assertIn("un'altra suite", " ".join(self.gira().dette))
+        self.posto = mock.Mock()
+        with mock.patch.object(giri_da_soli.load_guard, "busy_reason", lambda: "carico alto"):
+            self.assertIn("carico alto", " ".join(self.gira().dette))
+        self.posto.release.assert_called_once_with()
+        self.assertEqual(self.comandi, [])
+        self.gira()
+        self.assertEqual(len(self.comandi), 1)
+
+    def test_un_salvataggio_nuovo_riusa_la_copia(self):
+        self.gira()
+        nuovo = self.salva("tre")
+        self.attesi = ["due", "tre", "uno"]
+        self.github.richieste[0]["head"]["sha"] = nuovo
+        self.github.arrivi[nuovo] = INIZIO + 100
+        self.github.giro(quando=INIZIO + 200)
+        self.gira()
+        self.assertEqual((len(self.comandi), self.lanciati), (2, []))
+
+    def test_una_copia_con_file_cambiati_non_si_tocca_e_dopo_un_ora_si_dice(self):
+        copia = self.casa / "work" / "prove-1"
+        self.git(self.casa, "worktree", "add", "-q", "--detach", str(copia))
+        (copia / "uno").write_text("di qualcun altro")
+        for _ in range(giri_da_soli.TENTATIVI - 1):
+            self.assertIn("ci sono file cambiati", " ".join(self.gira().dette))
+        self.assertEqual(len(self.github.commenti[1]), 1)
+        self.gira()
+        self.assertIn("non eseguite.** `in work/prove-1", self.github.commenti[1][1])
+        self.assertEqual((copia / "uno").read_text(), "di qualcun altro")
+
+    def test_una_cartella_qualunque_non_si_tocca(self):
+        (self.casa / "work" / "prove-1").mkdir(parents=True)
+        self.assertIn("non è una copia di lavoro", " ".join(self.gira().dette))
+
+    def test_senza_recinto_non_partono(self):
+        with mock.patch.object(giri_da_soli.recinto, "chiuso", side_effect=giri_da_soli.recinto.RecintoMancante("manca bwrap")):
+            self.assertIn("non eseguite: manca bwrap", " ".join(self.gira().dette))
+
+    def test_il_commento_rifiutato_si_riscrive_senza_rifare_le_prove(self):
+        self.gira(solo=2)
+        vero = giri_da_soli._scrivi_commento
+        with mock.patch.object(giri_da_soli, "_scrivi_commento", side_effect=[None, giri_da_soli.NonLetto("no")]):
+            self.gira()
+        with mock.patch.object(giri_da_soli, "_scrivi_commento", side_effect=vero):
+            self.gira()
+        self.assertEqual((len(self.comandi), len(self.github.commenti[1])), (1, 1))
+
+
+class ElencoDelleProve(unittest.TestCase):
+    """L'elenco SOLO_QUI resta vero: ogni prova che si salta nella copia pubblica è scritta lì."""
+
+    RADICE = Path(__file__).resolve().parent.parent
+    SI_SALTA = re.compile(r"""(?m)^[ ]*(?:self\.skipTest|raise unittest\.SkipTest)\(["'](.*(?:copia pubblica|origin/sviluppo).*)["']\)$""")
+
+    def test_ogni_prova_scritta_esiste(self):
+        for nome in giri_da_soli.SOLO_QUI:
+            modulo, classe, prova = nome.rsplit(".", 2)
+            self.assertTrue(hasattr(getattr(importlib.import_module(modulo), classe), prova), nome)
+
+    def test_ogni_foglio_che_si_salta_nella_copia_pubblica_e_nell_elenco(self):
+        saltano = {f"tests.{file.stem}" for file in (self.RADICE / "tests").glob("test_*.py")
+                   if self.SI_SALTA.search(file.read_text(encoding="utf-8"))}
+        self.assertEqual(saltano, {nome.rsplit(".", 2)[0] for nome in giri_da_soli.SOLO_QUI})
 
 
 class Parte(Base):

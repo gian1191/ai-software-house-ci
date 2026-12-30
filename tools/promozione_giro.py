@@ -5,7 +5,6 @@ Lavora solo quando la casa pubblica su sviluppo (interruttore in runs/ramo-base.
 
 from __future__ import annotations
 
-import functools
 import os
 import subprocess
 import sys
@@ -16,13 +15,15 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from tools import (promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_conteggio,
-                   sonar_copertura)
+                   sonar_copertura, workspace)
 from tools.ramo_base import ramo_base
 
 INTERVALLO = 600  # secondi tra due promozioni
 SVILUPPO = "sviluppo"
 PROMOZIONI = ("Promozione da sviluppo", "Promozione sviluppo")  # i commit che la promozione stessa lascia in main
 FILE_ULTIMA = "promozione-ultima.txt"
+FILE_ANTICIPATA = "promozione-prova-anticipata.txt"  # C112: solo «già provata prima del tempo», mai un esito
+ATTESA_DOPO_PROVE = 10 * 60  # C112: secondi massimi di attesa della copia quando le prove di qui sono già verdi
 
 
 def _ultima(cartella: Path) -> float:
@@ -88,14 +89,81 @@ def _niente_da_fare(cartella: Path, adesso: float, esegui) -> list[str]:
     return [aperta] if aperta else []
 
 
+class ProveInsieme:
+    """C112: mentre la copia pubblica fa i suoi controlli, questo computer fa le sue prove. In main serve il verde di tutti e due.
+
+    Il verde delle prove resta SOLO nella memoria di questo programma: su disco non se ne scrive nessuno, perché un file
+    in runs/ lo può scrivere anche un lavoro, e un verde finto salterebbe le prove. Finito il giro il verde è perso e si rifà.
+    Vale solo per la stessa coppia: albero da promuovere e commit di main (le prove si scelgono dal confronto fra i due)."""
+
+    def __init__(self, cartella: Path, esegui=subprocess.run):
+        self.cartella, self.esegui = Path(cartella), esegui
+        self._verde: tuple[str, str] | None = None
+
+    def _coppia(self, albero: str) -> tuple[str, str] | None:
+        r = workspace.lancia_git(self.cartella, "rev-parse", "--verify", "origin/main^{commit}", text=True)
+        main = r.stdout.strip()
+        return (albero, main) if r.returncode == 0 and main else None
+
+    def _prima_volta(self, coppia: tuple[str, str]) -> bool:
+        """Falso se questa coppia è già stata provata in anticipo: si torna alla strada di sempre, senza occupare di nuovo
+        il computer. Il foglio può solo far aspettare: chi lo scrive a mano non salta nessuna prova."""
+        foglio, riga = self.cartella / "runs" / FILE_ANTICIPATA, " ".join(coppia)
+        try:
+            if foglio.is_file() and foglio.read_text(encoding="utf-8", errors="replace").strip() == riga:
+                return False
+            foglio.parent.mkdir(parents=True, exist_ok=True)
+            foglio.write_text(riga + "\n", encoding="utf-8")
+        except OSError:
+            return False
+        return True
+
+    def _copia(self, commit: str, attesa: float) -> tuple[str | None, bool]:
+        """(motivo della copia, vero se i suoi controlli sono partiti e non ancora finiti)."""
+        in_corso = False
+
+        def esegui(*a, **k):
+            nonlocal in_corso
+            r = self.esegui(*a, **k)
+            in_corso = (r.returncode == promozione_pubblica.IN_ATTESA
+                        and promozione_pubblica.CANDIDATA.search(r.stdout or "") is not None)
+            return r
+
+        motivo = promozione_pubblica.motivo_ci(commit, attesa=attesa, esegui=esegui)
+        return motivo, in_corso
+
+    def ci(self, commit: str) -> str | None:
+        """Il controllo della copia. Se è in corso, intanto partono le prove di qui; se è già rosso o bloccato, no."""
+        motivo, in_corso = self._copia(commit, 0)
+        if motivo is None or not in_corso:
+            return motivo
+        albero = promuovi.albero_filtrato(commit)
+        coppia = self._coppia(albero)
+        if coppia is None or not self._prima_volta(coppia):
+            return motivo
+        print("Prove su questo computer insieme ai controlli della copia pubblica.", flush=True)
+        if rosso := promozione_verifica.verifica(albero, self.cartella, main=coppia[1]):
+            return rosso
+        self._verde = coppia
+        return self._copia(commit, ATTESA_DOPO_PROVE)[0]
+
+    def verifica(self, albero: str) -> str | None:
+        """Le prove prima di main: non si rifanno solo se questo stesso giro le ha già viste verdi sulla stessa coppia."""
+        if self._verde is not None and self._verde == self._coppia(albero):
+            print("Prove già verdi in questo giro sugli stessi file: non si rifanno.", flush=True)
+            return None
+        return promozione_verifica.verifica(albero, self.cartella)
+
+
 def _promuovi(cartella: Path, copia: bool) -> str:
     """La promozione vera, con i controlli della copia pubblica o con quelli di sempre."""
     ci: Callable[[str], str | None] = promozione_ci.motivo
     blocco: Callable[[str], str | None] = sonar_copertura.motivo_promozione
-    if copia:  # il giro non aspetta: se la copia è in corso riprova alla volta dopo
-        ci, blocco = functools.partial(promozione_pubblica.motivo_ci, attesa=0), promozione_pubblica.motivo_sonar
-    return promuovi.promuovi(pubblica=True, verifica=lambda albero: promozione_verifica.verifica(albero, cartella),
-                             ci=ci, blocco=blocco)
+    verifica: Callable[[str], str | None] = lambda albero: promozione_verifica.verifica(albero, cartella)
+    if copia:  # se la copia è in corso, intanto si prova qui (C112); se non basta si riprova alla volta dopo
+        insieme = ProveInsieme(cartella)
+        ci, blocco, verifica = insieme.ci, promozione_pubblica.motivo_sonar, insieme.verifica
+    return promuovi.promuovi(pubblica=True, verifica=verifica, ci=ci, blocco=blocco)
 
 
 def passo(cartella: Path, ora: float | None = None, promuovi_fn=None, intervallo: int = INTERVALLO,
