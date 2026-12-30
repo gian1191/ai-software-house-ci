@@ -6,8 +6,8 @@
 Fa le due cose che la macchina Oracle non può fare:
 1. aggiorna il `main` della copia pubblica con il portiere del Mac: dopo una promozione arriva là da solo;
 2. fa i giri delle richieste con l'etichetta `giro-mac`, con gli stessi passi e lo stesso commento di Oracle
-   (tools/giri_da_soli.py). Dopo un verde lancia qui, nel recinto del Mac, le prove di regola e quelle dei file cambiati,
-   e scrive com'è andata in un secondo commento.
+   (tools/giri_da_soli.py): anche qui si parte solo dopo la «pronta» del controllore (O40). Dopo un verde lancia qui, nel
+   recinto del Mac, le prove di regola e quelle dei file cambiati, e scrive com'è andata in un secondo commento.
 
 Due computer non fanno mai lo stesso ramo: Oracle salta l'etichetta `giro-mac`, qui si guarda solo quella, e chi trova un
 giro già in corso su un ramo lo salta. Le prove passano da `tools/load_guard.py`: se il Mac è occupato si riprova dopo.

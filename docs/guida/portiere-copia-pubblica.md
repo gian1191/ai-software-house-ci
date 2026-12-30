@@ -158,7 +158,7 @@ macchina Oracle, ogni 10 minuti. Non aspetta il tuo «vai» (lo hai deciso tu il
 Che cosa fa, in ordine:
 
 1. guarda le richieste aperte delle sessioni (rami `ai/…`);
-2. se c'è un lavoro nuovo, controlla se qualcuno ha già fatto il suo giro. Se è già verde usa quello e non lo rifà;
+2. se c'è un lavoro nuovo, aspetta che il controllore dica «pronta» proprio su quella versione. Poi controlla se qualcuno ha già fatto il suo giro. Se è già verde usa quello e non lo rifà;
 3. se no, lancia il giro;
 4. dopo mezz'ora legge com'è andata, e scrive **un commento** sulla richiesta: verde, oppure rosso con file e riga;
 5. se è verde, fa le sei prove che GitHub non può fare. Durano pochi secondi. Scrive in un **secondo commento** quali ha
@@ -169,6 +169,8 @@ scrive «non so», mai «verde».
 
 **Quando non parte.** Le protezioni restano tutte. Il giro aspetta, o non parte, se:
 
+- manca l'etichetta `pronta-…` del controllore, o è di una versione vecchia. Così si fa un giro solo, sul lavoro già
+  riletto. Finché aspetta non scrive niente sulla richiesta;
 - l'allarme dell'aiutante è acceso, o non si riesce a guardarlo;
 - ci sono già 3 giri insieme, contando quelli del Mac;
 - il lavoro cambia i controlli di GitHub (lo fa solo il Mac);
@@ -187,7 +189,7 @@ la sua chiave potrebbe scrivere commenti o chiudere richieste: per lui non c'è 
 
 | Che cosa vuoi | Riga |
 | --- | --- |
-| Accendere | `tools/servizi_installa.sh installa giri`, sulla macchina |
+| Accendere (solo quando l'ordine O40 è in `main`, non prima) | `tools/servizi_installa.sh installa giri`, sulla macchina |
 | Vedere se è acceso | `tools/servizi_installa.sh stato giri`, sulla macchina |
 | Spegnere | `tools/servizi_installa.sh togli giri`, sulla macchina |
 | Vedere se il secondo aiutante funziona | `python -m tools.aiutante_richieste stato`, sulla macchina |
@@ -199,7 +201,7 @@ Due cose Oracle non le può fare. Prima le faceva una sessione di Claude sempre 
 del Mac, ogni 10 minuti, quando il Mac è acceso:
 
 1. **Dopo una promozione** aggiorna il `main` della copia pubblica. Di solito ci mette pochi minuti.
-2. **Fa i giri delle richieste con l'etichetta `giro-mac`.** L'esito arriva sulla richiesta, scritto come quello di Oracle.
+2. **Fa i giri delle richieste con l'etichetta `giro-mac`**, dopo la «pronta» del controllore. L'esito arriva sulla richiesta, scritto come quello di Oracle.
    Se il giro è verde fa anche le prove sul Mac, e scrive com'è andata in un secondo commento.
 
 Mac e Oracle non fanno mai insieme lo stesso lavoro. Le prove aspettano se il Mac è occupato, e girano nel recinto.
@@ -217,7 +219,7 @@ Il `main` del progetto vero non lo tocca mai.
 Prima di unire un lavoro si prova che stia bene insieme a tutto il resto. Dura circa mezz'ora. Prima una sessione di Claude
 restava accesa ad aspettare. Adesso lo fa la macchina Oracle.
 
-1. Il controllore dice «pronta» e il giro pubblico è verde.
+1. Il controllore dice «pronta». Il giro pubblico è verde, o parte da solo dopo l'etichetta del punto 2.
 2. Sulla richiesta si mette l'etichetta `pronta-` seguita dalle prime 8 cifre dell'ultimo salvataggio. Per esempio
    `pronta-e1fc7782`. Se arriva un salvataggio nuovo, quell'etichetta non vale più.
 3. La macchina fa la prova. Se ci sono più lavori pronti, li prova insieme. Se insieme sono rossi, li prova uno per uno.

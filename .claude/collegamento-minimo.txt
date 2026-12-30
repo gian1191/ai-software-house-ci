@@ -1078,3 +1078,20 @@ docs/architettura/avvio-servizi.md
 docs/architettura/controlli-pubblici.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · sessione L487, ordine G103 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per orchestrator.py il suo sì è del 30/12 (scheda nel thread, solo per questo lavoro)
+# orchestrator.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L487, ordine G103)
+docs/architettura/06-configurazione-e-verifiche.md
+docs/guida/02-come-si-usa.md
+# 30/12/2026 · sessione L520, ordine O40 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/giri_da_soli.py
+docs/architettura/controlli-pubblici.md
+docs/architettura/avvio-servizi.md
+docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · checklist senza ripetizioni · Titolare il 30/12: «Se una cosa sta in main non è che mi ripeto nel messaggio successivo»
+tools/checklist_lavori.py
+docs/guida/checklist-telegram.md
+docs/architettura/avvio-servizi.md
+# 30/12/2026 · sessione L483, ordine G101 · Titolare il 30/12 alle 10:36, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L483, ordine G101); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md

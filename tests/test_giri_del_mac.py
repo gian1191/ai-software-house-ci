@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests import test_giri_da_soli as oracle
-from tests.github_dei_giri import SONAR_PULITO, GitHubFinto
+from tests.github_dei_giri import ALTRO, SHA, SONAR_PULITO
 from tools import giri_da_soli, giri_del_mac, servizi_elenco
 from tools.controlli_pubblici import ATTESA, FERMO, Esito
 
@@ -47,7 +47,8 @@ class SulMac(oracle.Base):
         self.addCleanup(pezzo.stop)
 
     def etichettata(self, numero=1, ramo="ai/l1-tema", **cambi):
-        self.github.richiesta(numero, ramo, labels=[{"name": "giro-mac"}], **cambi)
+        self.github.richiesta(numero, ramo, **cambi)
+        self.github.richieste[-1]["labels"].append({"name": "giro-mac"})
 
     def gira(self, solo=None, dopo=0):
         self.adesso += dopo
@@ -72,7 +73,7 @@ class MainDellaCopia(SulMac):
                               (subprocess.TimeoutExpired("x", 1), "TimeoutExpired")):
             with self.subTest(frase):
                 self.portiere.codice, self.lanciati = codice, []
-                self.github = GitHubFinto()
+                self.github = oracle.GitHubPronto()
                 (self.registri / "mac.json").unlink(missing_ok=True)
                 self.etichettata()
                 giro = self.gira()
@@ -103,7 +104,7 @@ class GiriConEtichetta(SulMac):
 
         self.registri = self.registri / "oracle"  # lo stesso lavoro, senza etichetta, fatto da Oracle
         self.registri.mkdir()
-        self.github, self.adesso = GitHubFinto(), oracle.INIZIO + 60
+        self.github, self.adesso = oracle.GitHubPronto(), oracle.INIZIO + 60
         self.github.richiesta()
         oracle.Base.gira(self)
         oracle.Base.gira(self, dopo=oracle.MEZZORA)
@@ -123,6 +124,20 @@ class GiriConEtichetta(SulMac):
         self.gira()
         self.assertEqual([voce[0] for voce in self.lanciati], ["ai/l2-tema"])
         self.gira(solo=1)
+        self.assertEqual(len(self.lanciati), 1)
+
+    def test_anche_qui_solo_dopo_la_pronta_e_il_main_va_avanti_lo_stesso(self):
+        self.etichettata()
+        giro_mac = self.github.richieste[0]["labels"][-1]
+        self.portiere.vero = NUOVO
+        for etichette in ([giro_mac], [giro_mac, oracle.pronta(ALTRO)]):
+            self.github.richieste[0]["labels"] = etichette
+            giro = self.gira(dopo=600)
+            self.assertIn("1: aspetto la «pronta» del controllore", " ".join(giro.dette))
+            self.assertEqual((giro.voci, self.lanciati, self.github.commenti), ({}, [], {}))
+        self.assertEqual(self.portiere.copia, NUOVO)
+        self.github.richieste[0]["labels"] = [giro_mac, oracle.pronta(SHA)]
+        self.gira(dopo=600)
         self.assertEqual(len(self.lanciati), 1)
 
     def test_mai_lo_stesso_ramo_insieme_a_oracle(self):
@@ -233,8 +248,8 @@ class ProveDelMac(SulMac, oracle.ConGit):
 
     def test_un_file_che_nessuna_prova_nomina_lascia_i_fogli_cambiati(self):
         self.sha = self.salva("tools/sconosciuto.py", "y = 1\n")
-        self.github.richieste[0]["head"]["sha"] = self.sha
-        self.github.arrivi[self.sha] = oracle.INIZIO
+        self.github.richieste.clear()
+        self.etichettata(sha=self.sha)
         self.gira()
         self.assertEqual(self.comandi[0][-2:], ["tests.test_regola", "tests.test_pezzo"])
 

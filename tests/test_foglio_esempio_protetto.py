@@ -1,11 +1,11 @@
-"""K95h, K98a, K98b, K99h e G100: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
+"""K95h, K98a, K98b, K99h, G100 e G103: i modelli da cui nascono i progetti nuovi non si cambiano di nascosto.
 
 Da `house-config.example.json` la casa copia il foglio dei progetti che non ne hanno uno. Il sì a quel foglio c'è già solo
 se il progetto non aveva un foglio e l'esempio è proprio quello conosciuto; e l'esempio sta fra i file protetti.
 Da `templates/progetto_nuovo/` nascono le impostazioni di Claude e il controllo su GitHub di un progetto nuovo: sono protetti
 allo stesso modo, e se uno non è quello conosciuto la casa si ferma prima di scrivere. Protetti anche i lavori del Mac.
 Il sì serve per accendere: quello che un foglio spegne (Claude, il simulatore) è spento da subito. Così anche i numeri del
-lavoro: fino al sì possono solo scendere.
+lavoro: fino al sì possono solo scendere. E gli altri interruttori del lavoro si girano solo nel verso che costa di meno.
 """
 import hashlib
 import json
@@ -356,6 +356,17 @@ class NumeriDelLavoroTest(FoglioFinto):
         self.assertEqual((config["workflow"]["max_cycles"], config["workflow"]["auto_resume"]), (7, None))
         self.assertEqual(config["models"]["roles"][orch.DEV]["max_tokens"], 2000)
 
+    def test_uno_zero_nella_casa_vuol_dire_non_scritto(self):
+        """Per un limite di un aiutante lo zero della casa vale quello di model_gateway: il foglio può ancora stare sotto."""
+        for voce, partenza in self.LIMITI.items():
+            for casa in (0, None):
+                self.foglio_casa(models={"roles": {orch.DEV: {voce: casa}}})
+                for chiesto, atteso in ((partenza - 1, partenza - 1), (partenza, partenza), (partenza + 1, casa)):
+                    with self.subTest(voce=voce, casa=casa, chiesto=chiesto):
+                        config = self.config({"models": {"roles": {orch.DEV: {voce: chiesto}}}})
+                        self.assertEqual(config["models"]["roles"][orch.DEV][voce], atteso)
+                        self.assertEqual("avviso_foglio" in config, chiesto > partenza)
+
     def test_un_numero_tolto_non_porta_via_le_altre_voci(self):
         foglio = {"workflow": {"max_cycles": 99, "auto_resume": 1}, "context": {"max_reads": 99, "max_files": 2},
                   "models": {"roles": {orch.DEV: {"max_tokens": 10**6, "max_chars": 500, "chain": ["m1"]}}}}
@@ -372,6 +383,76 @@ class NumeriDelLavoroTest(FoglioFinto):
         for altro in (foglio, {}, {"context": None}, {"models": {"roles": None}}):
             orch.foglio_del_progetto(casa, altro, self.progetto)
         self.assertEqual((json.dumps(casa), json.dumps(foglio)), (prima, scritto))
+
+
+class InterruttoriDelLavoroTest(FoglioFinto):
+    """G103: lo stesso per gli interruttori. Fino al sì il foglio li gira solo nel verso che fa lavorare di meno."""
+
+    # voce → (il valore che fa lavorare di meno, quello che vale se nessuno la scrive). Scritti qui apposta, come i NUMERI.
+    INTERRUTTORI = {("workflow", "pipeline_separata"): (False, False), ("images", "enabled"): (False, False),
+                    ("memory", "enabled"): (False, False), ("memory", "lessons"): (False, True),
+                    ("models", "terse_output"): (True, False)}
+    ACCESI, SPENTI = (True, 1, "no", [0], {"a": 1}), (False, 0, None, "", [], {})  # come li legge la casa: pieno o vuoto
+
+    def casa_con(self, sezione: str, valori: dict) -> dict:
+        """La casa con quei valori scritti nel suo foglio; torna la configurazione senza un foglio del progetto."""
+        self.foglio_casa(**{"memory": {"enabled": False}, sezione: valori})
+        return self.config()
+
+    def test_nel_verso_che_costa_aspetta_il_si(self):
+        for (sezione, voce), (meno, _) in self.INTERRUTTORI.items():
+            vera = self.casa_con(sezione, {voce: meno})
+            for chiesto in self.SPENTI if meno else self.ACCESI:
+                with self.subTest(voce=voce, chiesto=chiesto):
+                    config = self.config({sezione: {voce: chiesto}})
+                    self.assertIn(f"({sezione}.{voce})", config.pop("avviso_foglio"))
+                    self.assertEqual(config, vera)
+            with self.subTest(voce=voce, si=True):
+                approvata = self.approvata({sezione: {voce: not meno}})
+                self.assertIs(approvata[sezione][voce], not meno)
+                self.assertNotIn("avviso_foglio", approvata)
+
+    def test_nel_verso_che_fa_lavorare_di_meno_vale_da_subito(self):
+        for (sezione, voce), (meno, _) in self.INTERRUTTORI.items():
+            for casa in (True, False):
+                self.casa_con(sezione, {voce: casa})
+                for chiesto in self.ACCESI if meno else self.SPENTI:
+                    with self.subTest(voce=voce, casa=casa, chiesto=chiesto):
+                        config = self.config({sezione: {voce: chiesto}})
+                        self.assertEqual(config[sezione][voce], chiesto)
+                        self.assertNotIn("avviso_foglio", config)
+
+    def test_ripetere_quello_che_fa_gia_la_casa_non_chiede_niente(self):
+        for (sezione, voce), (meno, _) in self.INTERRUTTORI.items():
+            with self.subTest(voce=voce):
+                self.casa_con(sezione, {voce: not meno})
+                config = self.config({sezione: {voce: not meno}})
+                self.assertIs(config[sezione][voce], not meno)
+                self.assertNotIn("avviso_foglio", config)
+
+    def test_se_la_casa_non_lo_scrive_vale_quello_che_fa_quando_manca(self):
+        """Una voce che la casa non scrive non è spenta per forza: le lezioni, per esempio, ci sono."""
+        casa = orch._config_della_casa(self.progetto)
+        for (sezione, voce), (meno, se_manca) in self.INTERRUTTORI.items():
+            senza_voce = {**casa, sezione: {nome: valore for nome, valore in casa[sezione].items() if nome != voce}}
+            for chiesto in (True, False):
+                with self.subTest(voce=voce, chiesto=chiesto):
+                    config, _ = orch.foglio_del_progetto(senza_voce, {sezione: {voce: chiesto}}, self.progetto)
+                    passa = chiesto is meno or chiesto is se_manca
+                    self.assertEqual(config[sezione].get(voce, "manca"), chiesto if passa else "manca")
+
+    def test_un_interruttore_tolto_non_porta_via_le_altre_voci(self):
+        self.casa_con("images", {"enabled": False})
+        config = self.config({"images": {"enabled": True, "max_images": 2}, "models": {"terse_output": True, "chain": ["m1"]}})
+        self.assertEqual(config["images"], {"enabled": False, "max_images": 2})
+        self.assertEqual((config["models"]["terse_output"], config["models"]["chain"]), (True, ["m1"]))
+
+    def test_il_foglio_della_casa_in_memoria_non_si_tocca(self):
+        casa = orch._config_della_casa(self.progetto)
+        foglio = {"workflow": {"pipeline_separata": True}, "memory": {"enabled": True, "k": 1}, "models": {"terse_output": True}}
+        prima = json.dumps((casa, foglio))
+        orch.foglio_del_progetto(casa, foglio, self.progetto)
+        self.assertEqual(json.dumps((casa, foglio)), prima)
 
 
 class NatoDaiModelliTest(unittest.TestCase):

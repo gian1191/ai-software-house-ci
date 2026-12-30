@@ -112,7 +112,8 @@ MOTIVO_INTRECCIATO = ("Il guardiano non riesce a leggere questo comando fino in 
                       "comandi semplici, con i valori scritti per esteso, e passa.")
 MOTIVO_CARTELLA = ("Prima di questo commit (o di questo invio) c'è un cambio di cartella che il guardiano non sa leggere: potrebbe "
                    "portare dove si lavora su main o su sviluppo, e nel dubbio si ferma. Scrivi il nome della cartella per esteso "
-                   "(cd /percorso/intero), senza variabili, senza $(…) e senza asterischi, e passa.")
+                   "(cd /percorso/intero), senza variabili, senza $(…) e senza asterischi, e passa. Se la cartella la crea o la "
+                   "sposta questo stesso comando, fallo prima, da solo; poi lancia il commit in un altro comando.")
 MOTIVO_BASE = ("Mai usare i comandi di base di git che scrivono i rami (send-pack, update-ref, fast-import, "
                "subtree push, branch -f/-m) su main o sviluppo. Pubblica il tuo ramo con git push, per nome.")
 # K70: anche gli invii «gentili», che aggiungono lavoro in cima, e le unioni chieste a GitHub dalla riga di comando
@@ -1384,6 +1385,22 @@ def _unisce_sul_posto(resto, ramo):
     return "--continue" in resto or not suoi.issuperset(nomi)
 
 
+def _ramo_detto_a_git(argomenti, ramo, ramo_di):
+    """Il ramo dove lavora git con le sue opzioni: `git -C cartella …`. G101: ogni `-C` parte da quello prima, e vale anche
+    `--git-dir`."""
+    sopra, i, depositi = "", 0, []
+    while i < len(argomenti) and argomenti[i].startswith("-"):
+        nome, _, valore = argomenti[i].partition("=")
+        valore = valore or "".join(argomenti[i + 1:i + 2])
+        if argomenti[i] == "-C" and i + 1 < len(argomenti):
+            sopra = os.path.join(sopra, valore)
+            ramo = _piu_delicato(map(ramo_di, dict.fromkeys((valore, sopra))))
+        elif nome == "--git-dir":
+            depositi.append(valore)  # git lo cerca dopo aver seguito tutti i `-C`, anche quelli scritti dopo
+        i += 2 if argomenti[i] in _GIT_CON_VALORE else 1
+    return _piu_delicato((ramo, *(ramo_di(os.path.join(sopra, deposito)) for deposito in depositi)))
+
+
 def _segmento(parole, ramo, ramo_di):
     if "session_sync.sh" in " ".join(parole[:2]):
         return None
@@ -1408,9 +1425,8 @@ def _segmento(parole, ramo, ramo_di):
         lette = _gh_come_lo_legge(parole)  # K99a: un comando di gh si giudica anche come lo legge gh
         return _segmento(lette, ramo, ramo_di) if lette != parole else None
     resto, valori, ricomposta = parole[1:], [], False
+    ramo = _ramo_detto_a_git(resto, ramo, ramo_di) if ramo_di else ramo
     while resto and resto[0].startswith("-"):  # git -C cartella ...
-        if resto[0] == "-C" and len(resto) > 1 and ramo_di:
-            ramo = ramo_di(resto[1])
         ricomposta = ricomposta or _opzione_ricomposta(resto[0], False)
         if resto[0] in _GIT_CON_VALORE:
             ricomposta = ricomposta or any(_opzione_ricomposta(v, True) for v in resto[1:2])
@@ -3815,7 +3831,10 @@ def _vie_di_una_lettura(letta, stato, da, coppie):
     vie = []
     for vecchia, allora in coppie:
         scritta = _via_scritta(letta, stato, via, vecchia or _NON_SO, profondita, allora or _NON_SO)
-        vie += [scritta] if scritta is None or not _JOLLY.search(scritta) else _che_ci_sono(scritta, prima)
+        if scritta is None or not _JOLLY.search(scritta):
+            vie.append(scritta)
+        else:  # G101: se il comando crea delle cartelle, un modello può prenderne una che adesso non c'è
+            vie += _che_ci_sono(scritta, prima) if stato.get("cartelle_nuove") is None else [None]
     return vie
 
 
@@ -3836,9 +3855,153 @@ def _sono_piu_parole(parola, lette):
     return ("{" in parola and len(lette) > 1) or any(_PIU_PAROLE.search(letta) for letta in lette if letta != parola)
 
 
+# G101: chi può far nascere una cartella mentre il comando gira, o metterne un'altra al suo posto. `mkdir` no: la fa vuota
+_LA_RIEMPIONO = {"rsync", "openrsync", "grsync", "ditto", "tar", "bsdtar", "gtar", "unzip", "7z", "7za", "cpio", "pax", "mount", "busybox"}
+_LA_SPOSTANO = {"ln", "gln", "zf_ln", "mv", "gmv", "zf_mv"}
+_LA_METTONO = _LA_RIEMPIONO | _LA_SPOSTANO | {"zmv", "zcp", "zln", "scp", "rename"}
+_LA_COPIANO = {"cp", "gcp", "zf_cp"}
+_LA_TOLGONO = _LA_SPOSTANO | {"rm", "grm", "zf_rm", "rmdir", "zf_rmdir", "unlink", "zmv", "trash", "xargs", "rename", "find", "worktree"}
+_LA_METTE_UN_CODICE = re.compile(r"symlink|\bln_s|rename|\.replace\b|copytree|shutil|cpSync|rmtree")
+_NOME_OSCURO = re.compile(r"[$`*?]|\[[^\[]|\{.")
+_CON_TUTTO_DENTRO = re.compile(r"-\w*[rRa]|--[ra]")
+_AL_SUO_POSTO = re.compile(r"-\w*[nhTF]|--(?:no-|exch)")
+_SCRIVONO_UN_MESSAGGIO = re.compile(r"\bgit(?:\s+-[cC]\s+\S+)*\s+(?:commit|log|grep|tag|show|diff|push|notes|stash|add|mv|rm)\b.*")
+# `cp -r a/. b`, `cp -r a/.git b`, `cp -rT a b`: il contenuto finisce dentro una cartella che c'è già
+_CON_I_NASCOSTI = re.compile(r"(?:^|[\s/{,])\.(?:[^./\s]|\s|\Z)|\s-\w*T|\s--no-t")
+_TOLGONO_CON_GIT = re.compile(r"\bgit(?:\s+-[cC]\s+\S+)*\s+(?:mv|rm)\b")
+_ALBERO_CON_NOME = re.compile(r"\s*git(?:\s+-C\s+[\w./~-]+)?\s+worktree\s+add((?:\s+[\w./~-]+)+)\s*")
+_FINE_DI_UN_COMANDO = re.compile(r"[\n;&|()]+")
+
+
+def _albero_su_un_ramo_di_lavoro(pezzo):
+    """G101: `git worktree add … -b ai/x …`, o con `ai/x` in fondo: la cartella nuova sta su quel ramo, scritto lì."""
+    trovato = _ALBERO_CON_NOME.fullmatch(pezzo)
+    parole = trovato[1].split() if trovato else []
+    if not {parola for parola in parole if parola.startswith("-")} <= {"-b", "-B", "-q", "-f", "--quiet", "--force"}:
+        return False
+    nomi = [dopo for prima, dopo in zip(parole, parole[1:]) if prima in ("-b", "-B")]
+    nomi = nomi or [parola for parola in parole if not parola.startswith("-")][1:]
+    return len(nomi) == 1 and nomi[0].startswith("ai/")
+
+
+def _nomi_nel_pezzo(pezzo):
+    """G101: le parole di un pezzo come possibili nomi di programmi: senza percorso, anche da `{ln,-s,…}` e da `C=ln`."""
+    return [parola.rpartition("/")[2].lower() for parola in re.split(r"[\s{},=]+", pezzo)]
+
+
+def _copia_una_cartella(nomi):
+    """G101: `cp` con un'opzione che prende le cartelle, o con una parola che non si legge al posto delle opzioni."""
+    posto = next((i for i, nome in enumerate(nomi) if nome in _LA_COPIANO), None)
+    resto = nomi[posto + 1:] if posto is not None else []
+    return any(_CON_TUTTO_DENTRO.match(nome) for nome in resto) or any("$" in nome or "`" in nome for nome in resto[:-1])
+
+
+_PRIMA_DEL_NOME = {*_DAVANTI, "{", "!", "if", "then", "else", "elif", "do", "while", "until", "time"}
+
+
+def _mette_una_cartella(pezzo):
+    """G101: il pezzo può creare una cartella che non è vuota, o metterla dove ce n'era un'altra."""
+    nomi = _nomi_nel_pezzo(pezzo)
+    # il programma dopo `if`, `{`, `command`, …; e dopo quelli che vogliono un valore (`timeout 5 l$C`)
+    primo = next((parola for parola in pezzo.split() if not _ASSEGNA.match(parola) and parola not in _PRIMA_DEL_NOME
+                  and not parola.startswith(("-", "<", ">"))), "")
+    dopo, _ = _senza_davanti(pezzo.split(), {"variabili": {}})
+    if (_LA_METTONO.intersection(nomi) or _LA_METTE_UN_CODICE.search(pezzo)
+            or any(_NOME_OSCURO.search(comando) for comando in (primo, *dopo[:1]))):
+        return True
+    di_git = "git" in nomi and not {"worktree", "clone", "submodule"}.isdisjoint(nomi)
+    return di_git or {"gh", "repo"} <= set(nomi) or _copia_una_cartella(nomi)
+
+
+def _copre_una_cartella(pezzo):
+    """G101: il pezzo, da solo, può cambiare quello che c'è in una cartella che esiste già (`ln -sfn`, `cp -r a/. b`, `rsync`)."""
+    nomi = _nomi_nel_pezzo(pezzo)
+    if not _LA_RIEMPIONO.isdisjoint(nomi) or (not (_LA_COPIANO | _LA_SPOSTANO).isdisjoint(nomi) and _CON_I_NASCOSTI.search(pezzo)):
+        return True
+    return not _LA_SPOSTANO.isdisjoint(nomi) and any(_AL_SUO_POSTO.match(nome) for nome in nomi)
+
+
+@functools.lru_cache(maxsize=64)
+def _cartelle_nuove(comando):
+    """G101: i nomi delle cartelle che il comando può togliere o cambiare, se può anche crearne: il guardiano guarda il disco
+    com'è prima, e lì una cartella può non esserci ancora, o essere un'altra. None se il comando non ne crea."""
+    pulito = re.sub(r"[\"'\\]", "", comando)
+    interi = _FINE_DI_UN_COMANDO.split("\n".join((pulito, *re.findall(r"`([^`]*)`", pulito))))
+    pezzi = [_SCRIVONO_UN_MESSAGGIO.sub("", pezzo) for pezzo in interi]
+    mettono = {i for i, pezzo in enumerate(pezzi) if _mette_una_cartella(pezzo) and not _albero_su_un_ramo_di_lavoro(pezzo)}
+    if not mettono:
+        return None
+    tolgono = {i for i, pezzo in enumerate(pezzi) if _TOLGONO_CON_GIT.search(interi[i])
+               or not _LA_TOLGONO.isdisjoint(_nomi_nel_pezzo(pezzo)) or _LA_METTE_UN_CODICE.search(pezzo)}
+    # per prendere il posto di una cartella che c'è servono due passi (via la vecchia, poi la nuova), o uno che la copre
+    coprono = {i for i in mettono if _copre_una_cartella(pezzi[i])}
+    if not coprono and len(mettono | tolgono) < 2:
+        return ()
+    return tuple({nome for i in tolgono | coprono for nome in interi[i].split()})
+
+
+_LA_FA_VUOTA = re.compile(r"mkdir|makedirs|\binstall\b|\binit\b")
+
+
+def _sopra_che_c_e(via, dove):
+    """G101: `mkdir a/n; cd a/n`: la cartella nuova è del progetto della prima cartella sopra che c'è già."""
+    while not _c_e(via, dove):
+        via = os.path.dirname(via) or "."
+    return via
+
+
+@functools.lru_cache(maxsize=64)
+def _cartelle_tolte(comando):
+    """G101: le parole dei pezzi del comando che possono togliere una cartella (`rm -r a`): dopo, `cd a` non parte."""
+    pezzi = _FINE_DI_UN_COMANDO.split(re.sub(r"[\"'\\]", "", comando))
+    return tuple({nome for pezzo in pezzi if not _LA_TOLGONO.isdisjoint(_nomi_nel_pezzo(pezzo)) for nome in pezzo.split()})
+
+
+def _e_fra(via, parole, stato, nel_dubbio):
+    """G101: uno dei pezzi di `via` è l'ultimo di uno di quei percorsi, letti con i valori al loro posto. `nel_dubbio`: che cosa
+    vale un percorso che non si legge."""
+    pezzi = [pezzo.lower() for parte in via.split("/") for pezzo in parte.split()[-1:] if pezzo not in (".", "..")]
+    lette = (_risolvi(parola, stato["variabili"], stato["annidati"], False) for parola in parole)
+    nomi = [os.path.basename(os.path.normpath(nome)).lower() for letta in lette for nome in letta.split()] if pezzi else []
+    return any((nel_dubbio and ("$" in nome or "\0" in nome)) or any(fnmatch.fnmatchcase(pezzo, nome) for pezzo in pezzi) for nome in nomi)
+
+
+def _puo_cambiare(via, stato, dove):
+    """G101: la cartella `via` può nascere, o diventare un'altra, mentre il comando gira."""
+    nuove = stato.get("cartelle_nuove")
+    return nuove is not None and _partenza(dove) != "" and (not _c_e(via, dove) or _e_fra(via, nuove, stato, True))
+
+
 def _via_pulita(via):
     """G80f: la cartella senza `..` e punti in più; None se non si sa. `~nome` che qui non esiste, in zsh può essere una variabile."""
     return None if via is None or _TILDE_IGNOTA.match(os.path.expanduser(via)) else os.path.normpath(via)
+
+
+def _letture_della_parola(parola, stato):
+    """G80f: la parola di `cd` con tutti i valori che può avere. G101: anche se una variabile non è stata scritta davvero."""
+    variabili = stato["variabili"]
+    lette = (_senza_tilde(_risolvi(parola, variabili, stato["annidati"], False), variabili), _valore_scritto(parola, stato))
+    lette = (*lette, *_se_non_scritta(parola, stato), *_se_non_scritta(lette[1], stato))
+    lette = dict.fromkeys(_senza_tilde(letta, variabili) for letta in lette)
+    return [altra for letta in lette for altra in _con_le_graffe_della_shell([letta]) or ["\0"]]
+
+
+def _con_quelle_che_nascono(vie, stato, dove):
+    """G101: None al posto di una cartella che il comando può creare o cambiare; di una nuova e vuota, anche quella sopra."""
+    vie = dict.fromkeys(None if _torna_su_da_una_nuova(via, stato, dove) else _via_pulita(via) for via in vie)
+    vie = dict.fromkeys(None if via is not None and _puo_cambiare(via, stato, dove) else via for via in vie)
+    vuote = [via for via in vie if via is not None and stato.get("cartelle_vuote") and not _c_e(via, dove)]
+    return tuple(dict.fromkeys((*vie, *(_sopra_che_c_e(via, dove) for via in vuote))))
+
+
+_TETTO_PEZZI_DI_UNA_VIA = 100
+
+
+def _torna_su_da_una_nuova(via, stato, dove):
+    """G101: `n/..`: se `n` è un collegamento nato adesso, `..` non riporta qui."""
+    pezzi = via.split("/") if via and stato.get("cartelle_nuove") is not None else []
+    return len(pezzi) > _TETTO_PEZZI_DI_UNA_VIA or any(pezzo == ".." and pezzi[i - 1] not in ("", ".", "..") and _puo_cambiare("/".join(pezzi[:i]), stato, dove)
+               for i, pezzo in enumerate(pezzi) if i)
 
 
 def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
@@ -3848,10 +4011,7 @@ def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
     if via is None:
         vie = _vie_di_una_parola(parola, stato, _NON_SO, prima, profondita)
         return tuple(v if v and v.startswith(("/", "~")) else None for v in vie)
-    variabili = stato["variabili"]
-    lette = (_senza_tilde(_risolvi(parola, variabili, stato["annidati"], False), variabili), _valore_scritto(parola, stato))
-    lette = [altra for letta in dict.fromkeys(lette) for altra in _con_le_graffe_della_shell([letta]) or ["\0"]]
-    vie = []
+    lette, vie = _letture_della_parola(parola, stato), []
     for letta in lette:
         # `W=$PWD; cd a; cd $W/b`: il valore è quello di quando è stato scritto
         allora = (via, *prima.get("viste", ())) if letta != parola and "$" in letta else (via,)
@@ -3860,7 +4020,7 @@ def _vie_di_una_parola(parola, stato, via, prima, profondita=0):
     vie += [os.path.join(via, parola)] if re.match(r"~[-+](?:/|\Z)", parola) else []  # per dash è un nome come un altro
     vie += _vie_da_cdpath([letta for letta in lette if not re.match(r"[./~]", letta)], stato, via)
     vie += [None] if _sono_piu_parole(parola, lette) else []
-    return tuple(dict.fromkeys(_via_pulita(v) for v in vie))
+    return _con_quelle_che_nascono(vie, stato, prima)
 
 
 def _vie_da_cdpath(lette, stato, via):
@@ -3878,11 +4038,12 @@ _NON_SO = "\2"  # G80f: al posto di una cartella che non si sa
 
 
 def _che_ci_sono(modello, dove):
-    """G80f: le cartelle che un modello (`princ*`) prende davvero; (None,) se nessuna, o se sono troppe."""
+    """G80f: la cartella che un modello (`princ*`) prende davvero; None se nessuna. G101: o se prende più nomi: `cd a b` in bash
+    non si sposta, in zsh cambia un pezzo della cartella di adesso, in dash guarda solo il primo."""
     partenza = _partenza(dove) or "."
-    trovate = list(itertools.islice(glob.iglob(os.path.join(partenza, os.path.expanduser(modello))), _TETTO_VIE + 1))
+    trovate = list(itertools.islice(glob.iglob(os.path.join(partenza, os.path.expanduser(modello))), 2))
     cartelle = [os.path.relpath(p, partenza) for p in trovate if os.path.isdir(p)]
-    return cartelle if cartelle and len(trovate) <= _TETTO_VIE else [None]
+    return cartelle if cartelle and len(trovate) == 1 else [None]
 
 
 def _piu_delicato(rami):
@@ -3896,11 +4057,15 @@ def _ramo_di_qui(stato):
     """G80f: come `ramo_di`, ma una cartella scritta a metà (`cd a; cd b`, `cd a; git -C b`) parte da dove si è arrivati."""
     dove, ramo_di = stato["dove"], stato["ramo_di"]
     vie = [via for via in dove.get("vie", ()) if via is None or (via != "." and _c_e(via, dove))]
-    if not ramo_di or not vie:
+    if not ramo_di:
         return ramo_di
 
     def da_qui(cartella):
-        rami = [ramo_di(cartella), *(ramo_di(os.path.normpath(os.path.join(via, cartella))) for via in vie if via is not None)]
+        # G101: la parola si legge come quella di `cd`: una variabile, un modello, una cartella che nasce adesso
+        parola = "./" + cartella if cartella.startswith("-") else cartella
+        lette = [via for da in dove.get("vie", (".",)) for via in _vie_di_una_parola(parola, stato, da, dove)]
+        rami = [ramo_di(cartella), *(_ForseMain("main") if via is None else ramo_di(via) for via in lette)]
+        rami += [ramo_di(os.path.normpath(os.path.join(via, cartella))) for via in vie if via is not None]
         if None in vie and not cartella.startswith(("/", "~")):  # non si sa dov'è: nemmeno dove porta una cartella scritta a metà
             rami.append(_ForseMain("main"))
         return _piu_delicato(rami)
@@ -3923,7 +4088,8 @@ def _poche(vie):
 def _segna_le_vie(vie, prima, stato):
     """G80f: ci si è spostati: adesso si può essere in una di `vie`."""
     vecchie = prima.get("vie", (".",))
-    if _partenza(prima) and not all(via is not None and _c_e(via, prima) for via in vie):
+    tolte = stato.get("cartelle_tolte", ())
+    if _partenza(prima) and not all(via is not None and _c_e(via, prima) and not _e_fra(via, tolte, stato, False) for via in vie):
         vie = (*vie, *vecchie)  # una cartella che non c'è: si può restare dove si era
         vecchie = tuple(dict.fromkeys((*vecchie, *prima.get("vie_prima", ()))))
     vie, viste = _poche(vie), _poche((*prima.get("viste", ()), *vecchie))
@@ -3943,7 +4109,7 @@ _CD_RISCRITTO = re.compile(r"\b(?:cd|pushd|popd)(?:=|[ \t]*\([ \t]*\))|\bfunctio
                            r"\b(?:typeset|declare|local|export|readonly|integer)[ \t]+-\w*[luLRZFEn]")
 # le regole di `cd` di zsh, e un modificatore: `$PWD:h` è la cartella sopra. Dato a git (`git show $B:tools/x`) non arriva a `cd`
 _REGOLE_DI_CD = re.compile(r"\bcdpath\b|\bCDPATH::|\bdirstack\b|(?i:cd_*able_*vars|extended_*glob)|\bchpwd|"
-                           r"\bunset\b[^\n;&|]*\b(?:OLDPWD|PWD|HOME)\b|\bIFS=(?=\S)(?!\S+[ \t]+read\b)|"
+                           r"\bunset\b[^\n;&|]*\b(?:OLDPWD|PWD|HOME)\b|\b(?:OLD)?PWD=|=~[^\n()\];=]*\)|\bIFS=(?=\S)(?!\S+[ \t]+read\b)|"
                            r"\$[\w@*]+:[aAcehlpPqQrstuxgfFwW&]")
 _COMANDO_DI_GIT = re.compile(r"\bgit[ \t][^\n;&|()]*")
 _FINO_ALLA_TONDA = re.compile(r"([^\n;&|()]*)(\((?!\)))?")  # un pezzo di comando, e la parentesi che lo segue
@@ -3951,7 +4117,51 @@ _CD_PRIMA_DELLA_TONDA = re.compile(r"\b(?:cd|pushd)[ \t]")
 
 
 _CHI_USA_UN_VALORE = re.compile(r"\b(?:(?:cd|pushd)[ \t]|\w+=)[^\n;&|]*")
+_SCRITTA_IN_CHIARO = re.compile(r"(?<![\w$])(\w+)(\+?)=([^\s;&|()]*)")
+_NON_PIU_SCRITTE = re.compile(r"\b(?:local|unset)[ \t]([^\n;&|]*)")
+_NOME_DAVANTI = re.compile(r"(?<!\S)[A-Za-z_]\w*")
+_PRIMA_DI_UNA_SCRITTA = re.compile(r"(?:^|[;\n])\s*(?:(?:export|\w+=[^\s;&|()]*)[ \t]+)*\Z")
+_DOPO_UNA_SCRITTA = re.compile(r"(?:\"[^\"]*\"|'[^']*'|\$\([^()]*\)|`[^`]*`|\\.|[^\s;&|()\"'`\\])*(?:[ \t]+\w+=\S*)*[ \t]*(?:&&|[;\n]|\Z)")
+_SEGNI_A_COPPIE = re.compile(r"[(){}]|\b(?:if|fi|do|done|case|esac|trap)\b")
+_TETTO_NOMI_DUBBI = 40
 _DOVE_SI_SCRIVE = re.compile(r"\b(\w+)\+?=")
+
+
+def _scritta_davvero(comando, scritta):
+    """G101: `X=a` da solo, fuori da parentesi, funzioni, `if` e virgolette: dopo, la variabile ha di sicuro quel valore."""
+    davanti = comando[:scritta.start()]
+    if scritta[2] or not _PRIMA_DI_UNA_SCRITTA.search(davanti[-200:]) or not _DOPO_UNA_SCRITTA.match(comando, scritta.start(3)):
+        return False
+    segni, coppie = _SEGNI_A_COPPIE.findall(davanti), (("(", ")"), ("{", "}"), ("if", "fi"), ("do", "done"), ("case", "esac"))
+    pari = all(segni.count(apre) == segni.count(chiude) for apre, chiude in coppie)
+    return pari and "trap" not in segni and davanti.count("'") % 2 == davanti.count('"') % 2 == 0
+
+
+@functools.lru_cache(maxsize=64)
+def _forse_non_scritte(comando):
+    """G101: le variabili che il comando nomina ma forse non scrive (`(X=a)`, `false && X=a`, `X=a | cat`, dentro una funzione non
+    ancora chiamata; `local X=a` in ksh, `X+=a` in dash, che lì non esistono), con gli altri valori che possono avere: vuota,
+    o quello di prima."""
+    if not re.search(r"\b(?:cd|pushd|chdir)\b|-C|git-dir|GIT_DIR", comando):
+        return {}
+    prime, valori = {}, {}
+    for scritta in _SCRITTA_IN_CHIARO.finditer(comando):
+        prime.setdefault(scritta[1], scritta)
+        valori.setdefault(scritta[1], {""}).add(scritta[3].strip("\"'"))
+    dubbie = {nome for elenco in _NON_PIU_SCRITTE.findall(comando) for nome in _NOME_DAVANTI.findall(elenco)}
+    dubbie |= {scritta[1] for scritta in _SCRITTA_IN_CHIARO.finditer(comando) if scritta[2]}
+    dubbie |= {nome for i, (nome, scritta) in enumerate(prime.items()) if i >= _TETTO_NOMI_DUBBI or not _scritta_davvero(comando, scritta)}
+    return {nome: tuple(sorted(valori.get(nome, {""}))) for nome in dubbie}
+
+
+def _se_non_scritta(parola, stato):
+    """G101: la parola letta con gli altri valori di quelle variabili. Se non resta niente, `cd` porta a casa."""
+    letture = [parola]
+    for nome, valori in stato.get("forse_non_scritte", {}).items():
+        dove = re.compile(rf"\$(?:{nome}\b|\{{{nome}\}})")
+        if dove.search(parola):
+            letture += [dove.sub(lambda _, v=v: v, letta) for letta in letture for v in valori][:_TETTO_VIE]
+    return [letta or "~" for letta in letture[1:]]
 
 
 def _valori_ingannevoli(comando):
@@ -4416,7 +4626,10 @@ def _comando_lanciato(parole):
     while passo := comune.passa_il_lanciatore(parole, i):
         i, scelte = passo
         for scelta in scelte:
-            cartella = _unisci(cartella or "", scelta)
+            if _DINAMICO.search(scelta) or _SEGNAPOSTO_TROVA.search(scelta):
+                cartella = os.path.join(cartella or "", scelta)  # G101: `$X/..` non è la cartella di prima: `$X` può essere lontano
+            else:
+                cartella = _unisci(cartella or "", scelta)
     return parole[i:], cartella
 
 
@@ -4583,6 +4796,11 @@ def _con_la_barra(nome, argomenti, segmento, stato):
     return next(filter(None, (_segmento([*c, *arriva.split()], stato["ramo"], _ramo_di_qui(stato)) for c in lanciati)), None)
 
 
+def _opzioni_e_resto_di_git(argomenti):
+    """G101: il sottocomando di git e le sue parole, senza le opzioni davanti."""
+    return argomenti[_opzioni_e_resto(argomenti, _GIT_CON_VALORE)[1]:]
+
+
 def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
     """L'ultimo passo di `_giudica_dal_nome`: il nome del comando dopo git o gh. G59: se arriva da un testo, è fermo."""
     nome = os.path.basename(programma).lower()
@@ -4594,7 +4812,12 @@ def _giudica_il_sottocomando(programma, argomenti, segmento, stato):
     if nome == "git":  # `git PUSH`: git sul Mac accetta anche il sottocomando in maiuscolo
         _, inizio = _opzioni_e_resto(argomenti, _GIT_CON_VALORE)
         argomenti = [*argomenti[:inizio], *(p.lower() for p in argomenti[inizio:inizio + 1]), *argomenti[inizio + 1:]]
-    return _segmento([nome, *argomenti], stato["ramo"], _ramo_di_qui(stato))
+    ramo, ramo_di = stato["ramo"], _ramo_di_qui(stato)
+    if nome == "git" and ramo_di and "GIT_DIR" in stato["variabili"]:  # G101
+        deposito = stato["variabili"]["GIT_DIR"]
+        dal_deposito = _ramo_detto_a_git(["--git-dir", deposito, *argomenti], ramo, ramo_di)
+        return _segmento([nome, *argomenti], ramo, ramo_di) or _segmento([nome, *_opzioni_e_resto_di_git(argomenti)], dal_deposito, None)
+    return _segmento([nome, *argomenti], ramo, ramo_di)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -5830,9 +6053,9 @@ def _corpo_di_funzione(segmenti, i, incerta):
 
 # G80f: dove finisce una funzione non si sa se c'è una graffa fra apici da sola (`'}'`: per la shell è una parola, ma nei pezzi
 # gli apici non si vedono più), o una parentesi in un valore o in un indice (`${X%)}`, `a[x)]=1`), in un elenco con `[[` dentro
-# o in un conto che non lo è (`$(( ls ) )`), o una graffa dopo un file (`>a }`, `>}`)
+# o in un conto che non lo è (`$(( ls ) )`), o una graffa dopo un file (`>a }`, `>}`), o una parentesi da sola dopo `=~` (G101)
 _FINE_INCERTA = re.compile(r"(['\"])\}\\*\1|\\\}|\}(?:''|\"\")|(?:''|\"\")\}|\$\{[^}({\n]*\)|\w\[(?:\[|[^][\s()]*[\s()])|"
-                           r"=\([^()]*\[\[|\(\([^()]*\)\s+\)|[<>][ \t]*(?:[^\s;&|<>()]+[ \t]+)?\}")
+                           r"=\([^()]*\[\[|\(\([^()]*\)\s+\)|[<>][ \t]*(?:[^\s;&|<>()]+[ \t]+)?\}|=~[^\n()=]*\)")
 
 
 def _per_dopo(segmenti, incerta):
@@ -6147,6 +6370,8 @@ def _stato_nuovo(comando, ramo, ramo_di, dove=None):
     return {"variabili": {}, "annidati": [], "corpi": [], "prima": [], "ramo": ramo, "ramo_di": ramo_di,
             "dove": dove or {"git": False, "ganci": False, "qui": ""}, "stella_nuda": not _stella_libera(comando), "rilette": [0],
             "rimandati": {}, "cd_a_modo_suo": _cd_a_modo_suo(comando or ""),
+            "cartelle_vuote": _LA_FA_VUOTA.search(re.sub(r"[\"'\\]", "", comando or "")) is not None,
+            "cartelle_nuove": _cartelle_nuove(comando or ""), "cartelle_tolte": _cartelle_tolte(comando or ""), "forse_non_scritte": _forse_non_scritte(comando or ""),
             "fine_incerta": _FINE_INCERTA.search(comando or "") is not None}
 
 

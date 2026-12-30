@@ -3,16 +3,18 @@
     python -m tools.giri_da_soli                  # un giro intero; lo lancia ogni 10 minuti il servizio
     python -m tools.giri_da_soli --solo <numero>  # guarda una richiesta sola
 
-Scelta di Titolare del 29/12/2026 («ah no lancia da solo»): non serve il suo «vai». Tutte le altre protezioni restano:
-l'invio passa da `controlli_pubblici` e `giri_da_oracle` (parole private, chiavi, allarme, soli rami casa/…) e qui non se
-ne scavalca nessuna. A ogni giro:
+Scelta di Titolare del 29/12/2026 («ah no lancia da solo»): non serve il suo «vai». Serve però la «pronta» del controllore:
+l'etichetta `pronta-<inizio dell'ultimo salvataggio>`, la stessa della prova di unione (O40, «niente giri inutili»).
+Tutte le altre protezioni restano: l'invio passa da `controlli_pubblici` e `giri_da_oracle` (parole private, chiavi,
+allarme, soli rami casa/…) e qui non se ne scavalca nessuna. A ogni giro:
 1. legge i giri lanciati da almeno mezz'ora, una volta, e scrive UN commento sulla richiesta (tools/esito_giro.py);
 2. se un salvataggio nuovo ha già un giro verde lanciato da altri (Mac, una sessione), usa quello e non lo rifà (O25);
 3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo;
 4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
-Non parte: con l'allarme acceso; con già 3 giri insieme; se il lavoro cambia .github/workflows; se la richiesta ha
-l'etichetta `giro-mac` (la fa il Mac, tools/giri_del_mac.py); se su quel ramo sta già girando un giro. Con il main della
-copia indietro si parte lo stesso: ci pensa `giri_da_oracle` (O23). Le richieste da una copia di altri non si guardano.
+Non parte e non commenta: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
+se il lavoro cambia .github/workflows; se la richiesta ha l'etichetta `giro-mac` (la fa il Mac, tools/giri_del_mac.py); se
+su quel ramo sta già girando un giro. Con il main della copia indietro si parte lo stesso: ci pensa `giri_da_oracle` (O23).
+Le richieste da una copia di altri non si guardano.
 
 Le prove del punto 4 girano nel recinto, una suite alla volta (`tools/load_guard.py`), nella copia `work/prove-<numero>`: il
 lavoro unito a sviluppo. Se il posto è occupato si riprova al giro dopo. Le copie restano lì: qui non si cancella niente.
@@ -214,6 +216,18 @@ def leggi_e_scrivi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int |
     giro.salva()
 
 
+# --- la «pronta» del controllore (O40) ----------------------------------------------------------------------------
+
+def con_la_pronta(giro: Giro, richieste: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Solo le richieste dove il controllore ha detto «pronta» su questo salvataggio. Le altre aspettano, senza commenti."""
+    from tools import prova_da_sola  # qui dentro: quel modulo usa questo. La regola è una sola, la sua
+    scelte = {numero: scheda for numero, scheda in richieste.items() if prova_da_sola.e_pronta(scheda)}
+    for numero in _nuove(giro, richieste):
+        if numero not in scelte:
+            giro.di(f"{numero}: aspetto la «pronta» del controllore su {richieste[numero]['sha'][:8]}.")
+    return scelte
+
+
 # --- 2. non rifare ------------------------------------------------------------------------------------------------
 
 def _aggiorna(casa: Path, ramo: str) -> str:
@@ -304,6 +318,8 @@ def perche_no(numero: int, scheda: dict[str, Any], occupati: set[str], esegui: C
         return f"ci sono già {len(occupati)} giri insieme, aspetta"
     if not mac and cambia_i_controlli(numero, esegui):
         return "cambia i controlli di GitHub, il suo giro lo fa solo il Mac"
+    if verde_per_unire.richiesta(numero, esegui).testa != scheda["sha"]:  # per ultima, un attimo prima del lancio
+        return "è arrivato altro lavoro proprio adesso: la «pronta» era di quello di prima"
     return None
 
 
@@ -484,8 +500,9 @@ def un_giro(giro: Giro, solo: int | None = None) -> None:
 
 def passi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int | None = None) -> None:
     leggi_e_scrivi(giro, richieste, solo)
-    usa_i_verdi(giro, richieste)
-    lancia(giro, richieste)
+    pronte = con_la_pronta(giro, richieste)
+    usa_i_verdi(giro, pronte)
+    lancia(giro, pronte)
     leggi_e_scrivi(giro, richieste, solo)  # chi non è partito, o era già verde, lo si dice subito
     prove_qui(giro, solo)  # per ultime: i giri sono già partiti
 
