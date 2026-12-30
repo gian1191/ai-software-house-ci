@@ -38,6 +38,8 @@ lavoro non passa da quello che hai già a quello che costa. Spegnere un controll
 Quali aiutanti usano Claude lo decidi tu, nel foglio della casa. Il foglio di un progetto può aggiungerne altri solo dopo il tuo sì.
 Lo stesso vale per quanto lavorano: quanti giri fanno, quanto leggono, quanto scrivono. Prima del tuo sì il foglio di un progetto
 può solo abbassare quei numeri. Se prova ad alzarli, la casa tiene i suoi e te lo dice.
+Vale anche per gli interruttori del lavoro, come le immagini o i ricordi delle altre sessioni. Prima del tuo sì il foglio di un
+progetto li può girare solo nel verso che fa lavorare di meno. Se prova nell'altro verso, la casa tiene i suoi e te lo dice.
 Un progetto nuovo, ancora senza codice, riceve anche altri due file: le impostazioni di Claude e il controllo su GitHub. Anche
 questi nascono da moduli in bianco protetti. Se uno dei due moduli è cambiato e tu non l'hai ancora approvato, la casa non crea
 il progetto: si ferma, non scrive niente e ti dice quale modulo è cambiato.
