@@ -1049,6 +1049,14 @@ docs/guida/checklist-telegram.md
 tools/giri_da_soli.py
 docs/architettura/controlli-pubblici.md
 docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · sessione L492, ordine O26 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/prova_da_sola.py
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+docs/architettura/avvio-servizi.md
+docs/architettura/controlli-pubblici.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
 # 30/12/2026 · sessione L516, ordine C112 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/promozione_giro.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L516, ordine C112)
 docs/architettura/promozione-pubblica.md
@@ -1061,3 +1069,7 @@ tools/servizi_installa.sh
 docs/architettura/avvio-servizi.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/sessioni-da-sole.md
+# 30/12/2026 · sessione L483, ordine G101 · Titolare il 30/12 alle 10:36, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L483, ordine G101); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
