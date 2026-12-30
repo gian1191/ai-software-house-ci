@@ -1113,3 +1113,4 @@ docs/guida/hook-di-controllo.md
 # tools/prove_di_regola.py · permesso chiuso il 30/12/2026: lavoro finito (thread «Riparare le prove rosse nel cloud»)
 tests/test_prove_di_regola.py
 docs/architettura/prove-di-regola.md
+docs/guida/prove-di-regola.md
