@@ -184,6 +184,79 @@ class SoloSeCENovita(Base):
         self.assertEqual((self.uscita, self.mandate), (2, []))
 
 
+class InMainSiDiceUnaVolta(Base):
+    """Titolare, 30/12/2026: «Se una cosa sta in main non è che mi ripeto nel messaggio successivo»."""
+
+    IN_MAIN = "✓ O7, richiesta 7 (sette): in main"
+
+    def setUp(self):
+        super().setUp()
+        self.mondo.portineria = "niente"
+        self.mondo.confronto = "ahead"
+        self.mondo.unita(5, "Per: vecchio", "2026-12-28T20:00:00Z")
+        self.gira()  # la prima volta: il vecchio è già in main e non si racconta
+
+    def test_la_prima_volta_quello_che_e_gia_in_main_non_si_dice(self):
+        self.assertEqual(self.righe(), ["✓ nessun lavoro aperto"])
+
+    def test_resta_finche_aspetta_poi_in_main_una_volta_e_basta(self):
+        self.mondo.unita(7, "Per: sette", "2026-12-29T20:00:00Z")
+        self.mondo.confronto = "behind"
+        self.gira()
+        self.richiesta()
+        self.gira()
+        self.assertIn("✓ O7, richiesta 7 (sette): in sviluppo, non ancora in main", self.righe())
+        self.mondo.confronto = "ahead"
+        self.gira()
+        self.assertEqual(self.righe(), [self.IN_MAIN, "✱ O1, richiesta 1 (provare): aspetta il suo giro (GitHub)"])
+        self.assertIn("Niente di nuovo", self.gira())  # la riga che sparisce non è una novità
+        self.richiesta(2)
+        self.gira()
+        self.assertEqual((len(self.mandate), [riga[0] for riga in self.righe()]), (5, ["✱", "✱"]))
+
+    def test_entrato_e_gia_in_main_fra_due_giri_si_dice(self):
+        self.mondo.unita(7, "Per: sette", "2026-12-29T20:00:00Z")
+        self.gira()
+        self.assertEqual(self.righe(), [self.IN_MAIN])
+
+    def test_se_telegram_tace_l_arrivo_in_main_si_ridice(self):
+        self.mondo.unita(7, "Per: sette", "2026-12-29T20:00:00Z")
+        self.telegram = False
+        self.gira()
+        self.telegram = True
+        self.gira()
+        self.assertEqual(self.righe(), [self.IN_MAIN])
+        self.assertIn("Niente di nuovo", self.gira())
+
+    def test_un_commento_su_un_lavoro_vecchio_non_lo_riporta_e_mostra_non_sposta_il_segno(self):
+        self.mondo.unita(3, "Per: vecchissimo", "2026-12-01T20:00:00Z")
+        self.assertIn("Niente di nuovo", self.gira())
+        self.mondo.unita(7, "Per: sette", "2026-12-29T20:00:00Z")
+        self.assertIn(self.IN_MAIN, self.gira("--mostra"))
+        self.gira()
+        self.assertEqual(self.righe(), [self.IN_MAIN])
+
+    def test_a_github_si_chiede_solo_finche_serve(self):
+        for numero in (7, 8, 9):
+            self.mondo.unita(numero, "Per: fatto", f"2026-12-29T2{numero - 6}:00:00Z")
+        chiesti = []
+        vera = self.mondo.risposta
+        self.mondo.risposta = lambda percorso: (chiesti.append(percorso), vera(percorso))[1]
+        self.gira()
+        self.assertEqual((sum("compare/" in percorso for percorso in chiesti), len(self.righe())), (1, 3))
+        chiesti.clear()
+        self.gira()
+        self.assertFalse([percorso for percorso in chiesti if "compare/" in percorso])
+
+    def test_un_segno_rovinato_e_come_la_prima_volta(self):
+        registro = self.registri / checklist_lavori.REGISTRO
+        for rovinato in ("x", [1, 2], ["2026"], None):
+            with self.subTest(rovinato=rovinato):
+                registro.write_text(json.dumps(json.loads(registro.read_text()) | {"in_main": rovinato}))
+                self.assertIn("Niente di nuovo", self.gira())
+                self.assertEqual(json.loads(registro.read_text())["in_main"], ["2026-12-28T20:00:00Z", 5])
+
+
 class CheCosaDice(Base):
     def riga(self, **cambi):
         self.richiesta(**cambi)
@@ -242,10 +315,9 @@ class CheCosaDice(Base):
         self.assertEqual(checklist_lavori.nome(pr | {"head": {"ref": "ai/tema"}, "title": "Per: x"}), "richiesta 5 (x)")
         self.assertEqual(checklist_lavori.nome(pr | {"title": None}), "un lavoro della casa")
 
-    def test_entrato_in_main_non_ancora_o_non_so(self):
+    def test_non_ancora_in_main_o_non_so(self):
         self.mondo.unita(7, "Per: sette", "2026-12-29T20:00:00Z")
         for confronto, guasti, main, attesa in (
-                ("ahead", set(), self.mondo.main, "in main"), ("identical", set(), self.mondo.main, "in main"),
                 ("diverged", set(), self.mondo.main, "in sviluppo, non ancora in main"),
                 ("ahead", {"compare/"}, self.mondo.main, "in sviluppo; in main non so"),
                 ("ahead", {"commits/main"}, self.mondo.main, "in sviluppo; in main non so"),
@@ -261,7 +333,11 @@ class CheCosaDice(Base):
             self.richiesta(numero)
         self.gira()
         self.assertEqual([riga[0] for riga in self.righe()], ["✓"] + ["✱"] * 8 + ["○"])
+        self.assertEqual(self.righe()[0], "✓ 5 lavori già entrati")
+        self.mondo.richieste.pop()
+        self.gira()
         self.assertIn("richiesta 24", self.righe()[0])
+        self.assertEqual(self.righe()[1], "✓ e altri 4 lavori già entrati")
         for numero in range(9, 14):
             self.richiesta(numero)
         self.gira()
