@@ -255,9 +255,11 @@ class TestRestaLibero(Base):
 
     def test_la_cartella_di_git_non_e_un_programma(self):
         # in main: il commit è nella cartella di -C, che sta su un ramo di lavoro
-        for c in ("git -C \"$D\" commit -m x", "git -C /tmp/git commit -m x", "noglob git -C /tmp/git commit -m x"):
+        for c in ("git -C /tmp/git commit -m x", "noglob git -C /tmp/git commit -m x"):
             with self.subTest(comando=c):
                 self.assertIsNone(mp.decidi(c, "main", lambda cartella: "ai/x"))
+        # G101: una cartella che non si legge può essere quella di main
+        self.assertEqual(mp.decidi("git -C \"$D\" commit -m x", "main", lambda cartella: "ai/x"), ("blocca", mp.MOTIVO_CARTELLA))
 
     def test_una_lettura_in_piu_non_cambia_il_resto(self):
         self.assertIsNone(mp.decidi("noglob git bisect run cd .git; echo a > config", "ai/x"))

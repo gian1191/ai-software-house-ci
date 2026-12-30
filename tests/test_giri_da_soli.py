@@ -14,10 +14,30 @@ from pathlib import Path
 from unittest import mock
 
 from tests.github_dei_giri import ALTRO, COMMIT, INIZIO, SHA, SONAR_PULITO, GitHubFinto
-from tools import controlli_pubblici, giri_da_oracle, giri_da_soli
+from tools import controlli_pubblici, giri_da_oracle, giri_da_soli, prova_da_sola
 from tools.controlli_pubblici import ATTESA, CONFLITTO, FERMO, Esito
 
 MEZZORA = giri_da_soli.PRIMA_DI_LEGGERE
+
+
+def pronta(sha):
+    """L'etichetta che mette chi controlla quando dice «pronta» su quel salvataggio."""
+    return {"name": f"pronta-{sha[:8]}"}
+
+
+class GitHubPronto(GitHubFinto):
+    """Le richieste nascono con la «pronta» sul loro salvataggio: le prove di O40 la tolgono o la spostano."""
+
+    def richiesta(self, numero=1, ramo="ai/l1-tema", sha=SHA, **cambi):
+        super().richiesta(numero, ramo, sha, **cambi)
+        self.richieste[-1]["labels"] = [pronta(sha)]
+
+    def salvataggio(self, sha, etichetta=True):
+        """Un salvataggio nuovo sulla prima richiesta, con la sua «pronta» o ancora con quella di prima."""
+        self.richieste[0]["head"]["sha"] = sha
+        self.arrivi.setdefault(sha, INIZIO + 100)
+        if etichetta:
+            self.richieste[0]["labels"] = [pronta(sha)]
 
 
 class Base(unittest.TestCase):
@@ -25,7 +45,7 @@ class Base(unittest.TestCase):
         temporanea = tempfile.TemporaryDirectory()
         self.addCleanup(temporanea.cleanup)
         self.registri = Path(temporanea.name)
-        self.github = GitHubFinto()
+        self.github = GitHubPronto()
         self.adesso = INIZIO + 60
         self.lanciati: list[tuple] = []
         self.allarme = lambda: None
@@ -79,7 +99,7 @@ class GiaVerde(Base):
         self.assertIn("lanciato da altri: non l'ho rifatto", testo)
 
     def test_vale_anche_per_il_mac_con_l_allarme_acceso_e_col_posto_pieno(self):
-        self.github.richieste[0]["labels"] = [{"name": "giro-mac"}]
+        self.github.richieste[0]["labels"].append({"name": "giro-mac"})
         self.allarme = lambda: "una scrittura estranea"
         self.github.giro()
         self.gira()
@@ -97,7 +117,7 @@ class GiaVerde(Base):
         }
         for nome, prepara in casi.items():
             with self.subTest(nome):
-                self.github = GitHubFinto()
+                self.github = GitHubPronto()
                 self.github.richiesta()
                 self.lanciati.clear()
                 self.stessi.configure_mock(return_value=True, side_effect=None)
@@ -112,8 +132,8 @@ class GiaVerde(Base):
         vera = self.github.risposta
         spostata = {"head": {"ref": "ai/l1-tema", "sha": ALTRO}, "base": {"ref": "sviluppo"}}
         self.github.risposta = lambda p: spostata if p.endswith("pulls/1") else vera(p)
-        self.gira()
-        self.assertEqual(len(self.lanciati), 1)
+        self.assertIn("è arrivato altro lavoro proprio adesso", " ".join(self.gira().dette))
+        self.assertEqual((self.lanciati, self.github.commenti), ([], {}))  # la «pronta» era del salvataggio di prima (O40)
 
 
 class ConGit(Base):
@@ -287,8 +307,7 @@ class ProveQui(ConGit):
         self.gira()
         nuovo = self.salva("tre")
         self.attesi = ["due", "tre", "uno"]
-        self.github.richieste[0]["head"]["sha"] = nuovo
-        self.github.arrivi[nuovo] = INIZIO + 100
+        self.github.salvataggio(nuovo)
         self.github.giro(quando=INIZIO + 200)
         self.gira()
         self.assertEqual((len(self.comandi), self.lanciati), (2, []))
@@ -360,7 +379,7 @@ class Parte(Base):
     def test_un_salvataggio_nuovo_vuole_un_giro_nuovo(self):
         self.github.richiesta()
         self.gira()
-        self.github.richieste[0]["head"]["sha"] = ALTRO
+        self.github.salvataggio(ALTRO)
         self.commit = "e" * 40
         self.gira(dopo=MEZZORA)  # l'esito di prima non si scrive più
         self.assertEqual(len(self.lanciati), 2)
@@ -423,6 +442,101 @@ class Parte(Base):
         self.assertEqual(self.github.commenti, {})
         self.gira(dopo=giri_da_soli.TROPPO)
         self.assertIn("Giro: attesa", self.github.commenti[1][0])
+
+
+class SoloDopoLaPronta(Base):
+    """O40: un giro parte solo se chi controlla ha detto «pronta» proprio su questo salvataggio."""
+
+    def setUp(self):
+        super().setUp()
+        self.github.richiesta()
+
+    def zitto(self):
+        """Tre passaggi: nessun giro, nessun commento, niente segnato."""
+        for _ in range(3):
+            giro = self.gira(dopo=MEZZORA)
+            self.assertIn("1: aspetto la «pronta» del controllore", " ".join(giro.dette))
+            self.assertEqual((giro.guai, giro.voci), (False, {}))
+        self.assertEqual((self.lanciati, self.github.commenti), ([], {}))
+
+    def test_senza_etichetta_o_con_una_che_non_vale(self):
+        casi = {"nessuna": [], "un'altra punta": [pronta(ALTRO)], "senza cifre": [{"name": "pronta-"}], "solo la parola": [{"name": "pronta"}],
+                "troppo corta": [{"name": "pronta-aaaa"}], "maiuscola": [{"name": f"PRONTA-{SHA[:8]}"}],
+                "con altro in coda": [{"name": f"pronta-{SHA[:8]} forse"}], "di un altro tipo": [{"name": f"non-pronta-{SHA[:8]}"}]}
+        for nome, etichette in casi.items():
+            with self.subTest(nome):
+                self.github.richieste[0]["labels"] = etichette
+                self.zitto()
+
+    def test_tre_salvataggi_senza_pronta_poi_la_pronta_e_un_giro_solo(self):
+        self.github.richieste[0]["labels"] = []
+        for cifra in "123":
+            self.github.salvataggio(cifra * 40, etichetta=False)
+            self.zitto()
+        self.github.richieste[0]["labels"] = [pronta("3" * 40)]
+        for _ in range(4):  # ogni volta il programma riparte da capo e rilegge il suo registro
+            self.gira(dopo=MEZZORA)
+        self.assertEqual((len(self.lanciati), len(self.github.commenti[1])), (1, 1))
+
+    def test_un_riavvio_col_registro_perso_non_ne_lancia_un_altro(self):
+        self.finito = False
+        self.gira()
+        (self.registri / "giri.json").unlink()
+        self.gira(dopo=600)
+        self.github.giri[0]["status"] = "completed"
+        self.github.giro(quando=self.adesso)
+        with mock.patch.object(giri_da_soli, "_stessi_file", return_value=True):
+            self.gira(dopo=600)
+        self.assertEqual(len(self.lanciati), 1)
+
+    def test_un_salvataggio_dopo_la_pronta_la_fa_scadere(self):
+        self.github.salvataggio(ALTRO, etichetta=False)
+        self.zitto()
+
+    def test_un_salvataggio_arrivato_fra_la_lettura_e_il_lancio(self):
+        vera = self.github.risposta
+        letture = []
+
+        def dopo_la_prima(percorso):
+            if percorso.endswith("pulls/1"):
+                letture.append(percorso)
+                if len(letture) > 1:  # la prima è di chi cerca un verde già fatto, la seconda è l'ultima prima del lancio
+                    return {"head": {"ref": "ai/l1-tema", "sha": ALTRO}, "base": {"ref": "sviluppo"}}
+            return vera(percorso)
+        self.github.risposta = dopo_la_prima
+        self.assertIn("è arrivato altro lavoro proprio adesso", " ".join(self.gira().dette))
+        self.assertEqual((self.lanciati, len(letture)), ([], 2))
+
+    def test_se_la_punta_non_si_legge_non_parte(self):
+        self.github.guasti = {"pulls/1"}
+        self.assertTrue(self.gira().guai)
+        self.assertEqual(self.lanciati, [])
+
+    def test_un_verde_di_altri_aspetta_anche_lui_la_pronta(self):
+        self.github.giro()
+        self.github.richieste[0]["labels"] = []
+        self.zitto()
+        self.github.richieste[0]["labels"] = [pronta(SHA)]
+        with mock.patch.object(giri_da_soli, "_stessi_file", return_value=True):
+            self.gira()
+        self.assertEqual((self.lanciati, len(self.github.commenti[1])), ([], 1))
+
+    def test_l_esito_di_un_giro_gia_partito_si_scrive_anche_se_l_etichetta_sparisce(self):
+        self.gira()
+        self.github.richieste[0]["labels"] = []
+        self.gira(dopo=MEZZORA)
+        self.assertEqual((len(self.lanciati), len(self.github.commenti[1])), (1, 1))
+
+    def test_una_pronta_e_una_no(self):
+        self.github.richiesta(2, "ai/l2-tema", ALTRO)
+        self.github.richieste[0]["labels"] = []
+        self.gira()
+        self.assertEqual([voce[0] for voce in self.lanciati], ["ai/l2-tema"])
+
+    def test_la_regola_e_quella_della_prova_di_unione(self):
+        with mock.patch.object(prova_da_sola, "e_pronta", return_value=False) as regola:
+            self.zitto()
+        regola.assert_called()
 
 
 class NonParte(Base):
@@ -488,7 +602,7 @@ class NonParte(Base):
                 self.fermo("lo fa solo il Mac")
 
     def test_etichetta_giro_mac(self):
-        self.github.richieste[0]["labels"] = [{"name": "giro-mac"}]
+        self.github.richieste[0]["labels"].append({"name": "giro-mac"})
         self.fermo("etichetta giro-mac")
 
     def test_il_main_della_copia_indietro_non_ferma_ma_un_verde_a_meta_diventa_non_so(self):  # O23

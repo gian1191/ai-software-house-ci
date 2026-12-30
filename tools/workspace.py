@@ -81,7 +81,7 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
 # diventa rossa se ne manca uno. Le eccezioni, ognuna con il suo motivo, sono scritte in quella prova.
 PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
     avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola controllo_utf8 copertura_js
-    copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
+    copertura_prove copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
     doc_prima_della_pr fila_precedenza fila_scadenze file_nuovo_sessione fix_con_prova giri_da_oracle
     land_senza_rifare
     limite_claude limite_tempo load_guard misura_rotta modifica_per_ancora modifica_per_funzione notifica_cliccabile
@@ -98,7 +98,7 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
 # Un guardiano mette la cima del progetto fra i posti dove Python cerca: lì un file con uno di questi nomi
 # verrebbe caricato al posto di quello vero (che sta in tools/hooks o fra i pacchetti installati).
 NOMI_RISERVATI_IN_CIMA = ("certifi", "comune", "copertura_mutazioni", "copertura_notte", "copertura_nuovi", "copertura_shell",
-                          "copertura_totale", "documentazione", "dotenv", "jwt", "lucchetto_fuori", "requests", "tetto_pr_aperte")
+                          "copertura_totale", "coverage", "documentazione", "dotenv", "jwt", "lucchetto_fuori", "requests", "tetto_pr_aperte")
 DEFAULT_PROTECTED += [*PROGRAMMI_DEI_GUARDIANI, *(f"{nome}.py" for nome in NOMI_RISERVATI_IN_CIMA)]
 # Accanto a «x.py» Python preferisce «x/__init__.py» o la libreria «x.so»: per ogni programma protetto lo sono anche loro.
 DEFAULT_PROTECTED += [modello.removesuffix(".py") + finale for modello in DEFAULT_PROTECTED
