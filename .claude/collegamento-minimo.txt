@@ -1038,3 +1038,14 @@ docs/GUIDA_SEMPLICE.md
 # tools/recinto.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L482, ordine O05d); riaperto e richiuso lo stesso giorno per la correzione chiesta dal controllore (secondo sì di Titolare, scheda del 29/12)
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/recinto.md
+# 29/12/2026 · sessione L514, ordine O35 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/checklist_lavori.py
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+docs/architettura/avvio-servizi.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/checklist-telegram.md
+# 29/12/2026 · sessione L491, ordine O25 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/giri_da_soli.py
+docs/architettura/controlli-pubblici.md
+docs/guida/portiere-copia-pubblica.md

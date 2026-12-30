@@ -8,18 +8,19 @@
 #
 # Con «clone» in fondo (ordine O20) vale solo per il servizio che tiene aggiornata la copia su Oracle: gli altri tre
 # restano spenti finché lì la casa dorme. Con «giri» (ordine O24) vale solo per il servizio che lancia i giri pubblici.
+# Con «checklist» (ordine O35) vale solo per il servizio che manda la checklist su Telegram: si accende su un computer solo.
 set -uo pipefail
 
 comando="${1:-}"
 gruppo="${2:-casa}"
 case "$comando" in
   installa|togli|stato) ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri]" >&2; exit 2 ;;
+  *) echo "Uso: $0 installa | togli | stato [clone | giri | checklist]" >&2; exit 2 ;;
 esac
 case "$gruppo" in
   casa) quali=() ;;
-  clone|giri) quali=("$gruppo") ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri]" >&2; exit 2 ;;
+  clone|giri|checklist) quali=("$gruppo") ;;
+  *) echo "Uso: $0 installa | togli | stato [clone | giri | checklist]" >&2; exit 2 ;;
 esac
 
 muori() { echo "$1" >&2; exit 1; }
