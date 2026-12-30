@@ -15,6 +15,9 @@ arrivata dopo non sembra «tolta».
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +26,9 @@ from tools import ambiente_pulito, recinto, riferimento_git
 
 MARCA = "# prova-di-regola"
 TOLTE = "prove_di_regola_tolte.txt"  # nella cartella delle prove: «tests/test_x.py  motivo», una riga per prova
+# Nel cloud di Claude il primo `git` del PATH è la guardia di Claude: per leggere l'indice chiama questo programma.
+GUARDIA_DI_CLAUDE = re.compile(r"/root/\.claude/rm-guard/[0-9a-f]{32}/git")
+AIUTANTE_DELLA_GUARDIA = Path("/opt/claude-code/bin/claude")
 USO = "Uso: python -m tools.prove_di_regola [--base origin/<ramo>]"
 
 
@@ -189,6 +195,24 @@ def casa_per_il_recinto(cartella: Path, esegui=subprocess.run) -> Path | None:
     return principale
 
 
+def percorso_per_il_recinto(aiutante: Path = AIUTANTE_DELLA_GUARDIA) -> str | None:
+    """Il PATH con cui il recinto sceglie che cosa far vedere; None se va bene quello di chi chiama.
+
+    La guardia di Claude su git resta accesa anche nel recinto, ma lì non vedeva il suo programma: ogni
+    `git status` rispondeva «couldn't copy git's index» e 40 prove buone erano rosse. Solo se il primo `git` è
+    proprio quella guardia, la cartella del programma si aggiunge IN FONDO: il recinto la apre in sola lettura,
+    come ogni strumento, e la guardia resta davanti. Vale solo per una cartella di root che nessun altro può
+    scrivere. Sul Mac, su GitHub e su Oracle la guardia non c'è e non cambia niente."""
+    git = shutil.which("git")
+    if git is None or not GUARDIA_DI_CLAUDE.fullmatch(git) or not aiutante.is_file():
+        return None
+    for posto in (aiutante, aiutante.parent):
+        stato = posto.lstat()
+        if stat.S_ISLNK(stato.st_mode) or stato.st_uid != 0 or stato.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return None
+    return os.pathsep.join((os.environ.get("PATH", ""), str(aiutante.parent)))
+
+
 def lancia(elenco: list[str], cartella: Path) -> int:
     """K46: le prove girano nel recinto, con l'ambiente pulito e la casa finta come HOME (niente chiavi del
     computer). Se il recinto manca o non accetta la cartella: «non eseguito» con il motivo, e uscita 1."""
@@ -197,7 +221,8 @@ def lancia(elenco: list[str], cartella: Path) -> int:
     if casa is not None:
         os.environ["ASH_HOME"] = str(casa)
     try:
-        with recinto.chiuso([sys.executable, "-m", "unittest", *elenco], cartella) as dentro:
+        with recinto.chiuso([sys.executable, "-m", "unittest", *elenco], cartella,
+                            percorso=percorso_per_il_recinto()) as dentro:
             return subprocess.run(dentro.argv, cwd=cartella, check=False,
                                   env=ambiente_pulito.ambiente(dentro.casa_finta)).returncode
     except recinto.RecintoMancante as errore:

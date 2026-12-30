@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hook_come_processo import RADICE, interpreti, lancia  # noqa: E402
 
+from tests import test_git_annidato  # noqa: E402
 from tests.nel_recinto import serve_fuori_dal_recinto  # noqa: E402
 from tools.hooks import cartella_condivisa as guardiano  # noqa: E402
 
@@ -2496,8 +2497,13 @@ class ControlloDopo(unittest.TestCase):
         self.git("update-index", "--fsmonitor")
         self.git("status")
         self.scrivi("orchestrator.py", "b\n")
-        self.assertEqual(self.git("diff", "--name-only"), "")
+        # La premessa: git semplice si fa ingannare. Nel cloud la guardia di Claude spegne l'aiutante e non si può mostrare.
+        ingannato = test_git_annidato._git_nudo_lancia("fsmonitor")
+        if ingannato:
+            self.assertEqual(self.git("diff", "--name-only"), "")
         self.visto("orchestrator.py")
+        if not ingannato:
+            test_git_annidato._premessa_possibile(self, "fsmonitor")
 
     def test_tanti_file_e_come_processo(self):
         for numero in range(7):
