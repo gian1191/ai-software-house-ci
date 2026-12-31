@@ -9,6 +9,10 @@ La sentinella scrive solo quando c'è una risposta vera. Se i controlli stanno a
 giro dopo. Prima di scriverti controlla anche se quel lavoro è già stato pubblicato in `main`: in quel caso tace.
 Esempio: i controlli finiscono alle 14:45 ma il lavoro è uscito alle 14:42, quindi non ti arriva niente.
 
+Mentre la casa sta portando un lavoro in `main`, la sentinella aspetta. Tutte e due usano la copia pubblica: se
+mandassero insieme, si annullerebbero i controlli a vicenda e `main` resterebbe fermo. La casa lascia un piccolo
+segno finché lavora e lo toglie quando ha finito. Se il programma si spegne di colpo, il segno rimasto non conta.
+
 Fino all'8/12/2026 tutti e due vivevano in una cartella nascosta del Mac (`~/.house-notify`), senza prove.
 Adesso stanno nel progetto, con le loro prove:
 

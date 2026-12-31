@@ -1208,3 +1208,8 @@ docs/guida/promozione-pubblica.md
 tools/render_check.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/02-come-si-usa.md
+# 31/12/2026 · sessione L532, ordine C115 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/promozione_giro.py
+tools/sentinella_sviluppo.py
+docs/architettura/05-qualita-e-rilascio.md
+docs/guida/portiere-copia-pubblica.md

@@ -6,10 +6,12 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tools import promozione_giro
 from tools import sentinella_sviluppo as sentinella
 
 SHA = "c" * 40
@@ -37,6 +39,9 @@ class GiroTest(unittest.TestCase):
         self.cartella = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.cartella)], check=False)
         patcher = mock.patch.object(sentinella, "CARTELLA", self.cartella / "sentinella")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(sentinella, "REPO", self.cartella / "casa")  # mai il segno della casa vera
         patcher.start()
         self.addCleanup(patcher.stop)
         self.avvisi, self.controlli = [], []
@@ -162,6 +167,69 @@ class GiroTest(unittest.TestCase):
         self.assertIn("in attesa", self.portiere(3, f"candidata: {'e' * 40}\nCI della copia IN CORSO: giro-4\n"))
         self.assertEqual(self.avvisi, [])
         self.assertFalse((self.cartella / "sentinella" / "ultimo").exists())
+
+    def segno(self, testo, nome="promozione-in-corso-1.txt"):
+        percorso = self.cartella / "casa" / "runs" / nome
+        percorso.parent.mkdir(parents=True, exist_ok=True)
+        percorso.write_bytes(testo if isinstance(testo, bytes) else testo.encode())
+
+    def promuovi_da_pulizia(self, dentro):
+        """La promozione come la lancia pulizia_automatica: nessun programma «tools.promuovi» che pgrep possa vedere."""
+        casa = self.cartella / "casa"
+        with mock.patch.object(promozione_giro, "ramo_base", return_value="sviluppo"), \
+                mock.patch.object(promozione_giro.sonar_conteggio, "avvisa_sicurezza", return_value=[]):
+            return promozione_giro.passo(casa, promuovi_fn=dentro, esegui=GitFinto(avanti=""))
+
+    def test_promozione_lanciata_da_pulizia_automatica_fa_aspettare(self):
+        self.accendi()
+        visto = []
+
+        def promozione(**_):
+            visto.append(self.giro())
+            return "niente"
+
+        self.promuovi_da_pulizia(promozione)
+        self.assertEqual(visto, ["una promozione è in corso, non disturbo la copia pubblica"])
+        self.assertEqual((self.controlli, self.avvisi), ([], []))
+        self.assertIn("avvisato", self.giro())  # finita la promozione, il segno non c'è più
+
+    def test_promozione_caduta_a_meta_toglie_il_segno(self):
+        self.accendi()
+        for errore in (RuntimeError("rete"), KeyError("guasto"), KeyboardInterrupt()):
+            def promozione(errore=errore, **_):
+                raise errore
+            with contextlib.suppress(KeyError, KeyboardInterrupt):
+                self.promuovi_da_pulizia(promozione)
+            self.assertEqual(list((self.cartella / "casa" / "runs").glob("promozione-in-corso*")), [])
+            (self.cartella / "casa" / "runs" / "promozione-ultima.txt").unlink(missing_ok=True)
+
+    def test_segno_di_processo_morto_vecchio_o_rovinato_non_conta(self):
+        self.accendi()
+        morto = subprocess.Popen([sys.executable, "-c", ""])
+        morto.wait()
+        adesso, io_ = time.time(), os.getpid()
+        for testo in (f"{morto.pid} {adesso}", f"{io_} {adesso - 4 * 3600}", f"{io_} {adesso + 4 * 3600}",
+                      f"0 {adesso}", f"-1 {adesso}", f"{10 ** 30} {adesso}", f"{io_} nan", f"{io_}", "", "ciao mondo",
+                      b"\xff\xfe"):
+            with self.subTest(testo=testo):
+                self.segno(testo)
+                (self.cartella / "sentinella" / "ultimo").unlink(missing_ok=True)
+                self.assertIn("avvisato", self.giro())
+
+    def test_segno_che_e_una_cartella_non_conta(self):
+        self.accendi()
+        (self.cartella / "casa" / "runs" / "promozione-in-corso-1.txt").mkdir(parents=True)
+        self.assertIn("avvisato", self.giro())
+
+    def test_segno_vivo_di_un_altro_utente_conta(self):
+        self.accendi()
+        self.segno(f"12345 {time.time()}")
+        with mock.patch.object(promozione_giro.os, "kill", side_effect=PermissionError):
+            self.assertIn("promozione è in corso", self.giro())
+
+    def test_segno_che_non_si_puo_scrivere_non_ferma_la_promozione(self):
+        (self.cartella / "casa" / "runs" / f"promozione-in-corso-{os.getpid()}.txt").mkdir(parents=True)
+        self.assertIn("promozione: fatta", self.promuovi_da_pulizia(lambda **_: "fatta"))
 
     def test_promozione_in_corso_o_fetch_rotto(self):
         self.accendi()

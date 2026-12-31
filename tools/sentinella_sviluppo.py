@@ -11,6 +11,7 @@ o verde.
 C97: se i controlli stanno ancora girando (esito `Attesa`) tace e il giro dopo ricontrolla; prima di avvisare rilegge
 main, e se il lavoro è già pubblicato tace.
 Nel repo fa solo «git fetch»; non cambia ramo né file.
+C115: se è in corso una promozione (lanciata a mano, o dentro le pulizie con il suo segno in runs/) non manda niente.
 G40: un errore del portiere è un'attesa (il giro dopo riprova) finché non è lo stesso per GIRI_FERMO giri di fila;
 da lì avvisa «Sviluppo non promuovibile: il portiere è fermo da N giri», una volta sola per errore (file `fermo`).
 Uso: python -m tools.sentinella_sviluppo [installa]
@@ -101,7 +102,10 @@ def motivo_sviluppo(sha: str, manda=candidata) -> str | None:
 def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subprocess.run) -> str:
     if leggi("attivo") != "1":
         return "spenta (attivo non è 1), niente da fare"
-    if esegui(["pgrep", "-f", "tools.promuovi"], capture_output=True).returncode == 0:
+    from tools import promozione_giro
+
+    # pgrep vede la promozione lanciata a mano; il segno quella che gira dentro le pulizie (C115)
+    if promozione_giro.in_corso(REPO) or esegui(["pgrep", "-f", "tools.promuovi"], capture_output=True).returncode == 0:
         return "una promozione è in corso, non disturbo la copia pubblica"
     if git("fetch", "-q", "origin", "main", "sviluppo", esegui=esegui).returncode:
         return "fetch non riuscito, riprovo al prossimo giro"
