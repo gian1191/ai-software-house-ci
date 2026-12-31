@@ -24,7 +24,6 @@ I guardiani che proteggono hanno un orologio: se dopo 8 secondi non hanno ancora
   - **Se non l'hai mai messa** (per esempio nel cloud): tutto funziona come prima.
   - **Per tornare indietro**: `sh tools/install_git_hooks.sh dentro`, scritto da te nel Terminale.
 - **L'ufficio non si spegne senza il tuo sì** (`tools/hooks/server_ufficio.py`): se una sessione di Claude prova a fermare o riavviare l'ufficio, compare la domanda e decidi tu. Vale sul Mac e su Linux, quindi anche su Oracle. Vale anche per `tools/servizi_installa.sh`: `togli` spegne i servizi e `installa` li riaccende. Guardare se l'ufficio è acceso si può sempre, senza domande.
-- **La casa ferma la riaccendi solo tu** (`tools/hooks/interruttore_casa.py`): se hai premuto «Ferma tutto», una sessione di Claude può guardare l'interruttore e può fermare la casa, ma se prova a riaccenderla viene bloccata.
 - **Rete del Mac**: da una macchina nel cloud non si usano git e gh. Si passa dalla sessione sul Mac.
 - **Pubblicazione (land)**: non si pubblica su sviluppo senza una prova mirata e senza il verde pubblico per lo stesso identico commit.
 - **Script di pubblicazione**: devono controllare il verde, usare prove mirate e mandare una notifica sul Mac.

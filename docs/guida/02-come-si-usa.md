@@ -128,14 +128,6 @@ Per pulire i worktree delle sessioni concluse:
 L'interfaccia web dell'ufficio virtuale (dashboard, log, stato agenti) è servita sulla **porta 3002**
 del Mac. Apri `http://localhost:3002` nel browser per vedere l'avanzamento in tempo reale.
 
-### Il pulsante «Ferma tutto»
-In cima all'ufficio, anche dal telefono, c'è un pulsante rosso: **Ferma tutto**. È il freno a mano della casa.
-- **Cosa succede quando lo premi**: ti chiede se sei sicuro. Poi i lavori in corso si fermano in pochi secondi, la fila non fa partire niente e non si pubblica niente. Il lavoro già fatto non si perde.
-- **Come vedi che è ferma**: in cima resta una striscia rossa, «Casa ferma dalle …». Ti arriva anche un avviso.
-- **Come la riaccendi**: premi **Riaccendi** nella striscia e conferma. Puoi farlo solo tu: Claude viene bloccato.
-- **Se l'ufficio non risponde**, dal Terminale, nella cartella della casa: `.venv/bin/python -m tools.ferma_tutto ferma`. Per riaccendere: `.venv/bin/python -m tools.ferma_tutto riaccendi --conferma RIACCENDI`. Per sapere com'è: `.venv/bin/python -m tools.ferma_tutto stato`.
-- **Se il foglio dell'interruttore si rovina**, la casa resta ferma: è la scelta più sicura.
-
 ## 5. Dove finiscono i risultati
 Tutto atterra nella cartella **`runs/`** della house:
 - `runs/<sessione>/worktree/` &nbsp; codice della sessione (git worktree isolato, branch `ai-house/<sessione>`).
