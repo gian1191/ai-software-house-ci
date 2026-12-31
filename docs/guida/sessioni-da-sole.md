@@ -7,13 +7,13 @@ programmino sul Mac, ogni 10 minuti. Claude si chiama solo se una sessione si bl
 
 1. Guarda la sessione che ha aperto: lavora, ha finito o è ferma?
 2. Se c'è posto, apre la prossima della lista. Sul Mac ne lavora **una alla volta**.
-3. Ti scrive su Telegram, sempre con ordine e sessione.
+3. Ti scrive su Telegram. Quando un avviso parla di una sessione dice sempre ordine e sessione.
 
 **Gli avvisi che ricevi.**
 
 - ✋ Ci sono lavori pronti che aspettano il tuo sì.
 - ▶️ Una sessione è partita.
-- ✅ Ha finito. Se manca ancora il giro pubblico verde, l'avviso dice il ramo e la richiesta si apre dopo. Il controllo lo fa sempre un'altra sessione.
+- ✅ Ha finito. Se manca ancora il giro pubblico verde, l'avviso dice il ramo e la richiesta si apre dopo. Il controllo tocca a un'altra sessione.
 - ❓ Ha una domanda per te. Nell'avviso c'è la riga per risponderle.
 - ⚠️ Si è bloccata. Claude legge le ultime righe una volta sola e ti dice il perché.
 - ⛔ Tre bloccate di fila: non ne apre altre finché non lo dici tu.

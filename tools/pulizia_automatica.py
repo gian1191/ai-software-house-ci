@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
-from tools import log_tetto, ramo_base, rami_protetti
+from tools import log_tetto, ramo_base, rami_protetti, sessioni_del_piano
 from tools.ramo_base import riferimento
 
 
@@ -70,8 +70,8 @@ def decidi(ramo: str, senza_lavoro_nuovo: bool, eta_ore: float, sessione_viva: b
     - l'ultimo commit ha meno di 2 ore
 
     Altrimenti ritorna:
-    - ('chiudi_pr', 'il lavoro è già in main') se c'è una PR aperta
-    - ('cancella', 'il lavoro è già in main') se non c'è PR
+    - ('chiudi_pr', 'il lavoro è già in <ramo base>') se c'è una PR aperta
+    - ('cancella', 'il lavoro è già in <ramo base>') se non c'è PR
     """
     # Rami protetti
     if ramo in ramo_base.PROTETTI:
@@ -90,9 +90,8 @@ def decidi(ramo: str, senza_lavoro_nuovo: bool, eta_ore: float, sessione_viva: b
         return None
 
     # Tutto ok: decidiamo l'azione
-    if pr_aperta:
-        return ("chiudi_pr", "il lavoro è già in main")
-    return ("cancella", "il lavoro è già in main")
+    motivo = f"il lavoro è già in {ramo_base.ramo_base()}"  # oggi è sviluppo: dire «main» prima della promozione è falso
+    return ("chiudi_pr" if pr_aperta else "cancella", motivo)
 
 
 def _get_remote_branches(cwd: Path) -> List[str]:
@@ -197,6 +196,7 @@ def piano(cwd: Path) -> List[Dict[str, Any]]:
     """
     Analizza i rami remoti e restituisce una lista di dizionari con:
     {ramo, azione, motivo, pr}
+    O29: il ramo di una sessione ancora aperta nel piano non si tocca, anche se è vuoto.
     Non modifica nulla.
     """
     # Fetch con prune
@@ -206,6 +206,7 @@ def piano(cwd: Path) -> List[Dict[str, Any]]:
     open_prs = _get_open_prs(cwd)
     if open_prs is None:
         return []  # senza sapere quali PR sono aperte non si cancella nulla
+    concluse = sessioni_del_piano.finite(cwd, lambda comando, **_altro: _run(comando, cwd))
     lavori = []
 
     for branch in remote_branches:
@@ -226,7 +227,7 @@ def piano(cwd: Path) -> List[Dict[str, Any]]:
         pr_aperta = pr_number is not None
 
         decisione = decidi(branch_short, senza_lavoro_nuovo, eta_ore, sessione_viva, pr_aperta)
-        if decisione:
+        if decisione and not sessioni_del_piano.aperta(branch_short, concluse):
             azione, motivo = decisione
             lavori.append({
                 "ramo": branch_short,

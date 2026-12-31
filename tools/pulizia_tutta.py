@@ -144,6 +144,12 @@ def _fase_rami_github(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     return pulizia_rami_remoti.fase(cwd, oggi, applica, esegui)
 
 
+def _fase_rami_fermi(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
+    """O29: i rami ai/… fermi da 7 giorni e senza richiesta. La prima settimana solo l'elenco."""
+    from tools import pulizia_rami_fermi
+    return pulizia_rami_fermi.fase(cwd, oggi, applica, esegui)
+
+
 def _fase_copia_pubblica(cwd: Path, oggi: str, applica: bool, esegui) -> list[str]:
     """Le PR «Controlli» della copia pubblica il cui ramo nel privato non c'è più si chiudono (e il ramo gemello si cancella).
 
@@ -199,7 +205,8 @@ FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), 
         ("cartelle runs/ senza ramo", _fase_cartelle_runs), ("ordini non pronti", _fase_non_pronti),
         ("sessioni superate", _fase_sessioni_superate), ("sessioni inutili", _fase_sessioni_inutili),
         ("sessioni da archiviare", pulizia_sessioni_archivia.fase),
-        ("rami su GitHub", _fase_rami_github), ("PR della copia pubblica", _fase_copia_pubblica),
+        ("rami su GitHub", _fase_rami_github), ("rami fermi su GitHub", _fase_rami_fermi),
+        ("PR della copia pubblica", _fase_copia_pubblica),
         ("cestino vecchio", _fase_cestino),
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
         ("guide aggiornate", _fase_guide), ("sentinella del recinto", _fase_sentinella_recinto),
