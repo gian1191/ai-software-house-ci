@@ -33,6 +33,7 @@ LEGGE_UN_FILE = {"read_text", "read_bytes", "stat"}
 SEGNATE = """\
 test_avvio_servizi.py: AvvioServiziTest.test_con_i_file_delle_password_crea_i_mancanti (chiavi)
 test_controlli_qui.py: RecintoVeroTest (recinto)
+test_ferma_tutto.py: LavoriInCorso (ps)
 test_giri_da_oracle.py: RecintoVeroTest (recinto)
 test_git_sul_mac.py: TornaQuiTest (server)
 test_hook_cartella_condivisa.py: ScrittureStrane.test_tilde_di_un_utente_vero (utenti)

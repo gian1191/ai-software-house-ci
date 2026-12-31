@@ -379,6 +379,10 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3) or not os.environ.get("TEST_CMD"):
         print(__doc__, file=sys.stderr)
         return 2
+    from tools import ferma_tutto  # qui, non in cima: prima del controllo di K30 niente in più
+    if fermo := ferma_tutto.motivo():
+        print(f"non pubblico niente: {fermo}", file=sys.stderr)
+        return 1
     tema, base = argv[1], (argv[2] if len(argv) == 3 else "sviluppo")
     if not TEMA.fullmatch(tema):
         print(f"tema non valido (usa lettere, numeri, - _ .): {tema!r}", file=sys.stderr)
