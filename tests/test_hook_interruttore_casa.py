@@ -26,7 +26,9 @@ FERMATI = (
     "python -m tools.ferma_tutto $(echo riaccendi)", "A=riaccendi; python -m tools.ferma_tutto $A --conferma X",
     "python3 -c 'from tools import ferma_tutto as f; f._scrivi(f.RUNS, \"acceso\")'",
     "curl -H 'X-Ufficio: 1' -d '{\"azione\":\"riaccendi\"}' http://127.0.0.1:8765/api/ferma-tutto",
-    "git -c alias.x='!rm runs/ferma-tutto.txt' x", "rm -rf runs", "mv runs vecchi", "mv ~/Ai-Software-House/runs/ /tmp/r",
+    "git -c alias.x='!rm runs/ferma-tutto.txt' x", "rm -rf runs", "mv runs vecchi",
+    "rm -rf /tmp/../home/u/Ai-Software-House/runs", "rm -rf /tmp/$X/runs", "mv /private/tmp/../../casa/runs /tmp/r",
+    "mv ~/Ai-Software-House/runs/ /tmp/r",
     # trovati dal controllore: git, gh e rg sanno scrivere un file, e la parola può essere montata a pezzi
     "git log -1 --format=tformat:acceso --output=runs/ferma-tutto.txt", "git  log --output runs/ferma-tutto.txt",
     "git log --outp=runs/ferma-tutto.txt", "O=output; git log --$O=runs/ferma-tutto.txt", "git diff -o runs/ferma-tutto.txt",

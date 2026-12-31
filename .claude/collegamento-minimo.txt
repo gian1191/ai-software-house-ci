@@ -1148,7 +1148,7 @@ tools/promozione_giro.py
 # tools/unioni_automatiche.sh · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
 tools/visual_office.py
 # tools/workspace.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
-# tools/hooks/interruttore_casa.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15); riaperto e richiuso lo stesso giorno per la correzione del controllore
+# tools/hooks/interruttore_casa.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15); riaperto e richiuso lo stesso giorno per la correzione del controllore, e di nuovo per il giro pubblico rosso (S108, strada con «..»)
 # tools/hooks/settings.esempio.json · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
 # .claude/settings.json · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
 start_house.py

@@ -29,7 +29,8 @@ AZIONE = re.compile(r"-m\s*tools\.ferma_tutto(?!\s*$|\s+(ferma|stato)\s*$)|ferma
 PASSAMANO = re.compile(r"\$\(|`|<\(|\bxargs\b|\bread\b|\beval\b")
 RIACCENDE = re.compile(r"riaccendi|acceso|_scrivi|\bruns\b")
 SPOSTANO = re.compile(r"(^|[\s/])(rm|mv|rmdir|ln|unlink)\s")
-PROVVISORIE = ("/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/")
+# Una cartella `runs` delle prove si può togliere, ma solo se la strada non torna indietro (`/tmp/../casa/runs`) e non ha variabili.
+PROVVISORIA = re.compile(r"/(private/)?(tmp|var/folders)/(?!.*(\.\.|[$`]))")
 
 
 def _pezzi(testo):
@@ -66,7 +67,7 @@ def _comanda(pezzo):
 def _sposta_runs(pezzo):
     """True se il pezzo toglie o sposta tutta la cartella `runs` della casa: senza il file la casa sembrerebbe accesa."""
     return bool(SPOSTANO.search(pezzo)) and any(
-        os.path.basename(parola.rstrip("/")) == "runs" and not parola.startswith(PROVVISORIE) for parola in pezzo.split())
+        os.path.basename(parola.rstrip("/")) == "runs" and not PROVVISORIA.match(parola) for parola in pezzo.split())
 
 
 def decidi(comando):
