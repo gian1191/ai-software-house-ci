@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-from tools import programmi_voluti
+from tools import programmi_voluti, render_check
 from tools import sistema as sportello
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -94,7 +94,8 @@ def _nomi(file: Path, righe: list[str]) -> dict[str, str]:
 
 
 def main(sistema: str | None = None, ha=sportello.ha, ambiente=None, casa: Path = RADICE,
-         casa_utente: Path | None = None, uscita=None, programmi: list[str] | None = None) -> int:
+         casa_utente: Path | None = None, uscita=None, programmi: list[str] | None = None,
+         browser=None) -> int:
     sistema = sistema or sportello.nome()
     uscita = uscita or sys.stdout
     righe: list[str] = []
@@ -107,6 +108,9 @@ def main(sistema: str | None = None, ha=sportello.ha, ambiente=None, casa: Path 
         righe.append("Manca la cartella .venv del progetto: ufficio e pulizia non possono partire. Dalla cartella del "
                      "progetto: python3 -m venv .venv, poi: .venv/bin/pip install -r requirements.txt")
     righe += mancanti(sistema, ha, chiavi, servizi)
+    if browser and not browser():
+        righe.append(f"{AVVISO} Manca il browser per le prove delle pagine (non c'è o non parte): si saltano. Installa: "
+                     ".venv/bin/pip install -r requirements.txt, poi: .venv/bin/playwright install chromium (su Linux anche: sudo .venv/bin/playwright install-deps chromium)")
     righe += [f"{AVVISO} {riga}" for riga in programmi or []]
     pronto = all(riga.startswith(AVVISO) for riga in righe)
     for riga in (["Questo computer è pronto"] if pronto else []) + righe:
@@ -115,4 +119,5 @@ def main(sistema: str | None = None, ha=sportello.ha, ambiente=None, casa: Path 
 
 
 if __name__ == "__main__":
-    sys.exit(main(programmi=programmi_voluti.avvisi(sportello.nome())))
+    sys.exit(main(programmi=programmi_voluti.avvisi(sportello.nome()),
+                  browser=render_check.c_e_un_browser))

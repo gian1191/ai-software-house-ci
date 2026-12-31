@@ -29,6 +29,7 @@ from unittest import mock
 log = logging.getLogger(__name__)
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+MANCA_BROWSER = "manca il browser"
 
 PAGE_SCRIPT = """(needCardPhotos) => {
   const out = [];
@@ -209,6 +210,51 @@ def _measure(tab) -> list[dict]:
     return out
 
 
+def browser_vero() -> str | None:
+    """Il programma del browser che si userebbe: CLIC_CHROME, il Chrome del Mac, quello di Playwright. None = nessuno."""
+    scelto = os.getenv("CLIC_CHROME") or (CHROME if Path(CHROME).exists() else "")
+    if scelto:
+        return scelto
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            suo = p.chromium.executable_path
+    except Exception:  # noqa: BLE001 - Playwright assente o rotto: non c'è un browser
+        return None
+    return suo if Path(suo).exists() else None
+
+
+def _del_mac() -> bool:
+    return not os.getenv("CLIC_CHROME") and Path(CHROME).exists()
+
+
+def _lancia(p):
+    """Sul Mac il suo Chrome, come sempre. Ogni altro browser è chiuso alla rete, come in `apri_browser`."""
+    return p.chromium.launch(executable_path=CHROME) if _del_mac() else apri_browser(p)
+
+
+def _ascolta_la_rete(tab) -> list[str]:
+    """Le cose che la pagina chiede alla rete e che il browser chiuso non vedrà. I caratteri non contano."""
+    fermate: list[str] = []
+    if not _del_mac():
+        def segna(richiesta):
+            if richiesta.url.startswith(("http://", "https://")) and richiesta.resource_type != "font":
+                fermate.append(richiesta.url)
+        tab.on("request", segna)
+    return fermate
+
+
+def c_e_un_browser() -> bool:
+    """Un browser vero parte davvero? Lo chiedono le prove, per saltare dicendo perché."""
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            apri_browser(p).close()
+        return True
+    except Exception:  # noqa: BLE001 - senza browser le prove vere si saltano
+        return False
+
+
 def contrast_problems(tab, label: str) -> list[str]:
     """Contrasto reale del testo sul suo sfondo, foto comprese: si nasconde il testo e si guardano i pixel dietro."""
     bad = [f'"{m["text"]}" ha contrasto {m["ratio"]:.1f}:1' for m in _measure(tab) if not m["ok"]]
@@ -230,16 +276,19 @@ def repair_contrast(worktree: Path | str, page_name: str = "index.html") -> int:
     page = Path(target)
     if not page.resolve().is_relative_to(Path(worktree).resolve()):
         return 0
-    if not page.is_file() or not Path(CHROME).exists():
+    if not page.is_file() or browser_vero() is None:
         return 0
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=CHROME)
+            browser = _lancia(p)
             try:
                 tab = browser.new_page(viewport={"width": 1280, "height": 800})
+                fermate = _ascolta_la_rete(tab)
                 tab.goto(page.resolve().as_uri(), wait_until="load")
                 tab.wait_for_timeout(2500)
+                if fermate:  # la pagina non è quella vera: non si tocca
+                    return 0
                 failing = [m for m in _measure(tab) if not m["ok"]]
                 if not failing:
                     return 0
@@ -345,16 +394,19 @@ def repair_overflow(worktree: Path | str, page_name: str = "index.html") -> int:
     """
     import re
     page = Path(worktree) / page_name
-    if not re.match(r"^[A-Za-z0-9_.-]{1,100}$", page_name) or not page.is_file() or not Path(CHROME).exists():
+    if not re.match(r"^[A-Za-z0-9_.-]{1,100}$", page_name) or not page.is_file() or browser_vero() is None:
         return 0
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=CHROME)
+            browser = _lancia(p)
             try:
                 tab = browser.new_page(viewport={"width": 375, "height": 800})
+                fermate = _ascolta_la_rete(tab)
                 tab.goto(page.resolve().as_uri(), wait_until="load")
                 tab.wait_for_timeout(2000)
+                if fermate:
+                    return 0
                 wide = "document.documentElement.scrollWidth > window.innerWidth + 2"
                 if not tab.evaluate(wide):
                     return 0
@@ -382,7 +434,7 @@ def repair_overflow(worktree: Path | str, page_name: str = "index.html") -> int:
 
 def render_problems(worktree: Path | str, page_name: str = "index.html", cards_need_photos: bool = False) -> list[str]:
     page = Path(worktree) / page_name
-    if not page.is_file() or not Path(CHROME).exists():
+    if not page.is_file() or browser_vero() is None:
         return []
     try:
         from playwright.sync_api import sync_playwright
@@ -391,10 +443,11 @@ def render_problems(worktree: Path | str, page_name: str = "index.html", cards_n
     problems: list[str] = []
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path=CHROME)
+            browser = _lancia(p)
             try:
                 for label, width, height in (("desktop", 1280, 800), ("telefono", 375, 800)):
                     tab = browser.new_page(viewport={"width": width, "height": height})
+                    fermate = _ascolta_la_rete(tab)
                     tab.goto(page.resolve().as_uri(), wait_until="load")
                     tab.wait_for_timeout(2500)  # animazioni di ingresso finite
                     found = tab.evaluate(PAGE_SCRIPT, cards_need_photos)
@@ -404,8 +457,12 @@ def render_problems(worktree: Path | str, page_name: str = "index.html", cards_n
                             .slice(0, 3).map(e => e.tagName.toLowerCase() + (e.className ? '.' + String(e.className).split(' ')[0] : ''))""")
                         found.append("la pagina scorre in orizzontale"
                                      + (f" (escono dallo schermo: {', '.join(wide)})" if wide else ""))
+                    if not _del_mac():  # chiuso alla rete: una foto presa da lì non si può giudicare
+                        found = [f for f in found if not f.startswith(("immagine rotta: http://", "immagine rotta: https://"))]
+                    if fermate:  # manca un pezzo della pagina: restano solo i difetti che non dipendono da come appare
+                        found = [f for f in found if f.startswith(("immagine rotta: ", "etichetta uguale"))]
                     problems += [f"[{label}] {f}" for f in dict.fromkeys(found)]
-                    if label == "desktop":
+                    if label == "desktop" and not fermate:
                         problems += contrast_problems(tab, label)
                         problems += veiled_photo_problems(tab, label)
                     tab.close()
@@ -542,7 +599,9 @@ def apri_browser(p, casa: str = ""):
     opzioni: dict = {"args": ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                         "--proxy-server=http://127.0.0.1:9", f"--proxy-bypass-list={eccezioni}",
                         # senza aggiornamenti: il browser, di suo, chiamava i server di Google
-                        "--disable-background-networking", "--disable-component-update"]}
+                        "--disable-background-networking", "--disable-component-update",
+                        # WebRTC manda pacchetti UDP che il proxy non vede
+                        "--webrtc-ip-handling-policy=disable_non_proxied_udp"]}
     if programma:
         opzioni["executable_path"] = programma
     return p.chromium.launch(**opzioni)

@@ -18,6 +18,9 @@ chromadb==1.5.9
 Appium-Python-Client==6.0.8
 Pillow==13.0.0
 
+# Prove delle pagine con un browser vero (il browser si installa a parte: playwright install chromium)
+playwright==1.64.0
+
 # GitHub, SonarCloud (Web API via requests) e configurazione
 PyGithub==2.10.0
 requests==2.34.2

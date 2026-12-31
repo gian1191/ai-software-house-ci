@@ -460,6 +460,18 @@ class AvvioTest(Banco):
         self.assertEqual(len(notifiche), 1)
         self.assertEqual(notifiche[0][-1], giro.TITOLO_AVVISO)
 
+    def test_errore_con_uno_spazio_in_fondo_avvisa_una_volta(self):
+        """La chiave sono le prime 80 lettere dell'errore: l'ottantesima può essere uno spazio."""
+        chiave = "errore " + "x" * 72 + " "
+        self.assertEqual(len(chiave), 80)
+        notifiche = []
+        with mock.patch.object(giro.notifica_mac, "manda", side_effect=lambda c, e, **k: notifiche.append(c)):
+            giro.avvisa(chiave, "testo")
+            giro.avvisa(chiave, "testo")
+            self.assertEqual(len(notifiche), 1)
+            giro.avvisa("errore " + "y" * 72 + " ", "testo")
+        self.assertEqual(len(notifiche), 2)
+
     def test_errore_nel_giro_di_main_esce_1_senza_riga_per_la_promozione(self):
         with mock.patch.object(giro, "PRIVATO", str(self.tmp / "manca")), mock.patch.dict(os.environ):
             codice, uscita = self.zitto(giro.main, [])
