@@ -6,12 +6,14 @@ Dopo due rossi uguali sugli stessi file si ferma (C113). Per riprovare a mano: p
 
 from __future__ import annotations
 
+import contextlib
+import math
 import os
 import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -33,6 +35,8 @@ CADUTO = re.compile(r"\((?:tests|unittest\.loader\._FailedTest)\.(test_\w+)", re
 # le pulizie che vengono dopo aspettano. Se la copia diventa rossa si smette subito.
 ATTESA_DOPO_PROVE = 30 * 60
 RIPROVA = ".venv/bin/python -m tools.promuovi --pubblica"  # non guarda il ricordo: rifà tutto, con i soliti tre verdi
+SEGNO = "promozione-in-corso"  # C115: un foglio per processo, con numero e ora. Fa SOLO aspettare la sentinella
+SEGNO_VALE = 3 * 3600  # secondi: un segno più vecchio è rimasto lì, anche se quel numero di processo è di nuovo usato
 
 
 def _ultima(cartella: Path) -> float:
@@ -49,6 +53,43 @@ def _ricorda(cartella: Path, ora: float) -> None:
         percorso.write_text(f"{ora}\n", encoding="utf-8")
     except OSError:
         pass
+
+
+@contextlib.contextmanager
+def segno_in_corso(cartella: Path) -> Iterator[None]:
+    """C115: finché la promozione lavora, in runs/ c'è il suo segno; si toglie anche se cade. Non dà mai un verde."""
+    foglio = Path(cartella) / "runs" / f"{SEGNO}-{os.getpid()}.txt"
+    try:
+        foglio.parent.mkdir(parents=True, exist_ok=True)
+        foglio.write_text(f"{os.getpid()} {time.time()}\n", encoding="utf-8")
+    except OSError:
+        pass  # senza segno la promozione va avanti come prima
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            foglio.unlink()
+
+
+def _segno_vivo(foglio: Path) -> bool:
+    try:
+        if not foglio.is_file():
+            return False
+        numero, ora = foglio.read_text(encoding="utf-8").split()
+        pid, eta = int(numero), time.time() - float(ora)
+        if pid <= 0 or math.isnan(eta) or not -60 <= eta < SEGNO_VALE:
+            return False
+        os.kill(pid, 0)
+    except PermissionError:
+        return True  # il processo c'è, è di un altro utente
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def in_corso(cartella: Path) -> bool:
+    """Vero se un processo vivo ha lasciato il segno. Segno vecchio, rovinato o di un processo morto: come se non ci fosse."""
+    return any(_segno_vivo(f) for f in (Path(cartella) / "runs").glob(f"{SEGNO}-*.txt"))
 
 
 def main_ha_lavoro_non_in_sviluppo(cartella: Path, esegui=subprocess.run) -> bool:
@@ -267,7 +308,8 @@ def _promuovi_se_serve(cartella: Path, ora: float | None, promuovi_fn, intervall
     if promuovi_fn is None and (fermo := _niente_da_fare(cartella, adesso, esegui, copia)):
         return fermo
     try:
-        esito = _promuovi(cartella, copia) if promuovi_fn is None else promuovi_fn(pubblica=True)
+        with segno_in_corso(cartella):
+            esito = _promuovi(cartella, copia) if promuovi_fn is None else promuovi_fn(pubblica=True)
     except RuntimeError as errore:
         return [f"promozione in main non riuscita: {errore}"]
     _ricorda(cartella, adesso)
