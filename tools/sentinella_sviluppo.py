@@ -7,7 +7,10 @@ Lanciata ogni 20 minuti (mai più fitto) fa qualcosa solo se:
   - origin/sviluppo ha commit che main non ha, e non è già stato controllato.
 Poi manda sviluppo alla copia pubblica con il portiere del progetto (tools.pubblico_giro) e legge Sonar del progetto
 copia con lo stesso blocco «non peggiorare» della promozione. Avvisa una sola volta per commit: rosso (con il motivo)
-o verde. Nel repo fa solo «git fetch»; non cambia ramo né file.
+o verde.
+C97: se i controlli stanno ancora girando (esito `Attesa`) tace e il giro dopo ricontrolla; prima di avvisare rilegge
+main, e se il lavoro è già pubblicato tace.
+Nel repo fa solo «git fetch»; non cambia ramo né file.
 G40: un errore del portiere è un'attesa (il giro dopo riprova) finché non è lo stesso per GIRI_FERMO giri di fila;
 da lì avvisa «Sviluppo non promuovibile: il portiere è fermo da N giri», una volta sola per errore (file `fermo`).
 Uso: python -m tools.sentinella_sviluppo [installa]
@@ -27,7 +30,6 @@ RADICE = Path(__file__).resolve().parent.parent
 CARTELLA = Path(os.environ.get("SENTINELLA_CARTELLA") or Path.home() / ".house-notify" / "sentinella-sviluppo")
 REPO = Path(os.environ.get("SENTINELLA_REPO") or Path.home() / "Ai-Software-House")
 RIPROVO = "riprovo al prossimo giro"  # la stessa frase che scrive il portiere quando si ferma senza un esito
-ATTESA = ("non sono ancora finiti", RIPROVO, "Sonar non ha la PR")
 # G40: la riga che il portiere scrive accanto a RIPROVO (tools.pubblico_giro.riprovo); una prova controlla che combacino
 FERMO_DA = re.compile(r"stesso errore da (\d+) giri di fila \(impronta ([0-9a-f]+)\)")
 GIRI_FERMO = 6  # dal sesto giro con lo stesso errore non è più un'attesa
@@ -36,6 +38,10 @@ VERDE, IN_ATTESA = 0, 3  # uscite del portiere: 1 rosso o errore, 2 bloccato dal
 TEMPO_GIRO = 600
 ETICHETTA = "com.ai-software-house.sentinella-sviluppo"
 OGNI = 1200  # secondi tra due giri
+
+
+class Attesa(str):
+    """Un motivo che non è un rosso: i controlli non sono finiti, il giro dopo si ricontrolla."""
 
 
 def dice(testo: str) -> None:
@@ -77,18 +83,19 @@ def candidata(albero: str, esegui=subprocess.run) -> tuple[int, str, str]:
 
 
 def motivo_sviluppo(sha: str, manda=candidata) -> str | None:
-    """None se sviluppo passerebbe i controlli della promozione, altrimenti il motivo (o l'attesa)."""
+    """None se sviluppo passerebbe i controlli della promozione, `Attesa` se non si sa ancora, altrimenti il rosso."""
     from tools import promozione_pubblica, promuovi, sonar_copertura, sonar_segnalazioni
 
     esito, commit, dettaglio = manda(promuovi.albero_filtrato(sha))
     if esito == IN_ATTESA:
-        return f"i controlli sul repo copia pubblico non sono ancora finiti ({dettaglio})"
+        return Attesa(f"i controlli sul repo copia pubblico non sono ancora finiti ({dettaglio})")
     if esito != VERDE:
-        return NON_SUPERATI + dettaglio
+        # RIPROVO lo scrive il portiere quando si ferma senza un esito: rete caduta, elenco mancante
+        return Attesa(NON_SUPERATI + dettaglio) if RIPROVO in dettaglio else NON_SUPERATI + dettaglio
     with sonar_copertura.su_progetto(promozione_pubblica.PROGETTO):
         motivo = sonar_copertura.motivo_promozione(commit)
     sonar_segnalazioni.dopo_lettura(motivo)
-    return motivo
+    return Attesa(motivo) if motivo and RIPROVO in motivo else motivo  # Sonar non ha ancora finito di leggere
 
 
 def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subprocess.run) -> str:
@@ -106,18 +113,37 @@ def giro(controlla=motivo_sviluppo, avvisa=notifica_esito.manda, esegui=subproce
         return f"{sha[:8]} già controllato e avvisato"
     motivo = controlla(sha)
     fermo = FERMO_DA.search(motivo or "")
-    if fermo and int(fermo[1]) >= GIRI_FERMO:
-        return portiere_fermo(sha, motivo, int(fermo[1]), fermo[2], avvisa)
-    (CARTELLA / "fermo").unlink(missing_ok=True)  # il portiere non è fermo (o ha ricominciato a contare)
-    if motivo and any(p in motivo for p in ATTESA):
-        return f"{sha[:8]} in attesa: {motivo}"
+    bloccato = fermo if fermo and int(fermo[1]) >= GIRI_FERMO else None
+    if not bloccato:
+        (CARTELLA / "fermo").unlink(missing_ok=True)  # il portiere non è fermo (o ha ricominciato a contare)
+        if isinstance(motivo, Attesa):
+            return f"{sha[:8]} in attesa: {motivo}"
+    if gia_in_main(sha, esegui):
+        segna_ultimo(sha)
+        return f"{sha[:8]} già pubblicato in main, non avviso"
+    if bloccato:
+        return portiere_fermo(sha, motivo, int(bloccato[1]), bloccato[2], avvisa)
     if motivo is None:
         avvisa("Sviluppo verde", f"{sha[:8]}: copertura e Sonar a posto, si può promuovere")
     else:
         avvisa("Sviluppo non promuovibile", f"{sha[:8]}: {motivo}")
+    segna_ultimo(sha)
+    return f"avvisato su {sha[:8]}: {motivo or 'verde'}"
+
+
+def segna_ultimo(sha: str) -> None:
     CARTELLA.mkdir(parents=True, exist_ok=True)
     (CARTELLA / "ultimo").write_text(sha + "\n", encoding="utf-8")
-    return f"avvisato su {sha[:8]}: {motivo or 'verde'}"
+
+
+def gia_in_main(sha: str, esegui) -> bool:
+    """I controlli durano minuti e intanto la promozione può passare. main ha un commit suo, non quelli di sviluppo:
+    si confrontano i file di produzione, di `sha` o dello sviluppo di adesso (se è uscito quello, è uscito anche `sha`).
+    Se il fetch non riesce si guarda il main che c'è: un guasto vero si deve sapere lo stesso."""
+    from tools import promuovi
+
+    git("fetch", "-q", "origin", "main", "sviluppo", esegui=esegui)
+    return not all(promuovi.da_promuovere(ramo, "origin/main") for ramo in (sha, "origin/sviluppo"))
 
 
 def portiere_fermo(sha: str, motivo: str, giri: int, impronta: str, avvisa) -> str:

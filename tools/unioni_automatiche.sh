@@ -4,16 +4,34 @@
 #   1) revisione-pr211.sh   (solo se la PR 211 è ancora aperta)
 #   2) allinea-tutto.sh     (PR della casa una alla volta; si ferma se Sonar peggiora)
 # Se un passo si ferma scrive STOP-UNIONI.txt e NON riprova da solo: lo cancelli tu dopo aver letto il motivo.
-R="$HOME/Ai-Software-House"; cd "$R" || exit 1
+# La casa è quella in cui sta questo script, su Mac e su Linux (ordine O04d). Da una cartella di lavoro vale la casa vera.
+qui="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if comune="$(git -C "$qui" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then R="$(dirname "$comune")"; else R="$qui"; fi
+cd "$R" || exit 1
+PY="$R/.venv/bin/python"
 D=runs/cotti-ordini
 LOG=$D/unioni-automatiche.log
 STOP=$D/STOP-UNIONI.txt
 LOCK="${UNIONI_LOCK:-/tmp/unioni-automatiche.lock}"  # UNIONI_LOCK: solo per i test, per non toccare il lock vero
 say(){ echo "$(date '+%F %T') $*" >> "$LOG"; }
 notifica(){ "$HOME/.house-notify/shim/osascript" -e "display notification \"$1\" with title \"Casa: unioni\"" >/dev/null 2>&1 || true
-  [[ -z "${UNIONI_LOCK:-}" && -x "$HOME/.house-notify/telegram_notifica.py" ]] && "$HOME/.house-notify/telegram_notifica.py" invia "Casa: unioni" "$1" >/dev/null 2>&1 || true; }
+  [[ -z "${UNIONI_LOCK:-}" && -x "$HOME/.house-notify/telegram_notifica.py" ]] && "$HOME/.house-notify/telegram_notifica.py" invia "Casa: unioni" "$1" >/dev/null 2>&1 || true
+  # fuori dal Mac quegli attrezzi non ci sono: l'avviso lo manda il progetto, e se non parte lo si scrive
+  if [[ "$(uname)" != Darwin && ! -x "$HOME/.house-notify/telegram_notifica.py" && -x "$PY" ]]; then
+    "$PY" -m tools.telegram_notifica invia "Casa: unioni" "$1" >/dev/null 2>&1 ||
+      say "avviso non mandato: controlla le due chiavi di Telegram in ~/.config/ai-software-house/ambiente.env"
+  fi
+}
 PREFISSO="${UNIONI_PREFISSO-/opt/homebrew/bin:/usr/local/bin}"  # UNIONI_PREFISSO: solo per i test (comandi finti davanti a tutto)
 [[ -n "$PREFISSO" ]] && export PATH="$PREFISSO:$PATH"
+
+# Senza gli attrezzi della casa lo script girerebbe a vuoto senza dirlo: lo scrive nel registro del computer e si ferma.
+if [[ ! -f "$D/stato-land.sh" ]]; then
+  [[ -x "$PY" ]] || PY=python3
+  registri="$("$PY" -m tools.sistema registri)" || exit 1
+  echo "$(date '+%F %T') Non posso unire: manca $R/$D/stato-land.sh (è un attrezzo della casa, sta in runs/cotti-ordini)." >> "$registri/ai-software-house-unioni.log"
+  exit 1
+fi
 
 if [[ -f "$STOP" ]]; then
   eta=$(( $(date +%s) - $(if [[ "$(uname)" = Darwin ]]; then stat -f %m "$STOP"; else stat -c %Y "$STOP"; fi) ))
@@ -35,6 +53,8 @@ stato="$(bash $D/stato-land.sh | sed -n 2p | cut -d: -f1)"
 [[ "$stato" = "LIBERO" ]] || { say "land occupato, riprovo dopo"; exit 0; }
 pgrep -f "start_house.py" >/dev/null && { say "la casa sta lavorando, riprovo dopo"; exit 0; }
 gh auth status >/dev/null 2>&1 || { say "gh non collegato, salto"; exit 0; }
+
+[[ -x "$PY" ]] || say "manca .venv in $R: i passi in Python di questo giro saltano"
 
 fermo(){ echo "$1" > "$STOP"; say "FERMO: $1"; notifica "Fermo: $1"; exit 1; }
 
