@@ -4,8 +4,8 @@ Ordine O04a. I valori vengono da tools/office_service.sh, tools/unioni-automatic
 tools/pulizia_tutta.plist.esempio. Qui si scrivono solo dei testi: non si accende e non si spegne niente (quello lo fa
 tools/servizi_installa.sh).
 
-    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> [clone | giri | giri-mac | prove | checklist | sessioni]
-    python -m tools.servizi_elenco nomi <launchd|systemd> [clone | giri | giri-mac | prove | checklist | sessioni]
+    python -m tools.servizi_elenco scrivi <launchd|systemd> <cartella della casa> [clone | giri | giri-mac | prove | checklist | sessioni | unisci]
+    python -m tools.servizi_elenco nomi <launchd|systemd> [clone | giri | giri-mac | prove | checklist | sessioni | unisci]
 
 Con «clone» (ordine O20) si parla del solo servizio che tiene aggiornata la copia su Oracle: sta acceso mentre gli altri
 tre, che fanno lavorare la casa, lì sono spenti. Con «giri» (ordine O24) si parla del solo servizio che lancia i giri
@@ -13,6 +13,7 @@ pubblici da solo, sempre su Oracle. Con «prove» (ordine O26) si parla del solo
 unione, sempre su Oracle. Con «checklist» (ordine O35) si parla del solo servizio che manda la checklist su Telegram: sta
 acceso su un computer solo, oggi il Mac. Con «sessioni» (ordine O36) si parla del solo servizio che apre le sessioni di
 Claude: per ora solo sul Mac. Con «giri-mac» (ordine O27) si parla del solo servizio che fa il pezzo dei giri del Mac.
+Con «unisci» (ordine O37) si parla dei due servizi che uniscono da soli i lavori pronti e che guardano se il primo è vivo.
 
 Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
 dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
@@ -28,7 +29,7 @@ from tools import percorso_sicuro, sistema
 
 # Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
 AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
-USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone | giri | giri-mac | prove | checklist | sessioni] | nomi <launchd|systemd> [clone | giri | giri-mac | prove | checklist | sessioni]"
+USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone | giri | giri-mac | prove | checklist | sessioni | unisci] | nomi <launchd|systemd> [clone | giri | giri-mac | prove | checklist | sessioni | unisci]"
 # Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
 POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
          "systemd": Path(".config") / "systemd" / "user"}
@@ -90,7 +91,13 @@ SESSIONI = Servizio("com.ai-software-house.sessioni", "sessioni", ("{casa}/.venv
 # O27: sul Mac aggiorna il main della copia pubblica e fa i giri delle richieste con l'etichetta giro-mac. Mai su Oracle.
 GIRI_MAC = Servizio("com.ai-software-house.giri-mac", "giri-mac", ("{casa}/.venv/bin/python", "-m", "tools.giri_del_mac"),
                     "ai-software-house-giri-mac.log", ogni_minuti=10, percorsi_mac=SERVIZI[2].percorsi_mac)
-GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,), "giri": (GIRI,), "giri-mac": (GIRI_MAC,), "prove": (PROVE,), "checklist": (CHECKLIST,), "sessioni": (SESSIONI,)}
+# O37: unisce in sviluppo i lavori già pronti; il secondo avvisa se il primo si ferma. Per ora solo sul Mac, come le sessioni.
+UNISCI = Servizio("com.ai-software-house.unisci", "unisci", ("{casa}/.venv/bin/python", "-m", "tools.unisci_pronte"),
+                  "ai-software-house-unisci.log", ogni_minuti=10, percorsi_mac=SERVIZI[2].percorsi_mac, percorsi_linux=ALLINEA.percorsi_linux)
+GUARDIA_UNISCI = Servizio("com.ai-software-house.guardia-unisci", "guardia-unisci", ("{casa}/.venv/bin/python", "-m", "tools.guardia_unisci"),
+                          "ai-software-house-guardia-unisci.log", ogni_minuti=10, percorsi_mac=SERVIZI[2].percorsi_mac, percorsi_linux=ALLINEA.percorsi_linux)
+GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,), "giri": (GIRI,), "giri-mac": (GIRI_MAC,), "prove": (PROVE,), "checklist": (CHECKLIST,), "sessioni": (SESSIONI,),
+          "unisci": (UNISCI, GUARDIA_UNISCI)}
 
 
 def _registro(servizio: Servizio, registri: Path | None) -> str:
@@ -187,7 +194,7 @@ def scrivi(gestore: str, casa: Path, cartella: Path | None = None,
 
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
-    gruppo = argomenti[-1] if argomenti[-1:] in (["clone"], ["giri"], ["giri-mac"], ["prove"], ["checklist"], ["sessioni"]) else "casa"
+    gruppo = argomenti[-1] if argomenti[-1:] in ([nome] for nome in GRUPPI if nome != "casa") else "casa"
     argomenti = argomenti if gruppo == "casa" else argomenti[:-1]
     cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
     if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
