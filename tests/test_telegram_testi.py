@@ -78,7 +78,7 @@ class Righe(unittest.TestCase):
         self.assertIsNone(t._land("Land x boh"))
         self.assertIsNone(t._promozione("altro"))
         self.assertIsNone(t._sviluppo("T", "x"))
-        self.assertIsNone(t._sonar("T"))
+        self.assertIsNone(t._sonar("T", "x"))
         self.assertIsNone(t._pubblicazione_main("T", "x"))
 
 

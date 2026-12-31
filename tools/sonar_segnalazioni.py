@@ -16,6 +16,9 @@ from tools import notifica_esito, notifica_mac
 CASA = Path(__file__).resolve().parent.parent
 FILE_MASSIMI = 3
 MARCA = "segnalazioni nuove"
+# I tre motivi per cui Sonar ferma davvero main (una lettura non riuscita non è fra questi)
+FERMI = (MARCA, "righe nuove scoperte", "la copertura di sviluppo")
+TITOLO_FERMO = "Casa: main fermo per Sonar"
 BLOCCO = "Segnalazioni Sonar nuove su sviluppo: si correggono (SONAR_CORREZIONE=1), poi si promuove. Dettagli in runs/sonar-segnalazioni-*.txt"
 AVVISATO = "sonar-blocco-avvisato.txt"  # K15: c'è già stato l'avviso «ferma da più di un'ora» per questo blocco
 UN_ORA = 3600
@@ -35,21 +38,31 @@ def _scegli(percorsi: list[Path]) -> Path:
 
 
 def registra(radice: Path, motivo: str, manda=notifica_esito.manda) -> bool:
-    """Scrive il rapporto e il blocco, avvisa. Falso (e niente di nuovo) se lo stesso testo è già in uno dei file."""
+    """Scrive il rapporto e il blocco. Avvisa solo quando il blocco è nuovo (O30: un avviso per blocco, non a ogni
+    testo nuovo). Falso (e niente di nuovo) se il blocco c'è già e lo stesso testo è in uno dei file."""
     percorsi = _percorsi(radice)
     testo = motivo.strip() + "\n"
     try:
-        if any(p.exists() and p.read_text(encoding="utf-8") == testo for p in percorsi):
+        scritto = any(p.exists() and p.read_text(encoding="utf-8") == testo for p in percorsi)
+        blocco = Path(radice) / "runs" / "sonar-blocco.txt"
+        nuovo = not _nostro(blocco)
+        if scritto and not nuovo:
             return False
         (Path(radice) / "runs").mkdir(parents=True, exist_ok=True)
-        _scegli(percorsi).write_text(testo, encoding="utf-8")
-        blocco = Path(radice) / "runs" / "sonar-blocco.txt"
-        if not _nostro(blocco):  # K15: un blocco già nostro non si riscrive, così la sua ora dice da quando è fermo
+        if not scritto:
+            _scegli(percorsi).write_text(testo, encoding="utf-8")
+        if nuovo:  # K15: un blocco già nostro non si riscrive, così la sua ora dice da quando è fermo
             blocco.write_text(BLOCCO + "\n", encoding="utf-8")
     except OSError:
         return False
-    manda("Casa: Sonar blocca la promozione", motivo.strip())
+    if nuovo:
+        manda(TITOLO_FERMO, motivo.strip())
     return True
+
+
+def blocco_acceso(radice: Path) -> bool:
+    """Vero se `main` è già segnato come fermo per Sonar: l'avviso di questo blocco è già partito."""
+    return _nostro(Path(radice) / "runs" / "sonar-blocco.txt")
 
 
 def _nostro(blocco: Path) -> bool:
@@ -103,7 +116,7 @@ def avvisa_se_fermo_da_un_ora(radice: Path, manda=notifica_esito.manda, adesso: 
         avvisato.write_text(sblocca_con + "\n", encoding="utf-8")
     except OSError:
         return False
-    manda("Casa ferma da più di un'ora per Sonar",
+    manda(f"{TITOLO_FERMO} da più di un'ora",
           f"Da {ore} {'ora' if ore == 1 else 'ore'} niente entra in main: Sonar ha trovato problemi nuovi in sviluppo. "
           + sblocca_con)
     return True

@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from tools import pulizia_automatica, rami_protetti
+from tools import pulizia_automatica, rami_protetti, sessioni_del_piano
 from tools import pulizia_rami_inutili as inutili
 from tools import pulizia_rami_locali as locali
 from tools import pulizia_rami_remoti_regole as regole
@@ -114,9 +114,10 @@ def passo(cwd: Path, esegui=subprocess.run, applica: bool = False, adesso: float
         return ["rami su GitHub: git o gh non rispondono, non tolgo niente"]
     fila = inutili.ordini_in_fila(inutili._cartella_runs(cwd, esegui))
     ora = time.time() if adesso is None else adesso
+    concluse = sessioni_del_piano.finite(cwd, esegui)
     righe = []
     for ramo, sha in sorted(rami.items()):
-        if not regole.candidato(ramo, aperte):
+        if not regole.candidato(ramo, aperte) or sessioni_del_piano.aperta(ramo, concluse):
             continue
         copia = ramo.startswith(regole.ARCHIVIO)
         ore = 0.0 if copia else _ore_dal_commit(esegui, cwd, ramo, sha, ora)
