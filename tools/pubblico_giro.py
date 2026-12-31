@@ -155,6 +155,7 @@ def primi_casi(trovati, quanti=CASI_AVVISO):
 
 def avvisa(chiave, messaggio, esegui=None):
     """Notifica una sola volta per ogni caso nuovo: sul Mac cliccabile e girata a Telegram (da notifica_mac)."""
+    chiave = chiave.strip()  # l'appunto si rilegge senza spazi in fondo: si confronta e si scrive uguale
     if PROVA or leggi("notificato.txt") == chiave:
         return
     comando = ["osascript", "-e", "on run argv",  # solo-mac: ok (su Linux manda non trova il comando e si passa oltre)
