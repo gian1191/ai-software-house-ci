@@ -1,11 +1,13 @@
 """Promozione a giro: porta in main i file di produzione di sviluppo, al massimo una volta ogni 10 minuti e solo se sono cambiati.
 
 Lavora solo quando la casa pubblica su sviluppo (interruttore in runs/ramo-base.txt). Con main come ramo base non fa niente.
+Dopo due rossi uguali sugli stessi file si ferma (C113). Per riprovare a mano: python -m tools.promuovi --pubblica
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -23,7 +25,14 @@ SVILUPPO = "sviluppo"
 PROMOZIONI = ("Promozione da sviluppo", "Promozione sviluppo")  # i commit che la promozione stessa lascia in main
 FILE_ULTIMA = "promozione-ultima.txt"
 FILE_ANTICIPATA = "promozione-prova-anticipata.txt"  # C112: solo «già provata prima del tempo», mai un esito
-ATTESA_DOPO_PROVE = 10 * 60  # C112: secondi massimi di attesa della copia quando le prove di qui sono già verdi
+FILE_ROSSA = "promozione-prova-rossa.txt"  # C113: i fogli caduti sull'ultima coppia provata, mai un verde
+RICORDO = re.compile(r"(\S+ \S+) (riprova|ferma)((?: tests\.test_\w+)+)", re.ASCII)
+FOGLIO = re.compile(r"tests\.test_\w+", re.ASCII)
+CADUTO = re.compile(r"\((?:tests|unittest\.loader\._FailedTest)\.(test_\w+)", re.ASCII)  # il secondo: il foglio non si importa
+# Il tetto dell'attesa della copia quando le prove di qui sono già verdi: un suo giro dura 21-30 minuti (C113). Intanto
+# le pulizie che vengono dopo aspettano. Se la copia diventa rossa si smette subito.
+ATTESA_DOPO_PROVE = 30 * 60
+RIPROVA = ".venv/bin/python -m tools.promuovi --pubblica"  # non guarda il ricordo: rifà tutto, con i soliti tre verdi
 
 
 def _ultima(cartella: Path) -> float:
@@ -75,8 +84,10 @@ def sonar_dopo(cartella: Path, esegui=subprocess.run) -> str:
     return "SONAR PEGGIORATO dopo la promozione: scritto il blocco, niente altre unioni finché non si corregge"
 
 
-def _niente_da_fare(cartella: Path, adesso: float, esegui) -> list[str]:
-    """Le righe di chi si ferma prima di promuovere (niente da portare, o la PR di controllo appena aperta); vuota se si va avanti."""
+def _niente_da_fare(cartella: Path, adesso: float, esegui, copia: bool) -> list[str]:
+    """Le righe di chi si ferma prima di promuovere (niente da portare, o la PR di controllo appena aperta); vuota se si va avanti.
+
+    C113: con la copia pubblica i controlli e Sonar si leggono dalla copia, non dalla PR appena aperta: non si aspetta."""
     try:
         serve = promuovi.da_promuovere()
     except RuntimeError:
@@ -86,7 +97,73 @@ def _niente_da_fare(cartella: Path, adesso: float, esegui) -> list[str]:
         return [riga for riga in (promozione_pr.chiudi_inutili(cartella, esegui),
                                   "promozione: main è già uguale alla produzione di sviluppo: niente da promuovere") if riga]
     aperta = promozione_pr.assicura(cartella, esegui)
-    return [aperta] if aperta else []
+    return [aperta] if aperta and not copia else []
+
+
+class RossoRicordato:
+    """C113: dopo un rosso sulla stessa coppia (albero e commit di main) si riprovano prima i soli fogli caduti.
+
+    Se uno cade ancora ci si ferma finché albero o main cambiano, o si riprova a mano (RIPROVA). Se passano, partono lo
+    stesso TUTTE le prove. Il foglio in runs/ può solo far aspettare: il verde lo dà sempre e solo il giro intero.
+    Un foglio rovinato, di un'altra coppia o con nomi che non sono fra le prove scelte vale come nessun foglio."""
+
+    def __init__(self, cartella: Path, esegui=subprocess.run):
+        self.cartella, self.esegui = Path(cartella), esegui
+        self.foglio = self.cartella / "runs" / FILE_ROSSA
+
+    def _leggi(self, coppia: tuple[str, str]) -> tuple[bool, set[str]]:
+        """(vero se ci si deve fermare, fogli caduti) per questa coppia."""
+        try:
+            testo = self.foglio.read_text(encoding="utf-8", errors="replace") if self.foglio.is_file() else ""
+        except OSError:
+            return False, set()
+        letto = RICORDO.fullmatch(testo.strip())
+        if letto is None or letto[1] != " ".join(coppia):
+            return False, set()
+        return letto[2] == "ferma", set(letto[3].split())
+
+    def _scrivi(self, coppia: tuple[str, str], ferma: bool, fogli: set[str]) -> None:
+        try:
+            self.foglio.parent.mkdir(parents=True, exist_ok=True)
+            riga = [*coppia, "ferma" if ferma else "riprova", *sorted(fogli)]
+            self.foglio.write_text(" ".join(riga) + "\n", encoding="utf-8")
+        except OSError:
+            pass  # senza ricordo si rifà tutto, come prima
+
+    def prova(self, albero: str, coppia: tuple[str, str] | None, main: str = "origin/main") -> str | None:
+        """Come `promozione_verifica.verifica`: None solo se TUTTE le prove scelte sono verdi adesso."""
+        ferma, prima = self._leggi(coppia) if coppia else (False, set())
+        if ferma:
+            return ("le prove di questo computer sono cadute due volte sugli stessi file: non le rifaccio finché il codice "
+                    f"non cambia ({', '.join(sorted(prima))}). Per riprovare a mano: {RIPROVA}")
+        caduti: set[str] = set()
+
+        def esegui(comando, *a, **k):
+            if "tools.load_guard" not in comando:
+                return self.esegui(comando, *a, **k)
+            scelti = {p for p in comando if FOGLIO.fullmatch(p)}
+            if soli := scelti & prima:
+                print(f"Riprovo prima i fogli caduti l'altra volta: {', '.join(sorted(soli))}", flush=True)
+                fatto = self.esegui([p for p in comando if p not in scelti - soli], *a, **k)
+                if fatto.returncode != 0:
+                    caduti.update(_fogli_caduti(fatto) & soli)
+                    return fatto
+                print("Adesso passano: rifaccio tutte le prove.", flush=True)
+            fatto = self.esegui(comando, *a, **k)
+            if fatto.returncode != 0:
+                caduti.update(_fogli_caduti(fatto) & scelti)
+            return fatto
+
+        motivo = promozione_verifica.verifica(albero, self.cartella, esegui, main=main)
+        if coppia and motivo and caduti:  # senza nomi (tempo finito, computer occupato) non c'è un rosso da ricordare
+            self._scrivi(coppia, bool(caduti & prima), caduti | prima)
+        return motivo
+
+
+def _fogli_caduti(fatto: subprocess.CompletedProcess) -> set[str]:
+    """I fogli di prove rossi in un rapporto di unittest, scritti come nel comando (tests.test_nome)."""
+    rosse = promozione_verifica.prove_rosse(f"{fatto.stdout or ''}\n{fatto.stderr or ''}")
+    return {f"tests.{foglio}" for riga in rosse for foglio in CADUTO.findall(riga)}
 
 
 class ProveInsieme:
@@ -99,6 +176,7 @@ class ProveInsieme:
     def __init__(self, cartella: Path, esegui=subprocess.run):
         self.cartella, self.esegui = Path(cartella), esegui
         self._verde: tuple[str, str] | None = None
+        self._rosso = RossoRicordato(self.cartella, esegui)
 
     def _coppia(self, albero: str) -> tuple[str, str] | None:
         r = workspace.lancia_git(self.cartella, "rev-parse", "--verify", "origin/main^{commit}", text=True)
@@ -142,28 +220,28 @@ class ProveInsieme:
         if coppia is None or not self._prima_volta(coppia):
             return motivo
         print("Prove su questo computer insieme ai controlli della copia pubblica.", flush=True)
-        if rosso := promozione_verifica.verifica(albero, self.cartella, main=coppia[1]):
+        if rosso := self._rosso.prova(albero, coppia, main=coppia[1]):
             return rosso
         self._verde = coppia
         return self._copia(commit, ATTESA_DOPO_PROVE)[0]
 
     def verifica(self, albero: str) -> str | None:
         """Le prove prima di main: non si rifanno solo se questo stesso giro le ha già viste verdi sulla stessa coppia."""
-        if self._verde is not None and self._verde == self._coppia(albero):
+        coppia = self._coppia(albero)
+        if self._verde is not None and self._verde == coppia:
             print("Prove già verdi in questo giro sugli stessi file: non si rifanno.", flush=True)
             return None
-        return promozione_verifica.verifica(albero, self.cartella)
+        return self._rosso.prova(albero, coppia)
 
 
 def _promuovi(cartella: Path, copia: bool) -> str:
     """La promozione vera, con i controlli della copia pubblica o con quelli di sempre."""
     ci: Callable[[str], str | None] = promozione_ci.motivo
     blocco: Callable[[str], str | None] = sonar_copertura.motivo_promozione
-    verifica: Callable[[str], str | None] = lambda albero: promozione_verifica.verifica(albero, cartella)
+    insieme = ProveInsieme(cartella)
     if copia:  # se la copia è in corso, intanto si prova qui (C112); se non basta si riprova alla volta dopo
-        insieme = ProveInsieme(cartella)
-        ci, blocco, verifica = insieme.ci, promozione_pubblica.motivo_sonar, insieme.verifica
-    return promuovi.promuovi(pubblica=True, verifica=verifica, ci=ci, blocco=blocco)
+        ci, blocco = insieme.ci, promozione_pubblica.motivo_sonar
+    return promuovi.promuovi(pubblica=True, verifica=insieme.verifica, ci=ci, blocco=blocco)
 
 
 def passo(cartella: Path, ora: float | None = None, promuovi_fn=None, intervallo: int = INTERVALLO,
@@ -183,9 +261,9 @@ def _promuovi_se_serve(cartella: Path, ora: float | None, promuovi_fn, intervall
         return []
     if main_ha_lavoro_non_in_sviluppo(cartella, esegui):
         return ["promozione ferma: main ha commit che sviluppo non ha (porta sviluppo almeno al livello di main, poi riparte)"]
-    if promuovi_fn is None and (fermo := _niente_da_fare(cartella, adesso, esegui)):
-        return fermo
     copia = promozione_pubblica.attiva(cartella)
+    if promuovi_fn is None and (fermo := _niente_da_fare(cartella, adesso, esegui, copia)):
+        return fermo
     try:
         esito = _promuovi(cartella, copia) if promuovi_fn is None else promuovi_fn(pubblica=True)
     except RuntimeError as errore:

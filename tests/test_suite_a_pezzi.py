@@ -286,6 +286,19 @@ class ComandoTest(unittest.TestCase):
 
 
 class InstallaTest(unittest.TestCase):
+    def setUp(self):
+        mac = mock.patch("tools.sistema.gestore_servizi", return_value="launchd")
+        self.gestore = mac.start()
+        self.addCleanup(mac.stop)
+
+    def test_dove_non_c_e_il_mac_non_installa_niente(self):
+        self.gestore.return_value = "systemd"
+        with tempfile.TemporaryDirectory() as casa, mock.patch.object(sap.subprocess, "run") as run:
+            with self.assertRaises(OSError):
+                sap.installa(radice=RADICE, casa=Path(casa))
+            self.assertEqual(list(Path(casa).iterdir()), [])
+        run.assert_not_called()
+
     def test_il_lavoro_del_mac_lancia_il_programma_nuovo_alle_22_30(self):
         import plistlib
         with tempfile.TemporaryDirectory() as casa, mock.patch.object(sap.subprocess, "run") as run:

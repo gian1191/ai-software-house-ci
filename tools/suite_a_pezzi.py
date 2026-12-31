@@ -165,9 +165,12 @@ def _notte(casa, quanti, lancia, dormi, aspetta_notte, avvisa) -> int:
 
 
 def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
-    """Mette la prova di notte nel Mac, ogni sera alle 22:30."""
+    """Mette la prova di notte nel Mac, ogni sera alle 22:30. Altrove non fa niente e lo dice."""
+    from tools import sistema
+    if sistema.gestore_servizi() != "launchd":
+        raise OSError("la prova di notte si installa solo sul Mac")
     casa = casa or Path.home()
-    percorso = casa / "Library" / "LaunchAgents" / f"{ETICHETTA}.plist"
+    percorso = casa / "Library" / "LaunchAgents" / f"{ETICHETTA}.plist"  # solo-mac: ok
     percorso.parent.mkdir(parents=True, exist_ok=True)
     venv = radice / ".venv" / "bin" / "python"
     diario = str(casa / "Library" / "Logs" / "ai-software-house-suite-su-main.log")
@@ -175,13 +178,13 @@ def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
         "Label": ETICHETTA, "ProgramArguments": [str(venv if venv.exists() else sys.executable), "-m",
                                                  "tools.suite_a_pezzi"],
         "WorkingDirectory": str(radice), "StartCalendarInterval": {"Hour": 22, "Minute": 30},
-        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
+        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},  # solo-mac: ok
         "StandardOutPath": diario, "StandardErrorPath": diario,
     }))
     dominio = f"gui/{os.getuid()}"
     _spegni_il_vecchio(percorso.parent, dominio)
-    subprocess.run(["launchctl", "bootout", f"{dominio}/{ETICHETTA}"], check=False, capture_output=True)
-    subprocess.run(["launchctl", "bootstrap", dominio, str(percorso)], check=True, capture_output=True)
+    subprocess.run(["launchctl", "bootout", f"{dominio}/{ETICHETTA}"], check=False, capture_output=True)  # solo-mac: ok
+    subprocess.run(["launchctl", "bootstrap", dominio, str(percorso)], check=True, capture_output=True)  # solo-mac: ok
     return percorso
 
 
@@ -199,7 +202,7 @@ def _spegni_il_vecchio(agenti: Path, dominio: str) -> None:
     for foglio in agenti.glob("*.plist"):
         comando, etichetta = _comando_del_lavoro(foglio) or ("", "")
         if "suite-su-main.sh" in comando:
-            subprocess.run(["launchctl", "bootout", f"{dominio}/{etichetta}"], check=False, capture_output=True)
+            subprocess.run(["launchctl", "bootout", f"{dominio}/{etichetta}"], check=False, capture_output=True)  # solo-mac: ok
             foglio.rename(foglio.with_suffix(".plist.spento"))
 
 

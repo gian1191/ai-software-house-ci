@@ -58,6 +58,30 @@ class AssicuraPr(unittest.TestCase):
             self.assertEqual(promozione_giro.passo(Path("/non/esiste"), ora=1e12), ["promozione rimandata: x"])
             p.assert_not_called()
 
+    def giro_con_pr_appena_aperta(self, copia):
+        """`assicura` è quella vera, con un gh finto: la PR non c'è e viene aperta."""
+        import tempfile
+        from unittest import mock
+        esegui, chiamate = finto([])
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(promozione_giro, "ramo_base", return_value="sviluppo"), \
+                mock.patch.object(promozione_giro, "main_ha_lavoro_non_in_sviluppo", return_value=False), \
+                mock.patch.object(promozione_giro.sonar_conteggio, "avvisa_sicurezza", return_value=[]), \
+                mock.patch.object(promozione_giro.promuovi, "da_promuovere", return_value=True), \
+                mock.patch.dict("os.environ", {promozione_giro.promozione_pubblica.VARIABILE: copia}), \
+                mock.patch.object(promozione_giro.promuovi, "promuovi", return_value="promozione NON fatta: x") as p:
+            righe = promozione_giro.passo(Path(t), ora=1e12, esegui=esegui)
+        self.assertEqual([c[2] for c in chiamate], ["list", "create"])
+        return righe, p.call_count
+
+    def test_con_la_copia_accesa_apre_la_pr_e_va_avanti_nello_stesso_giro(self):
+        self.assertEqual(self.giro_con_pr_appena_aperta("1"), (["promozione: promozione NON fatta: x"], 1))
+
+    def test_con_la_copia_spenta_apre_la_pr_e_aspetta_il_giro_dopo(self):
+        righe, promozioni = self.giro_con_pr_appena_aperta("0")
+        self.assertIn("rimandata", righe[0])
+        self.assertEqual(promozioni, 0)
+
 
 class ChiudiInutili(unittest.TestCase):
     def test_chiude_senza_cancellare_il_ramo(self):
