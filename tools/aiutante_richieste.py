@@ -2,7 +2,8 @@
 
 La chiave che c'è già sulla macchina sa solo leggere il codice: le richieste non le vede (GitHub risponde 403), e non si
 allarga. Scelta di Titolare del 29/12/2026: un'altra GitHub App, montata sul solo progetto privato, con un permesso solo
-(«Pull requests», lettura e scrittura). Non può toccare il codice, né unire. È diversa da quella dei giri pubblici
+(«Pull requests», lettura e scrittura). Non può unire in sviluppo o in main, né mandare codice suo. Può solo portare un ramo
+di una richiesta alla pari con la sua base (tools/rami_alla_pari.py, O31, scelta di Titolare del 31/12/2026). È diversa da quella dei giri pubblici
 (tools/giri_da_oracle.py), che resta montata sulla sola copia pubblica. Ha un nome suo: un suo commento non sembra mai
 scritto da Titolare. La chiave sta nella cartella del portiere (chiusa, fuori dal progetto e dal recinto); ogni permesso
 dura un'ora e si butta appena finito.

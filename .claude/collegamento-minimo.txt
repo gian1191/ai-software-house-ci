@@ -1208,6 +1208,10 @@ docs/guida/promozione-pubblica.md
 tools/render_check.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/02-come-si-usa.md
+# 31/12/2026 · sessione L498, ordine O31 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/rami_alla_pari.py
+tools/giri_da_soli.py
+tools/aiutante_richieste.py
 # 31/12/2026 · sessione L501, ordine O30 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/promozione_avviso.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L501, ordine O30)
 # tools/sonar_segnalazioni.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L501, ordine O30)

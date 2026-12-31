@@ -164,7 +164,7 @@ Che cosa fa, in ordine:
 
 1. guarda le richieste aperte delle sessioni (rami `ai/…`);
 2. se c'è un lavoro nuovo, aspetta che il controllore dica «pronta» proprio su quella versione. Poi controlla se qualcuno ha già fatto il suo giro. Se è già verde usa quello e non lo rifà;
-3. se no, lancia il giro;
+3. se no, lancia il giro. Un attimo prima guarda se il ramo è rimasto indietro, e se può lo aggiorna (vedi qui sotto);
 4. dopo mezz'ora legge com'è andata, e scrive **un commento** sulla richiesta: verde, oppure rosso con file e riga;
 5. se è verde, fa le sei prove che GitHub non può fare. Durano pochi secondi. Scrive in un **secondo commento** quali ha
    fatto e quali no. Le altre non le rifà.
@@ -190,11 +190,23 @@ scrive «non so», mai «verde».
 Se un giro non riesce a partire, dopo un'ora lo scrive sulla richiesta. Se il lavoro è in conflitto, o il portiere ci ha
 trovato un dato privato, lo scrive subito.
 
+**Se il ramo è rimasto indietro (O31).** Mentre un lavoro aspetta, in `sviluppo` ne entrano altri. Prima serviva una sessione
+di Claude solo per aggiornarlo. Adesso ci pensa il programmino:
+
+- se le modifiche non si toccano, chiede a GitHub di unire `sviluppo` nel ramo. Poi controlla che dentro ci siano solo il
+  lavoro già riletto e `sviluppo`. Se è così la «pronta» vale ancora: sposta l'etichetta sulla versione nuova e lancia il giro.
+  Se intanto il controllore ha tolto la «pronta», non la rimette;
+- se le modifiche si toccano, non cambia niente e scrive sulla richiesta **«Serve Claude»**;
+- se c'è stato un salvataggio nell'ultima ora, o c'è l'etichetta «in lavorazione», non tocca il ramo;
+- se GitHub dice di no, il giro parte lo stesso com'è. Succede spesso quando due lavori aggiungono righe allo stesso foglio.
+
+Non tocca mai `main` né `sviluppo`, e non cancella mai la storia. Lo fa solo la macchina Oracle, non il Mac.
+
 Per le sei prove usa una cartella per richiesta, `work/prove-<numero>`. Le cartelle restano lì: il programmino non cancella
 niente.
 
 Per leggere le richieste e scriverci serve un **secondo aiutante**. È diverso dal primo: vede solo il progetto privato e può
-solo le richieste. Non tocca il codice e non può unire. I suoi commenti hanno il suo nome, non il tuo. Se qualcuno rubasse
+solo le richieste. Non manda codice suo e non può unire in `sviluppo` o in `main`: può solo aggiornare un ramo indietro. I suoi commenti hanno il suo nome, non il tuo. Se qualcuno rubasse
 la sua chiave potrebbe scrivere commenti o chiudere richieste: per lui non c'è un allarme, si toglie dalla sua pagina.
 
 | Che cosa vuoi | Riga |
