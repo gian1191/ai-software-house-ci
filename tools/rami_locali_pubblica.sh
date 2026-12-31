@@ -11,6 +11,13 @@ PY="$R/.venv/bin/python"
 say(){ echo "$(date '+%F %T') $*" >> "$S"; }
 # G63: prima si guarda se land direbbe no a tutti, poi si chiama il Revisore: niente chiamate né avvisi a vuoto.
 if [[ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then say "ferma: lanciato da una sessione di Claude, il giro è solo della casa"; exit 0; fi
+# O15: l'interruttore di emergenza, la stessa regola di tools/ferma_tutto.py (qui a mano: vale anche se Python non parte).
+casa_ferma() {
+  local foglio="$1/ferma-tutto.txt"
+  [[ -e "$foglio" || -L "$foglio" ]] || return 1
+  [[ ! "$(cat "$foglio" 2>/dev/null)" =~ ^[[:space:]]*[Aa][Cc][Cc][Ee][Ss][Oo][[:space:]]*$ ]]
+}
+if casa_ferma runs; then say "ferma: casa ferma dall'interruttore di emergenza"; exit 0; fi
 if [[ -f runs/sonar-blocco.txt && "${SONAR_CORREZIONE:-0}" != 1 ]]; then say "ferma: Sonar è peggiorato (runs/sonar-blocco.txt), riprovo al prossimo giro"; exit 0; fi
 git fetch -q origin
 # G26: un ramo dal nome non valido (ai/--help) non va né dal Revisore né a land: si mette da parte con il motivo.
@@ -23,6 +30,7 @@ ALTRI="$("$PY" -m tools.rami_locali --lasciati | tr '\n' ' ')"
 [[ -z "$ALTRI" ]] || say "non sono lavori della casa, li lascio alle richieste: ${ALTRI% }"
 for T in $("$PY" -m tools.rami_locali); do
   grep -qxF -- "$T" "$RIV" 2>/dev/null && { say "$T: già in rami-da-rivedere.txt, salto"; continue; }
+  if casa_ferma runs; then say "ferma: casa ferma dall'interruttore di emergenza"; exit 0; fi
   pgrep -f "start_house.py" >/dev/null && { say "ferma: la casa sta lavorando, riprovo al prossimo giro"; exit 0; }
   say "$T: avvio la revisione firmata"
   # B88: il Revisore è sempre quello della casa ($R, python -P), mai la copia che il lavoro porta in work/$T.

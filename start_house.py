@@ -39,7 +39,7 @@ for _cartella in ("/opt/homebrew/bin", "/usr/local/bin"):
 load_dotenv(HOUSE_DIR / ".env")
 
 from orchestrator import clean_sessions, database_url, load_config, run  # noqa: E402
-from tools import project_config  # noqa: E402
+from tools import ferma_tutto, project_config  # noqa: E402
 
 COMPOSE_HINT = f"docker compose -f {HOUSE_DIR / 'databases' / 'docker-compose.yml'} up -d"
 
@@ -226,6 +226,9 @@ def main():
     args = parser.parse_args()
     # Con l'uscita rediretta su file Python la tiene in un buffer: l'avanzamento non si vedeva nel log.
     sys.stdout.reconfigure(line_buffering=True)
+
+    if not args.claude_login and (fermo := ferma_tutto.motivo(HOUSE_DIR / "runs")):
+        sys.exit(f"🛑 {fermo[0].upper()}{fermo[1:]}. Non parte niente.")
 
     if args.sfondo:
         log = HOUSE_DIR / "runs" / f"house-{time.strftime('%Y%m%d-%H%M%S')}.log"
