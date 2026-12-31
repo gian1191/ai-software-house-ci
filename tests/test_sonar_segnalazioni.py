@@ -1,10 +1,11 @@
+import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import sonar_segnalazioni as ss
+from tools import sonar_segnalazioni as ss, telegram_testi
 
 MOTIVO = "sviluppo porta 1 segnalazioni nuove e 0 punti: correggili (tools/a.py:24 python:S8786)"
 
@@ -29,6 +30,16 @@ class SonarSegnalazioniTest(unittest.TestCase):
         self.assertEqual(len(self.avvisi), 1)
         self.assertIn("python:S8786", self.rapporti()[0].read_text(encoding="utf-8"))
         self.assertTrue((self.radice / "runs" / "sonar-blocco.txt").is_file())
+
+    def test_avviso_dopo_un_ora_dice_che_main_e_fermo_e_non_che_e_riuscito(self):
+        ss.registra(self.radice, MOTIVO, self.manda)
+        inizio = 1_000_000  # un'ora fissa, scelta dalla prova: niente orologio vero
+        os.utime(self.radice / "runs" / "sonar-blocco.txt", (inizio, inizio))
+        ss.avvisa_se_fermo_da_un_ora(self.radice, self.manda, adesso=inizio + 2 * ss.UN_ORA + 5)
+        prima, resto = telegram_testi.semplifica(*self.avvisi[-1])
+        self.assertEqual(prima, "NON pubblicato in main: main fermo per Sonar da più di un'ora")
+        self.assertIn("Da 2 ore", resto)
+        self.assertTrue(resto.endswith("Tu: chiedi a Claude di correggere i problemi"), resto)
 
     def test_mai_piu_di_tre_file_e_sovrascrive_il_piu_vecchio(self):
         for n in range(1, 5):

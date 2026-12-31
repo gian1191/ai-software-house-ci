@@ -235,7 +235,7 @@ restava accesa ad aspettare. Adesso lo fa la macchina Oracle.
 3. La macchina fa la prova. Se ci sono più lavori pronti, li prova insieme. Se insieme sono rossi, li prova uno per uno.
 4. Alla fine scrive un commento: `prova di unione: exit 0, albero …` vuol dire che va bene. Sotto ci sono le ultime righe.
 
-**Non unisce mai.** Unisce ancora il thread del file, che prima legge i file protetti.
+**Non unisce mai.** Unisce il thread del file, che prima legge i file protetti, oppure il Mac da solo (O37, più sotto).
 
 Se intanto `sviluppo` cambia, la macchina lo dice e rifà la prova una volta sola. Per rifarla tu: togli l'etichetta, aspetta
 dieci minuti e rimettila.
@@ -245,6 +245,33 @@ dieci minuti e rimettila.
 | Accendere | `tools/servizi_installa.sh installa prove` |
 | Vedere se è acceso | `tools/servizi_installa.sh stato prove` |
 | Spegnere | `tools/servizi_installa.sh togli prove` |
+
+## I lavori pronti entrano da soli (O37)
+
+Quando un lavoro è pronto e provato, il Mac lo unisce da solo in `sviluppo`. Non serve nessuna sessione di Claude aperta.
+Un programmino guarda ogni 10 minuti. Se può unire, unisce. Se no, riprova al giro dopo.
+
+Unisce solo se è tutto vero insieme:
+
+- c'è l'etichetta `pronta-…` dell'ultimo salvataggio. **Con questo programmino acceso l'etichetta vuol dire «si può unire»**:
+  Claude la mette solo dopo aver letto i file protetti;
+- il giro pubblico è verde, con zero segnalazioni e il 100%;
+- la prova di unione è verde, e i file uniti adesso sono proprio quelli provati;
+- in `sviluppo` ci sono meno di 3 lavori che aspettano `main`. Se sono 3 o più, aspetta che arrivino.
+
+Nel dubbio non unisce. Se serve qualcuno, scrive il motivo sulla richiesta. I lavori riservati non li tocca, e nemmeno `main`.
+Anche quelli di sole prove si uniscono a mano. Se hai premuto «Ferma tutto», sta fermo.
+
+Un secondo programmino guarda se il primo è vivo. Se per un'ora non finisce niente, o se tre giri di fila vanno male, ti arriva
+**un avviso solo** su Telegram.
+
+Per ora va solo sul Mac. Sulla macchina Oracle si rifiuta di partire: prima serve il trasloco, con il controllo di sicurezza.
+
+| Che cosa vuoi | Riga, sul Mac |
+| --- | --- |
+| Accendere | `tools/servizi_installa.sh installa unisci` |
+| Vedere se è acceso | `tools/servizi_installa.sh stato unisci` |
+| Spegnere | `tools/servizi_installa.sh togli unisci` |
 
 ## Cosa non è ancora cambiato
 

@@ -55,6 +55,12 @@ L'ufficio mostra la cronaca in parole semplici (con «Mostra originale»), la sc
 - La casa riconosce i file nuovi che ha creato lei in una sessione e può riscriverli per intero senza girare a vuoto.
 - Gli avvisi di lint e tipi già presenti prima del lavoro non si scartano: la casa li corregge uno alla volta.
 
+## L'inventario delle protezioni
+
+Prima di spostare la casa su un altro computer si conta che cosa manca. Il comando è `python -m tools.conta_protezioni`.
+Prova a fare le cose vietate, per finta, e guarda se qualcosa lo ferma. Per ogni protezione scrive «c'è», «manca» o «non provata», con il perché.
+Non tocca il progetto vero. Se gli dai il registro di un giro di prove (`--giro < registro`), elenca anche le prove saltate.
+
 ## La documentazione si controlla da sola
 
 Dopo ogni lavoro che la casa porta in main, un piccolo controllo guarda se ci sono pezzi di codice che nessun documento nomina e lo scrive in una nota (non ferma nulla). Una volta al giorno la casa guarda anche se le pagine nominano file che non esistono più, e in quel caso ti avvisa. Un solo comando, `python -m tools.doc_allineata --scrivi`, riscrive l'elenco di tutti i pezzi e il blocco dei moduli principali partendo dal codice, così le pagine `docs/architettura/08-elenco-moduli.md` e `03-moduli-tools.md` sono sempre giuste.
