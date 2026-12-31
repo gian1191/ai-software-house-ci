@@ -1,9 +1,10 @@
 # Mac o Oracle: il confronto e il piano del cambio
 
-> **La tua scelta (la scrivi tu, Titolare):** ……………………………………………………
+> **La tua scelta (Titolare, 31 dicembre 2026):** «Oracle di solito, Mac come riserva».
 >
-> Finché questa riga è vuota non parte niente: questa pagina è un piano, non il trasloco. Il cambio vero è un
-> altro lavoro (ordine O08b) e parte solo dopo la tua scelta.
+> Vuol dire: si va avanti con le tappe. Questa pagina resta un piano, non il trasloco. Il cambio vero è un altro
+> lavoro (ordine O08b): arriva solo dopo le tappe da 1 a 9, con voto di sicurezza almeno 9, e con un tuo sì apposta
+> per le chiavi.
 
 Scritta il 31 dicembre 2026 (ordine O08). Dove un fatto ha una data, vale per quel giorno: prima del cambio si ricontrolla.
 
@@ -294,7 +295,7 @@ le spegni tu dal telefono, con il foglio del capitolo 4.
 
 ## 9. Che cosa aspetta te
 
-1. **La scelta in cima a questa pagina.**
+1. **La scelta in cima a questa pagina:** fatta il 31 dicembre.
 2. **Le copie di scorta** (capitolo 6): scelte il 31 dicembre. Da te resta solo accendere l'orario, una volta, con una riga pronta.
 3. **La regola dei modelli ammessi** (capitolo 4): scelta il 31 dicembre. Da te non serve altro.
 4. **Dove sta il portiere** e **come si aprono le chiavi**: te lo chiedono gli ordini O38 e O39, dopo aver provato.
