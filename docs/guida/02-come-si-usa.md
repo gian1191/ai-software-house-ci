@@ -167,7 +167,7 @@ rimette in fila il lavoro con un passaggio di consegne: cosa manca e in quali fi
 
 Se la promozione si ferma per «segnalazioni nuove su Sonar», il messaggio ora dice in quale file, a quale riga e con quale regola: si corregge quella e si rilancia.
 
-Quando Sonar trova problemi nuovi su sviluppo, la casa ti avvisa su Mac e Telegram con file, riga e regola, e ferma gli altri lavori finché non si correggono. I rapporti stanno in al massimo 3 file (`runs/sonar-segnalazioni-*.txt`): il più vecchio viene sovrascritto.
+Quando Sonar trova problemi nuovi su sviluppo, la casa ti avvisa su Mac e Telegram con file, riga e regola, e ferma gli altri lavori finché non si correggono. L'avviso dice «main fermo per Sonar» e arriva una volta sola per blocco, anche quando il motivo sono righe senza prova o una copertura più bassa. Per i problemi nuovi trovati da Sonar, se dopo un'ora è ancora fermo arriva anche un promemoria, una volta sola, con scritto da quante ore. I rapporti stanno in al massimo 3 file (`runs/sonar-segnalazioni-*.txt`): il più vecchio viene sovrascritto.
 
 **Questo computer è pronto?** Prima di accendere la casa su un Mac o su Oracle scrivi `python -m tools.pronto_per`.
 Risponde «Questo computer è pronto», oppure elenca cosa manca, una riga per volta, con cosa fare. Le righe che
