@@ -128,6 +128,14 @@ Per pulire i worktree delle sessioni concluse:
 L'interfaccia web dell'ufficio virtuale (dashboard, log, stato agenti) è servita sulla **porta 3002**
 del Mac. Apri `http://localhost:3002` nel browser per vedere l'avanzamento in tempo reale.
 
+### Il pulsante «Ferma tutto»
+In cima all'ufficio, anche dal telefono, c'è un pulsante rosso: **Ferma tutto**. È il freno a mano della casa.
+- **Cosa succede quando lo premi**: ti chiede se sei sicuro. Poi i lavori in corso si fermano in pochi secondi, la fila non fa partire niente e non si pubblica niente. Il lavoro già fatto non si perde.
+- **Come vedi che è ferma**: in cima resta una striscia rossa, «Casa ferma dalle …». Ti arriva anche un avviso.
+- **Come la riaccendi**: premi **Riaccendi** nella striscia e conferma. Puoi farlo solo tu: Claude viene bloccato.
+- **Se l'ufficio non risponde**, dal Terminale, nella cartella della casa: `.venv/bin/python -m tools.ferma_tutto ferma`. Per riaccendere: `.venv/bin/python -m tools.ferma_tutto riaccendi --conferma RIACCENDI`. Per sapere com'è: `.venv/bin/python -m tools.ferma_tutto stato`.
+- **Se il foglio dell'interruttore si rovina**, la casa resta ferma: è la scelta più sicura.
+
 ## 5. Dove finiscono i risultati
 Tutto atterra nella cartella **`runs/`** della house:
 - `runs/<sessione>/worktree/` &nbsp; codice della sessione (git worktree isolato, branch `ai-house/<sessione>`).
@@ -167,7 +175,7 @@ cominciano con «Avviso:» sono solo da sapere. Delle chiavi guarda se ci sono, 
 chiavi di Telegram devono stare nel file `~/.config/ai-software-house/ambiente.env`: altrove non valgono, perché la
 casa accesa da sola legge solo quello.
 
-**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
+**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, nemmeno per la via delle videochiamate, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
 
 **Come si vede sul telefono.** Sul Mac la casa guarda le pagine dentro un iPhone finto, come prima. L'iPhone finto però esiste
 solo sul Mac. Dove non c'è, per esempio su Oracle, la casa apre la pagina in un browser stretto come un telefono e fa la foto.

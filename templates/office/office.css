@@ -375,3 +375,12 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px; display: grid; gap: 16p
 .steps li { grid-template-columns: 22px 1fr; border-top: 1px dotted var(--line); }
 .steps .meta { color: var(--muted); font-size: 12px; }
 .orders .wait .mark { color: var(--muted); }
+
+/* O15: l'interruttore di emergenza. Il pulsante e la striscia sono grandi abbastanza per un dito. */
+#ferma-tutto, #riaccendi { min-height: 44px; padding: 8px 16px; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; }
+#ferma-tutto { background: #a3202a; color: #fff; border: 2px solid var(--err); }
+#riaccendi { background: #fff; color: #7d1119; border: 2px solid #fff; }
+#ferma-tutto:disabled, #riaccendi:disabled { opacity: .6; cursor: wait; }
+#casa-ferma { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 50; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 10px 16px; background: #7d1119; color: #fff; }
+#casa-ferma[hidden], #ferma-tutto[hidden] { display: none; }
+#ferma-esito { margin: 0; padding: 8px 16px; text-align: center; background: var(--panel); }
