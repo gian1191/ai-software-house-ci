@@ -1,0 +1,307 @@
+# Mac o Oracle: il confronto e il piano del cambio
+
+> **La tua scelta (Titolare, 31 dicembre 2026):** «Oracle di solito, Mac come riserva».
+>
+> Vuol dire: si va avanti con le tappe. Questa pagina resta un piano, non il trasloco. Il cambio vero è un altro
+> lavoro (ordine O08b): arriva solo dopo le tappe da 1 a 9, con voto di sicurezza almeno 9, e con un tuo sì apposta
+> per le chiavi.
+
+Scritta il 31 dicembre 2026 (ordine O08). Dove un fatto ha una data, vale per quel giorno: prima del cambio si ricontrolla.
+
+## In una frase
+
+La casa può lavorare su Oracle con la stessa sicurezza di oggi, ma solo se prima passano **undici tappe**, in fila.
+Ogni tappa dice che cosa si sposta, come si prova e come si torna indietro. Se una tappa non passa, ci si ferma lì e la
+casa resta sul Mac.
+
+- **Com'è oggi.** La casa lavora sul Mac. Oracle è una copia che dorme, senza le chiavi della casa. Dalla fine di
+  dicembre Oracle fa già le prove pesanti e i giri pubblici.
+- **Il problema.** Tu non vuoi tenere il Mac acceso. Ma un trasloco di fretta rompe tutto, e la sicurezza non deve
+  scendere: voto 9, chiunque scriva il codice.
+- **La domanda.** Come si passa da Mac a Oracle senza perdere niente e senza aprire porte?
+- **La risposta.** A tappe piccole. Ognuna si può disfare. L'ultima è un comando solo, che funziona anche al contrario.
+
+## 1. Il confronto
+
+| | Mac | Oracle |
+| --- | --- | --- |
+| Dove gira il codice degli aiutanti | Sul computer dove tieni le tue cose | In un capannone lontano, senza le tue cose |
+| Potenza | Più forte, ma serve anche a te | 4 processori e 24 GB, sempre liberi per la casa |
+| Costo | Zero (la corrente la paghi tu) | Zero, finché resta una macchina sola (vedi capitolo 6) |
+| Sempre acceso | No: devi lasciarlo acceso tu | Sì |
+| Se si spegne | La casa si ferma finché lo riaccendi | Riparte da sola; se Oracle la riprende, si torna sul Mac |
+| Più lavori insieme | Uno alla volta | Fino a tre insieme |
+| Recinto per il codice degli aiutanti | C'è | C'è, provato lì |
+| iPhone finto di Apple | C'è | Non esiste: lì il telefono si prova nel browser |
+| Chi può toccarlo | Chi ha in mano il Mac | Solo dalla tua rete privata; nessuna porta aperta su internet |
+| Le tue cose personali | Sono lì accanto | Non ci sono, e non ci devono mai arrivare |
+
+**Il vantaggio grande:** gli operai lavorano in un capannone e non nel tuo salotto.
+**I tre svantaggi:** la macchina è di Oracle e può riprendersela; l'iPhone finto lì non c'è; le chiavi della casa
+devono stare anche lì, e vanno protette bene (capitolo 4).
+
+## 2. Che cosa resta sul Mac, sempre
+
+- **L'iPhone finto di Apple** e le sue prove. Lo hai deciso il 28 dicembre: restano sul Mac. La prova nel browser di
+  Oracle non le sostituisce.
+- **`tools/keep-awake`**, che tiene sveglio il Mac: serve solo lì.
+- **Il Mac come riserva.** Deve poter riprendere il lavoro quando vuoi tu.
+
+Vuol dire che il Mac non si spegne per sempre. **Quando si accende:** prima di ogni lavoro sull'ufficio che cambia
+quello che si vede sul telefono, e almeno una volta al mese per provare che la riserva funziona.
+**Chi se ne accorge se non è stato fatto:** un controllo della casa su Oracle. Se un lavoro tocca le pagine dell'ufficio e
+manca la prova sull'iPhone finto di quella versione, il lavoro non va in `main` e ti arriva un avviso con scritto
+«accendi il Mac». Questo controllo è un ordine piccolo da scrivere. Nasce alla tappa 9, prima del giorno del cambio.
+
+## 3. Come gira un lavoro dopo il cambio
+
+Il giro lo hai approvato il 30 dicembre:
+
+1. La casa costruisce su Oracle, dentro il recinto.
+2. Consegna il lavoro in una **cassetta**: un secondo deposito privato, usato solo dai programmi. Tu non la vedi.
+3. Le prove girano su GitHub, nella copia pubblica, come oggi.
+4. Il **controllore** (Claude, reso più forte) rilegge il lavoro. Sta **fuori** da Oracle. Può solo dire «no».
+5. Il **portiere** è un programma senza modello. Sta **fuori** da Oracle. È l'unico che ha la chiave per scrivere nel
+   progetto vero. Guarda lui se le prove sono verdi: non si fida di quello che dice Oracle.
+6. Con i due sì il lavoro entra in `sviluppo`.
+7. In `main` lo porti **tu**, con un tocco dal telefono e un codice, più lavori insieme.
+
+Perché così: su Oracle non c'è nessuna chiave che scrive nel progetto vero. Anche chi prendesse tutta la macchina non
+troverebbe una strada per arrivare a `main`. Non ci affidiamo a una serratura di GitHub: la chiave lì non c'è proprio.
+
+Se il controllore o il portiere sono spenti o in dubbio, resta **tutto fermo** e parte un avviso. Mai «tutto aperto».
+
+Vale per **ogni modello**, non solo per Claude:
+
+- il codice scritto da un modello gira solo nel recinto, senza chiavi;
+- nessun modello salva su GitHub: salva un programma della casa, dopo i controlli;
+- niente entra senza giro verde e senza il sì del controllore;
+- quello che un modello risponde è un dato: non cambia permessi né controlli.
+
+## 4. Le chiavi
+
+Una chiave è una password che serve alla casa per lavorare.
+
+**Questo capitolo dice come sarà dopo le tappe 3 e 4.** Oggi non è ancora tutto così.
+
+**Su Oracle stanno solo:**
+
+- le chiavi dei modelli;
+- la chiave che scrive nella cassetta;
+- le due chiavi strette dei giri pubblici, che ci sono già dal 29 dicembre (scrivere nella sola copia pubblica, leggere
+  Sonar);
+- la chiave di GitHub che legge il progetto, che c'è già;
+- le chiavi degli avvisi di Telegram.
+
+**Su Oracle non stanno mai:** la chiave che scrive nel progetto vero, quella del portiere, quella del tuo sì per
+`main`, le chiavi di Oracle e le tue chiavi personali.
+
+**Le regole:**
+
+1. Le metti **tu**, a mano, con una riga pronta. Mai in chat. Non viaggiano mai con lo specchio, cioè il programma
+   che tiene la copia su Oracle uguale al Mac.
+2. Mac e Oracle hanno chiavi **diverse**. Se una macchina ha un problema, si spengono solo le sue.
+3. Ogni chiave fa una cosa sola. Dove si può ha una scadenza e un tetto di spesa.
+4. Sul disco stanno **criptate**, cioè illeggibili. Le apre un piccolo programma, il portachiavi, fuori dal recinto.
+   I modelli non le vedono mai.
+5. Le copie di scorta non contengono chiavi leggibili.
+6. C'è un foglio con i passi per spegnerle tutte e rifarle.
+
+**Il limite, detto chiaro:** criptare protegge da chi ruba il disco o una copia di scorta. **Non** protegge da chi prende
+la macchina mentre è accesa. Per questo su Oracle ci sono poche chiavi, deboli, e la strada per `main` sta fuori.
+
+**Una scelta dentro questa tappa** (la prova l'ordine O39 e poi te la chiede):
+
+| Strada | Vantaggio | Svantaggio |
+| --- | --- | --- |
+| La parola che apre le chiavi la scrivi tu a ogni riavvio | Chi ruba il disco non apre niente | Dopo un riavvio la casa aspetta te |
+| La parola sta sulla macchina | La casa riparte da sola | Chi ruba il disco intero trova anche la parola |
+
+Consiglio: la prima. Oracle si riavvia di rado, e scrivere una parola dal telefono costa un minuto.
+
+**I segreti verso i modelli.** Dopo la tappa 3, prima che un testo parta verso un modello, la casa toglierà sempre i
+segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggio.
+
+**Il codice di un cliente.** Va solo ai modelli **ammessi**. La casa sceglie da sola, come sempre, ma pesca solo fra
+quelli. Regola scelta da te il 31 dicembre: è ammesso solo un servizio che nelle sue condizioni ufficiali, lette e
+segnate con la data, promette di non usare i testi per addestrare e di non farli leggere ad altri. Un servizio nuovo o
+non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta o passa a Claude. Finché la regola
+non c'è ed è provata, con gli altri modelli si lavora solo sui tuoi progetti.
+
+## 5. L'ufficio
+
+Uguale a oggi. Su Oracle l'ufficio si apre con `tailscale serve`: lo stesso tunnel privato, lo vedi solo tu dai tuoi
+dispositivi. Nella rete di Oracle la porta 3002 resta **chiusa**, come tutte le altre. Si prova così: da un telefono
+fuori dalla tua rete privata l'ufficio **non** deve aprirsi.
+
+## 6. I limiti del gratuito e le copie di scorta
+
+- **La macchina.** Resta a 4 processori e 24 GB, come hai deciso il 27 dicembre. Sul tuo conto è gratis **una**
+  macchina così. Tutto il resto si paga: seconda macchina, dischi oltre 200 GB, più di 5 copie. Nessuno crea niente
+  sul tuo conto senza il tuo sì. Il tuo allarme dei costi resta acceso (tetto 1 €, avviso a 0,10 €).
+- **Un dubbio aperto, detto com'è.** Il 29 dicembre due pagine ufficiali di Oracle dicevano numeri diversi sul gratuito.
+  La prova vera è il tuo allarme: se un giorno suona, ci si ferma e si guarda. Il 31 dicembre non ho potuto rileggere
+  quelle pagine da qui.
+- **Oracle può riprendersi una macchina gratuita quasi ferma per 7 giorni.** Con i giri e le prove la nostra lavora
+  ogni giorno. Se la riprendesse lo stesso: si torna sul Mac in dieci minuti (tappa 10) e si usa l'ultima copia.
+- **Quanti lavori insieme.** Su Oracle la coda dei lavori pesanti lascia passare fino a 3 cose insieme. Nella prova
+  generale si parte con **una** sessione della casa alla volta, e si alza solo dopo aver misurato.
+
+**Le copie di scorta. Scelta tua del 31 dicembre («sì va bene»):**
+
+| Che cosa | Dove va | Chi la lancia |
+| --- | --- | --- |
+| Il codice | GitHub | C'è già, a ogni salvataggio |
+| La macchina intera | Dentro Oracle, una a settimana, al massimo 4 tenute | Oracle da sola, con un orario che accendi tu una volta |
+| I dati della casa (`runs/` e simili) | Sul Mac | Il Mac, ogni volta che si accende: lo specchio gira al contrario |
+
+Così su Oracle non serve nessuna chiave di Oracle, e nessuna chiave verso il Mac: è sempre il Mac che apre la strada.
+Il punto debole: se il Mac resta spento un mese, la copia dei dati fuori da Oracle ha un mese. Per questo il Mac si
+accende almeno una volta al mese, e se la copia è più vecchia di due settimane arriva un avviso.
+Da provare prima, senza spendere: che l'orario delle copie di Oracle resti dentro le 5 gratuite.
+
+## 7. Le protezioni: sul Mac, su Oracle, e come si sono provate lì
+
+Regola tua del 30 dicembre: **nel dubbio vale «no»**. Il cambio non parte se una protezione che c'è sul Mac manca su
+Oracle. L'unica differenza ammessa è l'iPhone finto.
+
+Questa tabella oggi è un punto di partenza. La riempie la tappa 1, con una prova vera per ogni riga.
+
+| Protezione | Sul Mac | Su Oracle | Come si è provata lì |
+| --- | --- | --- | --- |
+| Recinto per il codice degli aiutanti | sì | sì | Prove del recinto e prove di regola sulla macchina vera (27/12 e dopo) |
+| Guardiani dei comandi di Claude (39) | sì | da provare | Il 27/12 tutte le prove sono girate lì; manca la prova di ogni «no» dal vero |
+| Coda dei lavori pesanti | sì | da provare | Legge la memoria anche su Linux; manca la prova sotto carico |
+| Utente senza poteri, cartella vuota | non serve allo stesso modo | sì | Visto il 27/12: niente `sudo`, niente file personali |
+| Nessuna porta aperta su internet | sì | sì | Visto il 27/12; da riprovare da fuori alla tappa 1 |
+| Lo specchio si ferma se vede una chiave | sì | sì | Acceso dal 27/12, con i suoi avvisi |
+| Cerca chiavi e dati privati prima di pubblicare | sì | sì | È lo stesso programma; i giri pubblici partono già da lì |
+| Giro verde e «pronta» prima di unire | sì | sì | Giri e prove di unione girano già lì da soli |
+| Pulsante «Ferma tutto» | in arrivo | no | Si prova alla tappa 2, dal telefono |
+| Avvisi su Telegram | sì | no | Oggi li manda il Mac; le chiavi arrivano il giorno del cambio |
+| Revisore con la firma | non ancora acceso | no | Non è una differenza: non è acceso da nessuna parte. Dopo il cambio fa il suo lavoro il controllore fuori da Oracle |
+| Allarme se un ramo cambia in modo strano | sì | da provare | Tappa 1 |
+| Segreti tolti prima di parlare a un modello | da provare | da provare | Tappa 3 |
+| Codice dei clienti solo ai modelli ammessi | no | no | Tappa 3 |
+| Chiavi criptate sul disco | no | no | Tappa 4. Sul Mac oggi le protegge il disco del Mac |
+| Nessuna strada verso `main` da quella macchina | no: il Mac ha la chiave | no | Tappe 5 e 8: si tenta e non deve riuscire |
+| Prove con l'iPhone finto | sì | **non esiste** | Differenza ammessa: nel browser, e non vale come iPhone |
+
+**Le prove saltate.** Il 27 dicembre su Oracle erano 129 su 8.894: 72 per il recinto, 34 per il browser, 23 per altri
+motivi. Da allora recinto e browser sono arrivati. La tappa 1 le riconta. Il Mac non si spegne finché ne resta una
+senza un motivo scritto e accettato da te.
+
+## 8. Le tappe
+
+Per ogni tappa: **che cosa si sposta**, **come si prova**, **come si torna indietro**, e il **primo ordine piccolo**.
+Fino alla tappa 9 la casa vera resta sul Mac: tornare indietro vuol dire solo spegnere il pezzo nuovo.
+
+### Tappa 0. Quello che c'è già
+Fatto: la macchina, l'utente a parte, il recinto, il browser, lo specchio senza chiavi, le prove pesanti, i giri
+pubblici, la prova di unione, il comando «questo computer è pronto?». Non si rifà.
+
+### Tappa 1. Contare: prove saltate e protezioni
+- **Si sposta:** niente.
+- **Si prova:** su Oracle si lanciano tutte le prove, con il tuo sì. Si scrive l'elenco delle saltate, ognuna con il
+  suo motivo. Per ogni riga della tabella del capitolo 7 si tenta la cosa vietata e si vede che non riesce.
+- **Indietro:** non serve, è solo una lettura.
+- **Primo ordine:** uno script che riempie la tabella e l'elenco delle saltate, uguale su Mac e Oracle.
+
+### Tappa 2. Il pulsante «Ferma tutto» (ordine O15)
+- **Si sposta:** niente.
+- **Si prova:** dal telefono premi «Ferma» e poi «Riaccendi». La casa si ferma e riparte. Deve fermare anche le
+  sessioni aperte dallo script e i programmi che oggi non lo leggono.
+- **Indietro:** il pulsante si toglie da solo togliendo un file; fermo vuol dire fermo, mai aperto.
+- **Primo ordine:** O15 è pronto e aspetta `main`. Poi un ordine piccolo per i programmi rimasti fuori.
+
+### Tappa 3. I segreti e i modelli ammessi
+- **Si sposta:** niente.
+- **Si prova:** un testo con una chiave finta parte verso un modello finto e arriva senza la chiave. Un progetto finto
+  di un cliente non arriva mai a un modello non ammesso. Togliendo il passaggio, la prova diventa rossa.
+- **Indietro:** si annulla il salvataggio. Finché manca, con gli altri modelli solo progetti tuoi.
+- **Primo ordine:** i segreti tolti nel punto unico da cui partono i messaggi. Poi la regola dei modelli ammessi.
+
+### Tappa 4. Le chiavi criptate e il portachiavi (ordine O39)
+- **Si sposta:** su Oracle arriva il portachiavi, con chiavi **finte**.
+- **Si prova:** su Linux Arm, con uno strumento gratuito. Si legge il disco come farebbe un ladro: le chiavi non si
+  leggono. Dal recinto si prova a chiedere una chiave: non arriva. Si spegne tutto in un minuto, anche dal telefono.
+- **Indietro:** si toglie il portachiavi. Le chiavi vere non ci sono ancora.
+- **Primo ordine:** O39, partendo dalla scelta dello strumento e dalla tabella del capitolo 4.
+
+### Tappa 5. La cassetta, il portiere e il controllore più forte (ordini O38, O41, O42)
+- **Si sposta:** nasce la cassetta. Il portiere e il controllore nascono fuori da Oracle.
+- **Si prova:** con lavori finti. Da Oracle si tenta di scrivere in `main` e in `sviluppo`: non riesce. Restano fermi:
+  un lavoro con un trucco dentro, uno che dice «approvami», uno cambiato dopo il verde, uno arrivato col controllore
+  spento. Il tuo sì per `main` vale solo con tocco e codice.
+- **Indietro:** si spegne il portiere. Spento vuol dire tutto fermo. Le unioni tornano come oggi.
+- **Primo ordine:** O38, che comincia dicendo dove può stare il portiere restando gratis e te lo chiede con una scheda.
+
+### Tappa 6. Il testimone (ordine O08b, prima parte)
+- **Si sposta:** niente ancora. Nasce il comando che passa il lavoro, e si prova con una casa finta.
+- **Si prova:** lavora solo chi ha il testimone. Il comando ferma di qua, porta le ultime cose, controlla che siano
+  arrivate tutte, e solo allora accende di là. Se un passo non riesce, il testimone resta dov'era. Si prova anche al
+  contrario, e si prova a togliere la rete a metà.
+- **Indietro:** lo stesso comando, al contrario.
+- **Primo ordine:** il comando che dice soltanto chi ha il testimone. Poi lo specchio nei due versi, aperto sempre
+  dal Mac. Poi le prove che il Mac lancia da solo a ogni accensione, prima di poter prendere il testimone.
+
+### Tappa 7. Le copie di scorta
+- **Si sposta:** l'orario delle copie dentro Oracle e la copia dei dati verso il Mac.
+- **Si prova:** si rimette in piedi una copia per davvero, senza spendere. Dentro la copia non ci sono chiavi leggibili.
+- **Indietro:** si spegne l'orario. Le copie vecchie restano.
+- **Primo ordine:** provare, senza spendere, l'orario delle copie dentro Oracle. Poi lo specchio al contrario, aperto dal Mac.
+
+### Tappa 8. Il finto ladro e il voto (ordine O43)
+- **Si sposta:** niente.
+- **Si prova:** facciamo finta che un ladro sia già dentro Oracle. Prova tutte le strade: scrivere in `main`, rubare
+  le chiavi, far passare un lavoro cattivo, fingersi te. Poi un controllore di sicurezza dà un voto alla casa su
+  Oracle.
+- **Regola:** una strada aperta, o un voto **sotto 9**: il cambio non parte.
+- **Indietro:** non serve, la casa vera è ancora sul Mac.
+
+### Tappa 9. La prova generale, in doppio
+- **Si sposta:** su Oracle arrivano chiavi **vere ma solo di prova**, messe da te. La casa lì lavora per una settimana
+  su **ordini finti**, mentre il Mac continua il lavoro vero.
+- **Si prova:** `python -m tools.pronto_per` verde su Oracle. Sette giorni senza un blocco non spiegato. Si misura
+  quanti lavori insieme regge.
+- **Attenzione:** nel periodo in doppio su Oracle **non** si accendono la pulizia e le unioni automatiche. La pulizia
+  cancella rami e chiude richieste, e guarda solo le sessioni del suo computer. Le unioni le fa un posto solo: il Mac.
+  n8n non gira mai in due posti. Oggi il comando che installa i servizi li
+  accende tutti e tre insieme: prima serve un ordine piccolo per poter scegliere quali accendere.
+- **Nasce qui** anche il controllo che ferma un lavoro dell'ufficio senza la prova sull'iPhone finto (capitolo 2).
+- **Indietro:** si spengono i servizi su Oracle e tu spegni le chiavi di prova.
+- **Primo ordine:** poter scegliere quali servizi accendere. Poi il controllo dell'iPhone finto.
+
+### Tappa 10. Il giorno del cambio (ordine O08b, seconda parte)
+Lo decidi tu, con un sì apposta per le chiavi. In fila:
+
+1. Si aspetta che la casa sul Mac abbia finito il lavoro che ha in mano. Niente a metà.
+2. Tu metti le chiavi su Oracle, con le righe pronte. Password e chiave di n8n comprese.
+3. Un comando solo passa il testimone: spegne la casa sul Mac, fa l'ultimo allineamento, controlla, accende Oracle.
+4. Su Oracle si accendono i servizi, pulizia compresa: adesso sì, perché il Mac è spento.
+5. Un ordine vero, piccolo, fa tutto il giro del capitolo 3 fino al tuo tocco.
+6. Arriva un avviso di prova su Telegram da Oracle. L'ufficio si apre dal tuo telefono.
+
+**Come si torna indietro in dieci minuti:** lo stesso comando, al contrario. Ferma Oracle, porta le ultime cose sul
+Mac, il Mac fa le sue prove e dice «pronto», poi prende il testimone. Le chiavi del Mac sono ancora le sue: non serve
+rimetterle. Se Oracle non risponde più: il Mac parte dall'ultima copia arrivata e dice da quando è. Le chiavi di Oracle
+le spegni tu dal telefono, con il foglio del capitolo 4.
+
+### Tappa 11. Dopo il cambio
+- Il Mac resta spento, ma è la riserva: si accende almeno una volta al mese e prima dei lavori che cambiano il telefono.
+- Il controllo dell'iPhone finto (capitolo 2) è già acceso dalla tappa 9: da qui lavora per davvero.
+- Lo script che apre le sessioni si accende anche su Oracle.
+- Si propone a te quanti lavori insieme, con i numeri misurati.
+
+## 9. Che cosa aspetta te
+
+1. **La scelta in cima a questa pagina:** fatta il 31 dicembre.
+2. **Le copie di scorta** (capitolo 6): scelte il 31 dicembre. Da te resta solo accendere l'orario, una volta, con una riga pronta.
+3. **La regola dei modelli ammessi** (capitolo 4): scelta il 31 dicembre. Da te non serve altro.
+4. **Dove sta il portiere** e **come si aprono le chiavi**: te lo chiedono gli ordini O38 e O39, dopo aver provato.
+5. **Le chiavi vere su Oracle:** un sì apposta, il giorno del cambio. Nessun sì di oggi vale per quello.
+
+## 10. Che cosa non è scritto qui
+
+Un lavoro dell'ufficio (ordine C11) non è ancora fatto: il piano non lo aspetta.
+I dettagli delicati delle protezioni non stanno in questa pagina, perché la leggono tutti: stanno negli ordini.
