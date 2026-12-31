@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hook UserPromptSubmit e PreToolUse (attese): ferma le conversazioni che costano troppo.
+"""Hook UserPromptSubmit, PreToolUse (attese) e PostToolUse (avviso): ferma le conversazioni che costano troppo.
 
 Ogni chiamata a Claude rilegge tutto il contesto: un contesto di 500k token riletto 300 volte
 fa 150 milioni. Per questo conta il contesto attuale, non solo il totale:
@@ -7,10 +7,13 @@ fa 150 milioni. Per questo conta il contesto attuale, non solo il totale:
   prima ancora, oltre AVVISO_TOKEN o AVVISO_CONTESTO, AVVISA Claude (senza bloccare) di scrivere un biglietto
   di consegna corto, salvare il lavoro e chiudere, così una sessione nuova riparte dal biglietto;
 - PreToolUse su Monitor, ScheduleWakeup, CronCreate: con un contesto oltre SOGLIA_CONTESTO
-  non si resta in ascolto (ogni risveglio rileggerebbe tutto).
+  non si resta in ascolto (ogni risveglio rileggerebbe tutto);
+- PostToolUse: lo stesso avviso arriva anche mentre Claude lavora da solo, senza un messaggio nuovo. Non blocca
+  mai e non si ripete a ogni passo: una volta oltre AVVISO_CONTESTO, poi ogni PASSO_AVVISO token in più.
 """
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,6 +25,7 @@ SOGLIA_TOKEN = 50_000_000
 SOGLIA_CONTESTO = 200_000
 AVVISO_TOKEN = 20_000_000
 AVVISO_CONTESTO = 120_000
+PASSO_AVVISO = 40_000
 BIGLIETTI_CLOUD = "/mnt/project-files/riordino-ux/biglietti"
 ATTESE = ("Monitor", "ScheduleWakeup", "CronCreate")
 CODA_BYTES = 512 * 1024
@@ -130,6 +134,40 @@ def decidi_avviso(totale_token, contesto, eccezione, cwd):
     return ("consegna", testo_consegna(cartella_biglietti(cwd)))
 
 
+def _segno(evento):
+    """File che ricorda l'ultimo gradino già avvisato in questa sessione; None se la sessione non ha nome."""
+    sessione = re.sub(r"\W", "_", str(evento.get("session_id") or ""))
+    return Path(comune.stato_dir()) / f"lunga-{sessione}" if sessione else None
+
+
+def gradino_nuovo(segno, contesto):
+    """True se il contesto è salito di un gradino mai avvisato. Se è tornato corto si riparte da capo."""
+    if contesto <= AVVISO_CONTESTO:
+        segno.unlink(missing_ok=True)
+        return False
+    gradino = (contesto - AVVISO_CONTESTO) // PASSO_AVVISO
+    try:
+        ultimo = int(segno.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ultimo = -1
+    if gradino <= ultimo:
+        return False
+    segno.write_text(str(gradino), encoding="utf-8")
+    return True
+
+
+def avviso_al_lavoro(evento):
+    """L'avviso di consegna mentre Claude lavora. Gli aiutanti (agent_id) non lo ricevono: non chiudono loro."""
+    segno = None if evento.get("agent_id") else _segno(evento)
+    if segno is None:
+        return None
+    contesto = contesto_attuale(_coda(evento["transcript_path"]))
+    cwd = evento.get("cwd")
+    if not gradino_nuovo(segno, contesto) or eccezione_attiva(cwd):
+        return None
+    return ("consegna", testo_consegna(cartella_biglietti(cwd)))
+
+
 def decidi_attesa(contesto, eccezione):
     if eccezione or contesto <= SOGLIA_CONTESTO:
         return None
@@ -149,6 +187,8 @@ def da_evento(evento):
         except Exception:
             return None
         return decidi_attesa(contesto, eccezione_attiva(cwd) if contesto > SOGLIA_CONTESTO else False)
+    if evento.get("hook_event_name") == "PostToolUse":
+        return avviso_al_lavoro(evento)
     if evento.get("hook_event_name") != "UserPromptSubmit":
         return None
     try:
@@ -162,6 +202,9 @@ def da_evento(evento):
     risultato = decidi(totale, eccezione, contesto=contesto)
     if risultato:
         return ("blocca", risultato[1])
+    segno = _segno(evento)
+    if segno is not None:
+        gradino_nuovo(segno, contesto)  # già avvisato qui: al primo attrezzo non si ripete
     return decidi_avviso(totale, contesto, eccezione, cwd)
 
 

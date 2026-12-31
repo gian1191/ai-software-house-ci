@@ -15,6 +15,7 @@ tramite ToolContext: il modello passa solo ciò che decide lui (coordinate, test
 Requisiti per i tool mobile: un server Appium con il driver XCUITest in ascolto
 (default http://127.0.0.1:4723):
     npm install -g appium && appium driver install xcuitest && appium
+Dove l'iPhone finto non c'è (tools/telefono_di_prova.py) la pagina si guarda nel browser: solo foto ed elementi, niente tocchi.
 """
 
 import inspect
@@ -45,7 +46,7 @@ sys.path.insert(0, str(HOUSE_DIR))
 load_dotenv(HOUSE_DIR / ".env")
 
 from model_gateway import call_vision_model  # noqa: E402
-from tools import controlli_pubblici, ramo_base, workspace  # noqa: E402
+from tools import controlli_pubblici, ramo_base, sistema, telefono_di_prova, workspace  # noqa: E402
 from tools.workspace import local_git_branch  # noqa: E402,F401 - riesportato per compatibilità
 
 
@@ -200,16 +201,42 @@ _setup_result: dict = {}  # cosa ha restituito mobile.setup_js all'avvio
 _scale = 1.0  # pixel dello screenshot per ogni punto di Appium (3.0 su un iPhone Pro)
 
 
+FOGLIO_TELEFONO = "telefono-di-prova.txt"  # nella cartella della sessione: con che cosa si è guardata la pagina
+MAI_VISTA = "NON PROVATO sul telefono: la pagina non si è potuta guardare"
+SUL_SIMULATORE = "sul simulatore iPhone"  # le parole di orchestrator.publisher, da correggere se era il browser
+
+
+def _segna_telefono(ctx: ToolContext, telefono: str) -> None:
+    """La richiesta di unione si scrive molto dopo la prova, anche da un altro processo: qui resta scritto che telefono era."""
+    if ctx.run_dir:
+        ctx.run_dir.mkdir(parents=True, exist_ok=True)
+        (ctx.run_dir / FOGLIO_TELEFONO).write_text(telefono + "\n", encoding="utf-8")
+
+
+def _rapporto_visivo(ctx: ToolContext, rapporto: str | None) -> str | None:
+    """Il rapporto per la richiesta di unione: se la prova è stata fatta nel browser, lo dice."""
+    foglio = ctx.run_dir / FOGLIO_TELEFONO if ctx.run_dir else None
+    if not rapporto or foglio is None or not foglio.is_file() \
+            or (telefono := foglio.read_text(encoding="utf-8").strip()) == telefono_di_prova.SIMULATORE:
+        return rapporto
+    nota = telefono_di_prova.NOTA_BROWSER if telefono == telefono_di_prova.BROWSER else MAI_VISTA
+    return rapporto.replace(SUL_SIMULATORE, f"({nota})", 1)
+
+
 def _start_session(ctx: ToolContext, run_setup: bool = True):
+    """Apre la sessione sull'iPhone finto. Dove non c'è restituisce «browser»: la pagina si guarda lì."""
     global _driver
+    m = ctx.mobile
+    if telefono_di_prova.quale(sistema.nome()) == telefono_di_prova.BROWSER:
+        _segna_telefono(ctx, MAI_VISTA)  # finché la pagina non si è vista davvero
+        if not m.get("web_url") or m.get("app_path"):
+            raise RuntimeError("NON PROVATO: qui non c'è l'iPhone finto e nel browser si guardano solo le pagine web "
+                               "(mobile.serve_path o mobile.web_url). Sul Mac: scripts/check_ios_simulator.py")
+        return telefono_di_prova.BROWSER
     from appium import webdriver
     from appium.options.ios import XCUITestOptions
 
-    udid = os.getenv("IOS_SIMULATOR_UDID")
-    if not udid:
-        raise RuntimeError("IOS_SIMULATOR_UDID mancante: esegui scripts/check_ios_simulator.py")
-
-    m = ctx.mobile
+    udid = os.environ["IOS_SIMULATOR_UDID"]
     options = XCUITestOptions()
     options.udid = udid
     options.new_command_timeout = 300
@@ -243,6 +270,7 @@ def _start_session(ctx: ToolContext, run_setup: bool = True):
             _setup_result["skipped_screen"] = _driver.execute_script(
                 "return (document.body.innerText || '').trim().slice(0, 600)")
             _setup_result["value"] = _driver.execute_script(m["setup_js"])
+    _segna_telefono(ctx, telefono_di_prova.SIMULATORE)
     if m.get("deep_link"):
         # Server-Driven UI: l'app apre la schermata descritta dal server tramite deep link.
         _driver.execute_script("mobile: deepLink", {"url": m["deep_link"], "bundleId": m.get("bundle_id")})
@@ -395,6 +423,35 @@ def _capture_and_analyze(ctx: ToolContext, goal: str) -> dict:
     return result
 
 
+def _guarda_nel_browser(ctx: ToolContext, goal: str, run_setup: bool) -> dict:
+    """La stessa risposta dell'iPhone finto (griglia, elementi, analisi), fatta con il browser. Dice sempre che lo è."""
+    risposta = {"telefono_di_prova": telefono_di_prova.BROWSER, "nota": telefono_di_prova.NOTA_BROWSER}
+    m = ctx.mobile
+    try:
+        visto = telefono_di_prova.guarda(m["web_url"], prepara=(m.get("setup_js") or "") if run_setup else "",
+                                         attesa=float(m.get("launch_wait_seconds", 2)))
+    except telefono_di_prova.NonProvato as err:
+        return {"ok": False, "error": f"NON PROVATO: {err}", **risposta}
+    larghezza, altezza = telefono_di_prova.LARGHEZZA, telefono_di_prova.ALTEZZA
+    with Image.open(io.BytesIO(visto["foto"])) as img:
+        scala = img.width / larghezza
+    step = int(m.get("grid_step", 50))
+    path = draw_grid(visto["foto"], scala, step, ctx.screens_dir / f"browser-{time.strftime('%Y%m%d-%H%M%S')}.png",
+                     int(m.get("max_image_side", 1280)))
+    save_clean(visto["foto"], path)
+    _segna_telefono(ctx, telefono_di_prova.BROWSER)
+    result = {"ok": True, **risposta, "motore": visto["motore"], "screenshot": str(path),
+              "screen_size_points": {"width": larghezza, "height": altezza}, "grid_step": step, "elements": visto["elementi"]}
+    if visto["fermate"]:
+        result["avviso"] = (f"La pagina ha chiesto {visto['fermate']} cose a internet, che qui è chiuso: foto o caratteri "
+                            "mancanti non sono un difetto della pagina.")
+    if "setup_result" in visto:
+        result["setup_result"], result["skipped_screen"] = visto["setup_result"], visto["skipped_screen"]
+    if m.get("vision", True):
+        result["analysis"] = call_vision_model(VISION_PROMPT.format(goal=goal or ""), path)
+    return result
+
+
 def interactive_mobile_test(ctx: ToolContext, goal: str = "", restart: bool = False,
                             skip_setup: bool = False) -> dict:
     """Avvia l'app (o la Server-Driven UI) sul simulatore, scatta lo screenshot con la griglia
@@ -405,7 +462,8 @@ def interactive_mobile_test(ctx: ToolContext, goal: str = "", restart: bool = Fa
             close_mobile_session()
         if _driver is None:
             _setup_result.clear()
-            _start_session(ctx, run_setup=not skip_setup)
+            if _start_session(ctx, run_setup=not skip_setup) == telefono_di_prova.BROWSER:
+                return _guarda_nel_browser(ctx, goal, run_setup=not skip_setup)
             time.sleep(float(ctx.mobile.get("launch_wait_seconds", 2)))
         result = {"ok": True, **_capture_and_analyze(ctx, goal)}
         if _setup_result:
@@ -420,6 +478,11 @@ def mobile_action_execute(ctx: ToolContext, action: str, x: float | None = None,
                           to_x: float | None = None, to_y: float | None = None, direction: str | None = None,
                           text: str | None = None, duration_ms: int = 400, goal: str = "") -> dict:
     """Esegue tap, swipe o type sul simulatore e restituisce l'analisi della nuova schermata."""
+    if _driver is None and telefono_di_prova.quale(sistema.nome()) == telefono_di_prova.BROWSER:
+        return {"ok": False, "telefono_di_prova": telefono_di_prova.BROWSER,
+                "error": "NON PROVATO: qui non c'è l'iPhone finto e nel browser si guarda soltanto, senza toccare. "
+                         "Giudica da interactive_mobile_test, che elenca anche i testi più in basso, e scrivi nel "
+                         "feedback che cosa non si è potuto provare."}
     if _driver is None:
         return {"ok": False, "error": "Nessuna sessione aperta: chiama prima interactive_mobile_test"}
     try:
@@ -708,6 +771,7 @@ def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = N
             title = testo_pr.titolo_con_ordine(ordine, title or branch, branch, **({} if ordine else {"massimo": testo_pr.TITOLO_MAX}))  # senza nome ordine il titolo resta a 70
             if test_report and test_report.get("output"):
                 test_report = {**test_report, "output": testo_pr.log_breve(test_report["output"])}
+            visual_report = _rapporto_visivo(ctx, visual_report)
             body = _pr_body_sezioni(summary, sonar_report, test_report, visual_report, ordine, branch)
             from tools import pr_rifiuto
             rifiuto = pr_rifiuto.motivo_rifiuto(title, body)
