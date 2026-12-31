@@ -1156,6 +1156,31 @@ docs/guida/03-cosa-contiene.md
 # 31/12/2026 · avviso sessione lunga · Titolare il 31/12 alle 00:38, sulla scheda «Posso cambiare i due file protetti dell'avviso su Mac e VPS?»: «Sì, cambiali»
 # tools/hooks/sessione_troppo_lunga.py · permesso chiuso il 31/12/2026: lavoro finito (avviso sessione lunga)
 docs/architettura/03-moduli-tools.md
+# 31/12/2026 (sessione L354, ordine O15): Titolare ha scritto il 7/12 «crea le sessioni per effettuare questi ordini tu senza passare dalla casa». L'ordine chiede che l'interruttore sia letto da fila, pubblicazione, promozione, rilanci, issue e sessioni, e che il guardiano fermi chi riaccende.
+# tools/ferma_tutto.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+tools/fila_prossimo.py
+tools/rilancio.py
+tools/porta_issue.py
+tools/promozione_giro.py
+# tools/promuovi.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# tools/land_automatico.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# tools/session_sync.sh · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# tools/rami_locali_pubblica.sh · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# tools/unioni_automatiche.sh · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+tools/visual_office.py
+# tools/workspace.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# tools/hooks/interruttore_casa.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15); riaperto e richiuso lo stesso giorno per la correzione del controllore, e di nuovo per il giro pubblico rosso (S108, strada con «..»)
+# tools/hooks/settings.esempio.json · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+# .claude/settings.json · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+start_house.py
+# orchestrator.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L354, ordine O15)
+templates/office/ferma_tutto.js
+templates/office/index.html
+templates/office/office.css
+docs/architettura/03-moduli-tools.md
+docs/architettura/05-qualita-e-rilascio.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/02-come-si-usa.md
 docs/guida/hook-di-controllo.md
 # 30/12/2026 · sessione L497, ordine O28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/foglio_fatti.py
