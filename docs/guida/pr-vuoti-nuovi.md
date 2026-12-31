@@ -1,3 +1,3 @@
 # File vuoti
 
-La casa sa riconoscere i file nuovi rimasti vuoti in una proposta.
+Quando il revisore esamina una proposta che aggiunge o cambia solo file vuoti, la boccia.

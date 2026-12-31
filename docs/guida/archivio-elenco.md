@@ -1,3 +1,3 @@
 # L'archivio si può leggere
 
-Per ogni lavoro si vede la scelta fatta e il motivo.
+Per gli ultimi 30 lavori archiviati si vede la scelta fatta e il motivo.

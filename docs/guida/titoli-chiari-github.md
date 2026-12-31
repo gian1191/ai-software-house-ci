@@ -11,6 +11,6 @@ Tu non devi fare nulla: i nomi si scrivono da soli.
 
 ## Avvisi su Telegram
 
-Ogni avviso ha tre righe: cosa è successo, come è andata e cosa devi fare tu (di solito niente). L'etichetta dice la verità: «In main» solo se è davvero in main, «In sviluppo» se è solo in sviluppo, «In attesa» quando i controlli non sono finiti (non è un errore e riparte da solo, ti arriva un solo avviso).
+Ogni avviso ha tre righe: cosa è successo, come è andata e cosa devi fare tu (di solito niente). Le prime parole dicono la verità: «Pubblicato in main» solo se è davvero in main; un lavoro entrato solo in sviluppo dice «Pubblicato» e «Entra in main da solo»; «In attesa» quando i controlli non sono finiti (non è un errore e riparte da solo, ti arriva un solo avviso).
 
 Corretta anche la lettura della riga «SCOPO:» degli ordini: stesso risultato di prima, ma senza il difetto che Sonar segnalava.

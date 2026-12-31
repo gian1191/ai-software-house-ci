@@ -9,7 +9,7 @@ Un punto già messo dietro una scelta di sistema si segna con il commento `# sol
 
 Totale: 42 file.
 
-- `model_gateway.py`: righe 221
+- `model_gateway.py`: righe 362
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 69, 70, 76
 - `start_house.py`: righe 36
 - `tools/avvio_servizi.py`: righe 37
@@ -18,7 +18,7 @@ Totale: 42 file.
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
 - `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
-- `tools/hooks/main_protetto.py`: righe 7794
+- `tools/hooks/main_protetto.py`: righe 8294
 - `tools/hooks/performance.py`: righe 18
 - `tools/hooks/script_pubblicazione.py`: righe 4, 8, 25
 - `tools/hooks/unioni_ferme.py`: righe 15
@@ -27,7 +27,7 @@ Totale: 42 file.
 - `tools/keep-awake/uninstall.sh`: righe 4, 6, 7
 - `tools/land_automatico.py`: righe 17, 292
 - `tools/limite_claude_giro.py`: righe 23
-- `tools/load_guard.py`: righe 99, 103
+- `tools/load_guard.py`: righe 102, 106
 - `tools/mutazioni_critici.py`: righe 52, 300, 313, 314
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 155, 165, 166, 187, 199
@@ -40,7 +40,7 @@ Totale: 42 file.
 - `tools/pulizia_automatica.py`: righe 16
 - `tools/pulizia_tutta.plist.esempio`: righe 10, 14, 15
 - `tools/pulizia_tutta_installa.sh`: righe 7, 9, 13, 14
-- `tools/qa_tools.py`: righe 15, 234, 237, 344, 372
+- `tools/qa_tools.py`: righe 15, 237, 240, 347, 375
 - `tools/rea_tool.py`: righe 70
 - `tools/recinto.py`: righe 57, 106, 125
 - `tools/render_check.py`: righe 31
@@ -49,5 +49,5 @@ Totale: 42 file.
 - `tools/sonar_blocco_notte.plist.esempio`: righe 9, 13, 14
 - `tools/trova_eseguibile.py`: righe 19
 - `tools/unioni-automatiche-installa.sh`: righe 8, 9, 15, 25, 26
-- `tools/unioni_automatiche.sh`: righe 17, 25, 37
+- `tools/unioni_automatiche.sh`: righe 17, 25, 44
 - `youtube_tool/transcript.py`: righe 28, 30, 36, 37, 42

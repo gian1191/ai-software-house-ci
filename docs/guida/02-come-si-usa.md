@@ -130,7 +130,7 @@ del Mac. Apri `http://localhost:3002` nel browser per vedere l'avanzamento in te
 
 ### Il pulsante «Ferma tutto»
 In cima all'ufficio, anche dal telefono, c'è un pulsante rosso: **Ferma tutto**. È il freno a mano della casa.
-- **Cosa succede quando lo premi**: ti chiede se sei sicuro. Poi i lavori in corso si fermano in pochi secondi, la fila non fa partire niente e non si pubblica niente. Il lavoro già fatto non si perde.
+- **Cosa succede quando lo premi**: ti chiede se sei sicuro. Poi i lavori della casa in corso si fermano in pochi secondi, la fila non fa partire niente e la casa non pubblica. Le sessioni di Claude già aperte non vengono chiuse. Il lavoro già fatto non si perde.
 - **Come vedi che è ferma**: in cima resta una striscia rossa, «Casa ferma dalle …». Ti arriva anche un avviso.
 - **Come la riaccendi**: premi **Riaccendi** nella striscia e conferma. Puoi farlo solo tu: Claude viene bloccato.
 - **Se l'ufficio non risponde**, dal Terminale, nella cartella della casa: `.venv/bin/python -m tools.ferma_tutto ferma`. Per riaccendere: `.venv/bin/python -m tools.ferma_tutto riaccendi --conferma RIACCENDI`. Per sapere com'è: `.venv/bin/python -m tools.ferma_tutto stato`.
@@ -146,7 +146,8 @@ Tutto atterra nella cartella **`runs/`** della house:
 - **Approvata**: il QA_Agent ha letto diff, test e SonarCloud e non ha trovato problemi CRITICO/ALTO
   (MEDIO/BASSO finiscono solo nelle note della PR). La PR draft su GitHub viene promossa dal
   GitHub_Publisher.
-- **Non approvata**: QA boccia (CRITICO/ALTO) oppure si supera `workflow.recursion_limit` (default 60 passi).
+- **Non approvata**: il lavoro si ferma senza il sì del QA. Succede dopo `max_cycles` giri a vuoto, quando lo stesso
+  errore si ripete troppo, al tetto totale di giri, oppure se si supera `workflow.recursion_limit` (di base 60 passi).
   La sessione si chiude senza promuovere la PR; si può riprendere con `--thread-id`.
 
 ## 7. Rilascio su GitHub e squadra Product Manager
@@ -167,7 +168,7 @@ rimette in fila il lavoro con un passaggio di consegne: cosa manca e in quali fi
 
 Se la promozione si ferma per «segnalazioni nuove su Sonar», il messaggio ora dice in quale file, a quale riga e con quale regola: si corregge quella e si rilancia.
 
-Quando Sonar trova problemi nuovi su sviluppo, la casa ti avvisa su Mac e Telegram con file, riga e regola, e ferma gli altri lavori finché non si correggono. L'avviso dice «main fermo per Sonar» e arriva una volta sola per blocco, anche quando il motivo sono righe senza prova o una copertura più bassa. Per i problemi nuovi trovati da Sonar, se dopo un'ora è ancora fermo arriva anche un promemoria, una volta sola, con scritto da quante ore. I rapporti stanno in al massimo 3 file (`runs/sonar-segnalazioni-*.txt`): il più vecchio viene sovrascritto.
+Quando Sonar trova problemi nuovi su sviluppo, la casa ti avvisa su Mac e Telegram con file, riga e regola, e ferma le altre pubblicazioni finché non si correggono (passano le correzioni). L'avviso dice «main fermo per Sonar» e arriva una volta sola per blocco, anche quando il motivo sono righe senza prova o una copertura più bassa. Per i problemi nuovi trovati da Sonar, se dopo un'ora è ancora fermo arriva anche un promemoria, una volta sola, con scritto da quante ore. I rapporti stanno in al massimo 3 file (`runs/sonar-segnalazioni-*.txt`): il più vecchio viene sovrascritto.
 
 **Questo computer è pronto?** Prima di accendere la casa su un Mac o su Oracle scrivi `python -m tools.pronto_per`.
 Risponde «Questo computer è pronto», oppure elenca cosa manca, una riga per volta, con cosa fare. Le righe che
@@ -175,10 +176,10 @@ cominciano con «Avviso:» sono solo da sapere. Delle chiavi guarda se ci sono, 
 chiavi di Telegram devono stare nel file `~/.config/ai-software-house/ambiente.env`: altrove non valgono, perché la
 casa accesa da sola legge solo quello.
 
-**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, nemmeno per la via delle videochiamate, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
+**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il Chrome del Mac, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, nemmeno per la via delle videochiamate, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
 
-**Come si vede sul telefono.** Sul Mac la casa guarda le pagine dentro un iPhone finto, come prima. L'iPhone finto però esiste
-solo sul Mac. Dove non c'è, per esempio su Oracle, la casa apre la pagina in un browser stretto come un telefono e fa la foto.
+**Come si vede sul telefono.** Sul Mac, se è scelto un iPhone finto, la casa guarda le pagine lì dentro. L'iPhone finto però
+esiste solo sul Mac. Dove non c'è, per esempio su Oracle, la casa apre la pagina in un browser stretto come un telefono e fa la foto.
 Non è uguale a un iPhone vero, e lì la casa guarda ma non tocca i pulsanti. Per questo nel rapporto trovi sempre scritto
 «provato nel browser, non sull'iPhone finto». Se manca anche il browser, trovi scritto «NON PROVATO» e il perché.
 Il browser usato è Chrome sul Mac. Su Linux è quello che somiglia a Safari, se c'è; altrimenti Chromium.

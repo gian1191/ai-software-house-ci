@@ -37,15 +37,16 @@ sul Mac e su Oracle. Se manca un pezzo lo scrivono nel registro con una frase se
 
 ## La copia della casa su Oracle
 
-La casa su Oracle è una copia di quella sul Mac. Ha le stesse cose, ma **dorme**: non lavora finché non lo decidi tu.
-E non ha **nessuna chiave**: le password restano sul Mac.
+La casa su Oracle è una copia di quella sul Mac. Ha le stesse cose, ma **dorme**: la casa lì non lavora finché non lo decidi tu (fa solo prove e giri pubblici).
+E non ha **le chiavi della casa**: le password restano sul Mac.
 
 Si tiene aggiornata da sola:
 
 - **Il codice.** Ogni 10 minuti Oracle guarda se c'è un lavoro nuovo già pubblicato e lo prende. Anche le regole che
   fermano i comandi pericolosi sono sempre le ultime.
 - **I lavori fatti, gli schemi di n8n e le tue skill.** Li manda il Mac, ogni pochi minuti, dentro la tua rete privata.
-- **I programmi** non si aggiornano da soli: ti arriva un avviso quando uno è vecchio, e decidi tu.
+- **I programmi** non si aggiornano da soli: ti arriva un avviso quando uno è vecchio, e decidi tu. Le librerie Python
+  della casa invece si rifanno da sole quando cambia il loro elenco.
 
 Per sapere se è tutto a posto scrivi: `python -m tools.specchio_casa stato`.
 Leggi «Clone aggiornato alle…» oppure che cosa è rimasto indietro.
@@ -60,4 +61,4 @@ Quando arriva un avviso:
 - **«Oracle non risponde»**: la macchina è spenta o la rete non va.
 
 Se togli un file dal Mac, su Oracle resta: la copia non cancella mai un file (al massimo ne svuota uno, se dentro c'è una chiave).
-Un lavoro ancora a metà non viaggia: arriva quando è finito.
+La cartella di lavoro (`worktree`) di un lavoro non viaggia.
