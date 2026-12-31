@@ -9,11 +9,11 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import urllib.error
 import urllib.request
@@ -40,7 +40,8 @@ LAVORO = """import signal, subprocess, sys, time
 if "duro" in sys.argv:
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 figlio = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
-open("lavoro.txt", "w").write(str(figlio.pid))
+open("lavoro.txt", "w").write("un file del lavoro")
+print(figlio.pid, flush=True)
 time.sleep(60)
 """
 
@@ -144,14 +145,13 @@ class Interruttore(Base):
 class LavoriInCorso(Base):
     def lavoro(self, *argomenti):
         (self.dir / "start_house.py").write_text(LAVORO, encoding="utf-8")
-        processo = subprocess.Popen([sys.executable, "-B", str(self.dir / "start_house.py"), *argomenti], cwd=self.dir)
+        processo = subprocess.Popen([sys.executable, "-B", str(self.dir / "start_house.py"), *argomenti], cwd=self.dir,
+                                    stdout=subprocess.PIPE, text=True)
+        self.addCleanup(processo.stdout.close)
         self.addCleanup(processo.wait)
         self.addCleanup(processo.kill)
-        fine = time.monotonic() + 20
-        while not ((self.dir / "lavoro.txt").exists() and (self.dir / "lavoro.txt").read_text()):
-            self.assertLess(time.monotonic(), fine, "il lavoro finto non è partito")
-            time.sleep(0.05)
-        self.miei = {processo.pid, int((self.dir / "lavoro.txt").read_text())}
+        # nessun orologio: si aspetta che il lavoro finto dica il numero del figlio (se muore prima, la riga è vuota)
+        self.miei = {processo.pid, int(processo.stdout.readline())}
         return processo
 
     def _solo_miei(self):
@@ -159,12 +159,12 @@ class LavoriInCorso(Base):
 
     def test_il_lavoro_e_i_suoi_figli_si_fermano_e_i_file_restano(self):
         processo = self.lavoro()
-        inizio = time.monotonic()
-        esito = self.spegni(self._solo_miei)
-        self.assertLess(time.monotonic() - inizio, 15)
+        # attese larghe apposta: appena i programmi sono spenti non si aspetta più
+        with mock.patch.object(f, "SECONDI_DI_GARBO", 60), mock.patch.object(f, "SECONDI_DI_FORZA", 60):
+            esito = self.spegni(self._solo_miei)
         self.assertTrue(esito["ok"], esito)
         self.assertIn("al sicuro", esito["testo"])
-        self.assertIsNotNone(processo.wait(5))
+        self.assertEqual(processo.wait(), -signal.SIGTERM, "è bastata la richiesta gentile")
         self.assertEqual(self._accesi_adesso(), {})
         self.assertTrue((self.dir / "lavoro.txt").exists())
 
@@ -172,9 +172,10 @@ class LavoriInCorso(Base):
         return {n: d for n, d in self._solo_miei().items() if d[1]}
 
     def test_chi_non_ascolta_si_ferma_per_forza(self):
-        self.lavoro("duro")
-        with mock.patch.object(f, "SECONDI_DI_GARBO", 0.3):
+        processo = self.lavoro("duro")
+        with mock.patch.object(f, "SECONDI_DI_GARBO", 0.3), mock.patch.object(f, "SECONDI_DI_FORZA", 60):
             self.assertEqual(f.ferma_i_lavori(self._solo_miei), (2, 0))
+        self.assertEqual(processo.wait(), -signal.SIGKILL, "fermato per forza, non finito da solo")
 
 
 class ElencoDeiLavori(Base):
