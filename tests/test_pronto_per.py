@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import programmi_voluti, pronto_per, servizi_elenco, sistema
+from tools import programmi_voluti, render_check, pronto_per, servizi_elenco, sistema
 
 SEGRETO = "valore-segretissimo-12345"
 AMBIENTE = {nome: SEGRETO for nome in pronto_per.CHIAVI}
@@ -186,6 +186,7 @@ class Principale(unittest.TestCase):
                 mock.patch.object(Path, "is_file", return_value=False), mock.patch.object(Path, "exists", return_value=True), \
                 mock.patch.dict(os.environ, AMBIENTE, clear=True), \
                 mock.patch.object(programmi_voluti, "avvisi", return_value=["Node.js è vecchio"]), \
+                mock.patch.object(render_check, "c_e_un_browser", return_value=True), \
                 mock.patch.dict(sys.modules), contextlib.redirect_stdout(uscita), \
                 self.assertRaises(SystemExit) as fine:
             sys.modules.pop("tools.pronto_per", None)

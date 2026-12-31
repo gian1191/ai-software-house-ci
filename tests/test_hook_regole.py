@@ -155,6 +155,58 @@ class TestServerUfficio(unittest.TestCase):
         for comando in ("tools/office_service.sh status", "launchctl print gui/501/com.ai-software-house.office", ""):
             self.assertIsNone(d(comando), comando)
 
+    def test_comandi_di_linux(self):
+        """O04c: su Linux l'ufficio lo tiene acceso systemd, e i servizi li mette e li toglie servizi_installa.sh."""
+        d = server_ufficio.decidi
+        for comando in ("systemctl --user stop ai-software-house-office",
+                        "systemctl --user restart ai-software-house-office.service",
+                        "systemctl --user disable --now ai-software-house-office",
+                        "systemctl --user --now disable ai-software-house-office",
+                        "systemctl --user mask ai-software-house-office",
+                        "systemctl --user try-restart ai-software-house-office",
+                        "systemctl --user reload-or-restart ai-software-house-office",
+                        "systemctl --user stop 2>&1 ai-software-house-office",
+                        "systemctl --user stop $(echo ok; echo ai-software-house-office)",
+                        "systemctl --user kill ai-software-house-office",
+                        "systemctl stop --user ai-software-house-office",
+                        "systemctl --user stop ai-software-house-pulizia ai-software-house-office",
+                        "systemctl --user stop \\\n  ai-software-house-office",
+                        "systemctl --user stop 'ai-software-house-*'",
+                        "cd /tmp && systemctl --user stop ai-software-house-office",
+                        "tools/servizi_installa.sh togli", "bash tools/servizi_installa.sh  togli",
+                        "'tools/servizi_installa.sh' togli", "tools/servizi_installa.sh togli casa",
+                        "tools/servizi_installa.sh \\\n togli",
+                        "tools/servizi_installa.sh installa"):
+            with self.subTest(comando=comando):
+                self.assertEqual((d(comando) or ("libero",))[0], "chiedi")
+        # Il nome o il verbo scritto altrove: in una variabile, in un giro o passato da xargs; e i jolly qualunque.
+        for comando in ("for s in ai-software-house-office ai-software-house-giri; do systemctl --user stop $s; done",
+                        "S=ai-software-house-office; systemctl --user stop $S",
+                        "S=ai-software-house-office\nsystemctl --user restart \"$S\"",
+                        "V=stop; systemctl --user $V ai-software-house-office",
+                        "P=ai-software-house; systemctl --user stop $P-office",
+                        "systemctl --user stop ai-software-house-$X",
+                        "echo ai-software-house-office | xargs systemctl --user stop",
+                        "systemctl --user stop '*office*'", "systemctl --user stop 'ai-*'",
+                        "for a in togli installa; do tools/servizi_installa.sh $a; done",
+                        "tools/servizi_installa.sh \"$A\""):
+            with self.subTest(comando=comando):
+                self.assertEqual((d(comando) or ("libero",))[0], "chiedi")
+        for comando in ("systemctl --user status ai-software-house-office",
+                        "systemctl --user is-active ai-software-house-office",
+                        "systemctl --user show ai-software-house-office",
+                        "systemctl --user stop ai-software-house-giri.timer",
+                        "for s in ai-software-house-giri; do systemctl --user stop $s; done",
+                        "for s in ai-software-house-office; do systemctl --user status $s; done",
+                        "systemctl --user stop '*giri*'", "grep togli tools/servizi_installa.sh",
+                        "systemctl --user daemon-reload",
+                        "systemctl --user status ai-software-house-office; echo stop",
+                        "journalctl --user -u ai-software-house-office",
+                        "tools/servizi_installa.sh stato", "tools/servizi_installa.sh stato giri",
+                        "cat tools/servizi_installa.sh"):
+            with self.subTest(comando=comando):
+                self.assertIsNone(d(comando))
+
 
 class TestLavoriPesanti(unittest.TestCase):
     def test_casi(self):
