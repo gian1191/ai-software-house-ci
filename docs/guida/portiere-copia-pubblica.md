@@ -168,7 +168,7 @@ Che cosa fa, in ordine:
 
 1. guarda le richieste aperte delle sessioni (rami `ai/…`);
 2. se c'è un lavoro nuovo, aspetta che il controllore dica «pronta» proprio su quella versione. Poi controlla se qualcuno ha già fatto il suo giro. Se è già verde usa quello e non lo rifà;
-3. se no, lancia il giro;
+3. se no, lancia il giro. Un attimo prima guarda se il ramo è rimasto indietro, e se può lo aggiorna (vedi qui sotto);
 4. dopo mezz'ora legge com'è andata, e scrive **un commento** sulla richiesta: verde, oppure rosso con file e riga;
 5. se è verde, fa le sei prove che GitHub non può fare. Durano pochi secondi. Scrive in un **secondo commento** quali ha
    fatto e quali no. Le altre non le rifà.
@@ -194,11 +194,23 @@ scrive «non so», mai «verde».
 Se un giro non riesce a partire, dopo un'ora lo scrive sulla richiesta. Se il lavoro è in conflitto, o il portiere ci ha
 trovato un dato privato, lo scrive subito.
 
+**Se il ramo è rimasto indietro (O31).** Mentre un lavoro aspetta, in `sviluppo` ne entrano altri. Prima serviva una sessione
+di Claude solo per aggiornarlo. Adesso ci pensa il programmino:
+
+- se le modifiche non si toccano, chiede a GitHub di unire `sviluppo` nel ramo. Poi controlla che dentro ci siano solo il
+  lavoro già riletto e `sviluppo`. Se è così la «pronta» vale ancora: sposta l'etichetta sulla versione nuova e lancia il giro.
+  Se intanto il controllore ha tolto la «pronta», non la rimette;
+- se le modifiche si toccano, non cambia niente e scrive sulla richiesta **«Serve Claude»**;
+- se c'è stato un salvataggio nell'ultima ora, o c'è l'etichetta «in lavorazione», non tocca il ramo;
+- se GitHub dice di no, il giro parte lo stesso com'è. Succede spesso quando due lavori aggiungono righe allo stesso foglio.
+
+Non tocca mai `main` né `sviluppo`, e non cancella mai la storia. Lo fa solo la macchina Oracle, non il Mac.
+
 Per le sei prove usa una cartella per richiesta, `work/prove-<numero>`. Le cartelle restano lì: il programmino non cancella
 niente.
 
 Per leggere le richieste e scriverci serve un **secondo aiutante**. È diverso dal primo: vede solo il progetto privato e può
-solo le richieste. Non tocca il codice e non può unire. I suoi commenti hanno il suo nome, non il tuo. Se qualcuno rubasse
+solo le richieste. Non manda codice suo e non può unire in `sviluppo` o in `main`: può solo aggiornare un ramo indietro. I suoi commenti hanno il suo nome, non il tuo. Se qualcuno rubasse
 la sua chiave potrebbe scrivere commenti o chiudere richieste: per lui non c'è un allarme, si toglie dalla sua pagina.
 
 | Che cosa vuoi | Riga |
@@ -239,7 +251,7 @@ restava accesa ad aspettare. Adesso lo fa la macchina Oracle.
 3. La macchina fa la prova. Se ci sono più lavori pronti, li prova insieme. Se insieme sono rossi, li prova uno per uno.
 4. Alla fine scrive un commento: `prova di unione: exit 0, albero …` vuol dire che va bene. Sotto ci sono le ultime righe.
 
-**Non unisce mai.** Unisce ancora il thread del file, che prima legge i file protetti.
+**Non unisce mai.** Unisce il thread del file, che prima legge i file protetti, oppure il Mac da solo (O37, più sotto).
 
 Se intanto `sviluppo` cambia, la macchina lo dice e rifà la prova una volta sola. Per rifarla tu: togli l'etichetta, aspetta
 dieci minuti e rimettila.
@@ -249,6 +261,33 @@ dieci minuti e rimettila.
 | Accendere | `tools/servizi_installa.sh installa prove` |
 | Vedere se è acceso | `tools/servizi_installa.sh stato prove` |
 | Spegnere | `tools/servizi_installa.sh togli prove` |
+
+## I lavori pronti entrano da soli (O37)
+
+Quando un lavoro è pronto e provato, il Mac lo unisce da solo in `sviluppo`. Non serve nessuna sessione di Claude aperta.
+Un programmino guarda ogni 10 minuti. Se può unire, unisce. Se no, riprova al giro dopo.
+
+Unisce solo se è tutto vero insieme:
+
+- c'è l'etichetta `pronta-…` dell'ultimo salvataggio. **Con questo programmino acceso l'etichetta vuol dire «si può unire»**:
+  Claude la mette solo dopo aver letto i file protetti;
+- il giro pubblico è verde, con zero segnalazioni e il 100%;
+- la prova di unione è verde, e i file uniti adesso sono proprio quelli provati;
+- in `sviluppo` ci sono meno di 3 lavori che aspettano `main`. Se sono 3 o più, aspetta che arrivino.
+
+Nel dubbio non unisce. Se serve qualcuno, scrive il motivo sulla richiesta. I lavori riservati non li tocca, e nemmeno `main`.
+Anche quelli di sole prove si uniscono a mano. Se hai premuto «Ferma tutto», sta fermo.
+
+Un secondo programmino guarda se il primo è vivo. Se per un'ora non finisce niente, o se tre giri di fila vanno male, ti arriva
+**un avviso solo** su Telegram.
+
+Per ora va solo sul Mac. Sulla macchina Oracle si rifiuta di partire: prima serve il trasloco, con il controllo di sicurezza.
+
+| Che cosa vuoi | Riga, sul Mac |
+| --- | --- |
+| Accendere | `tools/servizi_installa.sh installa unisci` |
+| Vedere se è acceso | `tools/servizi_installa.sh stato unisci` |
+| Spegnere | `tools/servizi_installa.sh togli unisci` |
 
 ## Cosa non è ancora cambiato
 

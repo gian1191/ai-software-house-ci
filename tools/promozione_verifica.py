@@ -46,11 +46,12 @@ def comando_prove(albero: str, estratto: Path, cartella, main: str, esegui) -> t
 
 
 def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.run,
-             mirati: bool = True, main: str = "origin/main") -> str | None:
+             mirati: bool = True, main: str = "origin/main", primo_piano: bool = True) -> str | None:
     """None se la produzione da promuovere regge; altrimenti il motivo in parole.
 
     Di norma lancia solo i test dei file cambiati tra `main` e `albero` (stesso criterio del land, tools/prove_senza_suite.py);
-    la suite intera solo con mirati=False (richiesta esplicita --suite-intera)."""
+    la suite intera solo con mirati=False (richiesta esplicita --suite-intera).
+    C114: le prove della pubblicazione non girano in secondo piano; chi prova come lei senza pubblicare sì."""
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cartella_indice:
         # G15: niente `git archive`, che salta i file con «export-ignore» nel foglietto .gitattributes. L'albero si
         # legge in un indice provvisorio (mai quello del progetto) e i file si scrivono tutti, così come sono salvati.
@@ -77,9 +78,10 @@ def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.
         # La coda è una sola per tutto il computer: il tempo delle prove lo limita lei da quando partono; qui si
         # aggiunge il tempo passato in fila (S19c).
         limite = load_guard.MAX_WAIT + load_guard.secondi_massimi("suite")
+        fila = ["run", "suite", *([load_guard.PRIMO_PIANO] if primo_piano else []), "--"]
         try:
-            prove = esegui([sys.executable, "-m", "tools.load_guard", "run", "suite", "--", sys.executable, *argomenti],
-                           cwd=tmp, capture_output=True, text=True, timeout=limite)
+            prove = esegui([sys.executable, "-m", "tools.load_guard", *fila, sys.executable, *argomenti], cwd=tmp,
+                           capture_output=True, text=True, timeout=limite)
         except subprocess.TimeoutExpired:
             return (f"le prove non sono finite in {limite // 60} minuti (attesa in fila compresa): forse il computer "
                     "è occupato da un'altra suite; riprova quando è libero")
@@ -117,7 +119,7 @@ def come_la_pubblicazione(cartella: str | Path | None = None, albero: str | None
             rapporti.append(f"{fatto.stdout or ''}\n{fatto.stderr or ''}")
         return fatto
 
-    motivo = verifica(albero, cartella, esegui_e_tieni, main=main)
+    motivo = verifica(albero, cartella, esegui_e_tieni, main=main, primo_piano=False)
     if motivo is None:
         return None
     rosse = prove_rosse("\n".join(rapporti))

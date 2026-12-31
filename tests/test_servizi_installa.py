@@ -227,7 +227,7 @@ class SoloIlClone(unittest.TestCase):
         self.assertEqual(a.di("launchctl"), [])  # solo-mac: ok (comando finto)
         esito = a.fai("installa", "tutto")
         self.assertEqual(esito.returncode, 2)
-        self.assertIn("[clone | giri | giri-mac | prove | checklist | sessioni]", esito.stderr)
+        self.assertIn("[clone | giri | giri-mac | prove | checklist | sessioni | unisci]", esito.stderr)
 
 
 class NienteFattoSeNonEVero(unittest.TestCase):

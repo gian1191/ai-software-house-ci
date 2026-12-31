@@ -6,15 +6,16 @@ import runpy
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from tools import promozione_giro
 from tools import sentinella_sviluppo as sentinella
 
 SHA = "c" * 40
+ORA = 1_800_000_000.0  # l'ora finta: la prova non dipende dall'orologio vero
 
 
 class GitFinto:
@@ -168,6 +169,11 @@ class GiroTest(unittest.TestCase):
         self.assertEqual(self.avvisi, [])
         self.assertFalse((self.cartella / "sentinella" / "ultimo").exists())
 
+    def ferma_orologio(self):
+        patcher = mock.patch.object(promozione_giro, "time", SimpleNamespace(time=lambda: ORA))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def segno(self, testo, nome="promozione-in-corso-1.txt"):
         percorso = self.cartella / "casa" / "runs" / nome
         percorso.parent.mkdir(parents=True, exist_ok=True)
@@ -207,7 +213,8 @@ class GiroTest(unittest.TestCase):
         self.accendi()
         morto = subprocess.Popen([sys.executable, "-c", ""])
         morto.wait()
-        adesso, io_ = time.time(), os.getpid()
+        self.ferma_orologio()
+        adesso, io_ = ORA, os.getpid()
         for testo in (f"{morto.pid} {adesso}", f"{io_} {adesso - 4 * 3600}", f"{io_} {adesso + 4 * 3600}",
                       f"0 {adesso}", f"-1 {adesso}", f"{10 ** 30} {adesso}", f"{io_} nan", f"{io_}", "", "ciao mondo",
                       b"\xff\xfe"):
@@ -223,7 +230,8 @@ class GiroTest(unittest.TestCase):
 
     def test_segno_vivo_di_un_altro_utente_conta(self):
         self.accendi()
-        self.segno(f"12345 {time.time()}")
+        self.ferma_orologio()
+        self.segno(f"12345 {ORA}")
         with mock.patch.object(promozione_giro.os, "kill", side_effect=PermissionError):
             self.assertIn("promozione è in corso", self.giro())
 

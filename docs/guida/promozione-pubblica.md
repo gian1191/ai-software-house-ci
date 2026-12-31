@@ -25,6 +25,7 @@ Se il Mac finisce prima, aspetta GitHub fino a 30 minuti. Prima aspettava solo 1
 ## Meno attese prima di `main`
 
 - **Si parte subito.** Prima la casa faceva un giro a vuoto di circa 11 minuti a ogni pubblicazione. Ora, con i controlli su GitHub accesi, parte nello stesso giro.
+- **Le prove sul Mac vanno più veloci.** Prima giravano piano apposta, sui processori lenti del Mac. Ora no: nella misura del 31 dicembre lo stesso gruppo di prove è passato da 6,9 a 2,2 minuti. Le prove sono le stesse, e se il Mac è molto occupato aspettano come prima. Mentre girano, il Mac può andare un po' più lento per te.
 - **Un errore uguale non si rifà all'infinito.** Se una prova cade, al giro dopo la casa riprova prima solo quella. Se adesso passa, rifà tutte le prove. Se cade ancora, si ferma e te lo dice. Riparte da sola quando il codice cambia.
 
 Se pensi che l'errore fosse un caso, puoi riprovare tu. Incolla nel Terminale del Mac:
