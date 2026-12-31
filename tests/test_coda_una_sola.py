@@ -32,7 +32,7 @@ LANCIA = """
 import sys
 sys.path.insert(0, sys.argv[1])
 from tools import load_guard
-load_guard.niced_argv = lambda argv, kind="pesante": list(argv)
+load_guard.niced_argv = lambda argv, *_: list(argv)
 sys.exit(load_guard.main(sys.argv[2:]))
 """
 

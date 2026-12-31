@@ -37,6 +37,21 @@ class Occupato(unittest.TestCase):
 
 
 class Uso(unittest.TestCase):
+    def test_solo_una_suite_puo_chiedere_il_primo_piano(self):
+        """C114: tutto il resto passa dalla fila come prima, con lo stesso limite di tempo."""
+        with mock.patch.object(load_guard, "slot") as slot, mock.patch.object(load_guard.shutil, "which", return_value="/bin/echo"), \
+                mock.patch.object(load_guard, "niced_argv", return_value=["finto"]) as prepara, \
+                mock.patch.object(load_guard.limite_tempo, "esegui_con_limite", return_value=0) as lancia:
+            slot.return_value.__enter__.return_value = None
+            for parole in (["suite", "primo-piano"], ["suite"], ["pesante", "primo-piano"]):
+                self.assertEqual(load_guard.main(["run", *parole, "--", "echo", "a"]), 0)
+        self.assertEqual([c.args for c in prepara.call_args_list],
+                         [(["/bin/echo", "a"], "suite", True), (["/bin/echo", "a"], "suite", False),
+                          (["/bin/echo", "a"], "pesante", False)])
+        self.assertEqual([c.args[1] for c in lancia.call_args_list],
+                         [load_guard.secondi_massimi(tipo) for tipo in ("suite", "suite", "pesante")])
+        self.assertEqual([c.args[0] for c in slot.call_args_list], ["suite", "suite", "pesante"])
+
     def test_argomento_non_valido_e_senza_comando(self):
         with mock.patch.object(load_guard, "slot") as slot, mock.patch.object(load_guard.shutil, "which", return_value="/bin/echo"):
             slot.return_value.__enter__.return_value = None
