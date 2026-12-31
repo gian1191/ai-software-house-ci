@@ -266,5 +266,52 @@ class TestAvvisoDiConsegna(unittest.TestCase):
         self.assertIn("systemMessage", dati)
 
 
+
+class TestAvvisoMentreLavora(unittest.TestCase):
+    """PostToolUse: l'avviso arriva senza un messaggio nuovo, non blocca e non si ripete a ogni passo."""
+
+    def setUp(self):
+        cartella = tempfile.TemporaryDirectory()
+        self.addCleanup(cartella.cleanup)
+        self.registro = os.path.join(cartella.name, "t.jsonl")
+        ambiente = unittest.mock.patch.dict(os.environ, {"HOOK_STATO": os.path.join(cartella.name, "stato")})
+        ambiente.start()
+        self.addCleanup(ambiente.stop)
+
+    def passo(self, contesto, nome="PostToolUse", **altro):
+        with open(self.registro, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"message": {"usage": {"cache_read_input_tokens": contesto}}}) + "\n")
+        return hook.da_evento({"hook_event_name": nome, "transcript_path": self.registro, "cwd": "/tmp",
+                               "session_id": "a/b", "tool_name": "Bash", **altro})
+
+    def test_avvisa_una_volta_poi_a_ogni_gradino(self):
+        soglia, gradino = hook.AVVISO_CONTESTO, hook.PASSO_AVVISO
+        self.assertIsNone(self.passo(soglia))
+        self.assertEqual(self.passo(soglia + 1)[0], "consegna")
+        self.assertIsNone(self.passo(soglia + gradino - 1))
+        self.assertEqual(self.passo(soglia + gradino)[0], "consegna")
+        self.assertIsNone(self.passo(soglia + gradino))
+
+    def test_anche_lunghissima_non_blocca(self):
+        self.assertEqual(self.passo(900_000)[0], "consegna")
+
+    def test_tornata_corta_riparte_da_capo(self):
+        self.passo(200_000)
+        self.assertIsNone(self.passo(50_000))
+        self.assertEqual(self.passo(130_000)[0], "consegna")
+
+    def test_dopo_l_avviso_sul_messaggio_non_si_ripete(self):
+        self.assertEqual(self.passo(130_000, "UserPromptSubmit")[0], "consegna")
+        self.assertIsNone(self.passo(130_000))
+
+    def test_aiutanti_e_sessione_senza_nome_tacciono(self):
+        self.assertIsNone(self.passo(150_000, agent_id="x"))
+        self.assertIsNone(self.passo(150_000, session_id=None))
+
+    def test_eccezione_tace(self):
+        with unittest.mock.patch.object(hook, "eccezione_attiva", return_value=True):
+            self.assertIsNone(self.passo(150_000))
+
+
 if __name__ == "__main__":
     unittest.main()
