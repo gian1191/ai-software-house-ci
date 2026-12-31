@@ -30,7 +30,7 @@ casa resta sul Mac.
 | Costo | Zero (la corrente la paghi tu) | Zero, finché resta una macchina sola (vedi capitolo 6) |
 | Sempre acceso | No: devi lasciarlo acceso tu | Sì |
 | Se si spegne | La casa si ferma finché lo riaccendi | Riparte da sola; se Oracle la riprende, si torna sul Mac |
-| Più lavori insieme | Uno alla volta | Fino a tre insieme |
+| Coda dei lavori pesanti | A posti per tipo (2 sviluppi, 1 ricerca, 1 suite, 1 lavoro pesante) | Gli stessi posti |
 | Recinto per il codice degli aiutanti | C'è | C'è, provato lì |
 | iPhone finto di Apple | C'è | Non esiste: lì il telefono si prova nel browser |
 | Chi può toccarlo | Chi ha in mano il Mac | Solo dalla tua rete privata; nessuna porta aperta su internet |
@@ -144,7 +144,8 @@ fuori dalla tua rete privata l'ufficio **non** deve aprirsi.
   quelle pagine da qui.
 - **Oracle può riprendersi una macchina gratuita quasi ferma per 7 giorni.** Con i giri e le prove la nostra lavora
   ogni giorno. Se la riprendesse lo stesso: si torna sul Mac in dieci minuti (tappa 10) e si usa l'ultima copia.
-- **Quanti lavori insieme.** Su Oracle la coda dei lavori pesanti lascia passare fino a 3 cose insieme. Nella prova
+- **Quanti lavori insieme.** La coda dei lavori pesanti ha gli stessi posti del Mac, per tipo. Il limite di 3 insieme
+  riguarda i giri pubblici, contando anche quelli del Mac. Nella prova
   generale si parte con **una** sessione della casa alla volta, e si alza solo dopo aver misurato.
 
 **Le copie di scorta. Scelta tua del 31 dicembre («sì va bene»):**
@@ -170,7 +171,7 @@ Questa tabella oggi è un punto di partenza. La riempie la tappa 1, con una prov
 | Protezione | Sul Mac | Su Oracle | Come si è provata lì |
 | --- | --- | --- | --- |
 | Recinto per il codice degli aiutanti | sì | sì | Prove del recinto e prove di regola sulla macchina vera (27/12 e dopo) |
-| Guardiani dei comandi di Claude (39) | sì | da provare | Il 27/12 tutte le prove sono girate lì; manca la prova di ogni «no» dal vero |
+| Guardiani dei comandi di Claude (40) | sì | da provare | Il 27/12 tutte le prove sono girate lì; manca la prova di ogni «no» dal vero |
 | Coda dei lavori pesanti | sì | da provare | Legge la memoria anche su Linux; manca la prova sotto carico |
 | Utente senza poteri, cartella vuota | non serve allo stesso modo | sì | Visto il 27/12: niente `sudo`, niente file personali |
 | Nessuna porta aperta su internet | sì | sì | Visto il 27/12; da riprovare da fuori alla tappa 1 |

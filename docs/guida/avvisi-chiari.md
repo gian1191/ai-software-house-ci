@@ -1,8 +1,8 @@
 # Gli avvisi, come si leggono
 
-Ogni avviso ha tre righe, sul Mac e su Telegram:
+Gli avvisi principali della casa hanno tre righe, sul Mac e su Telegram (la checklist dei lavori invece è un elenco):
 
-1. **Com'è andata**: ✅ Pubblicato, ❌ NON pubblicato, ⏳ In attesa, 🙋 Serve te.
+1. **Com'è andata**: ✅ Pubblicato, ❌ NON pubblicato, ⏳ In attesa, Riuscito, 🙋 Serve te.
 2. **Perché**, in parole normali. Se è andata bene dice cosa succede adesso.
 3. **Tu**: quasi sempre «niente». Se serve qualcosa, dice cosa.
 

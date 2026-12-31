@@ -1,6 +1,6 @@
 # Il portiere e la sentinella della copia pubblica ora stanno nel progetto
 
-Prima di ogni pubblicazione in `main` il lavoro passa da un **portiere**: lo copia, toglie i dati personali,
+Con i controlli sulla copia pubblica accesi, prima di ogni pubblicazione in `main` il lavoro passa da un **portiere**: lo copia, toglie i dati personali,
 controlla che dentro non ci siano chiavi o dati tuoi, lo manda alla copia pubblica e risponde «verde», «rosso»
 o «in attesa». Accanto c'è una **sentinella**: ogni 20 minuti guarda se in `sviluppo` è arrivato lavoro nuovo e,
 se sì, lo manda al controllo pubblico e ti scrive «Sviluppo verde» oppure «Sviluppo non promuovibile».
@@ -42,10 +42,10 @@ legge dal file `parole-private.txt`, che sta solo sul Mac.
 
 Se quel file manca, o ha meno di due parole, il portiere **si ferma subito**: non copia e non manda niente.
 In `stato.txt` scrive «FERMO, niente invio» e ti arriva un avviso, una volta sola. La sentinella in quel caso
-aspetta e riprova al giro dopo: non scrive «Sviluppo non promuovibile», perché il lavoro non ha colpa.
+aspetta e riprova al giro dopo, perché il lavoro non ha colpa. Se dopo sei giri è ancora così, ti avvisa (vedi più sotto).
 Appena il file c'è, tutto riparte da solo.
 
-Lo stesso vale quando GitHub non risponde: per la sentinella è un'attesa, non un rosso.
+Lo stesso vale quando GitHub non risponde: per la sentinella all'inizio è un'attesa, non un rosso.
 
 ## Una parola privata scritta in un altro modo si riconosce lo stesso
 
@@ -60,7 +60,7 @@ Il portiere cerca le tue parole private nei file, nei nomi dei file e nei titoli
 
 Se ne trova una scritta così in un file, non manda niente e ti dice file e riga. Se la trova in un titolo, usa un
 titolo generico. Le parole con meno di quattro lettere fanno eccezione: lì l'accento deve esserci, altrimenti
-scatterebbero parole comuni. Restano fuori tre casi: una parola sola spezzata a metà da uno spazio normale, da un tab, da
+scatterebbero parole comuni. Quelle con meno di tre lettere non si cercano. Restano fuori tre casi: una parola sola spezzata a metà da uno spazio normale, da un tab, da
 un a capo o dal trattino di fine riga; due parole separate da un altro segno, per esempio il `>` o il `#` all'inizio
 della riga dopo, un `<br>` o gli asterischi del grassetto; e le lettere di un altro alfabeto che sembrano uguali alle
 nostre.
@@ -97,7 +97,7 @@ Quando lo scanner trova dati privati, l'avviso ti dice quanti casi sono, dove st
 - Prova senza invio: `python -m tools.pubblico_giro --prova`
 - Un giro della sentinella: `python -m tools.sentinella_sviluppo`
 - Installare la sentinella come lavoro programmato: `python -m tools.sentinella_sviluppo installa`
-  (sul Mac con launchd; su Linux dice cosa manca finché non c'è il recinto su Linux, ordine O05).
+  (sul Mac con launchd; su Linux non si installa ancora: il programma dice cosa manca).
 
 ## Il giro lanciato da Oracle, quando il Mac dorme (O22)
 
@@ -113,7 +113,7 @@ su GitHub, che si può spegnere. Ha quattro limiti:
 3. ogni volta riceve un permesso che dura un'ora, e a fine giro lo butta;
 4. **ha un allarme.** Oracle tiene l'elenco di quello che manda. Ogni 10 minuti, e prima di ogni giro, lo confronta con
    quello che GitHub ha visto. Se c'è una scrittura che non è sua, toglie l'aiutante dalla copia: chi ha rubato la chiave
-   resta fuori, e rimetterlo puoi farlo solo tu. La frase d'allarme te la manda il Mac, appena è acceso.
+   resta fuori, e rimetterlo puoi farlo solo tu. Se non riesce a toglierlo, te lo dice: toglilo tu. La frase d'allarme te la manda il Mac, appena è acceso.
 
 Per il voto di Sonar non serve nessuna chiave: quello della copia si legge senza.
 
@@ -214,7 +214,8 @@ del Mac, ogni 10 minuti, quando il Mac è acceso:
 2. **Fa i giri delle richieste con l'etichetta `giro-mac`**, dopo la «pronta» del controllore. L'esito arriva sulla richiesta, scritto come quello di Oracle.
    Se il giro è verde fa anche le prove sul Mac, e scrive com'è andata in un secondo commento.
 
-Mac e Oracle non fanno mai insieme lo stesso lavoro. Le prove aspettano se il Mac è occupato, e girano nel recinto.
+Lo stesso giro non parte due volte: Oracle non lancia le richieste `giro-mac`. Quando però il loro giro è verde, anche
+Oracle fa su di loro le sue sei prove e le scrive in un suo commento. Le prove aspettano se il Mac è occupato, e girano nel recinto.
 I commenti del Mac hanno il tuo nome, perché usano il tuo collegamento a GitHub. In fondo c'è scritto «un programmino sul Mac».
 Il `main` del progetto vero non lo tocca mai.
 
@@ -232,7 +233,8 @@ restava accesa ad aspettare. Adesso lo fa la macchina Oracle.
 1. Il controllore dice «pronta». Il giro pubblico è verde, o parte da solo dopo l'etichetta del punto 2.
 2. Sulla richiesta si mette l'etichetta `pronta-` seguita dalle prime 8 cifre dell'ultimo salvataggio. Per esempio
    `pronta-e1fc7782`. Se arriva un salvataggio nuovo, quell'etichetta non vale più.
-3. La macchina fa la prova. Se ci sono più lavori pronti, li prova insieme. Se insieme sono rossi, li prova uno per uno.
+3. La macchina fa la prova. Se ci sono più lavori pronti, ne prova insieme fino a 5 (chi è in conflitto con gli altri o
+   porta prove a tempo va da solo). Se insieme sono rossi, li prova uno per uno.
 4. Alla fine scrive un commento: `prova di unione: exit 0, albero …` vuol dire che va bene. Sotto ci sono le ultime righe.
 
 **Non unisce mai.** Unisce il thread del file, che prima legge i file protetti, oppure il Mac da solo (O37, più sotto).
@@ -254,13 +256,15 @@ Un programmino guarda ogni 10 minuti. Se può unire, unisce. Se no, riprova al g
 Unisce solo se è tutto vero insieme:
 
 - c'è l'etichetta `pronta-…` dell'ultimo salvataggio. **Con questo programmino acceso l'etichetta vuol dire «si può unire»**:
-  Claude la mette solo dopo aver letto i file protetti;
+  va messa solo dopo aver letto i file protetti;
 - il giro pubblico è verde, con zero segnalazioni e il 100%;
 - la prova di unione è verde, e i file uniti adesso sono proprio quelli provati;
+- le prove che GitHub non può fare, se sono state fatte, non sono rosse;
 - in `sviluppo` ci sono meno di 3 lavori che aspettano `main`. Se sono 3 o più, aspetta che arrivino.
 
 Nel dubbio non unisce. Se serve qualcuno, scrive il motivo sulla richiesta. I lavori riservati non li tocca, e nemmeno `main`.
-Anche quelli di sole prove si uniscono a mano. Se hai premuto «Ferma tutto», sta fermo.
+Anche quelli senza righe nuove di codice da misurare (per esempio di sole prove o di sole guide) si uniscono a mano. Sta fermo
+se hai premuto «Ferma tutto», se c'è il blocco di Sonar o se la casa lavora sull'altra macchina.
 
 Un secondo programmino guarda se il primo è vivo. Se per un'ora non finisce niente, o se tre giri di fila vanno male, ti arriva
 **un avviso solo** su Telegram.
@@ -282,6 +286,6 @@ non esce niente: il portiere resta fermo e lo dice.
 
 ## Aggiornamento del 23/12: giro della copia pubblica
 - L'avviso «controlli rossi» non conta i controlli saltati (975, `tools/pubblico_giro.py`). Esempio: uno verde e uno saltato vuol dire verde.
-- Nei controlli automatici c'è un passo che cerca i difetti di sicurezza conosciuti nei programmi di altri che la casa usa (1005, `tools/pacchetti_difetti.py`). Esempio: un difetto nuovo fa diventare rosso il controllo.
+- Nei controlli automatici c'è un passo che cerca i difetti di sicurezza conosciuti nei programmi di altri che la casa usa (1005, `tools/pacchetti_difetti.py`). Esempio: un difetto nuovo fa diventare rosso il controllo. Se la rete manca, scrive «non verificato» e non ferma.
 - Il portiere riconosce più modi di scrivere una parola privata (1061, `tools/pubblico_scanner.py`). Esempio: se la trova, non fa uscire niente.
 - Il giro dei controlli ha un tempo massimo: 45 minuti (S26, `.github/workflows/ci.yml`). Serve a non lasciare un giro bloccato per ore. Prima erano 20 minuti, ma le prove sono cresciute e un giro sano ci arrivava quasi: veniva fermato poco prima della fine. Esempio: un giro di 22 minuti ora finisce e dà il suo risultato.

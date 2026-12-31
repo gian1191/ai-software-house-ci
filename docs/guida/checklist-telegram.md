@@ -15,11 +15,12 @@ Tu: niente
 ```
 
 - **✓** è finito, **✱** è in corso, **○** viene dopo.
-- Fra parentesi c'è **dove** gira: Mac, VPS (la macchina Oracle) o GitHub.
-- Sono al massimo 12 righe. Se i lavori sono di più, l'ultima riga dice quanti altri ce ne sono.
+- Le righe dicono **dove** gira: (VPS), cioè la macchina Oracle, o (GitHub) fra parentesi; per il Mac la riga comincia con «Mac:».
+- Sono al massimo 12 righe. Se i lavori sono di più, una riga dice quanti altri ce ne sono.
 
-**Che cosa è una novità.** Un giro finito, una prova finita, un lavoro entrato in `sviluppo` o in `main`, un lavoro nuovo. E
-anche un lavoro che resta uguale da più di mezz'ora: te lo dice una volta sola. L'ora che passa non è una novità.
+**Che cosa è una novità.** Qualsiasi cambiamento della lista: per esempio un giro finito, una prova finita, un lavoro entrato
+in `sviluppo` o in `main`, un lavoro nuovo. E anche un lavoro che resta uguale da più di mezz'ora (non mentre Oracle sta
+facendo la sua prova di unione): te lo dice una volta sola. L'ora che passa non è una novità.
 
 **Che cosa trovi in ogni messaggio.** Solo i lavori ancora aperti e le novità. Un lavoro entrato in `sviluppo` resta in lista
 finché aspetta di andare in `main`. Quando arriva in `main` te lo dice **una volta**: nel messaggio dopo non c'è più.

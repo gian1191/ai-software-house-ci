@@ -1,3 +1,3 @@
 # Righe ripetute sotto controllo
 
-Quando la casa unisce una proposta controlla, prima e dopo, che le righe ripetute non aumentino.
+La ricetta per unire una proposta controlla le righe ripetute (la misura di Sonar su `main`) prima e dopo: non devono aumentare.

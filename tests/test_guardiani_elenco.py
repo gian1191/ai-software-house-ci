@@ -3,6 +3,7 @@
 import copy
 import io
 import json
+import re
 import shutil
 import tempfile
 import unittest
@@ -13,6 +14,20 @@ from pathlib import Path
 from tools import guardiani_elenco as g
 
 RADICE = Path(__file__).resolve().parents[1]
+GUIDA = "docs/guida/guardiani.md"
+
+
+def errori_guida(testo: str, accese: set[str], file: set[str]) -> list[str]:
+    """Cosa non torna fra la pagina per principianti e i guardiani veri: chi manca e chi è inventato."""
+    sopra, _, sotto = testo.partition("\n## Pezzi di aiuto")
+    righe = lambda pezzo: re.findall(r"^\| (`[^|]*) \|", pezzo, re.M)  # noqa: E731
+    guardie = {n for cella in righe(sopra) for n in re.findall(r"`([^`]+)`", cella)}
+    aiuti = {n for cella in righe(sotto) for n in re.findall(r"`([^`]+)`", cella)}
+    problemi = [f"guardia accesa che manca nella pagina: {n}" for n in sorted(accese - guardie)]
+    problemi += [f"la pagina chiama guardia una cosa che non è accesa: {n}" for n in sorted(guardie - accese)]
+    problemi += [f"pezzo di aiuto che manca nella pagina: {n}" for n in sorted(file - accese - aiuti)]
+    problemi += [f"pezzo di aiuto inventato: {n}" for n in sorted(aiuti - (file - accese))]
+    return problemi
 
 
 def copia_minima(foglio: dict | None = None, *, hook: dict | None = None) -> Path:
@@ -66,6 +81,30 @@ class TestProgettoVero(unittest.TestCase):
     def test_controlla_dal_progetto_risponde_zero(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(g.main(["--controlla"], RADICE), 0)
+
+
+class TestGuidaGuardiani(unittest.TestCase):
+    PAGINA = "| `a` | ferma |\n\n## Pezzi di aiuto\n\n| `b`, `c` | aiuta |\n"
+
+    def test_la_guida_ha_tutte_le_guardie_vere_e_nessuna_inventata(self):
+        if not (RADICE / "docs" / "guida").is_dir():
+            self.skipTest("manca tutta la cartella docs/guida (copia pubblica, main)")
+        testo = (RADICE / GUIDA).read_text(encoding="utf-8")
+        file = {p.stem for p in (RADICE / "tools" / "hooks").glob("*.py")}
+        self.assertEqual(errori_guida(testo, set(g.nomi(g.carica(RADICE))), file), [])
+
+    def test_pagina_giusta_e_verde(self):
+        self.assertEqual(errori_guida(self.PAGINA, {"a"}, {"a", "b", "c"}), [])
+
+    def test_guardia_nuova_senza_riga_e_rossa(self):
+        self.assertIn("manca nella pagina: d", errori_guida(self.PAGINA, {"a", "d"}, {"a", "b", "c", "d"})[0])
+
+    def test_guardia_inventata_e_rossa(self):
+        self.assertIn("non è accesa: a", errori_guida(self.PAGINA, set(), {"b", "c"})[0])
+
+    def test_pezzo_di_aiuto_mancante_o_inventato_e_rosso(self):
+        self.assertEqual(errori_guida(self.PAGINA, {"a"}, {"a", "b", "d"}),
+                         ["pezzo di aiuto che manca nella pagina: d", "pezzo di aiuto inventato: c"])
 
 
 class TestRotture(unittest.TestCase):

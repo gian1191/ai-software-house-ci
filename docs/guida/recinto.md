@@ -29,8 +29,10 @@ Quando il comando finisce, la casa spegne anche i programmi che ha lasciato acce
 
 ## Chi passa dal recinto
 
-Tutte le prove scritte da un aiutante girano nel recinto, senza le chiavi del computer:
+Quando la casa controlla il lavoro di un aiutante, le prove girano nel recinto, senza le chiavi del computer:
 le prove della casa, le prove di regola e le prove della notte sulle prove.
+Ci passano anche i comandi che l'aiutante può lanciare da solo e la bilancia delle righe nuove (qui sotto).
+Al momento di pubblicare, le prove dei file toccati e quelle della promozione girano invece fuori dal recinto.
 Se il recinto manca, la prova non parte e la casa scrive «non eseguito» con il motivo.
 
 Per far girare a mano un comando nel recinto:
@@ -66,33 +68,33 @@ nemmeno se la chiave è finta, né chiedere quali utenti ha il computer. Per le 
 from tests.nel_recinto import serve_fuori_dal_recinto
 
 class ProvaDeiProgrammi(unittest.TestCase):
-    @serve_fuori_dal_recinto("ps")   # oppure "server", "recinto", "cartella", "chiavi", "utenti"
+    @serve_fuori_dal_recinto("ps")   # oppure "server", "recinto", "cartella", "chiavi", "utenti", "terminale"
     def test_vede_il_programma_acceso(self):
         ...
 ```
 
-Una prova saltata **non ha controllato niente**. Per questo la casa non la conta mai come fatta.
+Una prova saltata **non ha controllato niente**. Per questo la bilancia delle righe nuove non la conta come fatta.
 
 ## La bilancia delle righe nuove
 
-Prima di far entrare un lavoro, sul Mac la casa pesa le righe nuove: ognuna deve essere provata.
-La bilancia lavora dentro il recinto. Può rispondere tre cose.
+Prima di far entrare un lavoro la casa pesa le righe nuove: ognuna deve essere provata.
+La bilancia lavora dentro il recinto. Se qualcosa non va può rispondere tre cose.
 
-- **«SONAR BLOCCA … righe nuove non coperte»**: mancano delle prove. Chi ha fatto il lavoro le aggiunge.
+- **«SONAR BLOCCA … righe nuove o cambiate non coperte»**: mancano delle prove. Chi ha fatto il lavoro le aggiunge.
 - **«… non pesate qui»**: le prove che forse provano quelle righe nel recinto si saltano. Il lavoro resta fermo:
   serve una prova che giri anche nel recinto.
 - **«LA MISURA NON RIESCE A PESARE»**: la bilancia è rotta. Il messaggio dice quale prova è caduta e l'errore.
   Ti arriva anche un avviso sul Mac e su Telegram, **una volta sola** per lo stesso guasto, anche se nel testo
-  dell'errore c'è un numero che il computer cambia ogni volta.
+  dell'errore c'è un numero che il computer cambia ogni volta. Se il guasto sparisce per 7 giorni e poi torna, te lo ridice.
   L'ultima riga dice se devi fare qualcosa («Tu: niente…» oppure «Tu: dillo a Claude…»).
 
-**La sentinella.** Ogni giorno la casa prova tutti i fogli di prova nel recinto, pochi per volta e solo quando il Mac
-è libero. Se uno cade e non ha il segno, ti avvisa entro un giorno.
+**La sentinella** (solo sul Mac). Ogni giorno la casa comincia un giro di tutti i fogli di prova nel recinto, pochi per
+volta e solo quando il Mac è libero. Se uno cade e non ha il segno, ti avvisa: di solito entro un giorno da quando l'ha guardato.
 
 - **Prima i fogli nuovi.** Comincia da quelli appena nati o appena cambiati: sono i più a rischio.
 - **Poi riprende da dove era arrivata.** Se ieri il Mac era occupato e si è fermata a metà, oggi riparte dal foglio dopo.
   Ha un registro con la data in cui ha guardato ogni foglio: `runs/sentinella-recinto.json`.
-- **Un giro intero dura al massimo 7 giorni.** Di solito basta un giorno. Se un foglio aspetta da più di 7 giorni
+- **Un giro intero deve stare dentro 7 giorni.** Di solito basta un giorno. Se un foglio aspetta da più di 7 giorni
   ti arriva un avviso: basta lasciare il Mac acceso e senza altri lavori per qualche ora.
 - **Ogni foglio ha il suo avviso.** Se ieri è caduto un foglio e oggi ne cade un altro, te lo dice con il nome, anche se
   l'errore è dello stesso tipo. Un foglio che resta rotto per giorni te lo dice una volta sola.
@@ -108,11 +110,11 @@ Poi il recinto li installa da quella scorta.
 
 La casa sa preparare:
 
-- i pacchetti Python di `requirements.txt` (solo nomi e versioni);
+- i pacchetti Python di `requirements.txt` e degli altri `requirements*.txt` (solo nomi e versioni);
 - i pacchetti Python elencati in `pyproject.toml`, alla maniera standard (`[project]`, `dependencies`);
 - i pacchetti di `package.json` (npm).
 
-Con `uv` o `poetry` scritti in `tests.install`, la casa dice «non so preparare i pacchetti per questo progetto» e si ferma.
+Con `uv`, `uvx` o `poetry` scritti in `tests.install`, la casa dice «non so preparare i pacchetti per questo progetto» e si ferma.
 
 ## Attenzione a `tests.install`
 
@@ -170,7 +172,7 @@ Dove manca, la casa si ferma e non fa girare il codice.
 
    Si può cambiare dopo averlo provato sulla macchina, con il comando qui sopra che risponde «il recinto parte».
 
-Finché una di queste due cose manca, la casa su Linux non fa girare nessun comando e scrive il motivo.
+Finché una di queste due cose manca, la casa su Linux non fa girare nessun comando che deve stare nel recinto, e scrive il motivo.
 
 ### Su Linux: le differenze
 
