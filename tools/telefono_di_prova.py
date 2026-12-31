@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from tools import render_check
+from tools import render_check, sistema
 
 SIMULATORE, BROWSER = "simulatore", "browser"
 FATTO, NON_PROVATO = 0, 3
@@ -71,8 +71,11 @@ def _di_questo_computer(url: str) -> tuple[str, str]:
 
 
 def _apri(p, casa: str):
-    """WebKit (il motore di Safari) se è installato, altrimenti il browser delle altre prove. Chiusi alla rete tutti e due."""
-    if Path(p.webkit.executable_path).exists():
+    """Su Linux WebKit (il motore di Safari) se è installato, altrimenti il browser delle altre prove. Chiusi alla rete.
+
+    Sul Mac mai WebKit: lì l'eccezione `casa` con la porta non vale, e la pagina non si apre (promozione del 31/12/2026).
+    """
+    if sistema.nome() == "linux" and Path(p.webkit.executable_path).exists():
         return p.webkit.launch(proxy={"server": "http://127.0.0.1:9", "bypass": casa})
     return render_check.apri_browser(p, casa)
 

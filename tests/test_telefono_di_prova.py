@@ -121,11 +121,19 @@ class BrowserFintoTest(unittest.TestCase):
         self.assertEqual(self.chiusi, ["chromium"])
         self.assertTrue(all(limite == tel.ATTESA_PAGINA for _script, limite in self.pagina.chieste))
 
-    def test_webkit_se_e_installato(self):
+    def test_su_linux_webkit_se_e_installato(self):
         self.webkit = __file__
-        codice, scritto = self._screenshot("http://127.0.0.1/a.html")
+        codice, scritto = self._con_sistema("linux", {}, lambda: self._screenshot("http://127.0.0.1/a.html"))
         self.assertEqual((codice, self.lanci), (0, [("webkit", {"proxy": {"server": "http://127.0.0.1:9", "bypass": "127.0.0.1:80"}})]))
         self.assertIn("motore webkit", scritto)
+
+    def test_sul_mac_mai_webkit_ma_il_browser_delle_altre_prove_chiuso_alla_rete(self):
+        self.webkit = __file__
+        codice, scritto = self._con_sistema("mac", {}, self._screenshot)
+        self.assertEqual((codice, [nome for nome, _opzioni in self.lanci]), (0, ["chromium"]))
+        self.assertIn("--proxy-server=http://127.0.0.1:9", self.lanci[0][1]["args"])
+        self.assertIn("--proxy-bypass-list=<-loopback>;127.0.0.1:81", self.lanci[0][1]["args"])
+        self.assertIn("motore chromium", scritto)
 
     def test_le_richieste_fuori_dalla_pagina_sono_fermate_e_contate(self):
         fermate = []

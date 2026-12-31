@@ -173,3 +173,4 @@ casa accesa da sola legge solo quello.
 solo sul Mac. Dove non c'è, per esempio su Oracle, la casa apre la pagina in un browser stretto come un telefono e fa la foto.
 Non è uguale a un iPhone vero, e lì la casa guarda ma non tocca i pulsanti. Per questo nel rapporto trovi sempre scritto
 «provato nel browser, non sull'iPhone finto». Se manca anche il browser, trovi scritto «NON PROVATO» e il perché.
+Il browser usato è Chrome sul Mac. Su Linux è quello che somiglia a Safari, se c'è; altrimenti Chromium.
