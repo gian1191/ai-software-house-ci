@@ -1109,13 +1109,6 @@ docs/architettura/avvio-servizi.md
 # tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L483, ordine G101); riaperto e richiuso lo stesso giorno per le correzioni del controllore
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
-# 30/12/2026 · sessione L194, ordini B90 e B91 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/sessioni_superate.py
-tools/sessioni_superate_giro.py
-tools/pulizia_rami_inutili.py
-tools/sessione_attiva.py
-docs/architettura/03-moduli-tools.md
-docs/guida/03-cosa-contiene.md
 # 30/12/2026 · sessione L462, ordini O06b e O04d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/unioni_automatiche.sh il suo sì è del 30/12 («Sì, solo per questo lavoro»)
 tools/pronto_per.py
 tools/servizi_installa.sh
@@ -1123,3 +1116,10 @@ tools/servizi_installa.sh
 tools/unioni-automatiche-installa.sh
 docs/architettura/avvio-servizi.md
 docs/guida/avvio-servizi.md
+# 30/12/2026 · sessione L194, ordini B90 e B91 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/sessioni_superate.py
+tools/sessioni_superate_giro.py
+tools/pulizia_rami_inutili.py
+tools/sessione_attiva.py
+docs/architettura/03-moduli-tools.md
+docs/guida/03-cosa-contiene.md

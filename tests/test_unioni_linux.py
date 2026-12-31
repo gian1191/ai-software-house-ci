@@ -4,13 +4,13 @@ Si lancia sempre una copia dello script dentro una casa finta: quello del proget
 """
 import os
 import subprocess
-import time
 import unittest
 
 from tests.test_shell_prove import Ambiente
 
 SCRIPT = "tools/unioni_automatiche.sh"
 SISTEMI = ("Darwin", "Linux")
+ADESSO = 100000  # l'ora finta, in secondi: la prova non guarda l'orologio vero
 
 
 class Casa(Ambiente):
@@ -34,6 +34,7 @@ class Casa(Ambiente):
             self.ordini.mkdir(parents=True)
             (self.ordini / "stato-land.sh").write_text('echo riga1\necho "LIBERO:ok"\n', encoding="utf-8")
         self.finto("uname", f"echo {sistema}")
+        self.finto("date", f'if [ "$1" = +%s ]; then echo {ADESSO}; else echo "2026-12-30 12:00:00"; fi')
         # come i due «stat» veri: ognuno capisce solo la sua forma
         forma = "-f %m" if sistema == "Darwin" else "-c %Y"
         self.finto("stat", f'[ "$1 $2" = "{forma}" ] || exit 1; cat "$3.eta"')
@@ -45,7 +46,7 @@ class Casa(Ambiente):
     def stop(self, secondi: int) -> None:
         file = self.ordini / "STOP-UNIONI.txt"
         file.write_text("motivo\n", encoding="utf-8")
-        (self.ordini / "STOP-UNIONI.txt.eta").write_text(str(int(time.time()) - secondi), encoding="utf-8")
+        (self.ordini / "STOP-UNIONI.txt.eta").write_text(str(ADESSO - secondi), encoding="utf-8")
 
     def giro(self):
         extra = {"UNIONI_LOCK": str(self.dir / "lock"), "UNIONI_PREFISSO": ""}
