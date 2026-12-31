@@ -11,7 +11,8 @@ allarme, soli rami casa/…) e qui non se ne scavalca nessuna. A ogni giro:
 2. se un salvataggio nuovo ha già un giro verde lanciato da altri (Mac, una sessione), usa quello e non lo rifà (O25);
 3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo;
 4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
-Non parte e non commenta: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
+Prima di tutto tiene aggiornato, su ogni richiesta aperta, il foglio dei fatti per il controllore (tools/foglio_fatti.py, O28).
+Non parte e non scrive l'esito: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
 se il lavoro cambia .github/workflows; se la richiesta ha l'etichetta `giro-mac` (la fa il Mac, tools/giri_del_mac.py); se
 su quel ramo sta già girando un giro. Con il main della copia indietro si parte lo stesso: ci pensa `giri_da_oracle` (O23).
 Le richieste da una copia di altri non si guardano.
@@ -122,7 +123,7 @@ def aperte(esegui: Callable, solo: int | None = None) -> dict[int, dict[str, Any
             numero, ramo, casa = int(pr["number"]), pr["head"]["ref"], (pr["head"]["repo"] or {}).get("full_name")
             buona = (pr["base"]["ref"] == BASE and casa == PRIVATO and controlli_pubblici.RAMO_SESSIONE.fullmatch(ramo))
             scheda = {"ramo": ramo, "sha": verde_per_unire._sha(pr["head"]["sha"], "una richiesta"),
-                      "etichette": {voce["name"] for voce in pr["labels"]}}
+                      "etichette": {voce["name"] for voce in pr["labels"]}, "titolo": pr.get("title")}
         except (KeyError, TypeError, ValueError) as errore:
             raise NonLetto("GitHub ha risposto sulle richieste in un modo che non capisco") from errore
         if buona and solo in (None, numero):
@@ -495,7 +496,10 @@ def prove_qui(giro: Giro, solo: int | None = None) -> None:
 # --- riga di comando ----------------------------------------------------------------------------------------------
 
 def un_giro(giro: Giro, solo: int | None = None) -> None:
-    passi(giro, aperte(giro.esegui, solo), solo)
+    from tools import foglio_fatti  # qui dentro: quel modulo usa questo
+    richieste = aperte(giro.esegui, solo)
+    foglio_fatti.aggiorna(giro, richieste)  # solo qui e non sul Mac: un foglio solo per richiesta (O28)
+    passi(giro, richieste, solo)
 
 
 def passi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int | None = None) -> None:

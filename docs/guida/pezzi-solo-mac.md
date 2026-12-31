@@ -18,7 +18,7 @@ Totale: 42 file.
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
 - `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
-- `tools/hooks/main_protetto.py`: righe 6815
+- `tools/hooks/main_protetto.py`: righe 7794
 - `tools/hooks/performance.py`: righe 18
 - `tools/hooks/script_pubblicazione.py`: righe 4, 8, 25
 - `tools/hooks/unioni_ferme.py`: righe 15
@@ -28,7 +28,7 @@ Totale: 42 file.
 - `tools/land_automatico.py`: righe 17, 292
 - `tools/limite_claude_giro.py`: righe 23
 - `tools/load_guard.py`: righe 99, 103
-- `tools/mutazioni_critici.py`: righe 48, 280, 293, 294
+- `tools/mutazioni_critici.py`: righe 52, 300, 313, 314
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 155, 165, 166, 187, 199
 - `tools/notifica_esito.py`: righe 26
@@ -40,7 +40,7 @@ Totale: 42 file.
 - `tools/pulizia_automatica.py`: righe 16
 - `tools/pulizia_tutta.plist.esempio`: righe 10, 14, 15
 - `tools/pulizia_tutta_installa.sh`: righe 7, 9, 13, 14
-- `tools/qa_tools.py`: righe 15, 206, 213, 319, 347
+- `tools/qa_tools.py`: righe 15, 234, 237, 344, 372
 - `tools/rea_tool.py`: righe 70
 - `tools/recinto.py`: righe 57, 106, 125
 - `tools/render_check.py`: righe 31

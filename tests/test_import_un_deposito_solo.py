@@ -31,6 +31,7 @@ from tools import project_config as pc
 SCRITTO_A_MANO = "dove git non lo segna mai"
 STRANO = "x[a] \\b*?\nc/\\d"  # un nome con tutti i segni che per git vogliono dire altro
 SPENTE = ("def _guarda_sottocartelle(project: Path) -> None:\n", "def _ferma_se_chiusa(project: Path) -> None:\n")
+GUARDIA_DI_CLAUDE = "Claude Code couldn't copy git's index"  # lo scrive solo la guardia di Claude su git, nel cloud
 CHIUSA_ANCHE_QUI = "    return os.path.relpath(str(chiuse[0].filename), project) if chiuse else None\n"
 
 
@@ -213,6 +214,15 @@ class GitNonEntraTest(ConUnDepositoDentro):
         con_il_nome_di_una_chiave_riacceso, con_il_nome_di_una_chiave_gia_preparato, che_lavora_in_una_cartella_nascosta,
         scritto_a_mano_nell_elenco, dietro_un_collegamento_con_un_nome_da_non_salvare, a_meta_di_un_unione, dato_per_fermo)
 
+    def fermata_scritto_a_mano(self, esito) -> None:
+        """L'importazione si ferma e dice perché. Nel cloud la guardia di Claude non legge un elenco scritto a mano e ferma git
+        prima della casa: che niente parta e che ci si fermi si guarda anche lì, la frase della casa sul Mac e su GitHub."""
+        self.assertEqual(esito.returncode, 1, esito.stdout)
+        if GUARDIA_DI_CLAUDE in esito.stderr:
+            self.skipTest("l'importazione si è fermata, ma prima della casa ha parlato la guardia di Claude su git: "
+                          "la frase della casa si controlla sul Mac e nella copia pubblica")
+        self.assertIn(SCRITTO_A_MANO, esito.stderr)
+
     def test_qualunque_strada_git_resta_nel_deposito_del_progetto(self):
         for strada in self.STRADE:
             with self.subTest(strada=strada.__name__):
@@ -226,8 +236,7 @@ class GitNonEntraTest(ConUnDepositoDentro):
                 self.niente_partito()
                 self.assertEqual(viste, [])
                 if strada.__name__ == "scritto_a_mano_nell_elenco":
-                    self.assertEqual(esito.returncode, 1, esito.stdout)
-                    self.assertIn(SCRITTO_A_MANO, esito.stderr)
+                    self.fermata_scritto_a_mano(esito)
                     self.assertIn("'.git/nascosta/sub'", esito.stderr)
                 else:
                     self.assertEqual(esito.returncode, 0, esito.stderr)
@@ -247,11 +256,10 @@ class GitNonEntraTest(ConUnDepositoDentro):
                 esito, viste = self.importa_guardando()
                 self.niente_partito()
                 self.assertEqual(viste, [])
-                self.assertEqual(esito.returncode, 1, esito.stdout)
-                self.assertIn(SCRITTO_A_MANO, esito.stderr)
+                self.assertEqual(self.git("rev-parse", "HEAD"), prima)
+                self.fermata_scritto_a_mano(esito)
                 self.assertIn(repr(nome), esito.stderr)
                 self.assertIn("Non ho salvato niente", esito.stderr)
-                self.assertEqual(self.git("rev-parse", "HEAD"), prima)
 
     @unittest.skipIf(os.geteuid() == 0, "l'amministratore legge tutte le cartelle: il caso non si vede")
     def test_anche_in_una_cartella_che_non_si_lascia_elencare(self):

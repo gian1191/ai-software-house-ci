@@ -592,7 +592,10 @@ class ChiPuoCambiareIModelliTest(unittest.TestCase):
                     f"python3 -c \"open('{ESEMPIO}', 'w').write('x')\"", f"cat > {ESEMPIO} <<'EOF'\n{{}}\nEOF")
         leggono = (f"cat {ESEMPIO}", f"grep -n enabled {ESEMPIO}", f"python3 -m json.tool {ESEMPIO}", f"git log -3 -- {ESEMPIO}",
                    f"cat {ESEMPIO} | head -5", f"diff {ESEMPIO} /tmp/x.json")
-        with CasaFinta() as (casa, condivisa, _), mock.patch.dict("os.environ", {"HOME": str(casa)}):
+        # Il guardiano guarda anche la cartella dove abita: qui è la casa finta. Se fosse quella vera, la prova sarebbe rossa
+        # ogni volta che chi la lancia ha un file protetto cambiato e non ancora approvato, e non per colpa del comando.
+        with CasaFinta() as (casa, condivisa, _), mock.patch.dict("os.environ", {"HOME": str(casa)}), \
+                mock.patch.object(cartella_condivisa, "_QUI", str(condivisa)):
             for comando in scrivono:
                 with self.subTest(comando=comando):
                     self.assertEqual(cartella_condivisa.da_evento(evento_bash(comando, condivisa))[0], "blocca")
