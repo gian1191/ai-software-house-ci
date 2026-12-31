@@ -9,7 +9,8 @@ Tutte le altre protezioni restano: l'invio passa da `controlli_pubblici` e `giri
 allarme, soli rami casa/…) e qui non se ne scavalca nessuna. A ogni giro:
 1. legge i giri lanciati da almeno mezz'ora, una volta, e scrive UN commento sulla richiesta (tools/esito_giro.py);
 2. se un salvataggio nuovo ha già un giro verde lanciato da altri (Mac, una sessione), usa quello e non lo rifà (O25);
-3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo;
+3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo. Un attimo prima, se il ramo è
+   indietro e non ci sono scontri, lo porta alla pari con sviluppo (tools/rami_alla_pari.py, O31);
 4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
 Prima di tutto tiene aggiornato, su ogni richiesta aperta, il foglio dei fatti per il controllore (tools/foglio_fatti.py, O28).
 Non parte e non scrive l'esito: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
@@ -376,6 +377,7 @@ def _nuove(giro: Giro, richieste: dict[int, dict[str, Any]]) -> list[int]:
 
 
 def lancia(giro: Giro, richieste: dict[int, dict[str, Any]]) -> None:
+    from tools import rami_alla_pari  # qui dentro: quel modulo usa questo
     nuove = _nuove(giro, richieste)
     if not nuove:
         return
@@ -387,6 +389,8 @@ def lancia(giro: Giro, richieste: dict[int, dict[str, Any]]) -> None:
     for numero in nuove:
         try:
             if motivo := perche_no(numero, richieste[numero], occupati, giro.esegui, giro.mac):
+                giro.di(f"{numero}: non lancio, {motivo}.")
+            elif motivo := rami_alla_pari.prima_del_giro(giro, numero, richieste[numero]):
                 giro.di(f"{numero}: non lancio, {motivo}.")
             elif _lancia_una(giro, numero, richieste[numero]):
                 occupati.add(controlli_pubblici.ramo_copia(richieste[numero]["ramo"]))
@@ -503,6 +507,8 @@ def un_giro(giro: Giro, solo: int | None = None) -> None:
 
 
 def passi(giro: Giro, richieste: dict[int, dict[str, Any]], solo: int | None = None) -> None:
+    from tools import rami_alla_pari  # qui dentro: quel modulo usa questo
+    rami_alla_pari.finisci(giro, richieste, solo)
     leggi_e_scrivi(giro, richieste, solo)
     pronte = con_la_pronta(giro, richieste)
     usa_i_verdi(giro, pronte)

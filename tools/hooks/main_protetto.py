@@ -4498,12 +4498,25 @@ def _letture_della_parola(parola, stato):
     return [altra for letta in lette for altra in _con_le_graffe_della_shell([letta]) or ["\0"]]
 
 
+def _dal_disco(via, dove):
+    """G106: dove porta davvero una cartella con `..` dopo un collegamento: il disco sale da dove il collegamento arriva, `cd` torna
+    dov'era. Niente se si arriva nello stesso posto."""
+    partenza = _partenza(dove)
+    if not partenza or not via or ".." not in via.split("/"):
+        return ()
+    intera = os.path.join(partenza, os.path.expanduser(via))
+    vera = os.path.realpath(intera)
+    return () if vera == os.path.realpath(os.path.normpath(intera)) else (vera,)
+
+
 def _con_quelle_che_nascono(vie, stato, dove):
-    """G101: None al posto di una cartella che il comando può creare o cambiare; di una nuova e vuota, anche quella sopra."""
+    """G101: None al posto di una cartella che il comando può creare o cambiare; di una nuova e vuota, anche quella sopra. G106: per
+    un programma (`git -C`, `env -C`) anche quella dove porta il disco."""
+    vere = () if stato.get("sposta_la_shell") else [vera for via in vie for vera in _dal_disco(via, dove)]
     vie = dict.fromkeys(None if _torna_su_da_una_nuova(via, stato, dove) else _via_pulita(via) for via in vie)
     vie = dict.fromkeys(None if via is not None and _puo_cambiare(via, stato, dove) else via for via in vie)
     vuote = [via for via in vie if via is not None and stato.get("cartelle_vuote") and not _c_e(via, dove)]
-    return tuple(dict.fromkeys((*vie, *(_sopra_che_c_e(via, dove) for via in vuote))))
+    return tuple(dict.fromkeys((*vie, *vere, *(_sopra_che_c_e(via, dove) for via in vuote))))
 
 
 _TETTO_PEZZI_DI_UNA_VIA = 100
@@ -4642,7 +4655,8 @@ _CD_RISCRITTO = re.compile(r"\b(?:cd|pushd|popd)(?:=|[ \t]*\([ \t]*\))|\bfunctio
 # le regole di `cd` di zsh, e un modificatore: `$PWD:h` è la cartella sopra. Dato a git (`git show $B:tools/x`) non arriva a `cd`
 _REGOLE_DI_CD = re.compile(r"\bcdpath\b|\bCDPATH::|\bdirstack\b|(?i:cd_*able_*vars|extended_*glob)|\bchpwd|"
                            r"\bunset\b[^\n;&|]*\b(?:OLDPWD|PWD|HOME)\b|\b(?:OLD)?PWD=|=~[^\n()\];=]*\)|\bIFS=(?=\S)(?!\S+[ \t]+read\b)|"
-                           r"\bextdebug\b|(?i:\brestricted)|\bset[ \t]+-\w*r|"
+                           r"\bextdebug\b|(?i:\brestricted|\bphysical\b|\bchase_*(?:links|dots))|\bset[ \t]+-\w*P|"
+                           r"\bset[ \t]+-\w*r|"
                            r"\b(?:enable[ \t]+-\w*n|disable)[^\n;&|]*[ \t](?:cd|pushd|popd)\b|"
                            r"\$[\w@*]+:[aAcehlpPqQrstuxgfFwW&]")
 _COMANDO_DI_GIT = re.compile(r"\bgit[ \t][^\n;&|()]*")
@@ -4720,11 +4734,13 @@ def _cd_a_modo_suo(comando):
     return any(pezzo[-1] not in " \t$<>=" or pezzo.split()[-1] in ("cd", "pushd") for pezzo in pezzi)
 
 
-def _cambia_cartella(argomenti, stato, pushd=False):
-    """`cd` e `pushd`: ricorda dove si arriva. G80f: anche quando la cartella si scrive partendo da dove ci si trova."""
+def _cambia_cartella(argomenti, stato, pushd=False, programma=False):
+    """`cd` e `pushd`: ricorda dove si arriva. G80f: anche quando la cartella si scrive partendo da dove ci si trova. G106: con
+    `programma` non è la shell a spostarsi (`env -C x`)."""
     prima, (_, inizio) = stato["dove"], _opzioni_e_resto(argomenti, ())
     parola = argomenti[inizio] if inizio < len(argomenti) else "~"
-    vie = [v for via in prima.get("vie", (".",)) for v in _vie_di_una_parola(parola, stato, via, prima)]
+    chi = stato if programma else {**stato, "sposta_la_shell": True}
+    vie = [v for via in prima.get("vie", (".",)) for v in _vie_di_una_parola(parola, chi, via, prima)]
     if parola in ("$OLDPWD", "${OLDPWD}"):  # se è vuota si va a casa
         vie += _vie_di_una_parola("~", stato, ".", prima)
     # zsh e ksh: `cd vecchio nuovo` cambia un pezzo della cartella di adesso; `cd -1` torna a una di prima;
@@ -5290,10 +5306,8 @@ def _comando_lanciato(parole):
     while passo := comune.passa_il_lanciatore(parole, i):
         i, scelte = passo
         for scelta in scelte:
-            if _DINAMICO.search(scelta) or _SEGNAPOSTO_TROVA.search(scelta):
-                cartella = os.path.join(cartella or "", scelta)  # G101: `$X/..` non è la cartella di prima: `$X` può essere lontano
-            else:
-                cartella = _unisci(cartella or "", scelta)
+            # G101, G106: com'è scritta: `$X/..` e `x/..` non sono sempre la cartella di prima
+            cartella = scelta if scelta.startswith("~") else os.path.join(cartella or "", scelta)
     return parole[i:], cartella
 
 
@@ -5321,7 +5335,7 @@ def _giudica_pulito(segmento, stato, profondita, da_xargs=False):
             return ("blocca", MOTIVO_CHIARO)
         altra = _copia_dello_stato(copia)
         if cartella is not None:
-            _cambia_cartella([cartella], altra)
+            _cambia_cartella([cartella], altra, programma=True)
         risultato = _giudica_un_inizio({**segmento, "parole": lanciate}, altra, profondita, da_xargs)
         if risultato:
             break
@@ -7483,6 +7497,7 @@ def decidi(comando, ramo_corrente, ramo_di=None, dove=None):
     G96c: nelle ultime due letture, e alla fine nei testi che un altro programma rilegge, è fermo anche dare a git o
     gh un altro nome (vedi `_altro_nome`).
     G91c: e infine si guarda se un testo può diventare un comando dopo più passi (vedi `_giudica_le_strade`).
+    G106: e si rilegge con i valori anche dentro i testi che un altro programma fa partire (vedi `_giudica_i_codici`).
     G80e: e si rilegge con il valore che danno le espansioni delle variabili (vedi `_con_le_espansioni`).
     Il giudizio è il primo fermo di `_giudizi`, che li dà tutti in quest'ordine."""
     return next(_giudizi(comando or "", ramo_corrente, ramo_di, dove), None)
@@ -7518,9 +7533,10 @@ def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
     for lettura in letture:
         risultato = _decidi_con_ogni_valore(lettura, ramo_corrente, ramo_di, strade[lettura], dove)
         if risultato:
-            yield ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
+            yield _con_la_nota(risultato)
     yield from filter(None, (_altro_nome_nel_testo(lettura, ramo_corrente, ramo_di) for lettura in letture))
     yield from filter(None, (_giudica_le_strade(*coppia, ramo_corrente, ramo_di) for coppia in strade.items()))
+    yield from filter(None, map(_con_la_nota, (_giudica_i_codici(*coppia, ramo_corrente, ramo_di) for coppia in strade.items())))  # G106
     separatori = _separatori(comando)  # G80e: dal testo com'è scritto: `-d ';'` nelle altre letture è già cambiato
     for espansioni in filter(None, (_con_le_espansioni(lettura, separatori) for lettura in letture)):
         for lettura in dict.fromkeys((*espansioni.testi, *espansioni.divisi, *espansioni.gemelli)):
@@ -7528,10 +7544,16 @@ def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
             risultato = (("blocca", MOTIVO_CHIARO) if espansioni.da_cercare <= 0 or espansioni.troppi else
                          _decidi_con_ogni_valore(lettura, ramo_corrente, ramo_di, passi, dove, espansioni)
                          or _giudica_le_strade(lettura, passi, ramo_corrente, ramo_di)
-                         or (_decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove) if lettura not in espansioni.testi else None))
+                         or (_decidi_una_lettura(lettura, ramo_corrente, ramo_di, dove) if lettura not in espansioni.testi else None)
+                         or _giudica_i_codici(lettura, passi, ramo_corrente, ramo_di))
             if risultato:
-                yield ("blocca", risultato[1].removesuffix(NOTA_DAVANTI) + NOTA_VALORI)
+                yield _con_la_nota(risultato)
     yield from filter(None, (_PASSI.alla_fine(),))
+
+
+def _con_la_nota(risultato):
+    """Il giudizio di una lettura che mette i valori al posto delle variabili, con la frase che lo spiega."""
+    return risultato and ("blocca", risultato[1].removesuffix(NOTA_DAVANTI).removesuffix(NOTA_VALORI) + NOTA_VALORI)
 
 
 # K98c: `"$x"git`, `$1git`: tolte le virgolette non si vede più dove finisce il nome della variabile
@@ -8066,6 +8088,13 @@ def _prime_parole(testo):
     return lette
 
 
+def _vietati_nel_testo(testi, ramo, ramo_di):
+    """I motivi per cui è fermo ogni `git` e `gh` scritto nei testi, letto da solo fino alla fine del suo comando."""
+    puliti = dict.fromkeys(re.sub(r"[\"'\\]", "", t) for testo in testi for t in (testo, _dollaro_tradotto(testo)))
+    pezzi = (pezzo for testo in puliti for pezzo in _pezzi_git(re.sub(r"[(){}`$]", " ", testo)))
+    return [motivo for _, motivo in filter(None, (_segmento(pezzo.split(), ramo, ramo_di) for pezzo in pezzi))]
+
+
 def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     """Secondo controllo della PR 964, per tutta la famiglia «un testo che diventa comando». Se nel comando c'è un
     programma che esegue un testo (una shell, `eval`, `xargs`, un interprete, `/dev/stdin`), ogni pezzo che comincia
@@ -8104,10 +8133,7 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     # G96 punto 5.1: anche nei testi riletti, con `$'…'` e `$"…"` scritti come li legge la shell di dentro
     # (`bash -c '$'"'"'\x67h'"'"' pr merge 5'`)
     testi = [comando, *(_tutti_i_riletti(comando) or ())]
-    puliti = dict.fromkeys(re.sub(r"[\"'\\]", "", t) for testo in testi for t in (testo, _dollaro_tradotto(testo)))
-    vietati = [_segmento(pezzo.split(), ramo, ramo_di)
-               for pezzo in (p for testo in puliti for p in _pezzi_git(re.sub(r"[(){}`$]", " ", testo)))]
-    vietati = [motivo for _, motivo in filter(None, vietati)]
+    vietati = _vietati_nel_testo(testi, ramo, ramo_di)
     # G81, nota 1 del giudizio della 988: un invio in un ramo principale lo dice anche nell'avviso
     nel_ramo = MOTIVO_MAIN in vietati
     # G80: con un esecutore, un invio con un pezzo che la shell allarga (`{`, `$`, apici rovesciati, `*`, …) è
@@ -8730,6 +8756,122 @@ def _come_lo_riceve(testo):
     staccato = re.sub(r"(\s[\"']?-[a-zA-Z]*S)(?=[\"']?\w)", r"\1 ", a_capo)
     finito = re.sub(r"[/|,#@]\w*(?=[\"'}]|$)", " ", staccato)
     return dict.fromkeys((testo, a_capo, staccato, finito, _con_le_lettere_tradotte(testo)))  # K98c: anche `\x67it`
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G106: un testo che un altro programma fa partire (il codice di un altro linguaggio, un lavoro da fare più tardi, …) con una
+# variabile dentro. Le letture di prima quel testo lo giudicano com'è scritto: qui si rilegge con i valori al loro posto, come
+# lo riceve chi lo fa partire. È una lettura in più: può solo fermare.
+# ---------------------------------------------------------------------------------------------------------------
+# un valore che non si legge, dove comincia un comando, può essere uno di questi; `gh pr` solo se dopo si unisce qualcosa
+_PROGRAMMI_IGNOTI = {"git": "", "gh": "", "gh pr": r"(?=[\"'\\]*\s+[\"'\\]*merge\s+[\"'\\]*(?:#?\d|https?:|\$|-))"}
+# `$C push`, `'$C', 'push'`, `$C -C x push`, `$C $D origin`; non `$C git push`, e nemmeno `x.py "$C" file`
+_PRIMA_DI_UN_GESTO = (r"(?=(?:\s*,)?\s*(?<=[\s,])(?:[\"'\\]*-[^\s;&|]*\s+(?:[^\s;&|-][^\s;&|]*\s+)?){0,5}[\"'\\]*"
+                      rf"(?:pr\b|{_UN_GESTO.pattern}|\$[^\s;&|]+\s+(?:origin|upstream|merge)\b))")
+_NON_UNA_CARTELLA = r"(?<!-C )(?<!-C [\"'])(?<!--chdir[ =])"  # `env -C "$X" sh`: lì c'è una cartella
+_TETTO_COMBINAZIONI = 64  # modi di mettere i valori in tutto il comando: oltre, si rilegge un pezzo per volta
+# il valore di una variabile della shell preso dal codice di un altro linguaggio: `os.environ["C"]`, `$ENV{C}`, `process.env.C`, …
+_PRESA_NEL_CODICE = (r"(?:\$ENV\{\W*(\w+)\W*?\}|(?:\bENV|\$_ENV|\$_SERVER|\bENVIRON|\benviron|\bprocess\.env|\bBun\.env)\[(?:%q)?\W*(\w+)\W*?\]"
+                     r"|\b(?:ENV\.fetch|environ\.get|getenv|Deno\.env\.get)\(\W*(\w+)[^()]*\)|\b(?:process|Bun)\.env\.(\w+))")
+_DALL_AMBIENTE = re.compile(rf"(?P<prima>(?<!\\)\\*[\"']\s*(?:\+|\.(?!\w)|,)?\s*)?(?P<apre>[#$]?\{{\s*)?(?:\b\w+\.)?{_PRESA_NEL_CODICE}(?(apre)\s*\}})"
+                            r"(?P<dopo>\s*(?:\+|\.(?!\w))?\s*\\*[\"'])?")
+_DATO_CON_TRE_SEGNI = re.compile(rf"(?:<<<|\bprintf[ \t]+-v[ \t]+\w+)[ \t]*({_TESTO_DATO})")  # `read C <<< x`, `printf -v C x`
+_STAMPA_E_BASTA = re.compile(r"\$\(\s*(?:echo|printf)\s+([^()$`\n]*)\)|`\s*(?:echo|printf)\s+([^`$\n]*)`")  # `$(echo git)`
+_PARLA_DI_GIT = re.compile(rf"\b{_PAROLE_DI_GIT}\b")
+_FINE_DI_UN_PEZZO = re.compile(r"[;&|\n]+")
+
+
+def _valori_da_mettere(nome, stato):
+    """G106: i testi che possono stare al posto della variabile; None fra loro se ce n'è uno che non si legge."""
+    if nome not in stato["scritti"]:
+        return [None]
+    letti = [s for v in _valori_letti(nome, stato)[0] for s in (_valori_sciolti(v, stato, nome) if v else [v])]
+    return list(dict.fromkeys(None if v is None or _SEGNAPOSTO_TROVA.search(v) or v.startswith("${") else v for v in letti))
+
+
+def _scritta_nel_testo(nome):
+    """G106: come si cerca una variabile in un testo."""
+    return rf"\$(?:\{{{re.escape(nome)}\}}|{re.escape(nome)}(?!\w))"
+
+
+def _dall_ambiente(testo):
+    """G106: il codice con `${C}` dove un altro linguaggio prende da solo il valore di quella variabile della shell, e senza le
+    virgolette che lo dividono dal resto: `os.environ["C"] + " push"` è `"${C} push"`."""
+    def scrivi(presa):
+        nome = "${" + next(filter(None, presa.group(3, 4, 5, 6))) + "}"
+        return (presa["prima"] or "") + nome + (presa["dopo"] or "") if presa["apre"] else nome  # con le graffe è già dentro un testo
+
+    return _DALL_AMBIENTE.sub(scrivi, testo)
+
+
+def _con_i_valori_dentro(testo, valori, tetto):
+    """G106: il testo con ogni combinazione dei valori che si leggono; None se sono più del `tetto`."""
+    testi = [testo]
+    for nome in sorted(_nomi_in(testo) & set(valori)):
+        # None: il valore che non si legge resta la variabile, e la prova `_con_gli_ignoti`
+        testi = list(dict.fromkeys(t if valore is None else re.sub(_scritta_nel_testo(nome), lambda _, v=valore: v, t)
+                                   for t in testi for valore in valori[nome])) or testi
+        if len(testi) > tetto or sum(map(len, testi)) > _RILETTI:
+            return None
+    return testi
+
+
+def _con_gli_ignoti(testo, valori, scritti):
+    """G106: il testo con un programma al posto di una variabile che non si legge, dove può cominciare un comando; o con uno dei testi
+    `scritti` nel comando, che può esserci finito (`read C <<< '…'`). Una variabile per volta."""
+    for nome in sorted(n for n in _nomi_in(testo) & set(valori) if None in valori[n]):
+        scritta = _scritta_nel_testo(nome)
+        intera = rf"{_NON_UNA_CARTELLA}(?:(?P<apre>(?<!\\)\\*[\"']){scritta}(?P=apre)|{scritta}){_PRIMA_DI_UN_GESTO}"
+        for programma, seguito in _PROGRAMMI_IGNOTI.items():
+            yield re.sub(intera + seguito, lambda m, p=programma: (m["apre"] or "") + p + (m["apre"] or ""), testo)
+        for scritto in scritti:
+            yield re.sub(scritta, lambda _, s=scritto: s, testo)
+
+
+def _fa_partire_un_testo(testo, strade):
+    """G106: nel comando c'è un programma che può far partire un testo come comando."""
+    pulito = re.sub(r"[\"'\\]", "", testo)
+    return (strade.lancia_un_testo or strade.file_lanciati() or strade.letto_e_lanciato() or _ha_esecutore(pulito) or _punto_al_posto_del_programma(testo)
+            or None not in (_ALTRI_LINGUAGGI.search(pulito), _PARTE_NEL_CODICE.search(pulito)))
+
+
+def _coi_valori(lettura, valori):
+    """G106: la lettura con i valori al loro posto; se i modi di metterli sono troppi, un pezzo per volta. None se lo sono anche così, in
+    un pezzo che può diventare un ordine di git o gh."""
+    testi = _con_i_valori_dentro(lettura, valori, _TETTO_COMBINAZIONI)
+    if testi is None:
+        testi = []
+        for pezzo in filter(_nomi_in, _FINE_DI_UN_PEZZO.split(lettura)):
+            nuovi = _con_i_valori_dentro(pezzo, valori, _TETTO_MONDI)
+            if nuovi is None and _un_ordine(" ".join((pezzo, *(v for nome in _nomi_in(pezzo) for v in valori.get(nome, ()) if v)))):
+                return None
+            testi += nuovi or []
+    scritti = [uno or altro for uno, altro in _FRA_APICI_O_NO.findall(lettura)] if any(None in letti for letti in valori.values()) else []
+    scritti = [testo for testo in dict.fromkeys(scritti) if len(testo) < _FINESTRA_NEL_CODICE and "$" not in testo and _PARLA_DI_GIT.search(testo)]
+    scritti += [_senza_apici(testo) for testo in _DATO_CON_TRE_SEGNI.findall(lettura) if "$" not in testo]
+    return list(dict.fromkeys((*testi, *(nuovo for testo in testi for nuovo in _con_gli_ignoti(testo, valori, scritti)))))
+
+
+def _giudica_i_codici(lettura, strade, ramo, ramo_di):
+    """G106: il comando riletto con i valori anche dentro i testi che un altro programma fa partire."""
+    scritte = dict.fromkeys((lettura, _dall_ambiente(lettura)))
+    nomi = {nome for scritta in scritte for nome in _nomi_in(scritta) if nome not in _AMBIENTE and not nome.startswith("__annidato")}
+    if not nomi or not _fa_partire_un_testo(lettura, strade):
+        return None
+    valori = {nome: _valori_da_mettere(nome, strade.stato) for nome in nomi}
+    testi = [_coi_valori(scritta, valori) for scritta in scritte]
+    if None in testi:
+        return ("blocca", MOTIVO_CHIARO)
+    testi = [testo for testo in dict.fromkeys(itertools.chain(*testi)) if testo != lettura and _ne_parla(testo)]
+    testi = dict.fromkeys((*testi, *(_STAMPA_E_BASTA.sub(lambda m: m[1] or m[2] or "", testo) for testo in testi)))
+    ricevuti = list(dict.fromkeys(ricevuto for testo in testi for ricevuto in _come_lo_riceve(testo)))
+    # solo i comandi vietati: di quello che resta oscuro hanno già detto le letture di prima
+    if any(_invio_da_allargare(re.sub(r"[\"'\\]", "", testo), dentro=True) for testo in ricevuti):
+        return ("blocca", MOTIVO_CHIARO)
+    motivi = _vietati_nel_testo(ricevuti, ramo, ramo_di)
+    if motivi or _gh_nel_testo(ricevuti):
+        return ("blocca", MOTIVO_RETE_MAIN if MOTIVO_MAIN in motivi else MOTIVO_RETE)
+    return _giudica_nel_codice(ricevuti, ramo, ramo_di)
 
 
 def _ne_parla(testo):
