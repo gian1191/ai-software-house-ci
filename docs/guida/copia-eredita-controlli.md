@@ -4,7 +4,7 @@ Con la copia pubblica accesa, prima di unire un lavoro la casa confronta copertu
 
 Anche il controllo periodico «la copertura è calata» guarda la copia pubblica e non crea un secondo ordine se ce n'è già uno.
 
-Il blocco «Sonar è peggiorato» si toglie quando è verde la copia pubblica.
+Il blocco «Sonar è peggiorato» si toglie quando il voto Sonar di `main` nella copia pubblica è verde, oppure se Sonar non risponde da 6 ore.
 
 Il Revisore legge il giudizio di Sonar del lavoro dalla copia pubblica.
 

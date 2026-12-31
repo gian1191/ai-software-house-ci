@@ -1216,6 +1216,17 @@ docs/architettura/05-qualita-e-rilascio.md
 tools/rami_alla_pari.py
 tools/giri_da_soli.py
 tools/aiutante_richieste.py
+# 31/12/2026 · sessione L533, ordine O44 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/conta_protezioni.py
+# 31/12/2026 · sessione L500, ordine O29 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/pulizia_automatica.py
+tools/pulizia_rami_fermi.py
+tools/pulizia_rami_remoti.py
+tools/pulizia_tutta.py
+tools/sessioni_del_piano.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/rami-remoti-giro.md
+docs/guida/rami-su-github-da-soli.md
 # 31/12/2026 · sessione L501, ordine O30 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # tools/promozione_avviso.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L501, ordine O30)
 # tools/sonar_segnalazioni.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L501, ordine O30)
