@@ -96,6 +96,6 @@
   riaccendi.addEventListener("click", () => premi(DOMANDA_RIACCENDI, { azione: "riaccendi", conferma: CONFERMA }));
 
   const aggiorna = async () => mostra(await leggi());
-  aggiorna();
-  root.setInterval(aggiorna, OGNI);
+  void aggiorna();
+  root.setInterval(() => void aggiorna(), OGNI);
 })(typeof window === "undefined" ? globalThis : window);

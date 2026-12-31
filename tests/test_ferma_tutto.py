@@ -330,14 +330,17 @@ class ChiLoLegge(Base):
         ordini = _prepara(casa, "x")
         lancia = {**senza_claude(), "HOME": str(casa), "PATH": f"{casa / 'bin'}:{os.environ['PATH']}", "UNIONI_PREFISSO": "",
                   "UNIONI_LOCK": str(casa / "lock")}
+        copia = ordini.parent.parent / "tools" / "unioni_automatiche.sh"  # la casa è quella in cui sta lo script
+        copia.parent.mkdir()
+        shutil.copy(RADICE / "tools" / "unioni_automatiche.sh", copia)
         for testo in ("spento", "", "acceso e poi"):
             (ordini.parent / f.FILE).write_text(testo, encoding="utf-8")
-            subprocess.run(["bash", str(RADICE / "tools" / "unioni_automatiche.sh")], env=lancia, check=True, timeout=60)
+            subprocess.run(["bash", str(copia)], env=lancia, check=True, timeout=60)
         registro = (ordini / "unioni-automatiche.log").read_text(encoding="utf-8")
         self.assertEqual(registro.count("non unisco niente"), 3)
         self.assertNotIn("lancio", registro)
         (ordini.parent / f.FILE).write_text(" Acceso\n", encoding="utf-8")
-        subprocess.run(["bash", str(RADICE / "tools" / "unioni_automatiche.sh")], env=lancia, check=True, timeout=60)
+        subprocess.run(["bash", str(copia)], env=lancia, check=True, timeout=60)
         self.assertIn("lancio allinea-tutto.sh", (ordini / "unioni-automatiche.log").read_text(encoding="utf-8"))
 
     def rami_locali(self, revisore):
