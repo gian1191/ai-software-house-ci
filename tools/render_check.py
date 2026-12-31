@@ -601,7 +601,9 @@ def apri_browser(p, casa: str = ""):
                         # senza aggiornamenti: il browser, di suo, chiamava i server di Google
                         "--disable-background-networking", "--disable-component-update",
                         # WebRTC manda pacchetti UDP che il proxy non vede
-                        "--webrtc-ip-handling-policy=disable_non_proxied_udp"]}
+                        # i due nomi: il primo vale nel Chromium intero, il secondo in quello senza finestra di Playwright
+                        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]}
     if programma:
         opzioni["executable_path"] = programma
     return p.chromium.launch(**opzioni)

@@ -47,6 +47,13 @@ if [[ -n "$COMANDI_DATI" ]] && ! emergenza_recente; then
 fi
 # K04: «$PYF» è python con i soli tools/ della copia fidata ($IMPORT, preparata da copia_fidata a ogni giro del land).
 PYF="env PYTHONPATH=\"\$IMPORT\" $PY -P"
+# O15: l'interruttore di emergenza, la stessa regola di tools/ferma_tutto.py (qui a mano: vale anche se Python non parte).
+casa_ferma() {
+  local foglio="$1/ferma-tutto.txt"
+  [[ -e "$foglio" || -L "$foglio" ]] || return 1
+  [[ ! "$(cat "$foglio" 2>/dev/null)" =~ ^[[:space:]]*[Aa][Cc][Cc][Ee][Ss][Oo][[:space:]]*$ ]]
+}
+CASA_FERMA="casa ferma dall'interruttore di emergenza: non si pubblica niente finché Titolare non la riaccende"
 # G16: python con i soli attrezzi approvati anche quando la copia fidata non c'è ancora: allora tools/ della casa
 # ($ROOT, che segue main). Serve agli avvisi, che possono partire prima della copia (die, attesa del lucchetto).
 py_approvato() {
@@ -281,6 +288,7 @@ case "$cmd" in
   land)
     if motivo="$(land_da_sessione)"; then die "le sessioni consegnano con una richiesta verso sviluppo ($motivo): land non parte"; fi
     tema_ok "$tema"
+    if casa_ferma "$ROOT/runs"; then echo "$CASA_FERMA" >&2; exit 3; fi
     # G16: lo script di un worktree potrebbe non fare la copia fidata: si pubblica solo con quello della casa.
     if [[ "$(cd "$HERE" && pwd -P)" != "$(cd "$ROOT" && pwd -P)" ]]; then
       echo "la pubblicazione si lancia dalla cartella della casa: $ROOT/tools/session_sync.sh land $tema" >&2
@@ -348,6 +356,7 @@ case "$cmd" in
       # K95 (nota 3): subito prima del push si riguarda il commit; se è proprio quello firmato, la verifica si rifà intera.
       lavoro_rivisto
       [[ -z "${rivisto:-}" || "$rivisto" != "$firmato" ]] || revisione_firmata
+      if casa_ferma "$ROOT/runs"; then echo "$CASA_FERMA" >&2; exit 3; fi  # fermata durante i controlli
       if git -C "$wt" push --quiet origin HEAD:$BASE 2>/dev/null; then
         echo "Pubblicato su origin/$BASE: $(git -C "$wt" rev-parse --short HEAD)."
         esito_land "pubblicato $(git -C "$wt" rev-parse --short HEAD)"
