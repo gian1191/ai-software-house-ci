@@ -56,7 +56,6 @@ from tools import ufficio_pubblicazione
 from tools import ufficio_pr_stato
 from tools import notifiche_http
 from tools import percorso_sicuro
-from tools import ferma_tutto
 from tools import fila_casa
 from tools import fila_vista
 from tools import revisore_stato
@@ -1471,8 +1470,6 @@ def make_handler(office: Office, templates: Path):
                 return self.errore_pagina()
             if self.path == "/api/rilancia":
                 return self.rilancia()
-            if self.path == "/api/ferma-tutto":
-                return self.ferma_tutto()
             if self.path.startswith("/api/notifiche"):
                 corpo_notifiche = self.rfile.read(max(0, min(int(self.headers.get("Content-Length", 0)), 4000)))
                 risposta_notifiche = notifiche_http.gestisci("POST", self.path, office.runs_dir, corpo_notifiche)
@@ -1502,8 +1499,6 @@ def make_handler(office: Office, templates: Path):
             session = params.get("session", [None])[0]
             if path == "/api/unioni":
                 return self.send_json(unioni_stato.leggi_unioni(HOUSE_DIR))
-            if path == "/api/ferma-tutto":
-                return self.send_json(ferma_tutto.stato(office.runs_dir))
             if path == "/api/archivio":
                 from tools import archivio_destino_elenco
                 return self.send_json(archivio_destino_elenco.elenco(office.runs_dir))
@@ -1613,15 +1608,6 @@ def make_handler(office: Office, templates: Path):
             in_corso = sum(1 for s in sessioni if s["status"] == "in corso")
             esito = rilancio.rilancia(office.runs_dir, session, stato, in_corso)
             self.send_json(esito, 200 if esito["ok"] else 409)
-
-        def ferma_tutto(self):
-            """O15: ferma o riaccende tutta la casa. Dal corpo si leggono solo l'azione e la conferma."""
-            try:
-                corpo = json.loads(self.rfile.read(max(0, min(int(self.headers.get("Content-Length", 0)), 4000))) or b"{}")
-            except ValueError:
-                corpo = None
-            codice, risposta = ferma_tutto.da_richiesta(office.runs_dir, corpo, self.headers.get("X-Ufficio"))
-            self.send_json(risposta, codice)
 
         def _allowed_path(self, path: Path) -> bool:
             """Verifica che il percorso risolto stia dentro templates/office o runs_dir."""

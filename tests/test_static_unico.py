@@ -16,7 +16,7 @@ from tools import static_unico, visual_office
 
 OFFICE = Path(__file__).resolve().parent.parent / "templates" / "office"
 PEZZI = ("diagnosi.js riconnetti.js diagnosi_tempi.js traduttore.js fumetto.js office.js "
-         "rilancia_pulsante.js rilancia_scheda.js ferma_tutto.js sala_pagine.js claude_sala.js claude_striscia.js "
+         "rilancia_pulsante.js rilancia_scheda.js sala_pagine.js claude_sala.js claude_striscia.js "
          "fila_casa.js revisore_scheda.js app_pr_aperte.js app_archivio.js").split()
 
 
@@ -76,7 +76,7 @@ class Unisci(unittest.TestCase):
         self.assertNotEqual(uno, static_unico.impronta(b"ciao!"))
         self.assertRegex(uno, r"^[0-9a-f]{16}$")
 
-    def test_i_16_pezzi_veri_nell_ordine(self):
+    def test_i_15_pezzi_veri_nell_ordine(self):
         dati = static_unico.unisci(OFFICE, PEZZI).decode("utf-8")
         posizioni = []
         for nome in PEZZI:
@@ -91,7 +91,7 @@ class PaginaUsaIlPacco(unittest.TestCase):
     def setUp(self):
         self.html = (OFFICE / "index.html").read_text(encoding="utf-8")
 
-    def test_un_solo_script_con_i_16_pezzi(self):
+    def test_un_solo_script_con_i_15_pezzi(self):
         tag = re.findall(r"<script\b[^>]*\bsrc=\"([^\"]+)\"", self.html)
         self.assertEqual(len(tag), 2, tag)  # il programmino che riprova + il pacco
         pacco = [t for t in tag if t.startswith("/static/tutto.js")]

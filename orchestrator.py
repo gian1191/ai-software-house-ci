@@ -57,7 +57,7 @@ from tools import rotazione_modello_dev
 from tools.hooks import copertura_nuovi
 from tools import unisci_base
 from tools import controlli_diff, controlli_pubblici
-from tools import ferma_tutto, testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, project_config, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
+from tools import testo_pr, ramo_base, funzioni_nominate, test_mirati, api_reale_moduli, avvisi_vecchi, blocchi_dell_ordine, blocchi_gia_presenti, doppioni_python, percorso_sicuro, project_config, ripiego_search, firma_errore, errori_puliti, ordine_dipendenze, ordine_import_mancanti, errori_ripetuti, file_vietati, load_guard, moduli_simili, mypy_autofix, nomi_vicini, memory, nota_errore, pentest as pentest_tools, qa_verdetto, research, ricette_mypy, ricrea_cartella_lavoro, riscrittura_sicura, riscrivi_parziale, errori_famiglie, controllo_ordine, router, sintassi_rotta, skills, squad, squad_pm, test_rotti, visual_office, workspace, solo_file_nuovi, file_citati_ordine
 from tools.qa_verdetto import BLOCKING, NO_CHANGE_RE, SEVERITY_RE, declares_no_change, extract_json, extract_list, missing_evidence, parse_verdict, truncated_verdict  # noqa: F401 - spostate in tools/qa_verdetto.py
 from tools.frontend_controlli import CARD_WORDS_RE, _commit_quietly, FRONTEND_KEYWORDS, design_digest, false_css_claims, frontend_gaps, i18n_problem, is_frontend_task, page_outline, FACT_RE, FAKE_DATA_RE, FRONTEND_FILES, IMAGE_USED_RE, IMAGE_WANTED_RE, MONOLINGUAL_RE, PHONE_RE, VAT_RE  # noqa: F401 - spostate in tools/frontend_controlli.py
 from tools.qa_tools import (
@@ -2448,8 +2448,6 @@ def main():
     if args.approva:
         approva_foglio(project_path)
         return
-    if fermo := ferma_tutto.motivo(HOUSE_DIR / "runs"):
-        sys.exit(f"🛑 {fermo[0].upper()}{fermo[1:]}. Non parte niente.")
     config = load_config(project_path)
     task = args.task or config["workflow"].get("task")
     thread_id = args.thread_id or f"{config['project']['name']}-{time.strftime('%Y%m%d-%H%M%S')}"
