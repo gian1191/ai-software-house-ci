@@ -185,18 +185,22 @@ def installa(radice: Path = RADICE, casa: Path | None = None) -> Path:
     return percorso
 
 
+def _comando_del_lavoro(foglio: Path) -> tuple[str, str] | None:
+    """(comando, etichetta) di un lavoro del Mac; None per un foglio di altri che non si legge."""
+    try:
+        dati = plistlib.loads(foglio.read_bytes())
+        return " ".join(dati["ProgramArguments"]), str(dati["Label"])
+    except Exception:  # noqa: BLE001 - non è affare nostro
+        return None
+
+
 def _spegni_il_vecchio(agenti: Path, dominio: str) -> None:
     """Il lavoro che lanciava suite-su-main.sh si spegne (il foglio resta, col nome che finisce in «.spento»)."""
     for foglio in agenti.glob("*.plist"):
-        try:
-            dati = plistlib.loads(foglio.read_bytes())
-            comando, etichetta = " ".join(dati["ProgramArguments"]), str(dati["Label"])
-        except Exception:  # noqa: BLE001 - un foglio di altri che non si legge non è affare nostro
-            continue
-        if "suite-su-main.sh" not in comando:
-            continue
-        subprocess.run(["launchctl", "bootout", f"{dominio}/{etichetta}"], check=False, capture_output=True)
-        foglio.rename(foglio.with_suffix(".plist.spento"))
+        comando, etichetta = _comando_del_lavoro(foglio) or ("", "")
+        if "suite-su-main.sh" in comando:
+            subprocess.run(["launchctl", "bootout", f"{dominio}/{etichetta}"], check=False, capture_output=True)
+            foglio.rename(foglio.with_suffix(".plist.spento"))
 
 
 def main(argv: list[str]) -> int:

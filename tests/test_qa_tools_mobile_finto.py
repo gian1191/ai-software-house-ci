@@ -53,6 +53,12 @@ class Base(unittest.TestCase):
         patcher = mock.patch.object(qa, "_driver", self.driver)
         patcher.start()
         self.addCleanup(patcher.stop)
+        mac = mock.patch.object(qa.sistema, "nome", return_value="mac")  # l'iPhone finto c'è solo lì
+        mac.start()
+        self.addCleanup(mac.stop)
+        ambiente = mock.patch.dict(qa.os.environ, {"IOS_SIMULATOR_UDID": "UDID"})
+        ambiente.start()
+        self.addCleanup(ambiente.stop)
         sleep = mock.patch.object(qa.time, "sleep")
         sleep.start()
         self.addCleanup(sleep.stop)
