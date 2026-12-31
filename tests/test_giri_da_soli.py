@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.github_dei_giri import ALTRO, COMMIT, INIZIO, SHA, SONAR_PULITO, GitHubFinto
-from tools import controlli_pubblici, giri_da_oracle, giri_da_soli, prova_da_sola
+from tools import controlli_pubblici, foglio_fatti, giri_da_oracle, giri_da_soli, prova_da_sola
 from tools.controlli_pubblici import ATTESA, CONFLITTO, FERMO, Esito
 
 MEZZORA = giri_da_soli.PRIMA_DI_LEGGERE
@@ -58,6 +58,9 @@ class Base(unittest.TestCase):
         self.ferme = mock.patch.object(giri_da_soli, "prove_qui")  # le prove della macchina hanno la loro classe
         self.ferme.start()
         self.addCleanup(self.ferme.stop)
+        senza_foglio = mock.patch.object(foglio_fatti, "aggiorna")  # il foglio dei fatti ha le sue: tests/test_foglio_fatti.py
+        senza_foglio.start()
+        self.addCleanup(senza_foglio.stop)
 
     def per_ramo(self, ramo, base, attesa):
         self.lanciati.append((ramo, base, attesa))

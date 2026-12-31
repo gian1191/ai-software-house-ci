@@ -1124,6 +1124,10 @@ docs/guida/hook-di-controllo.md
 # tools/pubblico_giro.py
 # docs/architettura/05-qualita-e-rilascio.md
 # docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · sessione L524, ordine G105 · Titolare il 30/12 alle 20:44, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L524, ordine G105); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 30/12/2026 · sessione L194, ordini B90 e B91 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/sessioni_superate.py
 tools/sessioni_superate_giro.py
@@ -1131,3 +1135,14 @@ tools/pulizia_rami_inutili.py
 tools/sessione_attiva.py
 docs/architettura/03-moduli-tools.md
 docs/guida/03-cosa-contiene.md
+# 30/12/2026 · sessione L497, ordine O28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/foglio_fatti.py
+tools/giri_da_soli.py
+docs/architettura/controlli-pubblici.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · thread «Riparare le prove rosse nel cloud» · Titolare il 30/12 alle 22:23, sulla scheda per tools/prove_di_regola.py: «Sì, solo questo file, una volta»
+# tools/prove_di_regola.py · permesso chiuso il 30/12/2026: lavoro finito (thread «Riparare le prove rosse nel cloud»)
+tests/test_prove_di_regola.py
+docs/architettura/prove-di-regola.md
+docs/guida/prove-di-regola.md
