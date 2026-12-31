@@ -3,13 +3,16 @@
 L'iPhone finto è un programma di Apple e c'è solo sul Mac. Dove manca, la pagina si apre in un browser largo come un
 telefono. Non è la stessa cosa: chi legge il risultato deve trovarci scritto NOTA_BROWSER.
 
-    python -m tools.telefono_di_prova http://127.0.0.1:8000/pagina.html foto.png
+    python -m tools.telefono_di_prova http://127.0.0.1:8000/pagina.html
+La foto va in una cartella nuova fra i file provvisori, e il comando dice quale. Il posto non si sceglie: così un
+indirizzo sbagliato non può scrivere sopra un altro file.
 Esce con 0 (foto fatta) o 3 («NON PROVATO», con il perché).
 """
 from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -170,10 +173,16 @@ def screenshot_browser(url: str, uscita: Path, larghezza: int = LARGHEZZA, altez
 
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
-    if len(argomenti) != 2:
-        print("Uso: python -m tools.telefono_di_prova http://127.0.0.1:<porta>/<pagina> <foto.png>", file=sys.stderr)
+    if len(argomenti) != 1:
+        print("Uso: python -m tools.telefono_di_prova http://127.0.0.1:<porta>/<pagina>", file=sys.stderr)
         return 2
-    return screenshot_browser(argomenti[0], Path(argomenti[1]))
+    foto = Path(tempfile.mkdtemp(prefix="telefono-di-prova-")) / "foto.png"
+    codice = screenshot_browser(argomenti[0], foto)
+    if codice == FATTO:
+        print(f"La foto è in {foto}")
+    else:
+        foto.parent.rmdir()
+    return codice
 
 
 if __name__ == "__main__":

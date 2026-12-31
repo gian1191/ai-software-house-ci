@@ -48,6 +48,6 @@ Totale: 42 file.
 - `tools/solo_mac_elenco.py`: righe 12, 13
 - `tools/sonar_blocco_notte.plist.esempio`: righe 9, 13, 14
 - `tools/trova_eseguibile.py`: righe 19
-- `tools/unioni-automatiche-installa.sh`: righe 5, 6, 9, 19, 20
-- `tools/unioni_automatiche.sh`: righe 13, 15, 19
+- `tools/unioni-automatiche-installa.sh`: righe 8, 9, 15, 25, 26
+- `tools/unioni_automatiche.sh`: righe 17, 25, 37
 - `youtube_tool/transcript.py`: righe 28, 30, 36, 37, 42

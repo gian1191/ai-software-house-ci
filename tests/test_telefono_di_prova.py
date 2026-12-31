@@ -159,9 +159,21 @@ class BrowserFintoTest(unittest.TestCase):
 
     def test_senza_playwright_tre_e_non_provato(self):
         scritto = io.StringIO()
-        with mock.patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}), contextlib.redirect_stdout(scritto):
-            self.assertEqual(tel.main(["http://127.0.0.1:81/a", str(self.dir / "foto.png")]), 3)
+        with mock.patch.dict(sys.modules, {"playwright": None, "playwright.sync_api": None}), contextlib.redirect_stdout(scritto), \
+                mock.patch.object(tempfile, "tempdir", str(self.dir)):
+            self.assertEqual(tel.main(["http://127.0.0.1:81/a"]), 3)
         self.assertEqual(scritto.getvalue(), "NON PROVATO: manca Playwright\n")
+        self.assertEqual(list(self.dir.iterdir()), [])  # niente cartelle vuote lasciate in giro
+
+    def test_a_mano_la_foto_va_in_una_cartella_nuova_e_il_posto_non_si_sceglie(self):
+        scritto = io.StringIO()
+        with self.finto(), contextlib.redirect_stdout(scritto), mock.patch.object(tempfile, "tempdir", str(self.dir)):
+            self.assertEqual(tel.main(["http://127.0.0.1:81/a"]), 0)
+        foto = Path(scritto.getvalue().strip().split("La foto è in ")[1])
+        self.assertEqual((foto.read_bytes(), foto.parent.parent), (png(), self.dir))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(tel.main(["http://127.0.0.1:81/a", str(self.dir / "altrove.png")]), 2)
+        self.assertFalse((self.dir / "altrove.png").exists())
 
     def test_uso_sbagliato(self):
         with contextlib.redirect_stderr(io.StringIO()) as scritto, mock.patch.object(sys, "argv", ["x"]):
