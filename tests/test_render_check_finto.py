@@ -56,6 +56,9 @@ class FakeTab:
             return ["div.largo"]
         return None
 
+    def on(self, _evento, _funzione):
+        pass
+
     def add_style_tag(self, content=""):
         self.styles.append(content)
         return object()
@@ -169,7 +172,7 @@ class RiparazioniUscitePresto(unittest.TestCase):
         self.assertEqual(rc.repair_overflow(self.dir), 0)
         self.assertEqual(rc.render_problems(self.dir), [])
         (self.dir / "index.html").write_text("<body></body>")
-        with mock.patch.object(rc, "CHROME", "/non/esiste"):
+        with mock.patch.object(rc, "CHROME", "/non/esiste"), mock.patch.object(rc, "browser_vero", return_value=None):
             self.assertEqual(rc.repair_contrast(self.dir), 0)
             self.assertEqual(rc.repair_overflow(self.dir), 0)
             self.assertEqual(rc.render_problems(self.dir), [])
