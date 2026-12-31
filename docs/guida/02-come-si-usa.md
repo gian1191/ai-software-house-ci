@@ -167,7 +167,7 @@ cominciano con «Avviso:» sono solo da sapere. Delle chiavi guarda se ci sono, 
 chiavi di Telegram devono stare nel file `~/.config/ai-software-house/ambiente.env`: altrove non valgono, perché la
 casa accesa da sola legge solo quello.
 
-**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
+**Il browser per guardare le pagine.** La casa apre le pagine in un browser vero: sul Mac il suo Chrome, sulla macchina Oracle un browser che si installa una volta. Se manca, quelle prove si saltano e `pronto_per` lo scrive. Fuori dal Mac il browser non va su internet, nemmeno per la via delle videochiamate, quindi le pagine che prendono foto o pezzi da internet lì vengono controllate solo in parte e non vengono mai corrette da sole.
 
 **Come si vede sul telefono.** Sul Mac la casa guarda le pagine dentro un iPhone finto, come prima. L'iPhone finto però esiste
 solo sul Mac. Dove non c'è, per esempio su Oracle, la casa apre la pagina in un browser stretto come un telefono e fa la foto.

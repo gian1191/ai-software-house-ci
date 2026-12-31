@@ -103,6 +103,9 @@ class BrowserDiPlaywrightTest(unittest.TestCase):
         with self._con(FakeTab()) as lanci:
             rc.render_problems(self.dir)
         self.assertIn("--proxy-server=http://127.0.0.1:9", lanci[0]["args"])
+        # WebRTC: il Chromium intero ascolta il primo nome, quello senza finestra il secondo
+        for nome in ("--webrtc-ip-handling-policy", "--force-webrtc-ip-handling-policy"):
+            self.assertIn(f"{nome}=disable_non_proxied_udp", lanci[0]["args"])
         self.assertNotIn("executable_path", lanci[0])
 
     def test_le_foto_dalla_rete_non_si_dicono_rotte(self):
