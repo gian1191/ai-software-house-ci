@@ -1208,3 +1208,7 @@ docs/guida/promozione-pubblica.md
 tools/render_check.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/02-come-si-usa.md
+# 31/12/2026 · sessione L525, ordine G106 · Titolare il 31/12, sulla scheda per il guardiano: «Sì, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L525, ordine G106); riaperto e richiuso lo stesso giorno per le correzioni del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
