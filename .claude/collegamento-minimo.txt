@@ -1109,6 +1109,15 @@ docs/architettura/avvio-servizi.md
 # tools/hooks/main_protetto.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L483, ordine G101); riaperto e richiuso lo stesso giorno per le correzioni del controllore
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
+# 30/12/2026 · sessione L264, ordine C97 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/sentinella_sviluppo.py
+# 30/12/2026 · sessione L462, ordini O06b e O04d · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per tools/unioni_automatiche.sh il suo sì è del 30/12 («Sì, solo per questo lavoro»)
+tools/pronto_per.py
+tools/servizi_installa.sh
+# tools/unioni_automatiche.sh · permesso chiuso il 30/12/2026: lavoro finito (sessione L462, ordine O04d)
+tools/unioni-automatiche-installa.sh
+docs/architettura/avvio-servizi.md
+docs/guida/avvio-servizi.md
 # 30/12/2026 · sessione L454, ordine O19 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/render_check.py
 tools/pronto_per.py

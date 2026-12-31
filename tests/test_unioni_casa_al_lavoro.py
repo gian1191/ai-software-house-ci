@@ -36,6 +36,10 @@ class UnioniCasaAlLavoroTest(unittest.TestCase):
         home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, home, True)
         d = _prepara(home, riga_stato)
+        # la casa è quella in cui sta lo script: si lancia la copia, mai quello del progetto vero
+        copia = d.parent.parent / "tools" / SCRIPT.name
+        copia.parent.mkdir()
+        shutil.copy(SCRIPT, copia)
         env = dict(
             os.environ,
             HOME=str(home),
@@ -45,7 +49,7 @@ class UnioniCasaAlLavoroTest(unittest.TestCase):
         )
         env.pop("BASH_ENV", None)
         # evita i passi dopo allinea-tutto (python, rami locali): basta il lancio fino al punto che ci interessa
-        r = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["bash", str(copia)], env=env, capture_output=True, text=True, timeout=60)
         return r, d
 
     def test_casa_al_lavoro_riprova_senza_stop(self):
