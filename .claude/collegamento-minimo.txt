@@ -1153,6 +1153,10 @@ docs/guida/03-cosa-contiene.md
 # docs/architettura/08-elenco-moduli.md
 # docs/guida/02-come-si-usa.md
 # docs/guida/pezzi-solo-mac.md
+# 31/12/2026 · avviso sessione lunga · Titolare il 31/12 alle 00:38, sulla scheda «Posso cambiare i due file protetti dell'avviso su Mac e VPS?»: «Sì, cambiali»
+# tools/hooks/sessione_troppo_lunga.py · permesso chiuso il 31/12/2026: lavoro finito (avviso sessione lunga)
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
 # 30/12/2026 · sessione L497, ordine O28 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/foglio_fatti.py
 tools/giri_da_soli.py
@@ -1164,3 +1168,8 @@ docs/guida/portiere-copia-pubblica.md
 tests/test_prove_di_regola.py
 docs/architettura/prove-di-regola.md
 docs/guida/prove-di-regola.md
+# 31/12/2026 · sessione L527, ordine C113 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/promozione_giro.py
+tools/promozione_pr.py
+docs/architettura/promozione-pubblica.md
+docs/guida/promozione-pubblica.md

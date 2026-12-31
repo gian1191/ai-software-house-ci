@@ -2,6 +2,7 @@
 
 Senza quella PR il controllo Sonar di sviluppo viene saltato e la promozione passerebbe senza nessun controllo.
 Se la PR manca la apre e rimanda la promozione al giro dopo, quando Sonar e la CI hanno avuto il tempo di rispondere.
+Con la copia pubblica accesa i controlli e Sonar si leggono dalla copia: promozione_giro apre la PR e va avanti (C113).
 Se `gh` non risponde non blocca (la casa non deve fermarsi per un problema di GitHub).
 """
 
