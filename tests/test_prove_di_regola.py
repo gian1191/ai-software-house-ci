@@ -5,6 +5,8 @@ import io
 import os
 import re
 import runpy
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -89,6 +91,46 @@ class ProveDiRegolaTest(unittest.TestCase):
                         self.assertEqual(prove_di_regola.lancia(["tests.test_regola"], copia), 0)
                     self.assertEqual(viste[-1], str(principale))
                     self.assertEqual(os.environ.get("ASH_HOME"), prima)
+
+    def test_la_guardia_di_claude_vede_il_suo_programma_nel_recinto(self):
+        """Solo se il primo `git` è la guardia di Claude, e solo una cartella di root che altri non scrivono."""
+        guardia = f"/root/.claude/rm-guard/{'a' * 32}/git"
+        finti = {"giusto": (0, 0o755), "di un altro": (501, 0o755), "scrivibile da tutti": (0, 0o777)}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"PATH": "/prima:/dopo"}):
+            aiutante = Path(tmp) / "claude"
+            aiutante.write_text("", encoding="utf-8")
+
+            def percorso(git, nome="giusto", programma=aiutante):
+                uid, modo = finti[nome]
+                stato = os.stat_result((stat.S_IFREG | modo, 0, 0, 1, uid, 0, 0, 0, 0, 0))
+                with mock.patch.object(shutil, "which", return_value=git), \
+                        mock.patch.object(Path, "lstat", return_value=stato), \
+                        mock.patch.object(Path, "is_file", return_value=programma == aiutante):
+                    return prove_di_regola.percorso_per_il_recinto(programma)
+
+            self.assertEqual(percorso(guardia), f"/prima:/dopo:{tmp}")
+            for git in ("/usr/bin/git", "/tmp/rm-guard/git", f"{guardia}/altro/git", None):
+                with self.subTest(git=git):
+                    self.assertIsNone(percorso(git))
+            for nome in ("di un altro", "scrivibile da tutti"):
+                with self.subTest(nome=nome):
+                    self.assertIsNone(percorso(guardia, nome))
+            self.assertIsNone(percorso(guardia, programma=Path(tmp) / "manca"))
+
+    def test_il_recinto_riceve_quel_percorso(self):
+        visti = []
+
+        @contextlib.contextmanager
+        def recinto_finto(cmd, cartella, **opzioni):
+            visti.append(opzioni["percorso"])
+            yield recinto.Chiuso(["avvolto", *cmd], Path("/provvisoria"), Path("/provvisoria/casa"))
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(recinto, "chiuso", recinto_finto), \
+                mock.patch.object(prove_di_regola, "casa_per_il_recinto", return_value=None), \
+                mock.patch.object(prove_di_regola, "percorso_per_il_recinto", return_value="/un:/altro"), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+            self.assertEqual(prove_di_regola.lancia(["tests.test_regola"], Path(tmp)), 0)
+        self.assertEqual(visti, ["/un:/altro"])
 
     def test_senza_recinto_non_eseguito(self):
         with tempfile.TemporaryDirectory() as tmp:

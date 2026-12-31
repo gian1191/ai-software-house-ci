@@ -55,6 +55,8 @@ CASI = {
     "depositi vicini": ({"core.alternateRefsCommand": "SPIA"}, "scarica"),
     "pulizia": ({"gc.recentObjectsHook": "SPIA", "gc.auto": "1", "gc.pruneExpire": "now", "gc.autoDetach": "false"}, "pulisci"),
 }
+# I gesti che leggono soltanto: nel cloud la guardia di Claude spegne i programmi anche a git semplice, e la controprova non si può fare.
+GESTI_CHE_LEGGONO = ("differenze", "storia", "mostra", "pezzo")
 # In git un nome può anche essere vuoto: «[filter ""]». I file lo chiedono con «filter=», senza niente dopo.
 SENZA_NOME = {
     "aggancio": ({"hook..command": "SPIA", "hook..event": "pre-commit"}, "salva"),
@@ -204,15 +206,19 @@ class NienteParteTest(ConUnaSpia):
             with self.subTest(nome):
                 foglio = self.progetto / ".git/config"
                 prima = foglio.read_bytes()
-                for voce, valore in voci.items():
-                    self.voce(voce, valore)
-                self.fai(gesto, lambda cartella, *args, **altro: self.casa(*args, cartella=cartella, **altro))
-                self.assertFalse(self.partita(), "un programma del progetto è partito")
-                self.fai(gesto, self.semplice)
-                if nome != "aggancio" or self.conosce_gli_agganci_nella_configurazione():
-                    self.assertTrue(self.partita(), "la controprova: con git semplice deve partire")
-                foglio.write_bytes(prima)
-                self.semplice(self.lavoro, "reset", "-q", "--hard", self.due)
+                try:
+                    for voce, valore in voci.items():
+                        self.voce(voce, valore)
+                    self.fai(gesto, lambda cartella, *args, **altro: self.casa(*args, cartella=cartella, **altro))
+                    self.assertFalse(self.partita(), "un programma del progetto è partito")
+                    if gesto in GESTI_CHE_LEGGONO:
+                        _premessa_possibile(self, "filtro")
+                    self.fai(gesto, self.semplice)
+                    if nome != "aggancio" or self.conosce_gli_agganci_nella_configurazione():
+                        self.assertTrue(self.partita(), "la controprova: con git semplice deve partire")
+                finally:  # anche se il caso è rosso o saltato: se no il programma resta acceso e fa rossi i casi dopo
+                    foglio.write_bytes(prima)
+                    self.semplice(self.lavoro, "reset", "-q", "--hard", self.due)
 
     def conosce_gli_agganci_nella_configurazione(self) -> bool:
         return "hook.<friendly-name>.command" in _git(self.progetto, "help", "--config")
@@ -846,6 +852,8 @@ class ComePrimaTest(ConUnaSpia):
                         workspace.git(self.lavoro, *comando, check=False)
                     self.assertEqual(self.semplice(self.lavoro, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout, "")
                 self.assertFalse(self.partita())
+                if comando != unisci:
+                    _premessa_possibile(self, "filtro")
                 self.semplice(self.lavoro, *comando)
                 self.assertTrue(self.partita(), "la controprova")
         workspace.git(self.lavoro, "merge", "--abort")  # annullare si può sempre: git non ci entra

@@ -15,6 +15,14 @@ notifica(){ "$HOME/.house-notify/shim/osascript" -e "display notification \"$1\"
 PREFISSO="${UNIONI_PREFISSO-/opt/homebrew/bin:/usr/local/bin}"  # UNIONI_PREFISSO: solo per i test (comandi finti davanti a tutto)
 [[ -n "$PREFISSO" ]] && export PATH="$PREFISSO:$PATH"
 
+# O15: l'interruttore di emergenza, la stessa regola di tools/ferma_tutto.py (qui a mano: vale anche se Python non parte).
+casa_ferma() {
+  local foglio="$1/ferma-tutto.txt"
+  [[ -e "$foglio" || -L "$foglio" ]] || return 1
+  [[ ! "$(cat "$foglio" 2>/dev/null)" =~ ^[[:space:]]*[Aa][Cc][Cc][Ee][Ss][Oo][[:space:]]*$ ]]
+}
+if casa_ferma runs; then say "casa ferma dall'interruttore di emergenza: non unisco niente"; exit 0; fi
+
 if [[ -f "$STOP" ]]; then
   eta=$(( $(date +%s) - $(if [[ "$(uname)" = Darwin ]]; then stat -f %m "$STOP"; else stat -c %Y "$STOP"; fi) ))
   tent=$(cat "$D/stop-tentativi.txt" 2>/dev/null || echo 0)

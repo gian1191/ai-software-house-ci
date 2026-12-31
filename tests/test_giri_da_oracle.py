@@ -25,7 +25,7 @@ from tests import test_recinto_linux as trl
 from tests.nel_recinto import serve_fuori_dal_recinto
 from tests.test_pubblico_giro import Banco, git
 from tests.test_recinto import PERCHE_SALTO_LINUX, SU_LINUX
-from tools import allinea_copia, cerca_chiavi, promozione_pubblica, recinto, sonar_copertura, specchio_casa
+from tools import allinea_copia, ambiente_pulito, cerca_chiavi, promozione_pubblica, recinto, sonar_copertura, specchio_casa
 from tools import controlli_pubblici as cp
 from tools import giri_da_oracle as gdo
 from tools import pubblico_giro as giro
@@ -862,7 +862,9 @@ class RecintoVeroTest(unittest.TestCase):
             lavoro.mkdir()
             gdo.ricevi(fagotto(chiave=PEM), Path(casa), GitHubFinto())
             with recinto.chiuso(f"cat {casa}/* {casa}/.*; env; ls {giro.CASA}", lavoro, percorso="/usr/bin:/bin") as dentro:
-                visto = subprocess.run(dentro.argv, cwd=lavoro, capture_output=True, text=True, timeout=120, check=False)
+                # L'ambiente pulito, come fa sempre la casa: chi lancia la prova può avere una sua GH_TOKEN (nel cloud c'è).
+                visto = subprocess.run(dentro.argv, cwd=lavoro, env=ambiente_pulito.ambiente(dentro.casa_finta), capture_output=True,
+                                       text=True, timeout=120, check=False)
         for segreto in ("PRIVATE KEY", "Parolafinta", "GH_TOKEN"):
             self.assertNotIn(segreto, visto.stdout + visto.stderr)
         self.assertIn("PATH=", visto.stdout)  # il comando è girato davvero

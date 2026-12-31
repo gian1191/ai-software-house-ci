@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from tools import (promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_conteggio,
+from tools import (ferma_tutto, promozione_ci, promozione_pr, promozione_pubblica, promozione_verifica, promuovi, sonar_conteggio,
                    sonar_copertura, workspace)
 from tools.ramo_base import ramo_base
 
@@ -174,6 +174,8 @@ def passo(cartella: Path, ora: float | None = None, promuovi_fn=None, intervallo
     Sonar finisce di leggere main qualche minuto più tardi, quindi la trova il giro seguente."""
     if ramo_base() != SVILUPPO:
         return []
+    if fermo := ferma_tutto.motivo(cartella / "runs"):
+        return [f"promozione ferma: {fermo}"]
     return _promuovi_se_serve(cartella, ora, promuovi_fn, intervallo, esegui) + sonar_conteggio.avvisa_sicurezza(cartella)
 
 
