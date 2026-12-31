@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import load_guard, rilancio_non_approvata, rilancio_utile, rilancio_vuoto
+from tools import ferma_tutto, load_guard, rilancio_non_approvata, rilancio_utile, rilancio_vuoto
 
 HOUSE_DIR = Path(__file__).resolve().parent.parent
 RILANCIABILI = ("errore", "non approvata", "ferma?", "interrotta", "interrotta?")
@@ -127,6 +127,8 @@ def _eventi(runs_dir: Path, session: str) -> list[dict]:
 
 def rilancia(runs_dir: Path, session: str, stato: str | None, in_corso: int, lancia=subprocess.run) -> dict:
     """Fa ripartire la sessione. Restituisce {"ok": vero/falso, "testo": spiegazione in italiano semplice}."""
+    if fermo := ferma_tutto.motivo(runs_dir):
+        return {"ok": False, "testo": fermo[0].upper() + fermo[1:] + "."}
     if not si_puo_rilanciare(stato):
         return {"ok": False, "testo": "Questa sessione non è ferma né in errore: non serve rilanciarla."}
     progetto = progetto_della_sessione(runs_dir, session)
