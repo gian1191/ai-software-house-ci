@@ -57,6 +57,7 @@ from openai import (
     RateLimitError,
 )
 
+from tools import workspace
 from tools.untrusted import RULE, wrap
 
 HOUSE_DIR = Path(os.getenv("ASH_HOME", Path(__file__).resolve().parent))
@@ -76,9 +77,149 @@ except ImportError:  # pragma: no cover
     visual_office = None  # type: ignore[assignment]
 
 
+# --- O46: le chiavi si coprono prima che un messaggio parta verso un modello ---------------------------------
+# Il riconoscimento è uno solo per tutta la casa, `workspace.copri_segreti` (B96). Qui c'è quello che serve in più a un
+# messaggio: guardarlo tutto, anche nei testi scritti con le barre («\\n», «\\"»), e non farlo partire se il controllo cade.
+TESTO_NASCOSTO = "(testo non mostrato: il controllo delle chiavi è caduto)"
+CORPO_COPERTO = "\n[chiave privata coperta]"
+_FIGURA = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/=\s]*")
+_BARRA = re.compile(r"\\(u[0-9a-fA-F]{4}|[nrt\"'/\\])")
+_DOPO_LA_BARRA = {"n": "\n", "r": "\n", "t": "\t"}
+_INIZIO_PRIVATA = re.compile(r"-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY-----")
+# Fra una riga e l'altra di una chiave privata: a capo (anche scritto «\\n»), virgolette del codice, numeri di riga.
+_FRA_LE_RIGHE = r"(?:\\[nrt\\]|\d{1,6}[\t:|]|[\s\"'>|:,#-]){0,60}"
+_RIGA_PRIVATA = re.compile(_FRA_LE_RIGHE + r"(?:(?:Proc-Type|DEK-Info|Version|Comment):[^\n\\]{0,200}|[A-Za-z0-9+/=]{20,})")
+_ULTIMA_PRIVATA = re.compile(_FRA_LE_RIGHE + r"[A-Za-z0-9+/=]{1,19}(?=(?:\\[nrt\\]|[\s\"'>|:,#+]){0,60}-----END)")
+
+
+class ControlloChiaviCaduto(RuntimeError):
+    """Il controllo delle chiavi non ha potuto guardare un messaggio: il messaggio non è partito."""
+
+
+def _copri_private(testo: str) -> str:
+    """Toglie il corpo delle chiavi private: `copri_segreti` copre la riga d'inizio, il segreto è nelle righe dopo."""
+    pezzi, arrivato = [], 0
+    for inizio in _INIZIO_PRIVATA.finditer(testo):
+        fine = inizio.end()
+        while riga := _RIGA_PRIVATA.match(testo, fine) or _ULTIMA_PRIVATA.match(testo, fine):
+            fine = riga.end()
+        if fine > inizio.end():
+            pezzi += [testo[arrivato:inizio.end()], CORPO_COPERTO]
+            arrivato = fine
+    return "".join(pezzi) + testo[arrivato:]
+
+
+def _senza_barre(testo: str, posti: list[int]) -> tuple[str, list[int]]:
+    """Il testo come lo leggerebbe chi lo apre («\\n» è un a capo, «\\"» una virgoletta) e, per ogni lettera, dove sta in quello vero.
+
+    `posti` dice dove stanno nel testo vero le lettere di `testo`, più il posto della fine."""
+    pezzi, nuovi, arrivato = [], [], 0
+    for barra in _BARRA.finditer(testo):
+        segno = barra[1]
+        pezzi += [testo[arrivato:barra.start()],
+                  chr(int(segno[1:], 16)) if len(segno) > 1 else _DOPO_LA_BARRA.get(segno, segno)]
+        nuovi += posti[arrivato:barra.start() + 1]
+        arrivato = barra.end()
+    return "".join(pezzi) + testo[arrivato:], nuovi + posti[arrivato:]
+
+
+def _copri_dietro_le_barre(testo: str) -> str:
+    """Copre le chiavi che si riconoscono solo leggendo il testo senza barre, e lascia identico tutto il resto."""
+    vista, posti = testo, list(range(len(testo) + 1)) if "\\" in testo else []
+    for _ in range(4):  # un JSON dentro un altro JSON ha le barre doppie
+        # In un JSON la riga finisce anche con la virgoletta che chiude il testo («…NOME=valore"}») o con la barra che ha davanti.
+        for lettura in (vista, vista.replace('"', "\n").replace("\\", "\n")):
+            if workspace.copri_segreti(lettura) != lettura:
+                return _copri_dietro_le_barre(_copri_ai_posti(testo, lettura, posti or list(range(len(testo) + 1))))
+        if "\\" not in vista:
+            break
+        vista, posti = _senza_barre(vista, posti)
+    return testo
+
+
+def _copri_ai_posti(testo: str, vista: str, posti: list[int]) -> str:
+    """Nel testo vero, al posto delle chiavi della prima forma trovata nella vista, le prime 4 lettere e «…»."""
+    pezzi, arrivato = [], 0
+    for _, forma in workspace.SECRET_PATTERNS:
+        da = 0
+        for riga in vista.split("\n"):
+            for inizio, fine in workspace._chiavi_vere(riga, forma):
+                if vista[da + inizio:da + fine] != vista[da + inizio:da + inizio + 4] + "…":  # già coperta
+                    pezzi += [testo[arrivato:posti[da + min(inizio + 4, fine)]], "…"]
+                    arrivato = posti[da + fine]
+            da += len(riga) + 1
+        if pezzi:
+            return "".join(pezzi) + testo[arrivato:]
+    raise ValueError("chiave vista ma non trovata")
+
+
+def _copri_testo(testo: str) -> str:
+    """Il testo con le chiavi coperte. Se non ce ne sono torna identico."""
+    coperto = _copri_dietro_le_barre(workspace.copri_segreti(_copri_private(testo.replace("\0", ""))))
+    # Riprova: il segno «…» delle chiavi già coperte diventa un segnaposto. Le righe lunghissime sono già state guardate sopra.
+    resti = workspace.find_secrets_testo(coperto.replace("…", "<"))
+    if any(resto["kind"] != workspace.RIGA_TROPPO_LUNGA for resto in resti):
+        raise ValueError("resta una chiave")
+    return coperto
+
+
+def _copri_voce(nome, valore):
+    """Il valore di una voce: conta anche il nome («password»), che nel testo del valore non c'è."""
+    coperto = _copri(valore)
+    if isinstance(coperto, str) and len(coperto) <= 400:
+        riga = f'"{nome}": "{coperto}"'
+        if workspace.copri_segreti(riga) != riga:
+            return coperto[:4] + "…"
+    return coperto
+
+
+def _copri(dato):
+    """Una copia del dato (testi, elenchi, voci) con ogni chiave coperta. Ciò che non si sa leggere è un errore.
+
+    Le figure passano intatte: una chiave fotografata in una schermata qui non si può vedere."""
+    if isinstance(dato, str):
+        return dato if _FIGURA.fullmatch(dato) else _copri_testo(dato)
+    if isinstance(dato, dict):
+        return {_copri(nome): _copri_voce(nome, valore) for nome, valore in dato.items()}
+    if isinstance(dato, (list, tuple)):
+        return [_copri(voce) for voce in dato]
+    if dato is None or isinstance(dato, (bool, int, float)):
+        return dato
+    raise TypeError(f"dato di tipo {type(dato).__name__}")
+
+
+def _pronto_a_partire(dato):
+    """`_copri` per ciò che sta per uscire: se il controllo cade, per qualunque motivo, non parte niente e la casa lo dice."""
+    try:
+        return _copri(dato)
+    except Exception as err:  # noqa: BLE001 - qualunque errore del controllo ferma la partenza
+        # Solo il tipo dell'errore: il suo testo potrebbe avere dentro la chiave.
+        frase = f"il controllo delle chiavi è caduto ({type(err).__name__}): il messaggio non è partito verso nessun modello"
+    log.error("%s", frase)
+    _notify_office(model="nessuno", ok=False, failures=[frase])
+    raise ControlloChiaviCaduto(frase) from None
+
+
+def _per_registro(testo) -> str:
+    """Un testo che finisce in un registro o in un errore, con le chiavi coperte. Va chiamata prima di tagliarlo."""
+    try:
+        return _copri_testo(str(testo))
+    except Exception:  # noqa: BLE001 - un registro non ferma il lavoro, ma non mostra ciò che non ha controllato
+        return TESTO_NASCOSTO
+
+
+def _pulisci_errore(err: Exception) -> None:
+    """Copre le chiavi dentro un errore che esce dal gateway: chi lo riceve lo scrive nei registri."""
+    err.args = tuple(_per_registro(a) if isinstance(a, str) else a for a in err.args)
+    if isinstance(getattr(err, "message", None), str):
+        err.message = _per_registro(err.message)  # type: ignore[attr-defined]
+
+
 def _notify_office(**info) -> None:
     if visual_office is not None:
         try:
+            # I messaggi arrivano già coperti; la risposta del modello e le sue chiamate no (O46).
+            info.update({k: _copri(info[k]) for k in ("response", "tool_call_list") if k in info})
             visual_office.llm_call(**info)
         except Exception as err:  # noqa: BLE001 - l'ufficio non deve mai fermare una chiamata
             log.debug("ufficio non aggiornato: %s", err)
@@ -473,9 +614,10 @@ def _call_claude_code(model: str, payload: list[dict], **kwargs):
         result = json.loads(done.stdout)
     except ValueError:
         raise RuntimeError(f"Claude Code non ha risposto ({done.returncode}): "
-                           f"{(done.stderr or done.stdout).strip()[:300]}") from None
+                           f"{_per_registro((done.stderr or done.stdout).strip())[:300]}") from None
     text = str(result.get("result") or "")
     if result.get("is_error") or done.returncode:
+        text = _per_registro(text)
         if "limit" in text.lower():
             raise UsageLimitReached(text[:300])
         raise RuntimeError(f"Claude Code: {text[:300] or result.get('subtype')}")
@@ -586,7 +728,7 @@ def _error_detail(err: Exception) -> str:
         body = body.get("error", body)
         if isinstance(body, dict):
             body = body.get("message", body)
-    return str(body or err)[:300]
+    return _per_registro(body or err)[:300]
 
 
 def _record_usage(model: str, usage) -> None:
@@ -701,7 +843,9 @@ def _complete(payload: list[dict], chain: list[str], **kwargs):
     """Come _complete_once, ma se tutta la cascata fallisce insieme aspetta e rifà il giro.
 
     retries=False fa un giro solo: per i tentativi facoltativi che hanno un ripiego.
+    Ogni messaggio passa di qui, qualunque sia il modello: qui si coprono le chiavi, una volta per tutti i giri (O46).
     """
+    payload, kwargs = _pronto_a_partire(payload), _pronto_a_partire(kwargs)
     delays = CASCADE_RETRY_DELAYS if kwargs.pop("retries", True) else []
     for attempt, delay in enumerate([0, *delays]):
         if delay:
@@ -804,6 +948,7 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
             log.warning("%s ha dato una risposta vuota, passo al successivo", model)
         except Exception as err:  # noqa: BLE001 - filtrato da _should_fall_back
             if not _should_fall_back(err):
+                _pulisci_errore(err)
                 raise
             if _provider_rejects(err):
                 _cooldown_until[model] = time.time() + BAD_REQUEST_COOLDOWN
@@ -853,7 +998,8 @@ def call_free_model(messages: list[dict], project_context=None, *, chain: list[s
         from tools.router import choose_chain
         chain = choose_chain(role, task, config)
 
-    payload = trim_messages(messages, project_context, max_history, max_chars)
+    # Le chiavi si coprono prima del taglio: una chiave tagliata a metà non si riconosce più (O46).
+    payload = trim_messages(_pronto_a_partire(messages), _pronto_a_partire(project_context), max_history, max_chars)
     return _complete(payload, chain or MODEL_CHAIN, **kwargs).content
 
 
@@ -880,7 +1026,8 @@ def call_free_model_with_tools(messages: list[dict], tools: list[dict], project_
         from tools.router import choose_chain
         chain = choose_chain(role, task, config)
 
-    payload = trim_messages(messages, project_context, max_history, max_chars)
+    # Le chiavi si coprono prima del taglio: una chiave tagliata a metà non si riconosce più (O46).
+    payload = trim_messages(_pronto_a_partire(messages), _pronto_a_partire(project_context), max_history, max_chars)
     message = _complete(payload, chain or MODEL_CHAIN, tools=tools, **kwargs)
     result = {"role": "assistant", "content": message.content or ""}
     if message.tool_calls:
