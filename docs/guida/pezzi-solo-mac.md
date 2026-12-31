@@ -18,7 +18,7 @@ Totale: 42 file.
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
 - `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
-- `tools/hooks/main_protetto.py`: righe 6815
+- `tools/hooks/main_protetto.py`: righe 7794
 - `tools/hooks/performance.py`: righe 18
 - `tools/hooks/script_pubblicazione.py`: righe 4, 8, 25
 - `tools/hooks/unioni_ferme.py`: righe 15
@@ -28,7 +28,7 @@ Totale: 42 file.
 - `tools/land_automatico.py`: righe 17, 292
 - `tools/limite_claude_giro.py`: righe 23
 - `tools/load_guard.py`: righe 99, 103
-- `tools/mutazioni_critici.py`: righe 48, 280, 293, 294
+- `tools/mutazioni_critici.py`: righe 52, 300, 313, 314
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 155, 165, 166, 187, 199
 - `tools/notifica_esito.py`: righe 26
@@ -48,6 +48,6 @@ Totale: 42 file.
 - `tools/solo_mac_elenco.py`: righe 12, 13
 - `tools/sonar_blocco_notte.plist.esempio`: righe 9, 13, 14
 - `tools/trova_eseguibile.py`: righe 19
-- `tools/unioni-automatiche-installa.sh`: righe 5, 6, 9, 19, 20
-- `tools/unioni_automatiche.sh`: righe 13, 15, 19
+- `tools/unioni-automatiche-installa.sh`: righe 8, 9, 15, 25, 26
+- `tools/unioni_automatiche.sh`: righe 17, 25, 37
 - `youtube_tool/transcript.py`: righe 28, 30, 36, 37, 42

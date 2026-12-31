@@ -26,9 +26,14 @@ Un solo comando, uguale sui due computer:
 - `tools/servizi_installa.sh stato` dice per ognuno se è «acceso» o «spento»;
 - `tools/servizi_installa.sh togli` li spegne e toglie solo le sue istruzioni.
 
-Se il computer non ha modo di tenerli accesi, il comando lo dice e si ferma. Su Oracle le due chiavi di Telegram vanno
+Se qualcosa non riesce (per esempio manca la cartella `.venv`), il comando non scrive «Fatto»: dice che cosa è andato
+storto. Sistema e rilancia.
+
+Prima di accendere puoi chiedere `python -m tools.pronto_per`: dice che cosa manca, anche se Python è troppo vecchio
+(serve il 3.14). Se il computer non ha modo di tenerli accesi, il comando lo dice e si ferma. Su Oracle le due chiavi di Telegram vanno
 scritte nel file `~/.config/ai-software-house/ambiente.env`, altrimenti dai servizi non arrivano avvisi.
-I vecchi comandi del Mac continuano a funzionare. Le unioni automatiche per ora sono pensate per il Mac.
+I vecchi comandi del Mac continuano a funzionare. Le unioni automatiche trovano da sole la cartella della casa,
+sul Mac e su Oracle. Se manca un pezzo lo scrivono nel registro con una frase semplice.
 
 ## La copia della casa su Oracle
 

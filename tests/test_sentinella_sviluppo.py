@@ -40,6 +40,10 @@ class GiroTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.avvisi, self.controlli = [], []
+        self.in_main = set()  # C97: i commit la cui produzione è già uguale a main
+        patcher = mock.patch("tools.promuovi.da_promuovere", lambda s="", m="": s not in self.in_main)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def accendi(self, valore="1"):
         (self.cartella / "sentinella").mkdir(exist_ok=True)
@@ -78,7 +82,8 @@ class GiroTest(unittest.TestCase):
 
     def test_in_attesa_non_avvisa_e_riprova(self):
         self.accendi()
-        self.assertIn("in attesa", self.giro(motivo="i controlli sul repo copia pubblico non sono ancora finiti (x)"))
+        attesa = sentinella.Attesa("i controlli sul repo copia pubblico non sono ancora finiti (x)")
+        self.assertIn("in attesa", self.giro(motivo=attesa))
         self.assertEqual(self.avvisi, [])
         self.assertFalse((self.cartella / "sentinella" / "ultimo").exists())
 
@@ -164,6 +169,58 @@ class GiroTest(unittest.TestCase):
         self.assertIn("fetch non riuscito", self.giro(git=GitFinto(fetch=1)))
         self.assertEqual(self.controlli, [])
 
+    def test_giro_che_non_compare_ancora_tace_e_il_giro_dopo_ricontrolla(self):
+        """C97, l'avviso falso del 14/12: i controlli stanno solo girando."""
+        self.accendi()
+        uscita = f"candidata: {'e' * 40}\nCI della copia IN CORSO: il giro non compare ancora\n"
+        for _ in range(2):
+            self.assertIn("in attesa", self.portiere(3, uscita))
+        self.assertEqual(self.avvisi, [])
+        self.assertFalse((self.cartella / "sentinella" / "ultimo").exists())
+
+    def pubblica_durante_il_controllo(self, motivo, commit=SHA):
+        def controlla(sha):
+            self.in_main.add(commit)
+            return motivo
+        git = GitFinto()
+        detto = sentinella.giro(controlla, lambda t, x: self.avvisi.append((t, x)), git)
+        return detto, git
+
+    def test_lavoro_pubblicato_durante_il_controllo_nessun_avviso(self):
+        self.accendi()
+        for motivo in ("copertura scesa al 70%", None):
+            with self.subTest(motivo=motivo):
+                self.in_main.clear()
+                (self.cartella / "sentinella" / "ultimo").unlink(missing_ok=True)
+                detto, git = self.pubblica_durante_il_controllo(motivo)
+                self.assertEqual(detto, f"{SHA[:8]} già pubblicato in main, non avviso")
+                self.assertEqual(self.avvisi, [])
+                self.assertEqual((self.cartella / "sentinella" / "ultimo").read_text().strip(), SHA)
+                self.assertEqual(len([c for c in git.comandi if "fetch" in c]), 2)  # main si rilegge prima di parlare
+
+    def test_pubblicato_uno_sviluppo_piu_nuovo_nessun_avviso(self):
+        self.accendi()
+        detto, _ = self.pubblica_durante_il_controllo("copertura scesa al 70%", "origin/sviluppo")
+        self.assertIn("già pubblicato", detto)
+        self.assertEqual(self.avvisi, [])
+
+    def test_portiere_fermo_su_lavoro_gia_pubblicato_tace(self):
+        self.accendi()
+        self.in_main.add(SHA)
+        self.assertIn("già pubblicato", self.fermo(6))
+        self.assertEqual(self.avvisi, [])
+
+    def test_main_non_riletto_l_avviso_parte_lo_stesso(self):
+        """Senza rete il guasto vero si deve sapere: non si tace solo perché il secondo fetch non riesce."""
+        self.accendi()
+        git = GitFinto()
+
+        def controlla(sha):
+            git.fetch = 1
+            return "copertura scesa al 70%"
+        sentinella.giro(controlla, lambda t, x: self.avvisi.append((t, x)), git)
+        self.assertEqual([a[0] for a in self.avvisi], ["Sviluppo non promuovibile"])
+
 
 class MotivoTest(unittest.TestCase):
     def setUp(self):
@@ -182,6 +239,22 @@ class MotivoTest(unittest.TestCase):
         progetto.assert_called_once_with("gian1191_ai-software-house-ci")
         leggi.assert_called_once_with("d" * 40)
         dopo.assert_called_once_with(None)
+
+    def test_l_attesa_e_un_esito_esplicito(self):
+        """C97: chi decide se aspettare guarda il tipo del motivo, non le parole che contiene."""
+        def motivo(esito, dettaglio, sonar=None):
+            with mock.patch("tools.sonar_copertura.su_progetto"), \
+                    mock.patch("tools.sonar_copertura.motivo_promozione", return_value=sonar), \
+                    mock.patch("tools.sonar_segnalazioni.dopo_lettura"):
+                return sentinella.motivo_sviluppo(SHA, lambda a: (esito, "d" * 40, dettaglio))
+
+        for caso in ((3, "giro-1"), (1, "errore: rete (riprovo al prossimo giro)"),
+                     (0, "verde", "Sonar non ha la PR sviluppo→main: riprovo al prossimo giro")):
+            with self.subTest(caso=caso):
+                self.assertIsInstance(motivo(*caso), sentinella.Attesa)
+        for caso in ((1, "CI della copia ROSSO: giro-2"), (0, "verde", "copertura scesa al 70%")):
+            with self.subTest(caso=caso):
+                self.assertNotIsInstance(motivo(*caso), sentinella.Attesa)
 
 
 class CandidataTest(unittest.TestCase):

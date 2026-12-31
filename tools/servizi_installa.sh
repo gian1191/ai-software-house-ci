@@ -67,6 +67,15 @@ errori=0
 
 non_acceso() { echo "Non sono riuscito ad accendere $1." >&2; errori=1; }
 
+non_spento() { echo "Non sono riuscito a spegnere $1." >&2; errori=1; }
+
+togli_file() { rm -f "$1" || { echo "Non sono riuscito a cancellare $1." >&2; errori=1; }; }
+
+rileggi() {
+  systemctl --user daemon-reload ||
+    { echo "Non sono riuscito a far rileggere i file al gestore dei servizi (systemctl --user daemon-reload)." >&2; errori=1; }
+}
+
 installa_launchd() {
   launchctl bootout "$dominio/$nome" >/dev/null 2>&1 || true  # solo-mac: ok (ramo del Mac)
   launchctl bootstrap "$dominio" "$file" || non_acceso "$nome"  # solo-mac: ok (ramo del Mac)
@@ -77,14 +86,22 @@ installa_systemd() {
 }
 
 togli_launchd() {
-  launchctl bootout "$dominio/$nome" >/dev/null 2>&1 || true  # solo-mac: ok (ramo del Mac)
-  rm -f "$file"
+  if ! launchctl bootout "$dominio/$nome" >/dev/null 2>&1 &&  # solo-mac: ok (ramo del Mac)
+     launchctl print "$dominio/$nome" >/dev/null 2>&1; then  # solo-mac: ok (ramo del Mac)
+    non_spento "$nome"  # se non era acceso non è un errore: lo è se resta acceso
+    return
+  fi
+  togli_file "$file"
 }
 
 togli_systemd() {
-  systemctl --user disable --now "$nome" >/dev/null 2>&1 || true
-  rm -f "$file"
-  [[ "$file" != *.timer ]] || rm -f "${file%.timer}.service"
+  if ! systemctl --user disable --now "$nome" >/dev/null 2>&1 &&
+     systemctl --user is-active "$nome" >/dev/null 2>&1; then
+    non_spento "$nome"
+    return
+  fi
+  togli_file "$file"
+  [[ "$file" != *.timer ]] || togli_file "${file%.timer}.service"
 }
 
 dillo() {
@@ -99,21 +116,35 @@ dillo() {
 stato_launchd() { dillo launchctl print "$dominio/$nome"; }  # solo-mac: ok (ramo del Mac)
 stato_systemd() { dillo systemctl --user is-active "$nome"; }
 
-[[ "$comando:$gestore" != installa:systemd ]] || systemctl --user daemon-reload || errori=1
+[[ "$comando:$gestore" != installa:systemd ]] || rileggi
 exec 3<<< "$elenco"
 while IFS=$'\t' read -r -u 3 nome file; do
   "${comando}_${gestore}"
 done
-[[ "$comando:$gestore" != togli:systemd ]] || systemctl --user daemon-reload || errori=1
+[[ "$comando:$gestore" != togli:systemd ]] || rileggi
 
+senza_linger=0
 if [[ "$comando:$gestore" == installa:systemd ]]; then
   utente="$(id -un)"
   # Senza, i servizi partono solo quando qualcuno si collega al computer.
-  loginctl enable-linger "$utente" ||
+  loginctl enable-linger "$utente" || {
+    senza_linger=1
     echo "Non sono riuscito a far partire i servizi anche senza nessuno collegato. Lancia a mano: sudo loginctl enable-linger $utente" >&2
+  }
 fi
-if [[ "$comando" == installa ]]; then
-  echo "Fatto. I registri sono in $("$python" -m tools.sistema registri). Controlla con: $0 stato${quali[*]:+ ${quali[*]}}"
+if [[ "$comando" == installa && ! -x "$casa/.venv/bin/python" ]]; then
+  echo "Manca la cartella .venv in $casa: i servizi non possono partire. Creala (python -m tools.pronto_per dice come) e rilancia." >&2
+  errori=1
+fi
+registri=""
+[[ "$comando" != installa ]] || registri="$("$python" -m tools.sistema registri)"
+controlla="I registri sono in $registri. Controlla con: $0 stato${quali[*]:+ ${quali[*]}}"
+if [[ "$comando" != stato && "$errori" != 0 ]]; then
+  echo "Non tutto è andato a buon fine: leggi le righe qui sopra, sistema e rilancia." >&2
+elif [[ "$comando" == installa && "$senza_linger" == 1 ]]; then
+  echo "Servizi accesi, ma per ora partono solo quando qualcuno è collegato (vedi sopra). $controlla"
+elif [[ "$comando" == installa ]]; then
+  echo "Fatto. $controlla"
 elif [[ "$comando" == togli ]]; then
   echo "Servizi tolti."
 fi
