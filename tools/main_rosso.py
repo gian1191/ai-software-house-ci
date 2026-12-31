@@ -1,4 +1,4 @@
-"""Dice se la suite di main è rossa sul commit di main di adesso (esito scritto da suite-su-main.sh)."""
+"""Dice se la suite di main è rossa sul commit di main di adesso (esito scritto da tools/suite_a_pezzi)."""
 
 from __future__ import annotations
 

@@ -1168,6 +1168,12 @@ docs/guida/portiere-copia-pubblica.md
 tests/test_prove_di_regola.py
 docs/architettura/prove-di-regola.md
 docs/guida/prove-di-regola.md
+# 31/12/2026 · sessione L528, ordine S38 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/suite_a_pezzi.py
+tools/main_rosso.py
+docs/architettura/rete-anti-regressione.md
+docs/architettura/08-elenco-moduli.md
+docs/GUIDA_SEMPLICE.md
 # 31/12/2026 · sessione L527, ordine C113 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/promozione_giro.py
 tools/promozione_pr.py
