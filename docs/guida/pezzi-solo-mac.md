@@ -9,7 +9,7 @@ Un punto già messo dietro una scelta di sistema si segna con il commento `# sol
 
 Totale: 42 file.
 
-- `model_gateway.py`: righe 221
+- `model_gateway.py`: righe 362
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 69, 70, 76
 - `start_house.py`: righe 36
 - `tools/avvio_servizi.py`: righe 37
