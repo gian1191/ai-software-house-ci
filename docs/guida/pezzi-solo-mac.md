@@ -40,7 +40,7 @@ Totale: 42 file.
 - `tools/pulizia_automatica.py`: righe 16
 - `tools/pulizia_tutta.plist.esempio`: righe 10, 14, 15
 - `tools/pulizia_tutta_installa.sh`: righe 7, 9, 13, 14
-- `tools/qa_tools.py`: righe 15, 206, 213, 319, 347
+- `tools/qa_tools.py`: righe 15, 234, 237, 344, 372
 - `tools/rea_tool.py`: righe 70
 - `tools/recinto.py`: righe 57, 106, 125
 - `tools/render_check.py`: righe 31

@@ -640,6 +640,7 @@ class QaToolsTest(unittest.TestCase):
         def run(**kwargs):
             calls.clear()
             with mock.patch.dict(sys.modules, modules), mock.patch.dict(os.environ, {"IOS_SIMULATOR_UDID": "x"}), \
+                    mock.patch.object(qa_tools.sistema, "nome", return_value="mac"), \
                     mock.patch.object(qa_tools, "_capture_and_analyze", return_value={"screen": "ok"}):
                 try:
                     return qa_tools.interactive_mobile_test(ctx, "prova", **kwargs)
