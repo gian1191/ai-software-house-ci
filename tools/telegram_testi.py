@@ -106,11 +106,15 @@ def _sviluppo(titolo: str, testo: str) -> tuple[str, str] | None:
     return None
 
 
-def _sonar(titolo: str) -> tuple[str, str] | None:
-    if "sonar blocca" not in titolo.lower():
+def _sonar(titolo: str, testo: str) -> tuple[str, str] | None:
+    basso = titolo.lower()
+    if "fermo per sonar" not in basso and "sonar blocca" not in basso:
         return None
-    return tre_righe("NON pubblicato in main: Sonar ha trovato problemi nuovi",
-                     "Perché: il codice nuovo va corretto prima", CLAUDE)
+    prima = "NON pubblicato in main: main fermo per Sonar"
+    if not basso.endswith("da più di un'ora"):
+        return tre_righe(prima, "Perché: il codice nuovo ha problemi da correggere prima", CLAUDE)
+    fare = CLAUDE if "Lo sblocca l'ordine" in testo else "chiedi a Claude di correggere i problemi"
+    return tre_righe(f"{prima} da più di un'ora", f"Perché: {_corta(testo, MAX_INTERA)}", fare)
 
 
 _TITOLO_PUBBLICATO = re.compile(r"(Casa: )?(Pubblicato|\d+ pubblicazioni) in main")
@@ -205,7 +209,7 @@ def semplifica(titolo: str, testo: str) -> tuple[str, str]:
             return titolo, capo
         prima, _, resto = capo.partition("\n")
         return prima, resto
-    for trovato in (_land(testo), _promozione(testo), _sviluppo(titolo, testo), _sonar(titolo),
+    for trovato in (_sonar(titolo, testo), _land(testo), _promozione(testo), _sviluppo(titolo, testo),
                     _pubblicazione_main(titolo, testo)):
         if trovato:
             return trovato

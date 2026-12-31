@@ -6,6 +6,7 @@ restano possibili tutte le cartelle. Qui si chiede solo il giudizio al guardiano
 """
 import contextlib
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -473,6 +474,125 @@ class TestIlCdCheForseNonParte(Base):
                 return mp.da_evento({"tool_name": "Bash", "cwd": posto, "tool_input": {"command": comando}})
             self.assertIsNone(giudizio(f"cd l; for i in 1 2; do cd s; ls; cd ..; done; {SALVA}"))
             self.assertEqual((giudizio(f"cd m; for i in 1 2; do cd s; ls; cd ..; done; {SALVA}") or [None])[0], "blocca")
+
+
+class TestUnTestoChePartePerMezzoDiUnAltro(Base):
+    """G106: un testo che un altro programma fa partire, con una variabile al posto di un pezzo del comando."""
+
+    PROGRAMMI = ('python3 -c "import os; os.system(\'@\')"', 'python3 -c "import subprocess; subprocess.run(\'@\', shell=True)"',
+                 "perl -e \"system('@')\"", "ruby -e \"system('@')\"", "node -e \"require('child_process').execSync('@')\"",
+                 'awk "BEGIN{system(\\"@\\")}"', "php -r \"system('@');\"", "lua -e \"os.execute('@')\"",
+                 "Rscript -e \"system('@')\"", 'vim -c "!@" -c q', 'echo "!@" | ed', 'python3 <<E\nimport os; os.system("@")\nE',
+                 "python3 <<< \"import os; os.system('@')\"", "echo \"import os; os.system('@')\" | python3",
+                 "echo \"import os; os.system('@')\" > f.py; python3 f.py", 'perl <<E\nsystem("@");\nE',
+                 "export C; python3 -c 'import os; os.system(\"@\")'", 'at now <<< "@"', "at now <<E\n@\nE", 'batch <<< "@"',
+                 'crontab <<< "@"', 'printf "a:\\n\\t@\\n" | make -f -', 'printf "a:\\n\\t@\\n" > Makefile; make')
+    SCRITTE = (("C=git", f"$C {P} origin HEAD:main"), ("C=git", f"${{C:-ls}} {P} origin HEAD:main"), (f"C={P}", "git $C origin HEAD:main"),
+               ("C=xgit", f"${{C#x}} {P} origin HEAD:main"), ("C=g; D=it", f"$C$D {P} origin HEAD:main"), ("C=gi", f"${{C}}t {P} origin HEAD:main"),
+               ("C=gh", "$C pr merge 5"), ("C=merge", "gh pr $C 5"), ("C=$(echo git)", f"$C {P} origin HEAD:main"), ("C=main", "git branch -D $C"),
+               ("read C <<< git", f"$C {P} origin HEAD:main"), ("read C <<< gi", f"${{C}}t {P} origin HEAD:main"),
+               ("read C <<< 'gh pr'", "$(echo $C) merge 5"), ("printf -v C git", f"$C {P} origin HEAD:main"), ("C='git branch'", "$(echo $C) -D main"), ("C=$(which git)", f"$C {P} origin HEAD:main"),
+               ("C='--visibility public'", "gh repo edit $C"))
+
+    def test_ogni_programma(self):
+        self.fermati(f"{prima}; {programma.replace('@', testo)}" for programma in self.PROGRAMMI for prima, testo in self.SCRITTE)
+
+    def test_un_valore_che_non_si_sa(self):
+        self.fermati(programma.replace("@", testo) for programma in self.PROGRAMMI
+                     for testo in (f"$X {P} origin HEAD:main", "$X pr merge 5", "$X merge 5", f"$X $Y origin HEAD:main; git {P}", f'$X {P} origin main'))
+
+    def test_un_valore_chiaro_prima_di_uno_che_non_si_sa(self):
+        # il primo valore si legge e il secondo no: quello chiaro non deve nascondere l'altro
+        codice = "python3 -c \"import os; os.system('@')\""
+        for prima in ("C=ls; C=$(which git)", "C=ls; read C <<< git", "C=xgit; C=$(echo $C | cut -c2-)", "C=ls; C=$(cat f || echo git)",
+                      "C=git; C=$(basename $C)"):
+            self.fermati(f"{prima}; {codice.replace('@', testo)}" for testo in (f"$C {P} origin HEAD:main", "$C pr merge 5"))
+        self.liberi((f"C=ls; C=$(which git); {codice.replace('@', '$C -la')}",))
+
+    def test_un_linguaggio_poco_comune(self):
+        self.fermati(("julia -e \"run(\\`$X pr merge 5\\`)\"",))
+
+    def test_un_valore_di_riserva(self):
+        self.fermati(("C=${1:-git}; python3 -c \"import os; os.system('$C pr merge 5')\"",))
+
+    def test_altri_modi_di_arrivarci(self):
+        self.fermati(("echo 'gh pr' | { read C; python3 -c \"import os; os.system('$C merge 5')\"; }",
+                      f"C=git; deno eval \"new Deno.Command('$C {P} origin HEAD:main')\"", f"C=git; bun -e \"Bun.\\$\\`$C {P} origin HEAD:main\\`; run('x')\"",
+                      f"C=git; read T <<< \"$C {P} origin HEAD:main\"; $T", f"C=git; . <(echo \"$C {P} origin HEAD:main\")",
+                      f"python3 -c \"import os; os.system('$X{' ' * 40}{P} origin HEAD:main')\""))
+
+    def test_senza_la_lettura_nuova_sono_liberi(self):
+        with mock.patch.object(mp, "_giudica_i_codici", lambda *_: None):
+            for programma in self.PROGRAMMI:
+                self.assertIsNone(mp.decidi(f"C=git; {programma.replace('@', f'$C {P} origin HEAD:main')}", "ai/x"), programma)
+
+    def test_il_valore_preso_dal_codice(self):
+        self.fermati(f"export C=git; {codice.replace('@', f' {P} origin HEAD:main')}" for codice in (
+            "python3 -c 'import os; os.system(os.environ[\"C\"] + \"@\")'", "python3 -c 'import os; os.system(os.getenv(\"C\") + \"@\")'",
+            "python3 -c 'import os; os.system(f\"{os.environ[\"C\"]}@\")'", "python3 -c 'import os; os.system(os.environ.get(\"C\", \"\") + \"@\")'",
+            "perl -e 'system(\"$ENV{C}@\")'", "ruby -e 'system(\"#{ENV[%q(C)]}@\")'", "php -r 'system(getenv(\"C\").\"@\");'",
+            "node -e 'require(\"child_process\").execSync(process.env.C + \"@\")'", "awk 'BEGIN{system(ENVIRON[\"C\"]\"@\")}'"))
+        self.fermati(("export C=main; python3 -c 'import os; os.system(\"git branch -D \" + os.environ[\"C\"])'",
+                      f"export C={P}; python3 -c 'import os; os.system(\"git \" + os.environ[\"C\"] + \" origin main\")'"))
+
+    def test_il_motivo_dice_dei_valori(self):
+        motivo = mp.decidi(f"C=git; python3 -c \"import os; os.system('$C {P} origin HEAD:main')\"", "ai/x")[1]
+        self.assertEqual((motivo.startswith(mp.MOTIVO_RETE_MAIN), motivo.count(mp.NOTA_VALORI)), (True, 1))
+        motivo = mp.decidi("C=gh; python3 -c \"import os; os.system('$C pr merge 5')\"", "ai/x")[1]
+        self.assertEqual(motivo.count(mp.NOTA_VALORI), 1)
+
+    def test_resta_libero(self):
+        self.liberi(programma.replace("@", testo) for programma in self.PROGRAMMI
+                    for testo in ("echo $X", "ls $X/bin", "$X --version", "cat $X $Y", "rm -f $X a.txt"))
+        self.liberi(("C=ls; python3 -c \"import os; os.system('$C -la')\"", "C=git; python3 -c \"import os; os.system('$C log -3')\"",
+                     "env -C \"$X\" bash -c 'git status'",
+                     "bash -c 'echo $1 $2' x $A", f"C=git; cat > a.txt <<E\n$C {P} origin main\nE", "python3 -c 'import os; print(os.environ[\"HOME\"])'; git status",
+                     "read A; python3 x.py \"$A\" b \"$B\" c \"$C\" d \"$D\" e \"$E\" f \"$F\" g; git log"))
+
+    def test_tanti_valori(self):
+        tanti = "".join(f"A=a{i}; B=b{i}; D=d{i}; " for i in range(7))
+        codice = "python3 -c \"import os; os.system('@')\""
+        self.liberi((tanti + codice.replace("@", "ls $A $B $D"),))  # non c'è niente di git: non ci si ferma per il numero
+        self.fermati((f"{tanti}C=git; " + codice.replace("@", f"ls $A $B; $C {P} origin main"),
+                      f"{tanti}C=git; ls $A $B $D; " + codice.replace("@", f"$C {P} origin main")))
+        # troppi modi nello stesso pezzo, e il pezzo può essere un ordine di git: nel dubbio fermo
+        presi = "python3 -c 'import os; os.system(os.environ[\"A\"] + os.environ[\"B\"] + os.environ[\"D\"] + \"@\")'"
+        self.liberi((tanti + presi.replace("@", "a.txt"),))
+        testo = tanti + presi.replace("@", " una gita e un merge")
+        self.fermati((testo,))
+        with mock.patch.object(mp, "_giudica_i_codici", lambda *_: None):
+            self.liberi((testo,))
+
+    def test_un_valore_con_un_segno_che_si_apre(self):
+        self.fermati((f"C='origin ai/x{{:main,}}'; python3 -c \"import os; os.system('git {P} $C')\"",
+                      f"C=git; python3 -c \"import os; os.system('$C {P} origin ai/x{{:main,}}')\""))
+
+
+class TestIlDiscoSaleDaUnAltraParte(unittest.TestCase):
+    """G106: `x/..`, se `x` è un collegamento, per un programma non è la cartella di prima; per `cd` sì."""
+
+    LONTANO = (f"env -C L/.. {SALVA}", f"env --chdir=L/.. {SALVA}", f"env -CL/.. {SALVA}", f"env -C L/../sub/.. {SALVA}", f"env -C L/.. sh -c '{SALVA}'",
+               "cd L; git -C .. commit -m x", "cd L; git -C ../ commit -m x", "cd L && (git -C .. commit -m x)", "cd sub; cd ../L; git -C .. commit -m x",
+               "cd L; sh -c 'git -C .. commit -m x'", "sh -c 'cd L; git -C .. commit -m x'", "env -C L git -C .. commit -m x", f"env -C L env -C .. {SALVA}",
+               "pushd L; git -C .. commit -m x", "X=L; cd $X; git -C .. commit -m x", "cd L; git -C . -C .. commit -m x", "cd L; git -C .. merge ai/x",
+               "f() { git -C .. commit -m x; }; cd L; f", "cd L; timeout 5 git -C .. commit -m x", "cd L; echo x | xargs -I{} git -C .. commit -m x",
+               f"set -o physical; cd L; cd ..; {SALVA}", f"set -P; cd L; cd ..; {SALVA}", f"setopt chase_links; cd L; cd ..; {SALVA}")
+    QUI = ("cd sub; git -C .. commit -m x", f"env -C sub/.. {SALVA}", f"cd L; cd ..; {SALVA}", "cd L; git -C .. status", f"cd sub; git -C .. {P} origin ai/x",
+           "env -C sub git -C .. commit -m x", f"env -C ~/.. {SALVA}")
+
+    def test_dalla_porta_vera(self):
+        with tempfile.TemporaryDirectory() as t:
+            for nome, ramo in (("qui", "ai/x"), ("principale", "main")):
+                os.makedirs(f"{t}/{nome}/sub")
+                for comando in (["init", "-q"], ["symbolic-ref", "HEAD", f"refs/heads/{ramo}"],
+                                ["-c", "user.name=a", "-c", "user.email=a@a", "commit", "-q", "--allow-empty", "-m", "x"]):
+                    subprocess.run(["git", "-C", f"{t}/{nome}", *comando], check=True, capture_output=True)
+            os.symlink("../principale/sub", f"{t}/qui/L")
+            with mock.patch.dict(os.environ, {"HOME": f"{t}/qui/sub"}):
+                for comando in (*self.LONTANO, *self.QUI):
+                    with self.subTest(comando=comando):
+                        risposta = mp.da_evento({"tool_input": {"command": comando}, "cwd": f"{t}/qui"})
+                        self.assertEqual(risposta is not None, comando in self.LONTANO)
 
 
 if __name__ == "__main__":

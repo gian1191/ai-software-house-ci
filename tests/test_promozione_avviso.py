@@ -3,10 +3,87 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tools import notifica_mac, promozione_avviso
+from tools import notifica_esito, notifica_mac, promozione_avviso, sonar_segnalazioni, telegram_testi
 
 OK = "promosso in main: 14cd18b3aa (30 files changed)"
 NO = "promozione NON fatta, main resta com'è: CI rossa su 12 prove"
+
+
+class MainFermoPerSonarTest(unittest.TestCase):
+    """O30: per un blocco di Sonar arriva un avviso solo, «main fermo per Sonar», anche se il giro lo rivede cento volte."""
+
+    ROSSO = ("sviluppo porta 5 segnalazioni nuove e 0 punti di sicurezza da rivedere su Sonar: correggili "
+             "(tools/x.py:1 python:S8786)")
+    ATTESA = "i controlli sul repo copia pubblico non sono ancora finiti (CI della copia IN CORSO): riprova tra poco"
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.radice = Path(self.dir.name)
+        self.addCleanup(self.dir.cleanup)
+        self.inviati = []
+
+    def esegui(self, comando, **opzioni):
+        self.inviati.append(notifica_mac.titolo_e_testo(comando))
+
+    def giro(self, motivo):
+        """Un giro di promozione ferma, nell'ordine vero: prima la lettura di Sonar, poi l'avviso della promozione."""
+        sonar_segnalazioni.dopo_lettura(motivo, self.radice,
+                                        lambda titolo, testo: notifica_esito.manda(titolo, testo, self.esegui))
+        promozione_avviso.manda(f"promozione NON fatta, main resta com'è: {motivo}", [], self.radice, self.esegui,
+                                radice=self.radice)
+
+    def test_un_avviso_solo_per_blocco(self):
+        self.giro(self.ROSSO)
+        (titolo, testo), = self.inviati
+        self.assertIn("main fermo per Sonar", titolo)
+        self.assertTrue(titolo.startswith("NON pubblicato"))
+        self.giro(self.ROSSO)
+        self.giro(self.ROSSO.replace("5 segnalazioni", "3 segnalazioni").replace("x.py", "y.py"))
+        self.assertEqual(len(self.inviati), 1)
+
+    def test_le_attese_in_mezzo_non_fanno_ripetere(self):
+        for motivo in (self.ROSSO, self.ATTESA, None, self.ROSSO, self.ATTESA, self.ROSSO):
+            if motivo == self.ATTESA:
+                promozione_avviso.manda(f"promozione NON fatta, main resta com'è: {motivo}", [], self.radice,
+                                        self.esegui, radice=self.radice)
+            elif motivo:
+                self.giro(motivo)
+        titoli = [titolo for titolo, _ in self.inviati]
+        self.assertEqual(sum("fermo per Sonar" in t for t in titoli), 1, titoli)
+        self.assertEqual(sum(t.startswith("In attesa") for t in titoli), 1, titoli)
+
+    def test_blocco_nuovo_dopo_lo_sblocco_si_ridice(self):
+        self.giro(self.ROSSO)
+        sonar_segnalazioni.dopo_lettura(None, self.radice)
+        self.giro(self.ROSSO)  # stesso testo di prima, ma è un blocco nuovo
+        self.assertEqual(len(self.inviati), 2)
+
+    def test_anche_righe_scoperte_e_copertura_bassa_dicono_main_fermo_una_volta(self):
+        casi = (("sviluppo ha 61 righe nuove scoperte da nessuna prova: a.py:1. Aggiungi le prove, poi si promuove",
+                 "sviluppo ha 3 righe nuove scoperte da nessuna prova: b.py:9. Aggiungi le prove, poi si promuove"),
+                ("la copertura di sviluppo (99.10%) è più bassa di quella di main (100.00%): aggiungi i test mancanti",
+                 "la copertura di sviluppo (98.00%) è più bassa di quella di main (99.00%): aggiungi i test mancanti"))
+        for primo, dopo in casi:
+            with self.subTest(primo=primo):
+                self.inviati.clear()
+                self.giro(primo)
+                promozione_avviso.manda(f"promozione NON fatta, main resta com'è: {self.ATTESA}", [], self.radice,
+                                        self.esegui, radice=self.radice)
+                self.giro(dopo)
+                titoli = [titolo for titolo, _ in self.inviati]
+                self.assertEqual(sum("main fermo per Sonar" in t for t in titoli), 1, titoli)
+                self.assertEqual(len(titoli), 2, titoli)
+                promozione_avviso.manda("promosso in main: 14cd18b3aa", [], self.radice, self.esegui, radice=self.radice)
+                self.inviati.clear()
+                self.giro(dopo)  # dopo una pubblicazione riuscita è un blocco nuovo
+                self.assertEqual(len(self.inviati), 1)
+                promozione_avviso.manda("promosso in main: 14cd18b3aa", [], self.radice, self.esegui, radice=self.radice)
+
+    def test_se_nessuno_ha_scritto_il_blocco_avvisa_la_promozione(self):
+        promozione_avviso.manda(f"promozione NON fatta, main resta com'è: {self.ROSSO}", [], self.radice,
+                                self.esegui, radice=self.radice)
+        (titolo, _), = self.inviati
+        self.assertIn("main fermo per Sonar", titolo)
 
 
 class PromozioneAvvisoTest(unittest.TestCase):
