@@ -51,6 +51,27 @@ class VerificaMirataTest(unittest.TestCase):
         self.assertIsNone(esito)
         self.assertEqual(comando[-2:], ["unittest", "tests.test_a"])
 
+    def test_la_pubblicazione_prova_in_primo_piano_ma_sempre_dalla_fila(self):
+        """C114: sui processori lenti del Mac le stesse prove duravano il triplo."""
+        _, comando = self.prova("tools/a.py\n", Scelta(moduli=["test_a", "test_b"]))
+        self.assertEqual(comando[1:], ["-m", "tools.load_guard", "run", "suite", "primo-piano", "--", comando[0],
+                                       "-m", "unittest", "tests.test_a", "tests.test_b"])
+
+    def test_chi_prova_senza_pubblicare_resta_in_secondo_piano(self):
+        with mock.patch.object(promozione_verifica, "verifica", return_value=None) as verifica:
+            self.assertIsNone(promozione_verifica.come_la_pubblicazione(albero="albero"))
+        self.assertIs(verifica.call_args.kwargs["primo_piano"], False)
+
+    def test_in_secondo_piano_il_comando_e_quello_di_sempre(self):
+        lanciati = []
+
+        def esegui(cmd, *a, **k):
+            lanciati.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        with mock.patch.object(promozione_verifica.Path, "is_dir", return_value=True):
+            self.assertIsNone(promozione_verifica.verifica("albero", None, esegui, mirati=False, primo_piano=False))
+        self.assertEqual(lanciati[-1][2:6], ["tools.load_guard", "run", "suite", "--"])
+
     def test_python_senza_prove_ferma_senza_lanciare_niente(self):
         esito, comando = self.prova("tools/a.py\n", Scelta(bloccanti=["tools/a.py"]))
         self.assertIn("tools/a.py", esito)
