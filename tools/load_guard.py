@@ -13,6 +13,8 @@ libera il suo posto da solo: niente lock orfani da ripulire. Prima di partire co
 
 Da riga di comando, per lanciare una cosa pesante in coda:
     python -m tools.load_guard run suite -- .venv/bin/python -m unittest discover -s tests
+Con `primo-piano` prima di «--» il Mac non tiene il lavoro in secondo piano: resta `nice`, e restano la coda, i controlli
+e il limite di tempo. Vale solo per il tipo «suite» e lo usano solo le prove della pubblicazione (C114).
 
 I posti sono uno solo per tutto il computer, anche fra copie diverse del progetto: stanno nella cartella
 ~/.ai-software-house/coda (S19c). Se lì non si scrive, ogni copia torna a usare la sua runs/.load-guard e lo dice.
@@ -50,6 +52,7 @@ MAX_WAIT = 3 * 3600  # dopo tanta attesa non si parte comunque: arriva un avviso
 MEMINFO = "/proc/meminfo"  # dove Linux dice quanta memoria resta
 TASKPOLICY = "/usr/sbin/taskpolicy"  # sul Mac mette un lavoro in secondo piano
 ARGOMENTO = r"^[\w ./:=@,+%-]{1,4000}$"  # l'unico tipo di argomento che la coda accetta
+PRIMO_PIANO = "primo-piano"  # le prove di main: sui processori lenti del Mac duravano il triplo (C114, misurato il 31/12)
 DISCO_PIENO = "poco spazio su disco"  # inizio del motivo quando il guaio è il disco: aspettare non serve
 
 
@@ -177,12 +180,14 @@ def _secondo_piano_permesso(programma: str) -> bool:
     return permesso
 
 
-def niced_argv(argv: list[str], kind: str = "pesante") -> list[str]:
-    """Il comando con priorità bassa: su macOS anche taskpolicy -b (CPU e disco in secondo piano), se è permesso."""
+def niced_argv(argv: list[str], kind: str = "pesante", primo_piano: bool = False) -> list[str]:
+    """Il comando con priorità bassa: su macOS anche taskpolicy -b (CPU e disco in secondo piano), se è permesso.
+
+    Con `primo_piano` resta solo `nice`."""
     if _off():
         return list(argv)
     prefix = ["nice", "-n", str(NICE.get(kind, 10))]
-    if sys.platform == "darwin" and Path(TASKPOLICY).exists() and _secondo_piano_permesso(TASKPOLICY):
+    if not primo_piano and sys.platform == "darwin" and Path(TASKPOLICY).exists() and _secondo_piano_permesso(TASKPOLICY):
         prefix = [TASKPOLICY, "-b", *prefix]
     return [*prefix, *argv]
 
@@ -301,6 +306,7 @@ def slot(kind: str, say: Optional[Callable[[str], None]] = None, label: str = ""
 def main(argv: list[str]) -> int:
     if len(argv) >= 4 and argv[0] == "run" and "--" in argv:
         kind, cmd = argv[1], argv[argv.index("--") + 1:]
+        primo_piano = kind == "suite" and argv[2] == PRIMO_PIANO
         if kind not in LIMITS or not cmd or cmd[0].startswith("-") or shutil.which(cmd[0]) is None:
             print("Uso: load_guard run <tipo> -- <comando>: tipo o comando non validi", flush=True)
             return 2
@@ -312,7 +318,7 @@ def main(argv: list[str]) -> int:
                     print("Uso: load_guard run <tipo> -- <comando>: argomento non valido", flush=True)
                     return 2
                 command.append(arg)
-            return limite_tempo.esegui_con_limite(niced_argv(command, kind), secondi_massimi(kind),
+            return limite_tempo.esegui_con_limite(niced_argv(command, kind, primo_piano), secondi_massimi(kind),
                                                   env={**os.environ, "LOAD_GUARD_OFF": "1"})
     print(__doc__)
     return 2

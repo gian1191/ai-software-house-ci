@@ -104,12 +104,12 @@ class SecondoPianoVietato(UnaCodaPropria):
         finto.chmod(0o755)
         return str(finto)
 
-    def lancia(self, testo: str) -> "tuple[subprocess.CompletedProcess, list[str]]":
+    def lancia(self, testo: str, *parole: str, tipo: str = "suite") -> "tuple[subprocess.CompletedProcess, list[str]]":
         """Un lavoro vero dalla fila; restituisce com'è finito e le chiamate arrivate al `taskpolicy` finto."""
         lavoro = self.tmp / "lavoro.sh"
         lavoro.write_text(LAVORO, encoding="utf-8")
         self.comando = f"{shutil.which('sh')} {lavoro} {self.tmp / 'partenze'}"
-        esito = subprocess.run([sys.executable, "-c", COME_SUL_MAC, self.taskpolicy(testo), "run", "suite", "--",
+        esito = subprocess.run([sys.executable, "-c", COME_SUL_MAC, self.taskpolicy(testo), "run", tipo, *parole, "--",
                                 *self.comando.split(" ")], cwd=RADICE, capture_output=True, text=True, timeout=60)
         chiamate = self.tmp / "chiamate"
         return esito, chiamate.read_text(encoding="utf-8").splitlines() if chiamate.exists() else []
@@ -130,6 +130,19 @@ class SecondoPianoVietato(UnaCodaPropria):
         self.finito_una_volta_sola(esito)
         self.assertNotIn(AVVISO, esito.stderr)
         self.assertEqual(chiamate, ["-b /usr/bin/true", f"-b nice -n 10 {self.comando}"])
+
+    def test_in_primo_piano_resta_solo_la_priorita_di_nice(self):
+        """C114: le prove della pubblicazione non chiedono mai il secondo piano, il resto della fila è uguale."""
+        esito, chiamate = self.lancia(ACCETTA, load_guard.PRIMO_PIANO)
+        self.finito_una_volta_sola(esito)
+        self.assertEqual(chiamate, [])
+        with mock.patch.dict(os.environ, {"LOAD_GUARD_OFF": "0"}):
+            self.assertEqual(load_guard.niced_argv(["ls"], "suite", primo_piano=True), ["nice", "-n", "10", "ls"])
+
+    def test_gli_altri_lavori_pesanti_restano_in_secondo_piano_anche_se_lo_chiedono(self):
+        esito, chiamate = self.lancia(ACCETTA, load_guard.PRIMO_PIANO, tipo="pesante")
+        self.finito_una_volta_sola(esito)
+        self.assertEqual(chiamate, ["-b /usr/bin/true", f"-b nice -n 15 {self.comando}"])
 
     def argv(self, programma: str) -> "tuple[list[list[str]], str]":
         """Due comandi preparati di fila, come sul Mac, e quello che si legge nel canale degli errori."""
