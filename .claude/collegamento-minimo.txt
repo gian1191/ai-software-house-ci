@@ -1208,3 +1208,12 @@ docs/guida/promozione-pubblica.md
 tools/render_check.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/02-come-si-usa.md
+# 31/12/2026 · sessione L517, ordine O37 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+tools/unisci_pronte.py
+tools/guardia_unisci.py
+docs/architettura/avvio-servizi.md
+docs/architettura/controlli-pubblici.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/portiere-copia-pubblica.md
