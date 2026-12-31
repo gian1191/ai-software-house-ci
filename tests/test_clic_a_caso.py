@@ -24,17 +24,6 @@ PULSANTE = """<!DOCTYPE html><html><head><meta name="viewport" content="width=de
 <select><option>uno</option><option>due</option></select><input type="checkbox"></body></html>"""
 
 
-def vera():
-    """Il browser vero di Playwright, se c'è (nella copia pubblica non è installato)."""
-    try:
-        from playwright.sync_api import sync_playwright
-        with sync_playwright() as p:
-            rc.apri_browser(p).close()
-        return True
-    except Exception:  # noqa: BLE001 - senza browser le prove vere si saltano
-        return False
-
-
 class Finto:
     """Un browser finto: gira ovunque e fa da pagina, contesto e browser insieme."""
 
@@ -480,7 +469,7 @@ class Esterno(BaseHTTPRequestHandler):
         pass
 
 
-@unittest.skipUnless(vera(), "manca il browser di Playwright")
+@unittest.skipUnless(rc.c_e_un_browser(), rc.MANCA_BROWSER)
 class ConBrowserVero(unittest.TestCase):
     def prova_pagina(self, azione, **k):
         with tempfile.TemporaryDirectory() as d:

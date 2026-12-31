@@ -1111,3 +1111,25 @@ docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md
 # 30/12/2026 · sessione L264, ordine C97 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/sentinella_sviluppo.py
+# 30/12/2026 · sessione L454, ordine O19 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/render_check.py
+tools/pronto_per.py
+requirements.txt
+requirements-ci.txt
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/guida/02-come-si-usa.md
+# 30/12/2026 · sessione L41, ordine O04c · Titolare il 30/12 alle 21:59, sulla scheda per il guardiano dell'ufficio: «Sì, anche per chi riaccende»
+# tools/hooks/server_ufficio.py · permesso chiuso il 30/12/2026: lavoro finito (sessione L41, ordine O04c); riaperto e richiuso lo stesso giorno per la correzione del controllore
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+# 30/12/2026 · sessione L526, ordine S37 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/pubblico_giro.py
+# docs/architettura/05-qualita-e-rilascio.md
+# docs/guida/portiere-copia-pubblica.md
+# 30/12/2026 · sessione L194, ordini B90 e B91 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/sessioni_superate.py
+tools/sessioni_superate_giro.py
+tools/pulizia_rami_inutili.py
+tools/sessione_attiva.py
+docs/architettura/03-moduli-tools.md
+docs/guida/03-cosa-contiene.md

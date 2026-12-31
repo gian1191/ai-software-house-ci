@@ -83,7 +83,8 @@ giri di fila l'errore è sempre lo stesso.
 
 - Fino al quinto giro uguale la sentinella aspetta, come prima.
 - Al sesto giro uguale ti arriva «Sviluppo non promuovibile: il portiere è fermo da 6 giri», con l'errore.
-  Ti arriva una volta sola per quell'errore.
+  Ti arriva una volta sola per quell'errore, anche quando il pezzo di errore che il portiere si segna finisce
+  con uno spazio.
 - Un errore diverso, o un giro che va in fondo, fa ripartire il conto da zero.
 - Ogni programma che usa il portiere (il giro di `main`, la sentinella, i controlli di un lavoro, la promozione)
   ha il suo conto: un giro che va bene per uno non azzera il conto di un altro.

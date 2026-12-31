@@ -68,10 +68,14 @@ class SessioniSuperate(unittest.TestCase):
 
             def esegui(args, **kw):
                 comandi.append(args[:3])
-                return mock.Mock(returncode=0, stdout='[{"number": 3}]')
+                return mock.Mock(returncode=0, stdout='[{"number": 3}]' if args[0] == "gh" else "")
+            aperto = mock.patch.object(giro, "_cartella_da_tenere", return_value=False)
+            aperto.start()
+            self.addCleanup(aperto.stop)
             self.assertTrue(giro._pulisci(voce, Path(tmp), esegui))
             self.assertIn(["git", "worktree", "remove"], comandi)
-            rifiuta = mock.Mock(side_effect=[mock.Mock(returncode=0, stdout='[{"number": 3}]'), mock.Mock(returncode=1)])
+            vuoto = mock.Mock(returncode=0, stdout="")
+            rifiuta = mock.Mock(side_effect=[mock.Mock(returncode=0, stdout='[{"number": 3}]'), vuoto, vuoto, mock.Mock(returncode=1)])
             self.assertFalse(giro._pulisci(voce, Path(tmp), rifiuta))
 
 
