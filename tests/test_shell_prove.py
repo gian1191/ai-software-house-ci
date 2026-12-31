@@ -159,8 +159,7 @@ class TestInstallatori(unittest.TestCase):
         esito = a.lancia(script)
         self.assertEqual(esito.returncode, 1)
         self.assertIn("Manca", esito.stdout)
-        destino = a.home / "Ai-Software-House" / "tools"
-        destino.mkdir(parents=True)
+        destino = script.parent  # la casa è quella in cui sta lo script, ovunque sia (O04d)
         (destino / "unioni_automatiche.sh").write_text("#!/bin/bash\n", encoding="utf-8")
         esito = a.lancia(script)
         self.assertEqual(esito.returncode, 0, esito.stderr)
@@ -260,7 +259,7 @@ class TestRamiLocaliPubblica(unittest.TestCase):
 class TestUnioniAutomatiche(unittest.TestCase):
     def _giro(self, a, *, stop=None, eta_stop=0, tentativi="", lock=False, land="LIBERO:ok", casa=False, gh_auth=0, p211="CLOSED",
               rev211=0, aperte=0, allinea_stato=None, pr_stato=None, rami=True, extra=None):
-        radice = a.home / "Ai-Software-House"
+        radice = a.dir / "repo"  # la casa è quella in cui sta la copia dello script
         d = radice / "runs" / "cotti-ordini"
         d.mkdir(parents=True)
         (radice / ".venv" / "bin").mkdir(parents=True)

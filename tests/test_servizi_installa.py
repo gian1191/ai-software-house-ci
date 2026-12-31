@@ -4,6 +4,7 @@
 Lo script gira in un progetto finto, con il foglio vero dei servizi e uno sportello (tools/sistema.py) finto che
 risponde il gestore che serve alla prova. Così non serve nessun interruttore di prova nel codice vero.
 """
+import shutil
 import sys
 import unittest
 
@@ -36,6 +37,7 @@ class Progetto(Ambiente):
         self.copia("tools/servizi_elenco.py")
         self.copia("tools/percorso_sicuro.py")
         self.casa = self.script.parent.parent
+        self.venv()
         (self.casa / "tools" / "__init__.py").write_text("", encoding="utf-8")
         self.sportello = self.casa / "tools" / "sistema.py"
         self.sportello.write_text(SPORTELLO.format(gestore=gestore), encoding="utf-8")
@@ -45,6 +47,14 @@ class Progetto(Ambiente):
         # ROTTO=parola: il comando finto che la riceve fallisce
         for nome in ("launchctl", "systemctl", "loginctl"):
             self.finto(nome, 'if [ -n "$ROTTO" ] && [[ "$*" == *$ROTTO* ]]; then exit 3; fi')
+
+    def venv(self) -> None:
+        """La cartella .venv della casa finta, con un python che passa la chiamata a quello vero."""
+        python = self.casa / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text(f'#!/bin/bash\necho "venv $*" >> "{self.chiamate}"\nexec "{sys.executable}" "$@"\n',
+                          encoding="utf-8")
+        python.chmod(0o755)
 
     def fai(self, *argomenti: str, rotto: str = ""):
         return self.lancia(self.script, *argomenti, extra={"ROTTO": rotto})
@@ -118,7 +128,8 @@ class SuLinux(unittest.TestCase):
         self.assertEqual(esito.returncode, 0, esito.stderr)
         self.assertIn("loginctl enable-linger utente", esito.stderr)
         self.assertIn("a mano", esito.stderr)
-        self.assertIn("Fatto", esito.stdout)
+        self.assertNotIn("Fatto", esito.stdout)  # O06b
+        self.assertIn("Servizi accesi, ma", esito.stdout)
 
     def test_un_servizio_che_non_si_accende(self):
         esito = self.a.fai("installa", rotto="office")
@@ -219,6 +230,48 @@ class SoloIlClone(unittest.TestCase):
         self.assertIn("[clone | giri | giri-mac | prove | checklist | sessioni]", esito.stderr)
 
 
+class NienteFattoSeNonEVero(unittest.TestCase):
+    """O06b: senza .venv, o dopo un comando fallito, non si scrive «Fatto» né «Servizi tolti»."""
+
+    def test_installa_senza_venv(self):
+        for gestore in ("launchd", "systemd"):
+            with self.subTest(gestore):
+                a = Progetto(self, gestore)
+                shutil.rmtree(a.casa / ".venv")
+                esito = a.fai("installa")
+                self.assertEqual(esito.returncode, 1)
+                self.assertNotIn("Fatto", esito.stdout)
+                self.assertIn(".venv", esito.stderr)
+
+    def test_installa_dopo_un_comando_fallito(self):
+        for gestore, rotto in (("launchd", "pulizia.plist"), ("systemd", "office"), ("systemd", "daemon-reload")):
+            with self.subTest(gestore=gestore, rotto=rotto):
+                esito = Progetto(self, gestore).fai("installa", rotto=rotto)
+                self.assertEqual(esito.returncode, 1)
+                self.assertNotIn("Fatto", esito.stdout)
+                self.assertIn("Non tutto è andato a buon fine", esito.stderr)
+
+    def test_togli_dopo_un_comando_fallito(self):
+        for gestore, rotto in (("launchd", "unioni"), ("systemd", "disable"), ("systemd", "daemon-reload")):
+            with self.subTest(gestore=gestore, rotto=rotto):
+                a = Progetto(self, gestore)
+                a.fai("installa")
+                if gestore == "launchd":
+                    # un servizio già spento non è un errore: lo è quello che resta acceso
+                    a.finto("launchctl", 'if [[ "$*" == *$ROTTO* && "$1" == bootout ]]; then exit 3; fi')
+                esito = a.fai("togli", rotto=rotto)
+                self.assertEqual(esito.returncode, 1)
+                self.assertNotIn("Servizi tolti", esito.stdout)
+                self.assertIn(rotto if rotto != "disable" else "office", esito.stderr)
+
+    def test_togli_un_servizio_gia_spento_non_e_un_errore(self):
+        a = Progetto(self, "launchd")
+        a.finto("launchctl", 'exit 3')  # non era acceso: «bootout» e «print» rispondono no
+        esito = a.fai("togli")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertIn("Servizi tolti.", esito.stdout)
+
+
 class QualeCasaEQuandoSiFerma(unittest.TestCase):
     def test_da_una_cartella_di_lavoro_installa_la_casa_vera(self):
         a = Progetto(self, "systemd")
@@ -229,11 +282,6 @@ class QualeCasaEQuandoSiFerma(unittest.TestCase):
 
     def test_usa_il_python_della_casa_se_c_e(self):
         a = Progetto(self, "systemd")
-        venv = a.casa / ".venv" / "bin"
-        venv.mkdir(parents=True)
-        (venv / "python").write_text(f'#!/bin/bash\necho "venv $*" >> "{a.chiamate}"\nexec "{sys.executable}" "$@"\n',
-                                     encoding="utf-8")
-        (venv / "python").chmod(0o755)
         self.assertEqual(a.fai("stato").returncode, 0)
         self.assertEqual(a.di("python3"), [])
         self.assertTrue(a.di("venv"))

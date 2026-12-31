@@ -19,3 +19,16 @@ Prima il Mac aspettava che GitHub finisse, e solo dopo faceva le sue prove. Ora 
 Se GitHub ha già detto rosso, il Mac non parte. Se il Mac trova un errore, `main` resta com'è. Se cambia anche un solo file, le prove si rifanno.
 
 Il Mac tiene a mente il suo verde solo finché quel giro è acceso. Non lo scrive da nessuna parte, così nessuno può scriverne uno finto. Da te: niente.
+
+Se il Mac finisce prima, aspetta GitHub fino a 30 minuti. Prima aspettava solo 10 minuti, e a volte rifaceva tutto da capo per un minuto di ritardo. Se GitHub dice rosso, smette subito di aspettare.
+
+## Meno attese prima di `main`
+
+- **Si parte subito.** Prima la casa faceva un giro a vuoto di circa 11 minuti a ogni pubblicazione. Ora, con i controlli su GitHub accesi, parte nello stesso giro.
+- **Un errore uguale non si rifà all'infinito.** Se una prova cade, al giro dopo la casa riprova prima solo quella. Se adesso passa, rifà tutte le prove. Se cade ancora, si ferma e te lo dice. Riparte da sola quando il codice cambia.
+
+Se pensi che l'errore fosse un caso, puoi riprovare tu. Incolla nel Terminale del Mac:
+
+`cd ~/Ai-Software-House && .venv/bin/python -m tools.promuovi --pubblica`
+
+Rifà tutte le prove e tutti i controlli. In `main` si entra solo se è tutto verde.
