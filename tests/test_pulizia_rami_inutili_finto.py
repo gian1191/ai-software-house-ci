@@ -90,8 +90,9 @@ class PassoFintoTest(unittest.TestCase):
         base = {("git", "rev-parse", "--verify", "origin/main"): esito(0, "abc"),
                 ("git", "rev-parse", "--show-toplevel"): esito(0, "/altrove\n"),
                 ("git", "rev-parse", "--path-format=absolute"): esito(0, "/altrove/.git\n"),
+                ("git", "rev-parse", "--verify", "-q"): esito(0, "c0c0c0c0c0\n"),  # punta del ramo, e copia già uguale
                 ("gh",): esito(0, "[]")}
-        e = finto({**base, **risposte})
+        e = finto(dict(sorted({**base, **risposte}.items(), key=lambda v: -len(v[0]))))  # prima le più precise
         with mock.patch.object(pri.locali, "_worktree_per_ramo", return_value=kw.pop("worktree", {})), \
                 mock.patch.object(pri.locali, "_sessione_viva", return_value=kw.pop("viva", False)), \
                 mock.patch.object(pri, "ordini_in_fila", return_value=""):
@@ -121,17 +122,25 @@ class PassoFintoTest(unittest.TestCase):
         self.assertIn("lavoro recente", righe[0])
 
     def test_ramo_superato_fa_la_copia_di_sicurezza(self):
-        pr = {("git", "for-each-ref"): esito(0, f"ai/x {self.VECCHIO}")}
+        pr = {("git", "for-each-ref"): esito(0, f"ai/x {self.VECCHIO}"),
+              ("git", "rev-parse", "--verify", "-q", "refs/tags/archivio/ai/x^{commit}"): esito(1)}
         with mock.patch.object(pri.ramo_superato, "ramo_superato", return_value="il lavoro è superato (superato)"):
             righe, e = self.passo(pr)
-        self.assertIn(["git", "tag", "-f", "archivio/ai/x", "ai/x"], [c[:5] for c in e.chiamate])
+        self.assertIn(["git", "tag", "archivio/ai/x", "c0c0c0c0c0"], [c[:4] for c in e.chiamate])
         self.assertTrue(any("Cancellato il ramo locale ai/x" in r for r in righe))
 
     def test_copia_di_sicurezza_fallita_lascia_il_ramo(self):
-        risposte = {("git", "for-each-ref"): esito(0, f"ai/x {self.VECCHIO}"), ("git", "tag"): esito(1)}
+        risposte = {("git", "for-each-ref"): esito(0, f"ai/x {self.VECCHIO}"), ("git", "tag"): esito(1),
+                    ("git", "rev-parse", "--verify", "-q", "refs/tags/archivio/ai/x^{commit}"): esito(1)}
         with mock.patch.object(pri.ramo_superato, "ramo_superato", return_value="superato (superato)"):
             righe, e = self.passo(risposte)
         self.assertEqual(righe, ["Lascio 1 rami (non riesco a fare la copia di sicurezza): ai/x"])
+        self.assertNotIn("branch", [c[1] for c in e.chiamate])
+
+    def test_punta_illeggibile_lascia_il_ramo(self):
+        risposte = {**self.unito(), ("git", "rev-parse", "--verify", "-q", "refs/heads/ai/pr-9"): esito(1)}
+        righe, e = self.passo(risposte)
+        self.assertEqual(righe, ["Lascio 1 rami (non riesco a fare la copia di sicurezza): ai/pr-9"])
         self.assertNotIn("branch", [c[1] for c in e.chiamate])
 
     def unito(self):

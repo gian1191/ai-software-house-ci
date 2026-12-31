@@ -9,8 +9,19 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from tools.ramo_base import file_interruttore
+
 MINUTI = 30  # la prova di partenza dura circa 9 minuti senza scrivere eventi
-RUNS = Path(__file__).resolve().parent.parent / "runs"
+
+
+def _runs_condivisa() -> Path:
+    """La `runs/` della cartella condivisa: è lì che scrivono le sessioni, anche se questo file sta in `work/<tema>`.
+    Se git non risponde, quella accanto a questo file."""
+    foglio = file_interruttore()
+    return foglio.parent if foglio else Path(__file__).resolve().parent.parent / "runs"
+
+
+RUNS = _runs_condivisa()
 
 
 def eventi_recenti(nome: str, runs: Path | None = None, minuti: int = MINUTI, adesso: float | None = None) -> bool:

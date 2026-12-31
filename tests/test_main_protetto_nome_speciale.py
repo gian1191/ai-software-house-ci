@@ -160,7 +160,9 @@ class TestPunto52IlProgrammaCheArrivaDaUnTesto(Base):
             return (nome,) if nome in ("git", "gh") else ()
 
         forme = self.forme()
-        with mock.patch.object(mp, "_programmi_possibili", solo_in_chiaro):
+        # (G80e: `${G:-git}` lo ferma da sola anche la lettura delle espansioni: spenta anche lei)
+        with (mock.patch.object(mp, "_programmi_possibili", solo_in_chiaro),
+              mock.patch.object(mp, "_con_le_espansioni", lambda *_: None)):
             liberi = [c for c in forme if mp.decidi(c, "ai/x") is None]
         self.assertIn(f"G=git; X=$(cat f); $G -C $X {INVIO}", liberi)
         self.assertIn(f"G=git; X=$(cat f); ${{G:-git}} -C $X {INVIO}", liberi)
