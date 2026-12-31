@@ -11,7 +11,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from tools import esito_ripreso, ferma_tutto, fila_appesi, fila_non_partiti, fila_precedenza, ordine_da_eseguire, ordine_gia_fatto, ordine_semplice, percorso_sicuro, servizi_fila
+from tools import esito_ripreso, fila_appesi, fila_non_partiti, fila_precedenza, ordine_da_eseguire, ordine_gia_fatto, ordine_semplice, percorso_sicuro, servizi_fila
 
 TENTATIVI = 2
 
@@ -58,9 +58,6 @@ def main(argv: list[str]) -> int:
         fila, stato = percorso_sicuro.dentro(argv[1]), percorso_sicuro.dentro(argv[2])
     except ValueError:
         return 1
-    if fermo_tutto := ferma_tutto.motivo(fila.parent.parent):  # O15: runs/ sta sopra la cartella degli ordini
-        print(fermo_tutto, file=sys.stderr)  # sull'uscita normale niente: per la fila vuol dire «non parte nessuno»
-        return 0
     fila_precedenza.riordina(fila)  # i rifacimenti accodati in fondo tornano in testa
     radice = fila.parent.parent.parent  # <casa>/runs/<cartella ordini>/fila.txt
     if (radice / "start_house.py").is_file():

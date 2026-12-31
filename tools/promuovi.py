@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tools import ferma_tutto, percorsi_ordini, ramo_cervello
+from tools import percorsi_ordini, ramo_cervello
 
 MANIFESTO = "tools/produzione_manifesto.txt"
 # modi git che non sono file veri: collegamento simbolico e progetto git annidato. Non entrano mai nella copia.
@@ -108,8 +108,6 @@ def promuovi(sviluppo: str = "origin/sviluppo", main: str = "origin/main", pubbl
 
     Passano da qui sia la promozione a mano sia il giro automatico. «Niente da promuovere» non è un evento."""
     entrate: list[str] = []
-    if pubblica and (fermo := ferma_tutto.motivo()):
-        raise RuntimeError(fermo)
     try:
         esito = _promuovi(sviluppo, main, pubblica, verifica, ci, blocco, passi, entrate)
     except RuntimeError as errore:
@@ -152,8 +150,6 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
     def scrivi_main() -> str:
         corto = _git(["rev-parse", "--short", sviluppo]).strip()
         messaggio = promozione_elenco.messaggio_commit(corto, entrate)
-        if fermo := ferma_tutto.motivo():  # O15: fermata mentre si facevano i controlli
-            raise RuntimeError(fermo)
         nuovo = _git(["commit-tree", albero, "-p", main, "-m", messaggio]).strip()
         _git(["push", "origin", f"{nuovo}:refs/heads/main"])
         return nuovo

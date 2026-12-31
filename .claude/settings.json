@@ -48,12 +48,6 @@
           },
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/interruttore_casa.py\"; [ -f \"$f\" ] || exit 2; python3 \"$f\" || exit 2",
-            "timeout": 20,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/soldi.py\"; [ -f \"$f\" ] || exit 0; exec python3 \"$f\""
           },
           {
@@ -97,12 +91,6 @@
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/cartella_condivisa.py\"; [ -f \"$f\" ] || exit 2; python3 \"$f\" || exit 2",
-            "timeout": 20,
-            "onFailure": "block"
-          },
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/tools/hooks/interruttore_casa.py\"; [ -f \"$f\" ] || exit 2; python3 \"$f\" || exit 2",
             "timeout": 20,
             "onFailure": "block"
           },

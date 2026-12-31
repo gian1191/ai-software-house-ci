@@ -28,7 +28,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
-from tools import ferma_tutto, freno_non_approvate, load_guard, percorso_gh
+from tools import freno_non_approvate, load_guard, percorso_gh
 from tools.controlli_pubblici import REPO_PRIVATO
 from tools.fila_prossimo import TENTATIVI
 from tools.hooks import nomi_ordine, ordine_valido, testi_italiano
@@ -40,7 +40,8 @@ from tools.semaforo_richiesta import Fermo, _api
 RUNS = Path(__file__).resolve().parents[1] / "runs"
 FILA, STATO_FILA = "fila-issue.txt", "fila-stato.txt"
 REGISTRO, DIARIO, LUCCHETTO = "porta-issue.json", "porta-issue.log", "porta-issue.lock"
-INTERRUTTORE = ferma_tutto.FILE  # O15: con la casa ferma la porta non fa partire niente
+# L'interruttore di emergenza (lo completa l'ordine O15): se il file c'è, la casa è accesa solo se dice «acceso».
+INTERRUTTORE = "ferma-tutto.txt"
 TETTO = 3  # issue in fila o in lavorazione nello stesso momento
 
 PER_LA_CASA, PER_CLAUDE = "per la casa", "per Claude"
@@ -136,7 +137,13 @@ def nome_ordine(numero: int) -> str:
 
 def blocco(runs: Path, adesso: datetime) -> str:
     """Perché adesso non può partire niente; vuoto se la casa può lavorare. Un file che non si legge vale «spento»."""
-    if ferma_tutto.ferma(runs):
+    interruttore = runs / INTERRUTTORE
+    try:
+        if interruttore.read_text(encoding="utf-8").strip().lower() != "acceso":
+            return CASA_SPENTA
+    except FileNotFoundError:
+        pass  # mai usato: la casa è accesa
+    except (OSError, ValueError):
         return CASA_SPENTA
     via_libera = freno_non_approvate.leggi_via_libera("\n".join(_righe(runs / freno_non_approvate.VIA_LIBERA)), adesso)
     return FRENO if freno_non_approvate.scattato(_righe(cartella_ordini(runs) / STATO_FILA), via_libera) else ""
