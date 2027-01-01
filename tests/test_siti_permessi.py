@@ -629,10 +629,34 @@ class Porta(Base):
         scritto = json.loads((self.cartella / "fermati.json").read_text(encoding="utf-8"))
         self.assertEqual([k[:13] for k in scritto], ["messaggi UDP "])
 
+    @unittest.skipUnless(sys.platform == "linux", "solo Linux risponde da tutti gli indirizzi 127.x; la porta gira lì")
+    def test_la_risposta_parte_dall_indirizzo_a_cui_e_arrivata_la_domanda(self):
+        """Come systemd-resolved: accetta la risposta solo da chi ha interrogato. Su Oracle questo aveva fermato tutto."""
+        async def prova():
+            giro = asyncio.get_running_loop()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as nomi, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as linea:
+                for presa, dove in ((nomi, ""), (linea, "127.0.0.1")):
+                    presa.setblocking(False)
+                    presa.bind((dove, 0))
+                giro.add_reader(nomi, sp._SportelloNomi(self.portiere(), nomi).leggi)
+                linea.connect(("127.0.0.2", nomi.getsockname()[1]))
+                linea.send(sp.scrivi_domanda(BUONO))
+                try:
+                    return await asyncio.wait_for(giro.sock_recv(linea, 600), 2)
+                finally:
+                    giro.remove_reader(nomi)
+
+        self.assertEqual(sp.leggi_indirizzi(asyncio.run(prova())), ["203.0.113.5"])
+
     def test_troppe_domande_insieme_si_buttano(self):
-        portiere = self.portiere()
+        portiere, presa = self.portiere(), mock.Mock()
+        presa.recvmsg.return_value = (b"", [], 0, None)
         portiere.lavori = set(range(1000))
-        sp._SportelloNomi(portiere).datagram_received(b"", None)
+        sportello = sp._SportelloNomi(portiere, presa)
+        sportello.leggi()
+        self.assertEqual(len(portiere.lavori), 1000)
+        presa.recvmsg.side_effect = BlockingIOError
+        sportello.leggi()
         self.assertEqual(len(portiere.lavori), 1000)
 
     def test_le_prese_le_da_solo_systemd(self):
