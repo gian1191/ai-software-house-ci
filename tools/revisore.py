@@ -23,6 +23,15 @@ def diff_del_ramo(radice: str, tema: str) -> tuple[str, str]:
     return r1.stdout.rstrip(), r2.stdout
 
 
+def per_la_casa(radice: str) -> None:
+    """O47: il Revisore legge i lavori della casa, che è di Titolare. Un altro deposito resta «di un cliente»."""
+    import model_gateway
+    from pathlib import Path
+    from tools import modelli_ammessi, recinto
+    della_casa = Path(radice).resolve() in recinto.case_della_casa(modelli_ammessi.CASA)
+    model_gateway.per_progetto(modelli_ammessi.CASA if della_casa else radice)
+
+
 def chiama_claude(ruolo: str, messaggi: list[dict]) -> str:
     if not MODELLO.startswith("claude-code/"):
         raise RuntimeError("il Revisore usa solo Claude con l'abbonamento")
