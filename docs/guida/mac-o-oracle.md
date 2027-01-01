@@ -124,6 +124,12 @@ Oracle non è ancora acceso: si accende con una riga lanciata da te.
 
 - La casa non riceve le chiavi dei modelli e degli avvisi. Chiede un **biglietto** e con quello fa una domanda sola.
   Il biglietto vale una volta, per una cosa, per cinque minuti. Poi non funziona più.
+- La casa lo usa già: dove c'è il portachiavi chiede un biglietto per **ogni** domanda ai modelli (ordine O51). Se il
+  portachiavi è spento o chiuso, la domanda non parte e la casa ti dice il perché. Non usa mai la chiave fissa al suo posto.
+- Su Oracle la chiave `FREELLMAPI_API_KEY` non va scritta nel file `.env`. Se c'è, la casa non parte e ti dice di toglierla.
+- Prima di mandare la chiave, il portachiavi controlla che dall'altra parte ci sia il programma giusto. Se c'è qualcun
+  altro, la chiave resta al sicuro e ti arriva un avviso.
+- Sul Mac non cambia niente.
 - Ci sono un elenco fisso di domande permesse e un tetto al giorno. Oltre il tetto si ferma e ti avvisa una volta.
 - Per GitHub arriva un gettone che dura al massimo un'ora. Finito il lavoro si spegne subito. Chi fa i gettoni sta fuori
   da Oracle, ed è ancora da costruire.
@@ -156,6 +162,9 @@ così smette di valere anche per chi l'ha copiata. 3. Fai una chiave nuova. 4. `
 **La porta d'uscita** (ordine O52, 1 gennaio 2027). Da Oracle si parla solo con i siti che servono: GitHub, Claude, i
 modelli, gli aggiornamenti. Verso gli altri la porta è chiusa. Così chi entra non manda il codice verso un sito suo. Il
 programma c'è ed è provato con siti finti. Su Oracle non è ancora acceso: si accende con una riga lanciata da te.
+
+Il 1/1/2027 è stata accesa per la prima volta e spenta dopo pochi minuti: Oracle non trovava più i siti per nome. Il
+programma rispondeva, ma dall'indirizzo sbagliato, e Ubuntu buttava via la risposta. Ora è riparato e va riaccesa.
 
 1. **Prima solo avviso.** Per qualche giorno non ferma niente. Ti dice quali siti fuori elenco vengono chiamati.
 2. **Poi si chiude, per prova.** Se entro cinque minuti nessuno conferma, torna da sola come prima. Così non resti fuori.

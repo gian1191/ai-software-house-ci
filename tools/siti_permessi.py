@@ -53,6 +53,7 @@ ELENCO, MODO, RETE = "elenco.txt", "modo.json", "rete.txt"
 AVVISO, CHIUSO = "avviso", "chiuso"
 PADRONE = 0                 # di chi devono essere i fogli: root
 
+_A_CHI = getattr(socket, "IP_PKTINFO", 8)    # «dimmi a quale indirizzo è arrivato»; Python 3.12 non ha il nome
 PORTA_TLS, PORTA_WEB, PORTA_ALTRO, PORTA_NOMI = 3181, 3182, 3183, 3184
 ATTESA = 10                 # secondi: per il primo messaggio, per aprire, per una domanda sui nomi
 PRIMO_MASSIMO = 65536       # byte del primo messaggio
@@ -703,22 +704,33 @@ async def _travasa(da, per) -> None:
         per.write_eof()
 
 
-class _SportelloNomi(asyncio.DatagramProtocol):
-    def __init__(self, portiere: Portiere) -> None:
-        self.portiere = portiere
+class _SportelloNomi:
+    """Le domande sui nomi. La risposta parte dallo stesso indirizzo a cui è arrivata la domanda.
 
-    def connection_made(self, transport: Any) -> None:
-        self.canale = transport
+    Senza questa cura la macchina sceglie lei da dove rispondere: le regole di rete non riconoscono la risposta, e chi ha
+    chiesto la butta via perché arriva da uno sconosciuto. `systemd-resolved` fa così (visto su Oracle il 1/1/2027).
+    """
 
-    def datagram_received(self, data: bytes, addr: Any) -> None:
+    def __init__(self, portiere: Portiere, presa: socket.socket) -> None:
+        self.portiere, self.presa = portiere, presa
+        presa.setsockopt(socket.IPPROTO_IP, _A_CHI, 1)
+
+    def leggi(self) -> None:
+        try:
+            dati, note, _, chi = self.presa.recvmsg(65535, socket.CMSG_SPACE(12))
+        except OSError:
+            return
         if len(self.portiere.lavori) < 1000:
-            lavoro = asyncio.ensure_future(self._rispondi(data, addr))
+            lavoro = asyncio.ensure_future(self._rispondi(dati, chi, note))
             self.portiere.lavori.add(lavoro)
             lavoro.add_done_callback(self.portiere.lavori.discard)
 
-    async def _rispondi(self, dati: bytes, chi: Any) -> None:
+    async def _rispondi(self, dati: bytes, chi: Any, note: list[Any]) -> None:
         if risposta := await self.portiere.nomi(dati):
-            self.canale.sendto(risposta, chi)
+            # la nota dice: scheda di rete, indirizzo nostro, indirizzo scritto nella domanda. Si tiene solo l'ultimo
+            da = [(livello, tipo, bytes(4) + nota[8:12] + bytes(4)) for livello, tipo, nota in note]
+            with contextlib.suppress(OSError):
+                self.presa.sendmsg([risposta], da, 0, chi)
 
 
 class _SportelloAltro(asyncio.DatagramProtocol):
@@ -736,8 +748,8 @@ async def servi(portiere: Portiere, prese: list[socket.socket], giri: int | None
     tls, web, altro, altro_udp, nomi = prese
     giro = asyncio.get_running_loop()
     sportelli = [await asyncio.start_server(chi, sock=presa) for chi, presa in ((portiere.tls, tls), (portiere.web, web), (portiere.altro, altro))]
-    canali = [(await giro.create_datagram_endpoint(lambda: _SportelloAltro(portiere), sock=altro_udp))[0],
-              (await giro.create_datagram_endpoint(lambda: _SportelloNomi(portiere), sock=nomi))[0]]
+    canali = [(await giro.create_datagram_endpoint(lambda: _SportelloAltro(portiere), sock=altro_udp))[0]]
+    giro.add_reader(nomi, _SportelloNomi(portiere, nomi).leggi)
     try:
         while giri is None or giri > 0:
             await asyncio.sleep(pausa)
@@ -748,6 +760,8 @@ async def servi(portiere: Portiere, prese: list[socket.socket], giri: int | None
             sportello.close()
         for canale in canali:
             canale.close()
+        giro.remove_reader(nomi)
+        nomi.close()
 
 
 def prese_di_systemd(ambiente=os.environ) -> list[socket.socket]:
