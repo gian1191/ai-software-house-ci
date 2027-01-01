@@ -4,7 +4,12 @@
 #
 #   tools/servizi_installa.sh installa   # scrive i file e accende
 #   tools/servizi_installa.sh togli      # spegne e toglie i suoi file
-#   tools/servizi_installa.sh stato      # esce 0 solo se sono accesi tutti e tre
+#   tools/servizi_installa.sh stato      # esce 0 solo se sono accesi tutti quelli di cui si parla
+#
+# In fondo si può dire quali, uno o più fra: ufficio pulizia unioni (ordine O48). Gli altri non si toccano.
+#   tools/servizi_installa.sh installa ufficio
+# Senza scelta: sul Mac tutti e tre, come sempre; su Oracle «installa» non accende niente e lo dice. Finché la casa
+# lavora sul Mac (runs/testimone.txt), su Oracle pulizia e unioni si rifiutano. Lo decide tools/servizi_elenco.py.
 #
 # Con «clone» in fondo (ordine O20) vale solo per il servizio che tiene aggiornata la copia su Oracle: gli altri tre
 # restano spenti finché lì la casa dorme. Con «giri» (ordine O24) vale solo per il servizio che lancia i giri pubblici.
@@ -17,15 +22,27 @@ set -uo pipefail
 
 comando="${1:-}"
 gruppo="${2:-casa}"
+uso() {
+  echo "Uso: $0 installa | togli | stato [clone | giri | giri-mac | prove | checklist | sessioni | unisci] oppure uno o più fra: ufficio pulizia unioni" >&2
+  exit 2
+}
 case "$comando" in
   installa|togli|stato) ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri | giri-mac | prove | checklist | sessioni | unisci]" >&2; exit 2 ;;
+  *) uso ;;
 esac
 case "$gruppo" in
   casa) quali=() ;;
   clone|giri|giri-mac|prove|checklist|sessioni|unisci) quali=("$gruppo") ;;
-  *) echo "Uso: $0 installa | togli | stato [clone | giri | giri-mac | prove | checklist | sessioni | unisci]" >&2; exit 2 ;;
+  ufficio|pulizia|unioni) quali=("${@:2}"); gruppo=scelta ;;
+  *) uso ;;
 esac
+if [[ "$gruppo" == scelta ]]; then
+  for quale in "${quali[@]}"; do
+    case "$quale" in ufficio|pulizia|unioni) ;; *) uso ;; esac
+  done
+elif [[ $# -gt 2 ]]; then
+  uso  # una parola in più non si ignora: si accenderebbe altro da quello che è stato chiesto
+fi
 
 muori() { echo "$1" >&2; exit 1; }
 
@@ -60,7 +77,10 @@ gestore="$("$python" -m tools.sistema gestore)" || muori "Non riesco a chiedere 
 # Solo «installa» scrive i file: agli altri bastano i nomi. Dove stanno lo decide tools/servizi_elenco.py
 # (il posto fisso del gestore, dentro la cartella dell'utente): da qui non gli si passa nessuna cartella.
 if [[ "$comando" == installa ]]; then
-  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa" ${quali[@]+"${quali[@]}"})" || muori "Non riesco a preparare i file dei servizi."
+  elenco="$("$python" -m tools.servizi_elenco scrivi "$gestore" "$casa" ${quali[@]+"${quali[@]}"})" || {
+    [[ $? != 3 ]] || exit 1  # un «no» che tools/servizi_elenco.py ha già spiegato
+    muori "Non riesco a preparare i file dei servizi."
+  }
 else
   elenco="$("$python" -m tools.servizi_elenco nomi "$gestore" ${quali[@]+"${quali[@]}"})" || muori "Non riesco a leggere l'elenco dei servizi."
 fi
@@ -150,5 +170,16 @@ elif [[ "$comando" == installa ]]; then
   echo "Fatto. $controlla"
 elif [[ "$comando" == togli ]]; then
   echo "Servizi tolti."
+fi
+if [[ "$gruppo" == scelta && "$comando" != stato ]]; then
+  echo "Adesso sul computer:"
+  tutti="$("$python" -m tools.servizi_elenco nomi "$gestore")" || muori "Non riesco a leggere l'elenco dei servizi."
+  # in una shell a parte: un servizio spento qui è una notizia, non un errore
+  (
+    exec 3<<< "$tutti"
+    while IFS=$'\t' read -r -u 3 nome _; do
+      "stato_${gestore}"
+    done
+  )
 fi
 exit "$errori"

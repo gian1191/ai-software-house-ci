@@ -15,6 +15,12 @@ NOMI_MAC = ("com.ai-software-house.office", "com.ai-software-house.unioni-automa
 ACCESI = ("ai-software-house-office.service", "ai-software-house-unioni-automatiche.timer",
           "ai-software-house-pulizia.timer")
 TUTTI = (*ACCESI, "ai-software-house-unioni-automatiche.service", "ai-software-house-pulizia.service")
+TRE = ("ufficio", "unioni", "pulizia")
+# chi lavora lo legge tools/allinea_copia.py: qui uno finto e corto, quello vero lo prova tests/test_servizi_elenco.py
+CHI_LAVORA = """def chi_lavora(casa):
+    foglio = casa / "runs" / "testimone.txt"
+    return foglio.read_text(encoding="utf-8") if foglio.exists() else "mac"
+"""
 SPORTELLO = """import sys
 from pathlib import Path
 
@@ -41,6 +47,7 @@ class Progetto(Ambiente):
         (self.casa / "tools" / "__init__.py").write_text("", encoding="utf-8")
         self.sportello = self.casa / "tools" / "sistema.py"
         self.sportello.write_text(SPORTELLO.format(gestore=gestore), encoding="utf-8")
+        (self.casa / "tools" / "allinea_copia.py").write_text(CHI_LAVORA, encoding="utf-8")
         self.finto("python3", f'exec "{sys.executable}" "$@"')
         self.finto("git", "exit 128")
         self.finto("id", 'if [ "$1" = -un ]; then echo utente; else echo 501; fi')
@@ -55,6 +62,11 @@ class Progetto(Ambiente):
         python.write_text(f'#!/bin/bash\necho "venv $*" >> "{self.chiamate}"\nexec "{sys.executable}" "$@"\n',
                           encoding="utf-8")
         python.chmod(0o755)
+
+    def testimone(self, chi: str) -> None:
+        if chi:
+            (self.casa / "runs").mkdir(exist_ok=True)
+            (self.casa / "runs" / "testimone.txt").write_text(chi, encoding="utf-8")
 
     def fai(self, *argomenti: str, rotto: str = ""):
         return self.lancia(self.script, *argomenti, extra={"ROTTO": rotto})
@@ -112,19 +124,20 @@ class SulMac(unittest.TestCase):
 class SuLinux(unittest.TestCase):
     def setUp(self):
         self.a = Progetto(self, "systemd")
+        self.a.testimone("linux")
         self.fogli = self.a.home / ".config" / "systemd" / "user"
 
     def test_installa(self):
-        esito = self.a.fai("installa")
+        esito = self.a.fai("installa", *TRE)
         self.assertEqual(esito.returncode, 0, esito.stderr)
-        self.assertEqual(self.a.di("systemctl"),
+        self.assertEqual([r for r in self.a.di("systemctl") if " is-active " not in r],
                          ["systemctl --user daemon-reload", *(f"systemctl --user enable --now {n}" for n in ACCESI)])
         self.assertEqual(self.a.di("loginctl"), ["loginctl enable-linger utente"])
         self.assertEqual(sorted(p.name for p in self.fogli.iterdir()), sorted(TUTTI))
         self.assertEqual(self.a.di("launchctl"), [])  # solo-mac: ok (comando finto)
 
     def test_senza_linger_lo_dice_e_il_resto_va(self):
-        esito = self.a.fai("installa", rotto="enable-linger")
+        esito = self.a.fai("installa", *TRE, rotto="enable-linger")
         self.assertEqual(esito.returncode, 0, esito.stderr)
         self.assertIn("loginctl enable-linger utente", esito.stderr)
         self.assertIn("a mano", esito.stderr)
@@ -132,13 +145,13 @@ class SuLinux(unittest.TestCase):
         self.assertIn("Servizi accesi, ma", esito.stdout)
 
     def test_un_servizio_che_non_si_accende(self):
-        esito = self.a.fai("installa", rotto="office")
+        esito = self.a.fai("installa", *TRE, rotto="office")
         self.assertEqual(esito.returncode, 1)
         self.assertIn(f"Non sono riuscito ad accendere {ACCESI[0]}", esito.stderr)
         self.assertEqual(len([r for r in self.a.di("systemctl") if " enable " in r]), 3)
 
     def test_togli_solo_i_suoi_file(self):
-        self.a.fai("installa")
+        self.a.fai("installa", *TRE)
         (self.fogli / "altro.service").write_text("x", encoding="utf-8")
         esito = self.a.fai("togli")
         self.assertEqual(esito.returncode, 0, esito.stderr)
@@ -155,6 +168,101 @@ class SuLinux(unittest.TestCase):
         esito = self.a.fai("stato", rotto="pulizia")
         self.assertEqual(esito.returncode, 1)
         self.assertEqual(esito.stdout.splitlines()[2], f"{ACCESI[2]}: spento")
+
+
+class QualiServizi(unittest.TestCase):
+    """O48: si sceglie per nome quali servizi accendere. Il foglio vero decide, launchctl e systemctl sono finti."""
+
+    def accesi(self, a: Progetto) -> list[str]:
+        return [r for r in a.di("launchctl") + a.di("systemctl") if " bootstrap " in r or " enable " in r]  # solo-mac: ok (finti)
+
+    def test_uno_solo_su_oracle_e_dice_come_stanno_tutti(self):
+        a = Progetto(self, "systemd")
+        a.finto("systemctl", '[[ "$*" != *is-active* || "$*" == *office* ]]')
+        esito = a.fai("installa", "ufficio")
+        self.assertEqual(esito.returncode, 0, esito.stderr)
+        self.assertEqual(self.accesi(a), [f"systemctl --user enable --now {ACCESI[0]}"])
+        self.assertEqual([p.name for p in (a.home / ".config" / "systemd" / "user").iterdir()], [ACCESI[0]])
+        self.assertIn("stato ufficio", esito.stdout)
+        self.assertEqual(esito.stdout.splitlines()[-3:], [f"{ACCESI[0]}: acceso", f"{ACCESI[1]}: spento", f"{ACCESI[2]}: spento"])
+
+    def test_uno_solo_sul_mac(self):
+        for nome, etichetta in zip(("ufficio", "unioni", "pulizia"), NOMI_MAC):
+            with self.subTest(nome):
+                a = Progetto(self, "launchd")
+                self.assertEqual(a.fai("installa", nome).returncode, 0)
+                self.assertEqual(len(self.accesi(a)), 1)
+                self.assertIn(f"{etichetta}.plist", self.accesi(a)[0])
+
+    def test_sul_mac_senza_scelta_non_cambia_niente(self):
+        a = Progetto(self, "launchd")
+        esito = a.fai("installa")
+        self.assertEqual(len(self.accesi(a)), 3)
+        self.assertNotIn("Adesso sul computer", esito.stdout)
+        self.assertEqual(len(esito.stdout.splitlines()), 1)
+
+    def test_su_oracle_senza_scelta_non_accende_niente(self):
+        for chi in ("", "linux"):  # nemmeno quando il testimone è suo
+            for argomenti in (("installa",), ("installa", "casa")):
+                with self.subTest(chi=chi, argomenti=argomenti):
+                    a = Progetto(self, "systemd")
+                    a.testimone(chi)
+                    esito = a.fai(*argomenti)
+                    self.assertEqual(esito.returncode, 1)
+                    self.assertIn("devi dire tu quali servizi", esito.stderr)
+                    self.assertNotIn("preparare i file", esito.stderr)
+                    self.assertEqual(a.di("systemctl") + a.di("loginctl"), [])
+                    self.assertFalse((a.home / ".config").exists())
+
+    def test_su_oracle_pulizia_e_unioni_si_rifiutano_finche_lavora_il_mac(self):
+        for chi in ("", "mac", "boh"):
+            for scelta in (("pulizia",), ("unioni",), ("ufficio", "pulizia"), ("unioni", "ufficio")):
+                with self.subTest(chi=chi, scelta=scelta):
+                    a = Progetto(self, "systemd")
+                    a.testimone(chi)
+                    esito = a.fai("installa", *scelta)
+                    self.assertEqual(esito.returncode, 1)
+                    self.assertIn("la casa lavora sul Mac", esito.stderr)
+                    self.assertEqual(a.di("systemctl"), [])  # nemmeno l'ufficio: o tutta la scelta o niente
+                    self.assertFalse((a.home / ".config").exists())
+
+    def test_su_oracle_con_il_testimone_si_accendono_per_nome(self):
+        a = Progetto(self, "systemd")
+        a.testimone("linux")
+        self.assertEqual(a.fai("installa", "pulizia", "unioni", "pulizia").returncode, 0)
+        self.assertEqual(self.accesi(a), [f"systemctl --user enable --now {n}" for n in ACCESI[1:]])
+
+    def test_un_nome_sbagliato_ferma_tutto(self):
+        for gestore in ("launchd", "systemd"):
+            for parole in (("uffici",), ("ufficio", "pulizie"), ("ufficio", "giri"), ("casa", "ufficio"), ("clone", "ufficio"), ("ufficio", "")):
+                with self.subTest(gestore=gestore, parole=parole):
+                    a = Progetto(self, gestore)
+                    esito = a.fai("installa", *parole)
+                    self.assertEqual(esito.returncode, 2)
+                    self.assertIn("ufficio pulizia unioni", esito.stderr)
+                    self.assertEqual(self.accesi(a), [])
+
+    def test_spegnerne_uno_non_tocca_gli_altri(self):
+        for gestore, posto, file in (("launchd", "Library/LaunchAgents", {f"{n}.plist" for n in NOMI_MAC}),  # solo-mac: ok (cartella finta)
+                                     ("systemd", ".config/systemd/user", set(TUTTI))):
+            with self.subTest(gestore):
+                a = Progetto(self, gestore)
+                a.testimone("linux")
+                a.fai("installa", *TRE)
+                a.testimone("mac")  # spegnere si può sempre, anche quando accendere è vietato
+                prima = len(a.registro().splitlines())
+                esito = a.fai("togli", "pulizia")
+                self.assertEqual(esito.returncode, 0, esito.stderr)
+                rimasti = {p.name for p in (a.home / posto).iterdir()}
+                self.assertEqual(rimasti, {f for f in file if "pulizia" not in f})
+                spenti = [r for r in a.registro().splitlines()[prima:] if "bootout" in r or " disable " in r]
+                self.assertEqual(len(spenti), 1)
+                self.assertIn("pulizia", spenti[0])
+
+    def test_stato_di_uno_solo(self):
+        a = Progetto(self, "systemd")
+        esito = a.fai("stato", "ufficio", rotto="pulizia")
+        self.assertEqual((esito.returncode, esito.stdout), (0, f"{ACCESI[0]}: acceso\n"))
 
 
 class SoloIlClone(unittest.TestCase):
@@ -237,8 +345,9 @@ class NienteFattoSeNonEVero(unittest.TestCase):
         for gestore in ("launchd", "systemd"):
             with self.subTest(gestore):
                 a = Progetto(self, gestore)
+                a.testimone("linux")
                 shutil.rmtree(a.casa / ".venv")
-                esito = a.fai("installa")
+                esito = a.fai("installa", *TRE)
                 self.assertEqual(esito.returncode, 1)
                 self.assertNotIn("Fatto", esito.stdout)
                 self.assertIn(".venv", esito.stderr)
@@ -246,7 +355,9 @@ class NienteFattoSeNonEVero(unittest.TestCase):
     def test_installa_dopo_un_comando_fallito(self):
         for gestore, rotto in (("launchd", "pulizia.plist"), ("systemd", "office"), ("systemd", "daemon-reload")):
             with self.subTest(gestore=gestore, rotto=rotto):
-                esito = Progetto(self, gestore).fai("installa", rotto=rotto)
+                a = Progetto(self, gestore)
+                a.testimone("linux")
+                esito = a.fai("installa", *TRE, rotto=rotto)
                 self.assertEqual(esito.returncode, 1)
                 self.assertNotIn("Fatto", esito.stdout)
                 self.assertIn("Non tutto è andato a buon fine", esito.stderr)
@@ -255,7 +366,8 @@ class NienteFattoSeNonEVero(unittest.TestCase):
         for gestore, rotto in (("launchd", "unioni"), ("systemd", "disable"), ("systemd", "daemon-reload")):
             with self.subTest(gestore=gestore, rotto=rotto):
                 a = Progetto(self, gestore)
-                a.fai("installa")
+                a.testimone("linux")
+                a.fai("installa", *TRE)
                 if gestore == "launchd":
                     # un servizio già spento non è un errore: lo è quello che resta acceso
                     a.finto("launchctl", 'if [[ "$*" == *$ROTTO* && "$1" == bootout ]]; then exit 3; fi')
@@ -276,7 +388,7 @@ class QualeCasaEQuandoSiFerma(unittest.TestCase):
     def test_da_una_cartella_di_lavoro_installa_la_casa_vera(self):
         a = Progetto(self, "systemd")
         a.finto("git", 'echo "/la/casa/vera/.git"')
-        a.fai("installa")
+        a.fai("installa", "ufficio")
         testo = (a.home / ".config" / "systemd" / "user" / ACCESI[0]).read_text(encoding="utf-8")
         self.assertIn("WorkingDirectory=/la/casa/vera\n", testo)
 
@@ -306,11 +418,11 @@ class QualeCasaEQuandoSiFerma(unittest.TestCase):
     def test_se_lo_sportello_o_il_foglio_si_rompono_lo_dice(self):
         a = Progetto(self, "systemd")
         (a.casa / "tools" / "servizi_elenco.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
-        esito = a.fai("installa")
+        esito = a.fai("installa", "ufficio")
         self.assertEqual(esito.returncode, 1)
         self.assertIn("preparare i file", esito.stderr)
         a.sportello.write_text("raise SystemExit(1)\n", encoding="utf-8")
-        esito = a.fai("installa")
+        esito = a.fai("installa", "ufficio")
         self.assertEqual(esito.returncode, 1)
         self.assertIn("Non riesco a chiedere", esito.stderr)
         self.assertEqual(a.di("systemctl"), [])

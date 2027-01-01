@@ -17,6 +17,7 @@ RADICE = Path(__file__).resolve().parent.parent
 CASA = Path("/casa/finta")
 REGISTRI = Path("/registri/finti")
 UFFICIO, UNIONI, PULIZIA = servizi_elenco.SERVIZI
+TRE = ("ufficio", "unioni", "pulizia")
 ACCESI = ["ai-software-house-office.service", "ai-software-house-unioni-automatiche.timer",
           "ai-software-house-pulizia.timer"]
 
@@ -140,6 +141,11 @@ class RigaDiComando(unittest.TestCase):
         self.fuori = Path(temporanea.name).resolve() / "fuori"
         for cartella in (self.utente, self.fuori):
             cartella.mkdir()
+        # una casa finta in cui il testimone è di Linux: lì i tre servizi si possono accendere, per nome
+        self.casa = Path(temporanea.name).resolve() / "casa"
+        (self.casa / "runs").mkdir(parents=True)
+        self.testimone = self.casa / "runs" / "testimone.txt"
+        self.testimone.write_text("linux\n", encoding="utf-8")
         self.posti = {gestore: self.utente / posto for gestore, posto in servizi_elenco.POSTI.items()}
 
     def lancia(self, *argomenti: str) -> tuple[int, str, str]:
@@ -165,7 +171,7 @@ class RigaDiComando(unittest.TestCase):
 
     def test_scrive_per_systemd(self):
         dove = self.posti["systemd"]
-        codice, uscita, _ = self.lancia("scrivi", "systemd", str(CASA))
+        codice, uscita, _ = self.lancia("scrivi", "systemd", str(self.casa), *TRE)
         self.assertEqual(codice, 0)
         self.assertEqual(uscita.splitlines(), [f"{n}\t{dove / n}" for n in ACCESI])
         self.assertEqual(len(list(dove.iterdir())), 5)
@@ -176,12 +182,13 @@ class RigaDiComando(unittest.TestCase):
                 codice, soli_nomi, _ = self.lancia("nomi", gestore)
                 self.assertEqual(codice, 0)
                 self.assertFalse(self.posti[gestore].exists())
-                self.assertEqual(self.lancia("scrivi", gestore, str(CASA))[:2], (0, soli_nomi))
+                self.assertEqual(self.lancia("scrivi", gestore, str(self.casa), *TRE)[:2], (0, soli_nomi))
 
     def test_richiesta_sbagliata(self):
         # la forma di prima, con la cartella dove scrivere, non si accetta più
         for argomenti in ((), ("scrivi",), ("scrivi", "cron", "a"), ("leggi", "launchd", "a"), ("scrivi", "launchd"),
-                          ("scrivi", "launchd", "a", str(self.fuori)), ("nomi", "cron"), ("nomi", "systemd", "a")):
+                          ("scrivi", "launchd", "a", str(self.fuori)), ("nomi", "cron"), ("nomi", "systemd", "a"),
+                          ("scrivi", "systemd", "ufficio"), ("scrivi", "launchd", "a", "ufficio", "giri"), ("nomi", "launchd", "casa")):
             with self.subTest(argomenti=argomenti):
                 codice, uscita, errori = self.lancia(*argomenti)
                 self.assertEqual((codice, uscita), (2, ""))
@@ -192,7 +199,7 @@ class RigaDiComando(unittest.TestCase):
         # la cartella del gestore è un rimando verso fuori: non si scrive e non si dicono nemmeno i nomi
         self.posti["systemd"].parent.mkdir(parents=True)
         self.posti["systemd"].symlink_to(self.fuori, target_is_directory=True)
-        for argomenti in (("scrivi", "systemd", str(CASA)), ("nomi", "systemd")):
+        for argomenti in (("scrivi", "systemd", str(self.casa), *TRE), ("nomi", "systemd")):
             with self.subTest(argomenti=argomenti):
                 codice, uscita, errori = self.lancia(*argomenti)
                 self.assertEqual((codice, uscita), (1, ""))
@@ -205,11 +212,23 @@ class RigaDiComando(unittest.TestCase):
         dove = self.posti["systemd"]
         dove.mkdir(parents=True)
         (dove / ACCESI[-1]).symlink_to(bersaglio)  # l'ultimo: se si scrivesse man mano, i primi sarebbero già scritti
-        codice, uscita, errori = self.lancia("scrivi", "systemd", str(CASA))
+        codice, uscita, errori = self.lancia("scrivi", "systemd", str(self.casa), *TRE)
         self.assertEqual((codice, uscita), (1, ""))
         self.assertIn("fuori dalla cartella dell'utente", errori)
         self.assertEqual(bersaglio.read_text(encoding="utf-8"), "intatto")
         self.assertEqual([p.name for p in dove.iterdir()], [ACCESI[-1]])
+
+    def test_su_linux_senza_scelta_o_con_una_vietata_non_si_scrive(self):  # O48, con il vero chi_lavora
+        self.assertEqual(self.lancia("scrivi", "systemd", str(self.casa))[:2], (servizi_elenco.RIFIUTO, ""))
+        for scritto in (b"mac", b"", b"\xff\xfe", None):  # un foglio vuoto, rotto o assente non dà permessi
+            with self.subTest(scritto=scritto):
+                self.testimone.unlink() if scritto is None else self.testimone.write_bytes(scritto)
+                codice, uscita, errori = self.lancia("scrivi", "systemd", str(self.casa), "ufficio", "unioni")
+                self.assertEqual((codice, uscita), (servizi_elenco.RIFIUTO, ""))
+                self.assertIn("unioni, perché adesso la casa lavora sul Mac", errori)
+        self.assertFalse(self.posti["systemd"].exists())
+        self.assertEqual(self.lancia("scrivi", "systemd", str(self.casa), "ufficio")[0], 0)
+        self.assertEqual([p.name for p in self.posti["systemd"].iterdir()], ACCESI[:1])
 
     def test_scrivi_in_una_cartella_data_dal_codice(self):
         dove = self.utente / "altrove"
