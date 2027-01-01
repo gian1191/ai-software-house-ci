@@ -148,6 +148,14 @@ class RunTest(unittest.TestCase):
         self.assertIn("interrupted", esito)
         guard.release.assert_called_once()
 
+    def test_modello_non_ammesso_si_ferma_subito(self):
+        errore = orch.AllModelsFailed("il progetto è di un cliente")
+        errore.definitivo = True
+        esito, testo, p, _ = self.corri(AppFinta(errori=[errore]))
+        p["time"].sleep.assert_not_called()
+        self.assertIn("di un cliente", esito["interrupted"])
+        self.assertIn("Interrotto", testo)
+
     def test_errore_di_infrastruttura(self):
         esito, testo, _, _ = self.corri(AppFinta(errori=[orch.InfraError("GitHub giù")]))
         self.assertEqual(esito["interrupted"], "GitHub giù")
