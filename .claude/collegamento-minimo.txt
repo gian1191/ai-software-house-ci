@@ -1346,3 +1346,7 @@ tools/promozione_pr.py
 # tools/telegram_notifica.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
 docs/architettura/notifica-mac-prove.md
 docs/GUIDA_SEMPLICE.md
+# 1/1/2027 · sessione L531, ordine G107 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; sì al file protetto con la scheda dell'1/1/2027, solo per questo lavoro
+# tools/hooks/main_protetto.py · permesso chiuso il 1/1/2027
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md

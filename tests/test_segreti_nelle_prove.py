@@ -105,10 +105,9 @@ class CopriTest(unittest.TestCase):
 
     def test_valore_tagliato_da_unittest(self):
         lungo = f"postgresql://casa:{FINTA}@" + "h" * 90
-        try:
+        with self.assertRaises(AssertionError) as caduta:
             self.assertEqual(lungo, lungo.replace(FINTA, "altra") + "x")
-        except AssertionError as errore:
-            detto = str(errore)
+        detto = str(caduta.exception)
         for env in ({}, {"DATABASE_URL": lungo}):
             coperto = ambiente_pulito.copri(detto, env)
             for inizio in range(len(FINTA) - 7):
