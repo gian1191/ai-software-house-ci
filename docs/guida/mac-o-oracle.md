@@ -368,6 +368,8 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   Il sì vale solo per quella versione. Se non rispondi non entra niente in `main`, e il resto va avanti. Dopo 5 codici
   sbagliati il bot si ferma per un giorno.
 - **Se il numero è diverso, non toccare e non scrivere il codice:** vuol dire che il messaggio può essere finto.
+- **L'app dei codici** deve capire il calcolo «SHA-256». La tua lo capisce: provato con te il 1 gennaio. Altre app possono dare
+  codici sbagliati. Se un giorno la cambi, lo scopri subito: l'app nuova vale solo dopo un primo codice giusto.
 - **Il tuo sì, a che punto è:** il 1 gennaio è pronto il programma, provato con Telegram e GitHub finti. Non è ancora acceso.
   Mancano il QR per la tua app, i codici di riserva e le prove vere con te.
 - **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,

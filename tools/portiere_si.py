@@ -34,7 +34,7 @@ PROMOSSO = re.compile(r"Promozione da sviluppo ([0-9a-f]{7,40})\b")
 RICHIESTA = re.compile(r"Unisce la PR (\d+): (.+)")
 CODICE = re.compile(r"[0-9]{6}", re.ASCII)
 
-PASSO = 30  # secondi di un codice (RFC 6238, come tutte le app)
+PASSO = 30  # secondi di un codice (RFC 6238)
 PER_IL_CODICE = 300  # secondi fra il tocco e il codice
 VALE = 1800  # secondi in cui il portiere può usare il sì
 OROLOGIO = 120  # secondi di differenza fra due orologi
@@ -91,9 +91,9 @@ def _sha(valore: Any) -> str:
 # --- il codice a 6 cifre --------------------------------------------------------------------------------------------
 
 def codice(segreto: str, passo: int) -> str:
-    """Il codice di quel mezzo minuto (TOTP, RFC 6238: SHA-1, 6 cifre, 30 secondi)."""
+    """Il codice di quel mezzo minuto (TOTP, RFC 6238: SHA-256, 6 cifre, 30 secondi)."""
     chiave = base64.b32decode(segreto + "=" * (-len(segreto) % 8))
-    impronta = hmac.new(chiave, passo.to_bytes(8, "big"), hashlib.sha1).digest()
+    impronta = hmac.new(chiave, passo.to_bytes(8, "big"), hashlib.sha256).digest()
     posto = impronta[-1] & 15
     return f"{(int.from_bytes(impronta[posto:posto + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
 

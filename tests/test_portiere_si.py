@@ -19,7 +19,7 @@ from tools import portiere_progetto, portiere_si as si, workspace
 
 CHIAVE = Ed25519PrivateKey.generate()
 PUBBLICA = CHIAVE.public_key().public_bytes_raw()
-SEGRETO = base64.b32encode(b"12345678901234567890").decode()  # quello degli esempi della regola RFC 6238
+SEGRETO = base64.b32encode(b"12345678901234567890123456789012").decode()  # quello degli esempi SHA-256 della regola RFC 6238
 IO, ALTRO = 1001, 2002
 ORA = 1_800_000_000.0
 
@@ -512,7 +512,7 @@ class LaPorta(Scena):
 
 class ICodici(unittest.TestCase):
     def test_gli_esempi_della_regola(self):
-        for quando, atteso in ((59, "287082"), (1111111109, "081804"), (1234567890, "005924"), (20000000000, "353130")):
+        for quando, atteso in ((59, "119246"), (1111111109, "084774"), (1234567890, "819424"), (20000000000, "737706")):
             self.assertEqual(si.codice(SEGRETO, quando // 30), atteso)
 
     def test_un_codice_prima_o_dopo_e_non_di_piu(self):
