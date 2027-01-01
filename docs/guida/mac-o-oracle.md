@@ -157,6 +157,9 @@ così smette di valere anche per chi l'ha copiata. 3. Fai una chiave nuova. 4. `
 modelli, gli aggiornamenti. Verso gli altri la porta è chiusa. Così chi entra non manda il codice verso un sito suo. Il
 programma c'è ed è provato con siti finti. Su Oracle non è ancora acceso: si accende con una riga lanciata da te.
 
+Il 1/1/2027 è stata accesa per la prima volta e spenta dopo pochi minuti: Oracle non trovava più i siti per nome. Il
+programma rispondeva, ma dall'indirizzo sbagliato, e Ubuntu buttava via la risposta. Ora è riparato e va riaccesa.
+
 1. **Prima solo avviso.** Per qualche giorno non ferma niente. Ti dice quali siti fuori elenco vengono chiamati.
 2. **Poi si chiude, per prova.** Se entro cinque minuti nessuno conferma, torna da sola come prima. Così non resti fuori.
 3. **Poi confermi** da un collegamento nuovo. Da quel momento resta chiusa, anche dopo un riavvio.
