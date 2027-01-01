@@ -157,7 +157,9 @@ def _da_non_copiare(cartella: str, nomi: list[str]) -> set[str]:
 
 
 def copia_repo(radice: Path, arrivo: Path) -> None:
-    shutil.copytree(radice, arrivo, symlinks=True, ignore=_da_non_copiare)
+    # `copy` e non `copy2`: i file della copia nascono con la data di adesso. Con la data vecchia il Mac, che ogni notte
+    # toglie dalla cartella provvisoria ciò che è fermo da 3 giorni, li cancellava a metà giro (S29)
+    shutil.copytree(radice, arrivo, symlinks=True, ignore=_da_non_copiare, copy_function=shutil.copy)
 
 
 def prova_modulo(copia: Path, modulo: str, giorno: datetime.date, quante: int = QUANTE,
