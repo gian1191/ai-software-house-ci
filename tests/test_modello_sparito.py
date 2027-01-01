@@ -8,6 +8,7 @@ from unittest import mock
 import httpx
 import openai
 
+from tests.progetto_mio import setUpModule, tearDownModule  # noqa: F401
 import model_gateway
 
 

@@ -12,6 +12,7 @@ from types import SimpleNamespace as R
 from unittest import mock
 
 import model_gateway as mg
+from tests.progetto_mio import setUpModule, tearDownModule  # noqa: F401
 from tools import visual_office
 
 FINTA = "FINTA" + "x9Zk2" * 8

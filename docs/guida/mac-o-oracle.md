@@ -157,6 +157,9 @@ così smette di valere anche per chi l'ha copiata. 3. Fai una chiave nuova. 4. `
 modelli, gli aggiornamenti. Verso gli altri la porta è chiusa. Così chi entra non manda il codice verso un sito suo. Il
 programma c'è ed è provato con siti finti. Su Oracle non è ancora acceso: si accende con una riga lanciata da te.
 
+Il 1/1/2027 è stata accesa per la prima volta e spenta dopo pochi minuti: Oracle non trovava più i siti per nome. Il
+programma rispondeva, ma dall'indirizzo sbagliato, e Ubuntu buttava via la risposta. Ora è riparato e va riaccesa.
+
 1. **Prima solo avviso.** Per qualche giorno non ferma niente. Ti dice quali siti fuori elenco vengono chiamati.
 2. **Poi si chiude, per prova.** Se entro cinque minuti nessuno conferma, torna da sola come prima. Così non resti fuori.
 3. **Poi confermi** da un collegamento nuovo. Da quel momento resta chiusa, anche dopo un riavvio.
@@ -201,8 +204,8 @@ segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggi
 **Il codice di un cliente.** Va solo ai modelli **ammessi**. La casa sceglie da sola, come sempre, ma pesca solo fra
 quelli. Regola scelta da te il 31 dicembre: è ammesso solo un servizio che nelle sue condizioni ufficiali, lette e
 segnate con la data, promette di non usare i testi per addestrare e di non farli leggere ad altri. Un servizio nuovo o
-non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta o passa a Claude. Finché la regola
-non c'è ed è provata, con gli altri modelli si lavora solo sui tuoi progetti.
+non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta. Anche Claude deve essere
+nell'elenco. Dall'1 gennaio 2027 la regola è nel programma: ogni progetto vale «di un cliente», finché non dici tu che è tuo.
 
 ## 5. L'ufficio
 
