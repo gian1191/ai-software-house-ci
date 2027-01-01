@@ -1251,3 +1251,8 @@ docs/architettura/08-elenco-moduli.md
 docs/guida/portiere-copia-pubblica.md
 # 31/12/2026 · sessione L535, ordine O46 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # model_gateway.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L535, ordine O46)
+# 1/1/2027 · sessione L519, ordine O39 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/portachiavi.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
