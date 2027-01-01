@@ -201,8 +201,8 @@ segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggi
 **Il codice di un cliente.** Va solo ai modelli **ammessi**. La casa sceglie da sola, come sempre, ma pesca solo fra
 quelli. Regola scelta da te il 31 dicembre: è ammesso solo un servizio che nelle sue condizioni ufficiali, lette e
 segnate con la data, promette di non usare i testi per addestrare e di non farli leggere ad altri. Un servizio nuovo o
-non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta o passa a Claude. Finché la regola
-non c'è ed è provata, con gli altri modelli si lavora solo sui tuoi progetti.
+non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta. Anche Claude deve essere
+nell'elenco. Dall'1 gennaio 2027 la regola è nel programma: ogni progetto vale «di un cliente», finché non dici tu che è tuo.
 
 ## 5. L'ufficio
 
