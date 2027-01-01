@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import http.server
 import io
+import ipaddress
 import json
 import os
 import re
@@ -24,7 +25,8 @@ from unittest import mock
 from tools import siti_permessi as sp
 
 ADESSO = 1_800_000_000.0
-DNS_PEZZI = ".".join(sp.DNS[0].split(".")[:2])
+DNS = "169.254.169.254"
+DENTRO = ".".join(DNS.split(".")[:2]) + ".0.0/16"
 LADRO = ("198.51.100.66", 443)
 BUONO, CATTIVO = "buono.esempio.test", "cattivo.esempio.test"
 LISTA = f"{BUONO} # serve\nweb.esempio.test http # serve\nmodelli.esempio.test solo:contenitori # serve\nno muto.esempio.test # si sa\n*.sotto.esempio.test # serve\n"
@@ -81,6 +83,7 @@ class Base(unittest.TestCase):
         self.cambia("ATTESA", 2)
         self.enterContext(mock.patch.object(sp, "_uid", lambda nome: {"siti-permessi": 991, "systemd-timesync": 996}.get(nome)))
         self.scrivi(LISTA)
+        self.scrivi(f"{DNS}\n", sp.RETE)
         self.modo(sp.CHIUSO)
         self.righe: list[str] = []
         self.registro = sp.Registro(self.cartella / "fermati.json", lambda: ADESSO, self.righe.append)
@@ -171,6 +174,27 @@ class Elenco(Base):
             self.assertEqual(sp.leggi_modo(self.cartella)["modo"], sp.CHIUSO, testo)
         self.assertEqual(sp.leggi_modo(self.cartella / "altrove")["modo"], sp.CHIUSO)
 
+    def test_il_foglio_della_rete_vale_solo_se_e_sano_e_di_casa(self):
+        foglio = self.cartella / sp.RETE
+        self.assertEqual(sp.leggi_dns(self.cartella), DNS)
+        for testo in ("", "nome.test", "8.8.8.8", "192.0.2.1", "127.0.0.1", f"{DNS} accept", f"{DNS}\n8.8.8.8", "fe80::1", " " * 200 + DNS):
+            self.scrivi(testo, sp.RETE)
+            self.assertEqual(sp.leggi_dns(self.cartella), "", testo)
+        self.scrivi(DNS, sp.RETE)
+        foglio.chmod(0o666)
+        self.assertEqual(sp.leggi_dns(self.cartella), "")
+        foglio.unlink()
+        self.assertEqual(sp.leggi_dns(self.cartella), "")
+
+    def test_l_indirizzo_di_chi_da_i_nomi_lo_dice_il_sistema(self):
+        foglio = self.cartella / "resolv.conf"
+        foglio.write_text(f"# x\nnameserver 8.8.8.8\nnameserver fe80::1\nnameserver {DNS}\nsearch {DNS}\n", encoding="utf-8")
+        self.assertEqual(sp.dns_del_sistema(foglio), DNS)
+        for testo in ("nameserver 8.8.8.8\n", f"nameserver {DNS}\nnameserver {ipaddress.ip_address(DNS) - 1}\n"):
+            foglio.write_text(testo, encoding="utf-8")
+            with self.assertRaisesRegex(sp.Rifiuto, "non cambio niente"):
+                sp.dns_del_sistema(foglio)
+
     def test_mettere_e_togliere_un_sito(self):
         sp.cambia_elenco(["metti", "nuovo.esempio.test", "http", "solo:casa,root", "serve", "a  questo"], self.cartella)
         voce = sp.leggi_elenco(self.cartella)["nuovo.esempio.test"]
@@ -187,7 +211,7 @@ class Regole(unittest.TestCase):
     """Le regole vere si provano su una rete finta (foglio nella richiesta): qui si controlla che nessuna sparisca."""
 
     def setUp(self):
-        self.chiuse, self.aperte = (sp.testo_regole(modo, 991, 996) for modo in (sp.CHIUSO, sp.AVVISO))
+        self.chiuse, self.aperte = (sp.testo_regole(modo, 991, 996, DNS) for modo in (sp.CHIUSO, sp.AVVISO))
 
     def pezzo(self, testo, catena):
         return testo.partition(f" chain {catena} {{")[2].partition("\n }")[0]
@@ -221,8 +245,8 @@ class Regole(unittest.TestCase):
         comuni = ["ct direction reply", "meta l4proto { icmp, ipv6-icmp } ct state related", 'oifname "docker0"', 'oifname "br-*"', "ct mark and 0xff000000 == 0x52000000"]
         self.assertEqual(sorted(strade), sorted([
             *comuni, "fib daddr type local", "meta skuid 0 meta mark and 0xff0000 == 0x80000 counter name tailscale", 'meta skuid 0 oifname "tailscale0"',
-            "meta skuid 991 tcp dport { 80, 443 }", "meta skuid 991 ip daddr 169.254.169.254 udp dport 53", f"meta skuid 0 ip daddr {sp.DENTRO}",
-            f"ip daddr {sp.DENTRO} tcp dport 3260", "ip daddr 169.254.169.254 udp dport { 67, 123 }", "ip daddr 255.255.255.255 udp sport 68 udp dport 67",
+            "meta skuid 991 tcp dport { 80, 443 }", "meta skuid 991 ip daddr 169.254.169.254 udp dport 53", f"meta skuid 0 ip daddr {DENTRO}",
+            f"ip daddr {DENTRO} tcp dport 3260", "ip daddr 169.254.169.254 udp dport { 67, 123 }", "ip daddr 255.255.255.255 udp sport 68 udp dport 67",
             "meta skuid 996 udp dport 123",
             "icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld2-listener-report }"]))
         attraversa = [r.strip().removesuffix(" accept") for r in self.pezzo(self.chiuse, "attraversa").splitlines() if r.endswith(" accept")]
@@ -232,7 +256,7 @@ class Regole(unittest.TestCase):
         esce = self.pezzo(self.chiuse, "esce")
         self.assertIn("ct direction reply accept", esce)
         self.assertIn("meta skuid 0 meta mark and 0xff0000 == 0x80000 counter name tailscale", esce)
-        self.assertIn(f"ip daddr {sp.DENTRO} tcp dport 3260", esce)  # il disco della macchina
+        self.assertIn(f"ip daddr {DENTRO} tcp dport 3260", esce)  # il disco della macchina
         self.assertNotIn("state established", self.chiuse)             # un collegamento aperto prima non resta aperto
 
     def test_quello_accettato_in_avviso_non_vale_da_chiuso(self):
@@ -246,8 +270,15 @@ class Regole(unittest.TestCase):
             salti = [r.strip() for r in self.pezzo(testo, "nomi_contenitori").splitlines() if "jump" in r or "redirect" in r]
             self.assertEqual(salti, ['iifname "docker0" jump devia', 'iifname "br-*" jump devia'])
 
-    def test_la_rete_interna_e_solo_quella_di_oracle(self):
-        self.assertEqual(sp.DENTRO, f"{DNS_PEZZI}.0.0/16")
+    def test_senza_il_foglio_della_rete_tutto_chiuso_tranne_l_ingresso(self):
+        for modo in (sp.CHIUSO, sp.AVVISO):
+            testo = sp.testo_regole(modo, 991, 996, "")
+            esce = self.pezzo(testo, "esce")
+            self.assertTrue(esce.endswith("  reject"))
+            self.assertIn("ct direction reply accept", esce)
+            self.assertIn("  meta skuid 0 tcp dport 3260 ct mark set", esce)  # il disco della macchina
+            self.assertNotIn("0x51000000", testo)
+            self.assertNotIn(DNS, testo)
 
     def test_al_portiere_non_si_bussa_da_fuori(self):
         entra = self.pezzo(self.chiuse, "entra")
@@ -259,12 +290,12 @@ class Regole(unittest.TestCase):
         self.assertEqual(self.chiuse.count("{"), self.chiuse.count("}"))
 
     def test_senza_orologio_di_sistema(self):
-        self.assertNotIn("None", sp.testo_regole(sp.CHIUSO, 991, None))
+        self.assertNotIn("None", sp.testo_regole(sp.CHIUSO, 991, None, DNS))
 
     def test_i_passaggi_si_mettono_una_volta_sola(self):
         gia, mancano = Comandi(), Comandi({"-C INPUT": 1})
         for comandi in (gia, mancano):
-            sp.metti_regole(sp.CHIUSO, comandi, {"siti-permessi": 991}.get)
+            sp.metti_regole(Path("manca"), sp.CHIUSO, comandi, {"siti-permessi": 991}.get)
             self.assertIn("chain esce", comandi.regole())
         self.assertFalse([c for c in gia.visti if " -I " in c])
         messi = [c for c in mancano.visti if " -I " in c]
@@ -274,7 +305,7 @@ class Regole(unittest.TestCase):
     def test_senza_l_utente_del_portiere_niente_regole(self):
         comandi = Comandi()
         with self.assertRaisesRegex(sp.Rifiuto, "installa"):
-            sp.metti_regole(sp.CHIUSO, comandi, lambda _nome: None)
+            sp.metti_regole(Path("manca"), sp.CHIUSO, comandi, lambda _nome: None)
         self.assertEqual(comandi.visti, [])
 
     def test_il_numero_di_un_utente(self):
@@ -470,6 +501,15 @@ class Porta(Base):
             self.assertEqual(self.chiama(), b"")
         self.assertEqual(self.aperti, [])
 
+    def test_senza_il_foglio_della_rete_non_esce_niente(self):
+        (self.cartella / sp.RETE).unlink()
+        for modo in (sp.CHIUSO, sp.AVVISO):
+            self.modo(modo)
+            self.assertEqual(self.chiama(dati=saluto(CATTIVO)), b"")
+            risposta, viste = self.nomi(BUONO)
+            self.assertEqual((risposta[3] & 15, viste), (2, []))
+        self.assertEqual(self.aperti, [])
+
     def test_solo_avviso_lascia_passare_ma_segna(self):
         self.modo(sp.AVVISO)
         self.assertTrue(self.chiama(dati=saluto(CATTIVO)))
@@ -508,8 +548,9 @@ class Porta(Base):
 
         canale, _ = await asyncio.get_running_loop().create_datagram_endpoint(Oracle, local_addr=("127.0.0.1", 0))
         try:
-            portiere = sp.Portiere(self.cartella, self.registro, dns=canale.get_extra_info("sockname"))
-            return await portiere.nomi(dati), viste
+            portiere = sp.Portiere(self.cartella, self.registro, porta_dns=canale.get_extra_info("sockname")[1])
+            with mock.patch.object(sp, "leggi_dns", lambda c, vero=sp.leggi_dns: "127.0.0.1" if vero(c) else ""):
+                return await portiere.nomi(dati), viste
         finally:
             canale.close()
 
@@ -822,7 +863,7 @@ class Accendere(Base):
             self.assertFalse(sp.sito_risponde("a.test"))
 
     def installa(self, uid=None, **altro):
-        return sp.installa(self.cartella / "radice", esegui=self.comandi, uid=uid or {"siti-permessi": 991}.get, **altro)
+        return sp.installa(self.cartella / "radice", esegui=self.comandi, uid=uid or {"siti-permessi": 991}.get, **({"trova_dns": lambda: DNS} | altro))
 
     def test_installa_parte_in_solo_avviso(self):
         self.installa(uid={}.get)
@@ -830,6 +871,7 @@ class Accendere(Base):
         etc = radice / "etc/siti-permessi"
         self.assertEqual(json.loads((etc / sp.MODO).read_text())["modo"], sp.AVVISO)
         self.assertEqual((etc / sp.ELENCO).read_text(encoding="utf-8"), sp.DI_PARTENZA)
+        self.assertEqual(sp.leggi_dns(etc), DNS)
         self.assertEqual((radice / "opt/siti-permessi/siti_permessi.py").read_bytes(), Path(sp.__file__).read_bytes())
         self.assertTrue(any(c.startswith("useradd") for c in self.comandi.visti))
         riparte = [c.split()[-1] for c in self.comandi.visti if c.startswith("systemctl restart")]
@@ -851,6 +893,12 @@ class Accendere(Base):
         with self.assertRaisesRegex(sp.Rifiuto, "copia nuova di main"):
             self.installa(uid={"casa": Path(sp.__file__).stat().st_uid}.get)
         self.assertEqual(self.comandi.visti, [])
+
+    def test_se_non_si_sa_chi_da_i_nomi_non_si_installa(self):
+        with self.assertRaises(sp.Rifiuto):
+            self.installa(uid={}.get, trova_dns=mock.Mock(side_effect=sp.Rifiuto("boh")))
+        self.assertEqual(self.comandi.visti, [])
+        self.assertFalse((self.cartella / "radice").exists())
 
     def test_i_servizi(self):
         for nome, testo in sp.FOGLI.items():
@@ -876,8 +924,9 @@ class Accendere(Base):
         fermati.write_text(json.dumps({CATTIVO: {"ultima": ADESSO, "volte": 2, "chi": ["casa"]}, "vecchio.esempio.test": {"ultima": ADESSO - sp.GIORNO}}), encoding="utf-8")
         self.modo(sp.CHIUSO, prova=5, motivo="prova")
         self.scrivi("rotto\n")
+        self.scrivi("rotto\n", sp.RETE)
         testo = "\n".join(sp.stato(self.cartella, fermati))
-        for pezzo in ("CHIUSA", "Aspetta una conferma", "perché prova", "ATTENZIONE", f"- {CATTIVO}: 2 volte, da casa"):
+        for pezzo in ("CHIUSA", "Aspetta una conferma", "perché prova", "ATTENZIONE: nome", "foglio della rete", f"- {CATTIVO}: 2 volte, da casa"):
             self.assertIn(pezzo, testo)
         self.assertNotIn("vecchio.esempio.test", testo)
 

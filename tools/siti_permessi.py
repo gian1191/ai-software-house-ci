@@ -49,13 +49,11 @@ PROGRAMMA = Path("/opt/siti-permessi/siti_permessi.py")
 CARTELLA = Path("/etc/siti-permessi")       # la scrive solo l'amministratore
 FERMATI = Path("/var/lib/siti-permessi/fermati.json")       # lo scrive il portiere
 AVVISATI = Path("/var/lib/siti-permessi-avvisi/avvisati.json")  # lo scrive chi manda gli avvisi
-ELENCO, MODO = "elenco.txt", "modo.json"
+ELENCO, MODO, RETE = "elenco.txt", "modo.json", "rete.txt"
 AVVISO, CHIUSO = "avviso", "chiuso"
 PADRONE = 0                 # di chi devono essere i fogli: root
 
 PORTA_TLS, PORTA_WEB, PORTA_ALTRO, PORTA_NOMI = 3181, 3182, 3183, 3184
-DNS = ("169.254.169.254", 53)  # chi sa gli indirizzi dei siti, dentro la rete di Oracle
-DENTRO = str(ipaddress.ip_network(f"{DNS[0]}/16", strict=False))  # disco, ora e dati della macchina: non è internet
 ATTESA = 10                 # secondi: per il primo messaggio, per aprire, per una domanda sui nomi
 PRIMO_MASSIMO = 65536       # byte del primo messaggio
 PROVA = 300                 # secondi: poi la porta chiusa e non confermata torna «solo avviso»
@@ -228,6 +226,30 @@ def leggi_modo(cartella: Path) -> dict[str, Any]:
     return {"modo": CHIUSO, "prova": 0, "motivo": ""}
 
 
+def leggi_dns(cartella: Path) -> str:
+    """Chi sa gli indirizzi dei siti, scritto nel foglio dell'amministratore. "" se manca o è strano: allora non esce niente.
+
+    Vale solo un indirizzo della rete interna (quella che non esce mai dalla macchina di Oracle): mai uno di internet.
+    """
+    with contextlib.suppress(OSError, ValueError, Rifiuto):
+        indirizzo = ipaddress.IPv4Address(_leggi_foglio(cartella / RETE, 100).strip())
+        return str(indirizzo) if indirizzo.is_link_local else ""
+    return ""
+
+
+def dns_del_sistema(foglio: Path = Path("/run/systemd/resolve/resolv.conf")) -> str:
+    """Solo per «installa»: l'indirizzo che la rete di Oracle ha dato alla macchina. Deve essercene uno solo."""
+    trovati = set()
+    for riga in foglio.read_text(encoding="utf-8").splitlines():
+        parola, _, valore = riga.partition(" ")
+        with contextlib.suppress(ValueError):
+            if parola == "nameserver" and (indirizzo := ipaddress.IPv4Address(valore.strip())).is_link_local:
+                trovati.add(str(indirizzo))
+    if len(trovati) != 1:
+        raise Rifiuto("non capisco chi dà i nomi dei siti a questa macchina: non cambio niente. Dillo a Claude")
+    return trovati.pop()
+
+
 def _scrivi(foglio: Path, testo: str) -> None:
     """Tutto o niente: chi legge trova il foglio vecchio o quello nuovo, mai mezzo."""
     provvisorio = foglio.with_name(f".{foglio.name}.{secrets.token_hex(4)}")
@@ -238,13 +260,16 @@ def _scrivi(foglio: Path, testo: str) -> None:
 
 # --- le regole di rete ------------------------------------------------------------------------------------------------
 
-def testo_regole(modo: str, portiere: int, orologio: int | None) -> str:
+def testo_regole(modo: str, portiere: int, orologio: int | None, dns: str) -> str:
     """Le regole per nft: si cambiano tutte insieme, senza un momento scoperto.
 
     Il segno 0x80000 lo mette Tailscale ai suoi collegamenti, e può metterlo solo chi è amministratore.
-    DENTRO è la rete interna della macchina di Oracle.
+    La rete interna di Oracle (disco, ora, dati della macchina) si ricava da `dns`: non è internet. Se `dns` manca si chiude
+    sempre: restano l'ingresso, Tailscale e, solo per root, il disco.
     """
+    modo = modo if dns else CHIUSO
     chiuso = modo == CHIUSO
+    dentro = str(ipaddress.ip_network(f"{dns}/16", strict=False)) if dns else ""
     passa = f"ct mark set ct mark and 0x00ffffff or {SEGNO[modo]:#x} accept"
     registro = 'limit rate 10/minute burst 20 packets log prefix "siti-permessi: "'
     resto = [registro, "reject"] if chiuso else [registro, passa]
@@ -256,9 +281,8 @@ def testo_regole(modo: str, portiere: int, orologio: int | None) -> str:
         "  meta nfproto ipv6 return",
         "  fib daddr type != unicast return",
         f"  udp dport 53 redirect to :{PORTA_NOMI}",
-        f"  meta skuid 0 ip daddr {DENTRO} return",
-        f"  ip daddr {DENTRO} tcp dport 3260 return",
-        "  ip daddr 169.254.169.254 udp dport { 67, 123 } return",
+        *([f"  meta skuid 0 ip daddr {dentro} return", f"  ip daddr {dentro} tcp dport 3260 return",
+           f"  ip daddr {dns} udp dport {{ 67, 123 }} return"] if dns else ["  meta skuid 0 tcp dport 3260 return"]),
         *([f"  meta skuid {orologio} udp dport 123 return"] if orologio is not None else []),
         f"  tcp dport 443 redirect to :{PORTA_TLS}",
         f"  tcp dport 80 redirect to :{PORTA_WEB}",
@@ -294,11 +318,10 @@ def testo_regole(modo: str, portiere: int, orologio: int | None) -> str:
         f"  ct mark and 0xff000000 == {SEGNO[modo]:#x} accept",
         f"  meta skuid 0 meta mark and 0xff0000 == 0x80000 counter name tailscale {passa}",
         f'  meta skuid 0 oifname "tailscale0" {passa}',
-        *([f"  meta skuid {portiere} tcp dport {{ 80, 443 }} {passa}", f"  meta skuid {portiere} ip daddr {DNS[0]} udp dport 53 {passa}"]
-          if chiuso else [f"  meta skuid {portiere} {passa}"]),
-        f"  meta skuid 0 ip daddr {DENTRO} {passa}",
-        f"  ip daddr {DENTRO} tcp dport 3260 {passa}",
-        f"  ip daddr 169.254.169.254 udp dport {{ 67, 123 }} {passa}",
+        *([f"  meta skuid {portiere} tcp dport {{ 80, 443 }} {passa}"] if chiuso else [f"  meta skuid {portiere} {passa}"]),
+        *([f"  meta skuid {portiere} ip daddr {dns} udp dport 53 {passa}", f"  meta skuid 0 ip daddr {dentro} {passa}",
+           f"  ip daddr {dentro} tcp dport 3260 {passa}", f"  ip daddr {dns} udp dport {{ 67, 123 }} {passa}"]
+          if dns else [f"  meta skuid 0 tcp dport 3260 {passa}"]),
         "  ip daddr 255.255.255.255 udp sport 68 udp dport 67 accept",
         *([f"  meta skuid {orologio} udp dport 123 {passa}"] if orologio is not None else []),
         "  icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-report, mld2-listener-report } accept",
@@ -331,12 +354,12 @@ _PASSAGGI = tuple(["INPUT", "-p", tipo, "-m", "conntrack", "--ctstate", "DNAT", 
                   for tipo, porte in (("tcp", f"{PORTA_TLS},{PORTA_WEB},{PORTA_ALTRO}"), ("udp", f"{PORTA_ALTRO},{PORTA_NOMI}")))
 
 
-def metti_regole(modo: str, esegui=subprocess.run, uid=None) -> None:
+def metti_regole(cartella: Path, modo: str, esegui=subprocess.run, uid=None) -> None:
     uid = uid or _uid
     portiere = uid(UTENTE)
     if portiere is None:
         raise Rifiuto(f"manca l'utente «{UTENTE}»: serve «installa»")
-    esegui(["/usr/sbin/nft", "-f", "-"], input=testo_regole(modo, portiere, uid("systemd-timesync")), text=True, check=True)
+    esegui(["/usr/sbin/nft", "-f", "-"], input=testo_regole(modo, portiere, uid("systemd-timesync"), leggi_dns(cartella)), text=True, check=True)
     for regola in _PASSAGGI:
         if esegui(["/usr/sbin/iptables", "-w", "-C", *regola], capture_output=True, check=False).returncode:
             esegui(["/usr/sbin/iptables", "-w", "-I", *regola], check=True)
@@ -545,7 +568,7 @@ class Registro:
 class Portiere:
     cartella: Path
     registro: Registro
-    dns: tuple[str, int] = DNS
+    porta_dns: int = 53
     chi: Callable[[tuple[str, int], tuple[str, int]], str] = chi_chiama
     verso: Callable[[Any], tuple[str, int]] = destinazione_vera
     apri: Callable[..., Any] = asyncio.open_connection
@@ -564,17 +587,21 @@ class Portiere:
         return buono, not buono
 
     def aperto(self) -> bool:
-        """Vero solo in «solo avviso» e con un elenco sano: un elenco rovinato chiude sempre."""
-        if leggi_modo(self.cartella)["modo"] != AVVISO:
+        """Vero solo in «solo avviso» e con i fogli sani: un foglio rovinato chiude sempre."""
+        if leggi_modo(self.cartella)["modo"] != AVVISO or not leggi_dns(self.cartella):
             return False
         try:
             return bool(leggi_elenco(self.cartella))
         except Rifiuto:
             return False
 
+    async def _chiedi(self, pacchetto: bytes) -> bytes:
+        dns = leggi_dns(self.cartella)
+        return await chiedi_dns(pacchetto, (dns, self.porta_dns)) if dns else b""
+
     async def indirizzi(self, nome: str) -> list[str]:
         """Gli indirizzi del sito, chiesti da qui e non a chi chiama. Solo quelli di internet."""
-        trovati = leggi_indirizzi(await chiedi_dns(scrivi_domanda(nome), self.dns))
+        trovati = leggi_indirizzi(await self._chiedi(scrivi_domanda(nome)))
         return [i for i in trovati if ipaddress.ip_address(i).is_global]
 
     async def _sportello(self, da, per, porta: int, leggi: Callable[[bytes], str | None] | None) -> None:
@@ -651,7 +678,7 @@ class Portiere:
         if voce is None and buono and not f".{buono}".endswith(DI_CASA):
             self.registro.segna(buono, "domanda sul nome", AVVISO if aperto else CHIUSO)
         if aperto:
-            return await chiedi_dns(dati, self.dns)
+            return await self._chiedi(dati)
         if voce is None or voce.no:
             return scrivi_risposta(numero, domanda, [], 5)
         if tipo != 1:
@@ -784,7 +811,7 @@ def avvisa(cartella: Path = CARTELLA, fermati: Path = FERMATI, avvisati: Path = 
     visti = {k: v for k, v in gia.get("siti", {}).items() if v > adesso - GIORNO}
     righe, modo = [], leggi_modo(cartella)
     if esegui(["/usr/sbin/nft", "list", "table", "inet", "siti_permessi"], capture_output=True, check=False).returncode:
-        metti_regole(modo["modo"], esegui)
+        metti_regole(cartella, modo["modo"], esegui)
         righe.append("Le regole della porta erano sparite: le ho rimesse.")
     if modo["motivo"]:
         righe.append(f"La porta è tornata in «solo avviso»: {modo['motivo']}.")
@@ -900,21 +927,22 @@ _ACCESI = ("siti-permessi-regole.service", "siti-permessi.socket", "siti-permess
 def cambia_modo(cartella: Path, modo: str, prova: float = 0, motivo: str = "", esegui=subprocess.run) -> None:
     """Prima il foglio, poi le regole, poi il portiere riparte: i collegamenti aperti con le regole di prima si chiudono."""
     _scrivi(cartella / MODO, json.dumps({"modo": modo, "prova": prova, "motivo": motivo}, ensure_ascii=False))
-    metti_regole(modo, esegui)
+    metti_regole(cartella, modo, esegui)
     esegui(["systemctl", "restart", "siti-permessi.service"], check=True)
 
 
-def installa(radice: Path = Path("/"), io: Path = Path(__file__).resolve(), esegui=subprocess.run, uid=_uid) -> list[str]:
+def installa(radice: Path = Path("/"), io: Path = Path(__file__).resolve(), esegui=subprocess.run, uid=_uid,
+             trova_dns=dns_del_sistema) -> list[str]:
     """Si può rilanciare: programma e servizi si aggiornano, l'elenco e il modo già scelti restano."""
     casa = uid("casa")
     if casa is not None and any(posto.stat().st_uid == casa for posto in (io, *io.parents)):
         raise Rifiuto("questa copia la può riscrivere la casa: parti da una copia nuova di main, in una cartella tua")
-    if uid(UTENTE) is None:
-        esegui(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", UTENTE], check=True)
-
     def dentro(posto: Path) -> Path:
         return radice / str(posto).lstrip("/")
 
+    dns = leggi_dns(dentro(CARTELLA)) or trova_dns()
+    if uid(UTENTE) is None:
+        esegui(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", UTENTE], check=True)
     testi = {dentro(PROGRAMMA): io.read_text(encoding="utf-8")} | {dentro(_UNITA / nome): testo for nome, testo in FOGLI.items()}
     cartella, righe = dentro(CARTELLA), []
     if (cartella / ELENCO).exists():
@@ -924,6 +952,7 @@ def installa(radice: Path = Path("/"), io: Path = Path(__file__).resolve(), eseg
         testi[cartella / ELENCO] = DI_PARTENZA
     if not (cartella / MODO).exists():
         testi[cartella / MODO] = json.dumps({"modo": AVVISO, "prova": 0, "motivo": ""})
+    testi[cartella / RETE] = dns + "\n"
     for foglio, testo in testi.items():
         foglio.parent.mkdir(parents=True, exist_ok=True)
         _scrivi(foglio, testo)
@@ -980,7 +1009,7 @@ def regole(cartella: Path = CARTELLA, esegui=subprocess.run) -> list[str]:
     if modo["prova"]:
         modo = {"modo": AVVISO, "prova": 0, "motivo": "la macchina è ripartita prima della conferma"}
         _scrivi(cartella / MODO, json.dumps(modo, ensure_ascii=False))
-    metti_regole(modo["modo"], esegui)
+    metti_regole(cartella, modo["modo"], esegui)
     return [f"Regole messe: {modo['modo']}."]
 
 
@@ -1047,6 +1076,8 @@ def stato(cartella: Path = CARTELLA, fermati: Path = FERMATI) -> list[str]:
         righe.append(f"Siti nell'elenco: {sum(not v.no for v in leggi_elenco(cartella).values())}")
     except Rifiuto as motivo:
         righe.append(f"ATTENZIONE: {motivo}. Finché non si aggiusta non esce niente")
+    if not leggi_dns(cartella):
+        righe.append("ATTENZIONE: il foglio della rete manca o è rovinato. Finché non si rilancia «installa» non esce niente")
     siti = _siti_fermati(fermati, time.time())
     righe.append(f"Fuori elenco nell'ultimo giorno: {len(siti) or 'nessuno'}")
     return righe + [f"- {_pulito(k)}: {_da(v)}" for k, v in siti.items()]
