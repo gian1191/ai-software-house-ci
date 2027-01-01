@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any
 
-from tools import recinto
+from tools import ambiente_pulito, recinto
 
 _logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ def run_allowed(worktree: Path, command: str, timeout: int = 30, tail: int = 300
         return {'ok': False, 'output': f'Comando rifiutato: errore di esecuzione: {e}'}
 
     # Regola 6: limita output agli ultimi tail caratteri
-    full_output = result.stdout + result.stderr
+    full_output = ambiente_pulito.copri(result.stdout + result.stderr)  # S33: prima si copre, poi si taglia
     if len(full_output) > tail:
         full_output = full_output[-tail:]
 

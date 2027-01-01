@@ -46,7 +46,7 @@ sys.path.insert(0, str(HOUSE_DIR))
 load_dotenv(HOUSE_DIR / ".env")
 
 from model_gateway import call_vision_model  # noqa: E402
-from tools import controlli_pubblici, ramo_base, sistema, telefono_di_prova, workspace  # noqa: E402
+from tools import ambiente_pulito, controlli_pubblici, ramo_base, sistema, telefono_di_prova, workspace  # noqa: E402
 from tools.workspace import local_git_branch  # noqa: E402,F401 - riesportato per compatibilità
 
 
@@ -744,7 +744,8 @@ def _pr_body_sezioni(summary: str, sonar_report: dict | None, test_report: dict 
     esito.append(f"- Test visivi su iPhone: {visual_report or 'non eseguiti.'}")
     perche = f"Ordine della casa: {ordine or 'non indicato'} (ramo {branch})."
     log = (test_report or {}).get("output") or ""
-    return testo_pr.corpo_pr(summary or "Modifiche generate dalla Ai-Software-House.", perche, "\n".join(esito), log)
+    return ambiente_pulito.copri(  # S33: mai una password vera nel corpo di una richiesta
+        testo_pr.corpo_pr(summary or "Modifiche generate dalla Ai-Software-House.", perche, "\n".join(esito), log))
 
 
 def github_automation_tool(ctx: ToolContext, action: str, branch: str | None = None, files: list | None = None,

@@ -125,8 +125,9 @@ _DOVE = {True: "l'avviso va solo a Telegram", False: "e Telegram non l'ha preso:
 def manda(comando: list[str], esegui=None, **opzioni) -> bool:
     """Esegue il comando di notifica e dice se l'avviso è partito (sul Mac o su Telegram); con il vero subprocess
     dentro le prove non fa niente, e risponde di no."""
-    from tools import notifica_cliccabile
+    from tools import ambiente_pulito, notifica_cliccabile
 
+    comando = [ambiente_pulito.copri(parte) for parte in comando]  # S33: mai una password vera in un avviso
     esegui = esegui or subprocess.run
     if esegui not in _VERI:
         return notifica_cliccabile.riuscito(esegui(comando, **opzioni))
@@ -163,10 +164,11 @@ def manda_ovunque(titolo: str, testo: str, esegui=subprocess.run, **opzioni) -> 
 
 def _solo_telegram(titolo: str, testo: str, esegui, opzioni: dict) -> str:
     """L'avviso dove non ci sono le notifiche del Mac: la stessa strada di `verso_telegram`, anche con Popen."""
-    from tools import notifica_cliccabile
+    from tools import ambiente_pulito, notifica_cliccabile
 
     if esegui in _VERI and sotto_prova():
         return "nessuno"
+    titolo, testo = ambiente_pulito.copri(titolo), ambiente_pulito.copri(testo)  # S33
     programma = _programma_telegram()
     if not programma:
         print("notifica: Telegram non è configurato: avviso non mandato", file=sys.stderr)

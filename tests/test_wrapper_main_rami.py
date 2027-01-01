@@ -56,8 +56,7 @@ class LimiteGiro(unittest.TestCase):
 class TestMiratiLand(unittest.TestCase):
     def esegui(self, scelta):
         with stampa() as out, mock.patch.object(test_mirati_land, "scelta", return_value=scelta), \
-                mock.patch.object(test_mirati_land.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], 4)) as run:
+                mock.patch.object(test_mirati_land.ambiente_pulito, "lancia_coperto", return_value=4) as run:
             codice = test_mirati_land.main([])
         return codice, out.getvalue(), run
 

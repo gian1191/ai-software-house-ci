@@ -4,11 +4,10 @@ Uso: python -m tools.test_mirati_land origin/main   (dal worktree, dopo il rebas
 """
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
-from tools import prove_senza_suite, test_mirati
+from tools import ambiente_pulito, prove_senza_suite, test_mirati
 
 
 def scelta(worktree: Path, base: str) -> prove_senza_suite.Scelta | None:
@@ -34,7 +33,7 @@ def main(argv: list[str]) -> int:
         print("Nessuna prova da lanciare.")
         return 0
     cmd = [sys.executable, "-m", "unittest", *(f"tests.{m}" for m in scelte.moduli)]
-    return subprocess.run(cmd, cwd=cartella, check=False).returncode
+    return ambiente_pulito.lancia_coperto(cmd, cartella)
 
 
 if __name__ == "__main__":
