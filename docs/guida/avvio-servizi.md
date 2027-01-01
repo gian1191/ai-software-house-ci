@@ -26,6 +26,18 @@ Un solo comando, uguale sui due computer:
 - `tools/servizi_installa.sh stato` dice per ognuno se è «acceso» o «spento»;
 - `tools/servizi_installa.sh togli` li spegne e toglie solo le sue istruzioni.
 
+**Scegliere quali.** I servizi sono tre: `ufficio`, `pulizia` e `unioni`. Scrivi in fondo il nome di quello che vuoi,
+anche più di uno: `tools/servizi_installa.sh installa ufficio`. Gli altri non si toccano. Alla fine leggi quali sono
+accesi e quali spenti. Per spegnerne uno solo: `tools/servizi_installa.sh togli ufficio`.
+
+- **Sul Mac**, se non scrivi nessun nome, si accendono tutti e tre, come sempre.
+- **Su Oracle**, se non scrivi nessun nome, non si accende niente: il comando ti chiede di dire quali vuoi.
+- **Su Oracle, finché la casa lavora sul Mac**, `pulizia` e `unioni` non si possono accendere. In due posti insieme si
+  darebbero fastidio, e si potrebbe perdere un lavoro.
+
+Se accendi l'ufficio su Oracle mentre lavora il Mac, ti arriva l'avviso «La casa risulta accesa in due posti», e Oracle
+smette di fare i giri pubblici finché l'ufficio lì resta acceso. È una protezione: oggi non fa eccezioni per la prova.
+
 Se qualcosa non riesce (per esempio manca la cartella `.venv`), il comando non scrive «Fatto»: dice che cosa è andato
 storto. Sistema e rilancia.
 

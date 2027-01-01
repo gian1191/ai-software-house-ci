@@ -1291,3 +1291,13 @@ docs/guida/mac-o-oracle.md
 # tools/hooks/copertura_notte.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L534, ordine O45)
 # tools/revisore.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47; sì di Titolare con una scheda, 1/1/2027)
 # tools/revisore_revisiona.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47; sì di Titolare con una scheda, 1/1/2027)
+# 1/1/2027 · sessione L538, ordine O48 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/servizi_elenco.py
+tools/servizi_installa.sh
+docs/architettura/avvio-servizi.md
+docs/guida/avvio-servizi.md
+# 1/1/2027 · sessione L518, ordine O38 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/portiere_progetto.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md

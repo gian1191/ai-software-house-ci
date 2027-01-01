@@ -316,7 +316,14 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   un lavoro con un trucco dentro, uno che dice «approvami», uno cambiato dopo il verde, uno arrivato col controllore
   spento. Il tuo sì per `main` vale solo con tocco e codice.
 - **Indietro:** si spegne il portiere. Spento vuol dire tutto fermo. Le unioni tornano come oggi.
-- **Primo ordine:** O38, che comincia dicendo dove può stare il portiere restando gratis e te lo chiede con una scheda.
+- **Dove sta il portiere:** sul Mac, scelto da te il 30 dicembre. A Mac spento i lavori aspettano nella cassetta e non si perdono.
+- **Fatto il 1 gennaio:** il programma del portiere e le domande al controllore, provati con una cassetta e un GitHub finti.
+  È **spento**: da solo non fa niente.
+- **Manca:** creare la cassetta vera, le chiavi (le metti tu), la riga che lo installa sul Mac, le prove da Oracle e il voto
+  del controllo di sicurezza. Solo dopo lo accendi tu, con una riga.
+- **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
+  non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
+  controlli restano.
 
 ### Tappa 6. Il testimone (ordine O08b, prima parte)
 - **Si sposta:** niente ancora. Nasce il comando che passa il lavoro, e si prova con una casa finta.
@@ -348,11 +355,11 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   quanti lavori insieme regge.
 - **Attenzione:** nel periodo in doppio su Oracle **non** si accendono la pulizia e le unioni automatiche. La pulizia
   cancella rami e chiude richieste, e guarda solo le sessioni del suo computer. Le unioni le fa un posto solo: il Mac.
-  n8n non gira mai in due posti. Oggi il comando che installa i servizi li
-  accende tutti e tre insieme: prima serve un ordine piccolo per poter scegliere quali accendere.
+  n8n non gira mai in due posti. Il comando su Oracle accende solo i servizi che scrivi per nome
+  (`tools/servizi_installa.sh installa ufficio`), e rifiuta pulizia e unioni finché la casa lavora sul Mac.
 - **Nasce qui** anche il controllo che ferma un lavoro dell'ufficio senza la prova sull'iPhone finto (capitolo 2).
 - **Indietro:** si spengono i servizi su Oracle e tu spegni le chiavi di prova.
-- **Primo ordine:** poter scegliere quali servizi accendere. Poi il controllo dell'iPhone finto.
+- **Primo ordine:** poter scegliere quali servizi accendere (fatto, ordine O48). Poi il controllo dell'iPhone finto.
 
 ### Tappa 10. Il giorno del cambio (ordine O08b, seconda parte)
 Lo decidi tu, con un sì apposta per le chiavi. In fila:
@@ -360,7 +367,7 @@ Lo decidi tu, con un sì apposta per le chiavi. In fila:
 1. Si aspetta che la casa sul Mac abbia finito il lavoro che ha in mano. Niente a metà.
 2. Tu metti le chiavi su Oracle, con le righe pronte. Password e chiave di n8n comprese.
 3. Un comando solo passa il testimone: spegne la casa sul Mac, fa l'ultimo allineamento, controlla, accende Oracle.
-4. Su Oracle si accendono i servizi, pulizia compresa: adesso sì, perché il Mac è spento.
+4. Su Oracle si accendono i servizi, scritti per nome (`ufficio pulizia unioni`), pulizia compresa: adesso sì, perché il Mac è spento.
 5. Un ordine vero, piccolo, fa tutto il giro del capitolo 3 fino al tuo tocco.
 6. Arriva un avviso di prova su Telegram da Oracle. L'ufficio si apre dal tuo telefono.
 
@@ -380,7 +387,7 @@ le spegni tu dal telefono, con il foglio del capitolo 4.
 1. **La scelta in cima a questa pagina:** fatta il 31 dicembre.
 2. **Le copie di scorta** (capitolo 6): scelte il 31 dicembre. Da te resta solo accendere l'orario, una volta, con una riga pronta.
 3. **La regola dei modelli ammessi** (capitolo 4): scelta il 31 dicembre. Da te non serve altro.
-4. **Dove sta il portiere** e **come si aprono le chiavi**: te lo chiedono gli ordini O38 e O39, dopo aver provato.
+4. **Dove sta il portiere** e **come si aprono le chiavi**: scelti il 30 dicembre (sul Mac) e il 1 gennaio (le apri tu, con una parola).
 5. **Le chiavi vere su Oracle:** un sì apposta, il giorno del cambio. Nessun sì di oggi vale per quello.
 
 ## 10. Che cosa non è scritto qui
