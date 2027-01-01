@@ -1272,5 +1272,10 @@ tools/portachiavi.py
 docs/architettura/08-elenco-moduli.md
 docs/architettura/avvio-servizi.md
 docs/guida/mac-o-oracle.md
+# 1/1/2027 · sessione L542, ordine O52 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/siti_permessi.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
 # 1/1/2027 · sessione L534, ordine O45 · Titolare l'1/1, sulla scheda per il file fra i guardiani: «Sì, solo per questo lavoro»
 # tools/hooks/copertura_notte.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L534, ordine O45)
