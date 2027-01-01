@@ -153,6 +153,35 @@ così smette di valere anche per chi l'ha copiata. 3. Fai una chiave nuova. 4. `
 - dopo un riavvio, finché non scrivi la parola, il portachiavi non può mandarti avvisi: anche quella chiave è
   chiusa. Se intanto qualcuno tocca l'esca, te lo dice appena apri.
 
+**La porta d'uscita** (ordine O52, 1 gennaio 2027). Da Oracle si parla solo con i siti che servono: GitHub, Claude, i
+modelli, gli aggiornamenti. Verso gli altri la porta è chiusa. Così chi entra non manda il codice verso un sito suo. Il
+programma c'è ed è provato con siti finti. Su Oracle non è ancora acceso: si accende con una riga lanciata da te.
+
+1. **Prima solo avviso.** Per qualche giorno non ferma niente. Ti dice quali siti fuori elenco vengono chiamati.
+2. **Poi si chiude, per prova.** Se entro cinque minuti nessuno conferma, torna da sola come prima. Così non resti fuori.
+3. **Poi confermi** da un collegamento nuovo. Da quel momento resta chiusa, anche dopo un riavvio.
+
+Entrare non cambia mai: la porta riguarda solo chi esce. I comandi vogliono davanti
+`sudo python3 -I /opt/siti-permessi/siti_permessi.py`:
+
+| Scrivi | Che cosa fa |
+| --- | --- |
+| `stato` | dice se è chiusa e quali siti fuori elenco sono stati chiamati nell'ultimo giorno |
+| `chiudi`, poi `conferma` | chiude la porta; la conferma vale solo da un collegamento nuovo |
+| `metti nome.del.sito perché serve` | aggiunge un sito. Il perché è obbligatorio |
+| `togli nome.del.sito` | lo toglie |
+| `avviso` | riapre, ma continua a segnare |
+
+Per ogni sito fermato arriva **un avviso solo** al giorno, e mai più di un messaggio all'ora. Gli avvisi passano dal
+portachiavi: se le chiavi sono chiuse, aspettano. Se l'elenco manca o è rovinato, non esce più niente, ma tu entri.
+
+**Che cosa la porta NON ferma:**
+
+- chi comanda **tutta** la macchina: può togliere le regole;
+- chi usa un sito dell'elenco con un conto **suo**. GitHub e Telegram accettano file da chiunque: la porta vede il nome
+  del sito, non quale conto si usa;
+- Claude, lì, non può più leggere una pagina qualunque di internet. È voluto: se un sito serve, si aggiunge.
+
 **Chiavi con scadenza o tetto: che cosa offrono i servizi** (pagine ufficiali lette il 1 gennaio 2027):
 
 | Servizio | Scadenza | Tetto o limite sulla chiave |
@@ -221,6 +250,7 @@ Questa tabella oggi è un punto di partenza. La riempie la tappa 1, con una prov
 | Guardiani dei comandi di Claude (40) | sì | da provare | Il 27/12 tutte le prove sono girate lì; manca la prova di ogni «no» dal vero |
 | Coda dei lavori pesanti | sì | da provare | Legge la memoria anche su Linux; manca la prova sotto carico |
 | Utente senza poteri, cartella vuota | non serve allo stesso modo | sì | Visto il 27/12: niente `sudo`, niente file personali |
+| Si esce solo verso i siti di un elenco | no | da accendere | Provata con una rete finta il 1/1/2027; su Oracle si accende con una riga tua |
 | Nessuna porta aperta su internet | sì | sì | Visto il 27/12; da riprovare da fuori alla tappa 1 |
 | Lo specchio si ferma se vede una chiave | sì | sì | Acceso dal 27/12, con i suoi avvisi |
 | Cerca chiavi e dati privati prima di pubblicare | sì | sì | È lo stesso programma; i giri pubblici partono già da lì |
