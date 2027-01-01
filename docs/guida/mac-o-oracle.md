@@ -331,7 +331,14 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   un lavoro con un trucco dentro, uno che dice «approvami», uno cambiato dopo il verde, uno arrivato col controllore
   spento. Il tuo sì per `main` vale solo con tocco e codice.
 - **Indietro:** si spegne il portiere. Spento vuol dire tutto fermo. Le unioni tornano come oggi.
-- **Primo ordine:** O38, che comincia dicendo dove può stare il portiere restando gratis e te lo chiede con una scheda.
+- **Dove sta il portiere:** sul Mac, scelto da te il 30 dicembre. A Mac spento i lavori aspettano nella cassetta e non si perdono.
+- **Fatto il 1 gennaio:** il programma del portiere e le domande al controllore, provati con una cassetta e un GitHub finti.
+  È **spento**: da solo non fa niente.
+- **Manca:** creare la cassetta vera, le chiavi (le metti tu), la riga che lo installa sul Mac, le prove da Oracle e il voto
+  del controllo di sicurezza. Solo dopo lo accendi tu, con una riga.
+- **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
+  non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
+  controlli restano.
 
 ### Tappa 6. Il testimone (ordine O08b, prima parte)
 - **Si sposta:** niente ancora. Nasce il comando che passa il lavoro, e si prova con una casa finta.
@@ -395,7 +402,7 @@ le spegni tu dal telefono, con il foglio del capitolo 4.
 1. **La scelta in cima a questa pagina:** fatta il 31 dicembre.
 2. **Le copie di scorta** (capitolo 6): scelte il 31 dicembre. Da te resta solo accendere l'orario, una volta, con una riga pronta.
 3. **La regola dei modelli ammessi** (capitolo 4): scelta il 31 dicembre. Da te non serve altro.
-4. **Dove sta il portiere** e **come si aprono le chiavi**: te lo chiedono gli ordini O38 e O39, dopo aver provato.
+4. **Dove sta il portiere** e **come si aprono le chiavi**: scelti il 30 dicembre (sul Mac) e il 1 gennaio (le apri tu, con una parola).
 5. **Le chiavi vere su Oracle:** un sì apposta, il giorno del cambio. Nessun sì di oggi vale per quello.
 
 ## 10. Che cosa non è scritto qui
