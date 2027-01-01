@@ -69,6 +69,24 @@ class Base(unittest.TestCase):
         return json.loads((self.registri / ac.STATO).read_text(encoding="utf-8"))
 
 
+class CasaFerma(Base):
+    """O45: con «Ferma tutto» il codice non si muove, ma le chiavi si cercano lo stesso."""
+
+    def test_non_prende_niente_e_controlla_lo_stesso(self):
+        prima = self.dov_e()
+        nuova = self.pubblica("a.txt", "a\n")
+        (self.casa / "runs").mkdir(exist_ok=True)
+        interruttore = self.casa / "runs" / "ferma-tutto.txt"
+        interruttore.write_text("spento\n", encoding="utf-8")
+        with mock.patch.object(ac, "chiavi_in_casa", return_value=(["x.env"], {})):
+            rosse = self.giro()
+        self.assertEqual((self.dov_e(), len(rosse)), (prima, 1))
+        self.assertIn("senza chiavi", rosse[0])
+        interruttore.write_text("acceso\n", encoding="utf-8")
+        self.giro()
+        self.assertEqual(self.dov_e(), nuova)
+
+
 class Codice(Base):
     def test_copia_pulita_e_main_avanti_la_copia_avanza(self):
         nuova = self.pubblica("a.txt", "a\n")

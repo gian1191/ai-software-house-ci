@@ -3,3 +3,15 @@ import tools  # noqa: F401  anche una prova che non usa tools/ parte senza notif
 from tests import nel_recinto
 
 nel_recinto.prepara()  # S22: già dentro il recinto, `ps` e i server hanno un sostituto; fuori non cambia niente
+
+
+def _casa_accesa_nelle_prove() -> None:
+    """O45: le prove non leggono l'interruttore vero di questo computer, solo quelli finti che si scrivono da sole."""
+    from pathlib import Path
+
+    from tools import ferma_tutto
+    vero = ferma_tutto._testo
+    ferma_tutto._testo = lambda runs: None if Path(runs) == ferma_tutto.RUNS else vero(runs)
+
+
+_casa_accesa_nelle_prove()

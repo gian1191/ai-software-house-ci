@@ -35,6 +35,9 @@ def leggi_gate(progetto=None):
 
 
 def esegui(radice, gate=None):
+    from tools import ferma_tutto
+    if ferma_tutto.ferma(Path(radice) / "runs"):  # O45: con la casa ferma il blocco non si tocca
+        return "niente"
     blocco = Path(radice) / "runs" / "sonar-blocco.txt"
     esiste = blocco.is_file()
     eta = (time.time() - blocco.stat().st_mtime) / 3600 if esiste else 0

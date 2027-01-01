@@ -184,6 +184,18 @@ class ChiediTest(Base):
         # Due volte per giro: a video e nel registro.
         self.assertEqual(self.scritto.count("posti esauriti, riprovo fra 5 minuti"), 20)
 
+    def test_con_la_casa_ferma_aspetta_senza_chiedere(self):
+        finto = Finto(esito(macchina(stato="PROVISIONING")))
+        chiamate = []
+
+        def dorme(_):
+            chiamate.append(len(finto.chiamate))
+
+        with mock.patch.object(op.ferma_tutto, "motivo", side_effect=["casa ferma", "casa ferma", ""]):
+            self.assertEqual(self.lancia(finto, dormi=dorme), 0)
+        self.assertEqual(chiamate, [0, 0])
+        self.assertIn("non chiedo niente, casa ferma", self.scritto)
+
     def test_anche_l_altra_frase_di_posti_esauriti(self):
         altra = rifiuto("InternalError", f"Out of capacity for shape {A1} in availability domain AD-1.", 500)
         self.assertEqual(self.lancia(Finto(altra, esito(macchina()))), 0)

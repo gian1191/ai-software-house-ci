@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import notifica_esito, sistema
+from tools import ferma_tutto, notifica_esito, sistema
 
 RADICE = Path(__file__).resolve().parent.parent
 CARTELLA = Path(os.environ.get("SENTINELLA_CARTELLA") or Path.home() / ".house-notify" / "sentinella-sviluppo")
@@ -205,6 +205,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["installa"]:
         return installa()
+    if ferma := ferma_tutto.motivo():
+        dice(f"non mando niente: {ferma}")
+        return 0
     try:
         dice(giro())
     except Exception as errore:  # noqa: BLE001 - il giro dopo riprova

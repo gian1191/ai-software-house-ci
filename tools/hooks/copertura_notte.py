@@ -23,6 +23,7 @@ CASA = Path(__file__).resolve().parents[2]
 REGISTRO = CASA / "runs" / "progetti-copertura.txt"
 STATO = CASA / "runs" / "copertura-notte.json"
 sys.path.append(str(CASA))
+from tools import ferma_tutto  # noqa: E402
 from tools.percorsi_ordini import cartella_ordini  # noqa: E402
 
 AVVISI = cartella_ordini(CASA / "runs") / "AVVISO-TITOLARE.txt"
@@ -93,7 +94,7 @@ def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = 
     memoria, da_rilanciare = _leggi_stato(stato), []
     for nome in progetti(registro):
         ora, progetto = adesso(), Path(nome)
-        if ora.hour not in ORE_NOTTE:
+        if ora.hour not in ORE_NOTTE or ferma_tutto.ferma(registro.parent):  # O45: il registro sta in runs/, come l'interruttore
             break
         voce = memoria.get(nome, {})
         if voce.get("data") == ora.date().isoformat() or not (progetto / "house-config.json").is_file():
@@ -115,6 +116,9 @@ def giro(adesso=datetime.datetime.now, registro: Path = REGISTRO, stato: Path = 
         da_rilanciare.append((nome, progetto, uscita))
     rilanciati = []
     for nome, progetto, uscita in da_rilanciare:
+        if ferma := ferma_tutto.motivo(registro.parent):
+            print(f"{adesso():%F %T} {nome}: non rilancio, {ferma}", flush=True)
+            continue
         if adesso().hour not in ORE_NOTTE:  # B57: la casa di prima può essere finita di giorno
             print(f"{adesso():%F %T} {nome}: è giorno, la casa ripartirà la notte prossima", flush=True)
             continue
@@ -146,6 +150,9 @@ def main(argv: list[str]) -> int:
         except (OSError, subprocess.CalledProcessError) as errore:
             print(f"Installazione non riuscita: {errore}")
             return 1
+        return 0
+    if ferma := ferma_tutto.motivo(REGISTRO.parent):
+        print(f"Stanotte non controllo niente: {ferma}.")
         return 0
     giro()
     return 0

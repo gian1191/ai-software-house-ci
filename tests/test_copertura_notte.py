@@ -46,6 +46,23 @@ class NotteTest(unittest.TestCase):
         self.assertEqual(self.giro(NOTTE, 3), 1)
         self.assertEqual(self.giro(NOTTE, 3), 0)
 
+    def test_con_la_casa_ferma_non_controlla_e_non_rilancia(self):
+        interruttore = self.registro.parent / "ferma-tutto.txt"
+        interruttore.write_text("spento\n", encoding="utf-8")
+        self.assertEqual(self.giro(NOTTE, 3), 0)
+        self.assertFalse(self.stato.exists())
+        interruttore.unlink()
+
+        def controllo(_):  # fermata mentre si controllava: la casa non riparte
+            interruttore.write_text("spento\n", encoding="utf-8")
+            return 3, "FAIL: x"
+
+        uscita, rilanci = io.StringIO(), []
+        with redirect_stdout(uscita):
+            cn.giro(lambda: NOTTE, self.registro, self.stato, self.avvisi, controllo, lambda *p: rilanci.append(p))
+        self.assertEqual(rilanci, [])
+        self.assertIn("non rilancio, casa ferma", uscita.getvalue())
+
     def test_dopo_tre_notti_avvisa_e_rilancia_ancora(self):
         for giorni in range(3):
             self.assertEqual(self.giro(NOTTE + datetime.timedelta(days=giorni), 3), 1)

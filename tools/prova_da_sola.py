@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from tools import aiutante_richieste, esito_giro, giri_da_oracle, giri_da_soli, load_guard, riferimento_git, sistema, verde_per_unire, workspace
+from tools import aiutante_richieste, esito_giro, ferma_tutto, giri_da_oracle, giri_da_soli, load_guard, riferimento_git, sistema, verde_per_unire, workspace
 from tools.allinea_copia import leggi_json, scrivi_json
 from tools.verde_per_unire import BASE, NonLetto
 
@@ -246,6 +246,8 @@ def prova(giro: Giro, scelte: list[Pronta]) -> tuple[list[Pronta], Verdetto | No
         if _mosso(giro, gruppo, verdetto, partenza) is None:
             return gruppo, verdetto, codice, frase
         frase = f"Durante la prova {BASE} è andato avanti."
+        if ferma_tutto.ferma():  # O45
+            return gruppo, verdetto, codice, f"{frase} La casa è ferma e non la rifaccio: questa prova non vale per lo {BASE} di adesso."
         gruppo, base, partenza = componi(giro, gruppo)
         verdetto, codice = _lancia(giro, gruppo, base)
         frase += " L'ho rifatta da capo, una volta."
@@ -340,6 +342,9 @@ def main(argv: list[str] | None = None, registri: Path | None = None, posto: Pat
         print(__doc__, file=sys.stderr)
         return 2
     ora = time.strftime("%Y-%m-%d %H:%M:%S")
+    if ferma := ferma_tutto.motivo():
+        print(f"{ora} Non faccio niente: {ferma}.")
+        return 0
     registro = (registri or sistema.cartella_registri()) / REGISTRO
     giro = Giro(aiutante_richieste.collegato, registro, time.time(), posto or Path.home() / POSTO)
     if not giri_da_oracle.pronto() or not giro.attrezzo.is_file():
