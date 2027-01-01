@@ -94,8 +94,15 @@ async def firma(chiave, testo):
     return CHIAVE.sign(testo)
 
 
-CHIAVI = {"bot": "9:bot", "parola_telegram": "tele", "parola_portiere": "porti", "padrone": str(IO), "codici": SEGRETO, "github": "legge",
+CHIAVI = {"bot": "9:bot", "parola_telegram": "tele", "parola_portiere": "porti", "parola_mac": "mac", "padrone": str(IO), "codici": "radice", "github": "legge",
           "firma": "chiave-della-firma"}
+
+
+def ricordo_con_app():
+    """Quello che il programma ricorda quando l'app dei codici è già collegata."""
+    sportello = si.Sportello(si.Chiavi(**CHIAVI), {}, lambda _: None, None, firma)
+    sportello.stato["app"] = {"sale": "sale", "riserva": []}
+    return sportello.stato, sportello._segreto(sportello.stato["app"])
 
 
 class Scena(unittest.TestCase):
@@ -111,7 +118,8 @@ class Scena(unittest.TestCase):
         self.main = mondo.salva(f"Promozione da sviluppo {self.vecchia[:9]}: una cosa", vecchi)
         mondo.rami |= {"main": self.main, "sviluppo": self.punta}
         self.salvati: list[str] = []
-        self.sportello = self.nuovo({})
+        stato, self.segreto = ricordo_con_app()
+        self.sportello = self.nuovo(stato)
         self.numero = 0
 
     def nuovo(self, stato):
@@ -145,7 +153,7 @@ class Scena(unittest.TestCase):
         return self.arriva(message={"from": {"id": chi}, "chat": {"id": chi, "type": chat}, "text": testo or self.codice()})
 
     def codice(self, spostato=0):
-        return si.codice(SEGRETO, int(self.adesso // 30) + spostato)
+        return si.codice(self.segreto, int(self.adesso // 30) + spostato)
 
     def controlla(self, dati, **cambi):
         scelte = {"base": self.main, "punta": self.punta, "adesso": self.adesso} | cambi
@@ -521,6 +529,95 @@ class ICodici(unittest.TestCase):
             self.assertEqual(si.passo_giusto(SEGRETO, si.codice(SEGRETO, ora + spostato), ORA, 0), ora + spostato if buono else None)
 
 
+class LAppDeiCodici(Scena):
+    """La prima accensione: il QR una volta sola, e l'app vale dopo il primo codice giusto."""
+
+    def setUp(self):
+        super().setUp()
+        self.sportello = self.nuovo({})
+
+    def app(self, cosa=None):
+        codice, dati = self.porta("/app", {"cosa": cosa}, Authorization="Bearer mac")
+        self.assertEqual(codice, 200)
+        return dati
+
+    def accende(self):
+        dati = self.app("qr")
+        self.segreto = dati["segreto"]
+        return dati
+
+    def test_il_primo_codice_giusto_accende_e_poi_il_si_funziona(self):
+        self.assertEqual(self.app(), {"stato": "spenta"})
+        self.assertIn("non è ancora collegata", self.scrive("123456"))
+        self.assertEqual(self.apri(), {"stato": "non so", "perche": "l'app dei codici non è ancora collegata"})
+        self.accende()
+        self.assertEqual(self.app(), {"stato": "aspetta"})
+        self.assertEqual(self.apri()["stato"], "non so")
+        self.assertIn("è collegata", self.scrive())
+        self.assertEqual(self.app("qr"), {"stato": "accesa"})
+        self.apri()
+        self.tocca()
+        self.assertIn("già usato", self.scrive())  # il codice dell'accensione non dà anche un sì
+        self.adesso += 30
+        self.scrive()
+        self.controlla(self.apri())
+
+    def test_il_qr_si_da_una_volta_sola_e_scade(self):
+        primo = self.accende()
+        self.assertEqual(self.app("qr"), {"stato": "aspetta"})
+        vecchio = self.codice()
+        self.adesso += si.PER_IL_QR
+        self.assertIn("non è ancora collegata", self.scrive(vecchio))
+        self.assertNotEqual(self.accende()["segreto"], primo["segreto"])
+        self.adesso += 1
+        self.scrive(si.codice(primo["segreto"], int(self.adesso // 30)))
+        self.assertEqual(self.app(), {"stato": "aspetta"})
+
+    def test_troppi_codici_sbagliati_buttano_il_qr(self):
+        self.accende()
+        self.assertIn("solo le 6 cifre", self.scrive("ciao"))
+        sbagliato = f"{(int(self.codice()) + 1) % 10 ** 6:06d}"
+        giusti = {self.codice(spostato) for spostato in (-1, 0, 1)}
+        self.assertNotIn(sbagliato, giusti)
+        for restano in range(si.ERRORI - 1, 0, -1):
+            self.assertIn(f"ancora {restano} volte", self.scrive(sbagliato))
+        self.assertIn("non vale più", self.scrive(sbagliato))
+        self.assertIn("non è ancora collegata", self.scrive())
+        self.assertEqual(self.app(), {"stato": "spenta"})
+
+    def test_un_altro_account_non_accende(self):
+        self.accende()
+        self.scrive(chi=ALTRO)
+        self.assertEqual(self.app(), {"stato": "aspetta"})
+
+    def test_nella_memoria_non_ci_sono_segreti(self):
+        dati = self.accende()
+        self.scrive()
+        self.assertEqual(len(base64.b32decode(dati["segreto"] + "====")), 32)
+        self.assertEqual(len(set(dati["riserva"])), 10)
+        for codice in dati["riserva"]:
+            self.assertRegex(codice, r"\AR(-[A-Z2-7]{4}){4}\Z")
+        for segreto in (dati["segreto"], *dati["riserva"]):
+            self.assertNotIn(segreto, "".join(self.salvati))
+        self.assertEqual(len(self.sportello.stato["app"]["riserva"]), 10)
+
+    def test_si_ricorda_dopo_un_riavvio_ma_non_con_una_radice_nuova(self):
+        self.accende()
+        self.scrive()
+        ricordo = json.loads(self.salvati[-1])
+        self.sportello = self.nuovo(ricordo)
+        self.assertEqual(self.app(), {"stato": "accesa"})
+        with mock.patch.dict(CHIAVI, codici="altra"):
+            self.sportello = self.nuovo(ricordo)
+        self.assertEqual(self.app(), {"stato": "spenta"})
+        self.assertEqual(set(self.sportello.stato), {"radice"})
+
+    def test_solo_con_la_parola_del_computer(self):
+        for parola in ("porti", "tele", ""):
+            self.assertEqual(self.porta("/app", {"cosa": "qr"}, Authorization=f"Bearer {parola}"), (404, {}))
+        self.assertEqual(self.porta("/apri", {"punta": self.punta}, Authorization="Bearer mac"), (404, {}))
+
+
 class IlControllo(Scena):
     def setUp(self):
         super().setUp()
@@ -608,6 +705,9 @@ class SuCloudflare(unittest.TestCase):
         self.assertEqual(self.manda("/telegram", arrivo), (404, {}))
 
     def test_un_guasto_non_racconta_la_chiave(self):
+        self.memoria["stato"] = json.dumps(ricordo_con_app()[0])
+        self.env.RICORDO = SimpleNamespace(getByName=lambda _: ricordo)
+        ricordo = self.ricordo()
         self.risposta = "non è json"
         codice, dati = self.manda("/apri", {"punta": "a" * 40}, Authorization="Bearer porti")
         self.assertEqual((codice, dati), (200, {"stato": "non so", "perche": "un sito non risponde"}))
