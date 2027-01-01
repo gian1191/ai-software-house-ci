@@ -365,8 +365,8 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   quando vuoi: aggiorna il programma e non tocca le chiavi.
   `d=$(mktemp -d) && git clone -q --depth 1 -b main https://github.com/gian1191/ai-software-house.git "$d/casa" && sudo /usr/bin/python3 -I "$d/casa/tools/portiere_installa.py" installa`
 - **Che cosa mette:** due utenti nascosti (uno ha la chiave, l'altro legge i lavori e non ha chiavi), una cartella di
-  programmi che solo l'amministratore può cambiare, e due servizi che ripartono da soli. Il Mac può dirti che ci sono
-  «elementi in background» nuovi: sono questi. **Resta spento**: come si entra in `main` e in `sviluppo` non cambia.
+  programmi che solo l'amministratore può cambiare, e tre servizi che ripartono da soli. Il Mac può dirti che ci sono
+  «elementi in background» nuovi: sono questi. Il pulsante «Ferma tutto» ferma anche il portiere. **Resta spento**: come si entra in `main` e in `sviluppo` non cambia.
 - **I comandi dopo:** `sudo /opt/portiere/portiere stato` dice come sta. Al posto di `stato` puoi scrivere `chiavi` (le metti
   tu, non si vedono), `accendi`, `spegni`, `togli`. Con le unioni da sole accese (ordine O37) `accendi` dice di no.
 - **Manca:** le chiavi, le prove da Oracle e il voto del controllo di sicurezza. Solo dopo lo accendi tu.

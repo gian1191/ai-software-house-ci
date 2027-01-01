@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.fagotto_finto import CASA_MAC, fagotto
-from tools import giri_da_oracle
+from tools import ferma_tutto, giri_da_oracle, portiere_progetto
 from tools import portiere_installa as pi
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -84,6 +84,8 @@ class MacFinto:
             detto = (MAIN if comando[-1] == "HEAD" else self.main).encode()
         elif "archive" in comando:
             detto = self.codice
+        elif comando[0] == "/usr/bin/id":
+            detto = b"mario"
         elif comando[-1] == "elenchi":
             detto = fagotto().encode()
         elif comando[:2] == ["/bin/launchctl", "bootstrap"]:
@@ -147,7 +149,7 @@ class Installa(Scena):
         detto = self.azione("installa")
         self.assertIn("dalla versione dddddddd di main", detto)
         self.assertIn("Chiavi: chiave di GitHub no, Telegram no, gettone di Claude no.", detto)
-        self.assertEqual(detto.count("al suo posto"), 2)
+        self.assertEqual(detto.count("al suo posto"), 3)
         self.assertEqual({nome: self.finto.utenti.get(nome) for nome in (pi.PORTIERE, pi.CONTROLLORE)}, {pi.PORTIERE: 362, pi.CONTROLLORE: 363})
         self.assertEqual(self.finto.gruppi[pi.POSTA], 364)
         self.assertFalse((self.mac.dati / "acceso").exists())
@@ -159,6 +161,7 @@ class Installa(Scena):
         for nome, attesa in {d: (362, 362, "0o711"), f"{d}/chiavi": (362, 362, "0o700"), f"{d}/si": (362, 362, "0o700"),
                              f"{d}/elenchi": (362, 362, "0o700"), f"{d}/posta": (362, 364, "0o750"), f"{d}/posta/biglietti": (362, 364, "0o750"),
                              f"{d}/posta/risposte": (363, 364, "0o750"), pi.DATI_CONTROLLORE: (363, 363, "0o700"),
+                             f"{d}/interruttore": (501, 364, "0o750"), f"{pi.REGISTRI}/interruttore.log": (501, 0, "0o644"),
                              f"{d}/dal-mac.json": (362, 362, "0o600"), f"{d}/elenchi/parole-private.txt": (362, 362, "0o600"),
                              f"{pi.REGISTRI}/controllore.log": (363, 0, "0o644")}.items():
             self.assertEqual(self.scheda(nome), attesa, nome)
@@ -187,7 +190,7 @@ class Installa(Scena):
         self.azione("installa")
         self.assertEqual(self.pause, [1, 1])
         self.assertEqual(self.finto.utenti[pi.PORTIERE], 362)
-        self.assertEqual(len(self.finto.accesi), 2)
+        self.assertEqual(len(self.finto.accesi), 3)
         for nome in ("acceso", "registro.json", "chiavi/portiere.finta", "si/" + MAIN):
             self.assertEqual((self.mac.dati / nome).read_text(encoding="utf-8"), "mio")
         self.assertEqual([posto.name for posto in (self.radice / "opt").iterdir()], ["portiere"])
@@ -203,7 +206,7 @@ class Installa(Scena):
             with self.subTest(guasto):
                 self.finto.guasto = guasto
                 self.rifiuta("così non va")
-                self.assertEqual(len(self.finto.accesi), 2)
+                self.assertEqual(len(self.finto.accesi), 3)
                 self.assertTrue((self.mac.programmi / "versione.txt").is_file())
 
     def test_file_scaricato_diverso(self):
@@ -245,24 +248,60 @@ class Installa(Scena):
 
     def test_un_comando_che_non_c_e(self):
         self.mac.esegui = mock.Mock(side_effect=FileNotFoundError)
-        self.rifiuta("non riesco a lanciare «sudo»")
+        self.rifiuta("non riesco a lanciare «id»")
 
 
 class Servizi(Scena):
     def test_fogli_dei_servizi(self):
         for servizio, utente in (("giro", pi.PORTIERE), ("controllore", pi.CONTROLLORE)):
-            foglio = plistlib.loads(pi.foglio_servizio(servizio))
+            foglio = plistlib.loads(pi.foglio_servizio(servizio, "mario", self.casa))
             self.assertEqual((foglio["UserName"], foglio["Umask"], foglio["RunAtLoad"]), (utente, 0o027, True))
             self.assertEqual(foglio["ProgramArguments"][-2:], ["corri", servizio])
             self.assertTrue(foglio["EnvironmentVariables"]["PATH"].startswith("/opt/portiere/bin:/Library/Developer/"))
             self.assertNotIn("homebrew", str(foglio))
 
+    def test_il_servizio_dell_interruttore_e_di_titolare(self):
+        self.azione("installa")
+        foglio = plistlib.loads((self.radice / pi.SERVIZI / "com.ai-software-house.portiere-interruttore.plist").read_bytes())
+        runs = str(self.casa / "Ai-Software-House/runs")
+        self.assertEqual((foglio["UserName"], foglio["ProgramArguments"][-2:], foglio["WatchPaths"]),
+                         ("mario", ["interruttore", runs], [runs + "/ferma-tutto.txt"]))
+        self.assertIn("interruttore.log mario:wheel", (self.radice / pi.ROTAZIONE).read_text(encoding="utf-8"))
+
+    def test_con_ferma_tutto_premuto_i_due_utenti_non_lavorano(self):
+        self.azione("installa")
+        (self.mac.dati / "acceso").touch()
+        self.addCleanup(os.umask, os.umask(0o022))
+        runs = self.casa / "Ai-Software-House/runs"
+
+        def detto():
+            fuori = io.StringIO()
+            with contextlib.redirect_stdout(fuori), contextlib.redirect_stderr(fuori), mock.patch.object(portiere_progetto.resource, "setrlimit"), \
+                    mock.patch.object(portiere_progetto, "_vero", lambda cartella: portiere_progetto.Portiere(cartella, portiere_progetto.time.time())), \
+                    mock.patch.object(portiere_progetto, "_sviluppo", side_effect=portiere_progetto.Aspetta("ha cominciato")):
+                for servizio in ("giro", "controllore"):
+                    pi.corri([servizio], self.radice)
+            return fuori.getvalue()
+        self.assertEqual(detto().count("manca o è vecchia"), 2)
+        pi.corri(["interruttore", str(runs)], self.radice)  # la casa non c'è: nel dubbio è ferma
+        self.assertEqual(detto().count("casa ferma"), 2)
+        runs.mkdir(parents=True)
+        for testo in ("spento 2026-12-31 02:10:00\n", "boh"):
+            (runs / ferma_tutto.FILE).write_text(testo, encoding="utf-8")
+            pi.corri(["interruttore", str(runs)], self.radice)
+            self.assertEqual(detto().count("casa ferma"), 2, testo)
+        (runs / ferma_tutto.FILE).unlink()
+        pi.corri(["interruttore", str(runs)], self.radice)
+        self.assertIn("ha cominciato", detto())
+        self.assertIn("Risposte nuove", detto())
+
     def test_corri_legge_solo_il_segreto_del_suo_utente(self):
         self.azione("installa")
         (self.mac.dati / "chiavi/telegram.json").write_text('{"TELEGRAM_CHAT_ID": "7"}', encoding="utf-8")
         (self.radice / pi.DATI_CONTROLLORE / "claude.json").write_text('{"CLAUDE_CODE_OAUTH_TOKEN": "finto"}', encoding="utf-8")
-        prima = os.umask(0o022)
-        self.addCleanup(os.umask, prima)
+        self.addCleanup(os.umask, os.umask(0o022))
+        (self.casa / "runs").mkdir()
+        pi.corri(["interruttore", str(self.casa / "runs")], self.radice)
         for servizio, atteso in (("controllore", {"CLAUDE_CODE_OAUTH_TOKEN"}), ("giro", {"TELEGRAM_CHAT_ID"})):
             with mock.patch.dict(os.environ, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(pi.corri([servizio], self.radice), 0)
@@ -290,7 +329,7 @@ class Comandi(Scena):
         self.assertFalse(any("accendi" in comando for comando in self.finto.chiesti))
 
     def test_stato_dice_che_cosa_manca(self):
-        self.assertEqual(self.azione("stato").count("MANCA"), 2)
+        self.assertEqual(self.azione("stato").count("MANCA"), 3)
 
     def test_togli_lascia_chiavi_e_ricordi(self):
         self.azione("installa")

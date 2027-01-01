@@ -84,6 +84,7 @@ class Scena(unittest.TestCase):
         (self.cartella / "dal-mac.json").write_text(fagotto(), encoding="utf-8")
         (self.cartella / pp.ACCESO).touch()
         self.github, self.avvisi, self.adesso = Copia(), [], INIZIO
+        self.interruttore_vivo = True
         self.github.alberi[MAIN_COPIA] = {"solo-copia.txt": ("100644", "9" * 40)}
 
     # --- attrezzi
@@ -127,12 +128,20 @@ class Scena(unittest.TestCase):
         self.verde()
         return self.consegna()
 
+    def casa(self, testo="acceso\n", quando=None):
+        foglio = self.cartella / pp.INTERRUTTORE / "ferma-tutto.txt"
+        foglio.parent.mkdir(exist_ok=True)
+        foglio.write_text(testo, encoding="utf-8")
+        os.utime(foglio, (quando or self.adesso,) * 2)
+
     def portiere(self, **cambi):
         return pp.Portiere(self.cartella, self.adesso, **{
             "gh": self.github, "avvisa": lambda *voce: self.avvisi.append(voce) or True,
             "indirizzi": {PRIVATO: str(self.progetto), pp.CASSETTA: str(self.cassetta)}, **cambi})
 
     def giro(self, **cambi):
+        if self.interruttore_vivo:
+            self.casa()
         return "\n".join(pp.un_giro(self.portiere(**cambi)))
 
     def controllore(self, risposta=SI):
@@ -240,6 +249,56 @@ class Passa(Scena):
         with mock.patch.object(self.github, "risposta", con_il_messaggio):
             self.assertIn("non ha ancora risposto", self.giro())
         self.assertIn(f"repos/{PRIVATO}/commits/main", self.github.chieste)
+
+
+class FermaTutto(Scena):
+    def setUp(self):
+        super().setUp()
+        self.interruttore_vivo = False
+        self.buono()
+
+    def test_casa_ferma_non_comincia_niente_poi_riparte(self):
+        self.casa("spento 2026-12-31 02:10:00\n")
+        vietato = mock.Mock(side_effect=AssertionError("ha chiesto qualcosa"))
+        self.assertEqual(self.giro(gh=vietato, permesso=vietato), "Resta tutto fermo: casa ferma dalle 02:10 del 31/12: riparte quando la riaccendi.")
+        self.assertEqual((self.avvisi, self.punta()), ([], self.sviluppo))
+        self.casa()
+        self.assertIn("non ha ancora risposto", self.giro())
+
+    def test_premuto_mentre_il_giro_lavora(self):
+        self.casa()
+        self.giro()
+        self.controllore()
+
+        def permesso(progetto, cosa):
+            self.casa("spento\n")
+            return contextlib.nullcontext("")
+        self.assertIn("casa ferma", self.giro(permesso=permesso))
+        self.assertEqual(self.punta(), self.sviluppo)
+
+    def test_copia_vecchia_o_assente_resta_fermo_e_dopo_un_ora_lo_dice(self):
+        self.casa(quando=self.adesso - pp.FRESCO - 1)
+        self.assertIn("manca o è vecchia", self.giro())
+        (self.cartella / pp.INTERRUTTORE / "ferma-tutto.txt").unlink()
+        self.assertIn("manca o è vecchia", self.giro())
+        self.assertEqual(self.avvisi, [])
+        for _ in range(2):
+            self.adesso += pp.ORA
+            self.giro()
+        self.assertEqual(len(self.avvisi), 1)
+        self.assertIn("Ferma tutto", self.avvisi[0][1])
+        self.assertEqual(self.punta(), self.sviluppo)
+
+    def test_anche_il_controllore_si_ferma(self):
+        self.casa("spento\n", quando=pp.time.time())
+        with contextlib.redirect_stdout(io.StringIO()) as detto, mock.patch.object(pp, "controllore") as risponde:
+            self.assertEqual(pp.main(["controllore"], self.cartella), 0)
+            self.assertIn("Nessuna risposta: casa ferma", detto.getvalue())
+            self.casa(quando=1)
+            with contextlib.redirect_stderr(io.StringIO()) as errori:
+                self.assertEqual(pp.main(["controllore"], self.cartella), 1)
+        self.assertIn("manca o è vecchia", errori.getvalue())
+        risponde.assert_not_called()
 
 
 class Blocca(Scena):
@@ -755,6 +814,7 @@ class Comandi(Scena):
             self.assertIn("sta già lavorando", self.lancia("giro")[1])
 
     def test_gli_altri_comandi(self):
+        self.casa(quando=pp.time.time())
         self.assertIn("Risposte nuove: 0", self.lancia("controllore")[1])
         self.assertEqual(self.lancia("si", "abc")[0], 1)
         pp.scrivi_json(self.cartella / "posta" / pp.BATTITO, {"finito": INIZIO})

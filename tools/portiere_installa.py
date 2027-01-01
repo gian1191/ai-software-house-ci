@@ -11,7 +11,8 @@ Che cosa fa `installa` (si può rilanciare: aggiorna tutto e non tocca chiavi, s
 - in /opt/portiere, che scrive solo l'amministratore: Python, gh e le librerie, scaricati e accettati solo se l'impronta è
   quella scritta qui o nel progetto; Claude, copiato solo se ha la firma di Anthropic; il codice, preso dal commit di `main`;
 - in /var/lib/portiere-progetto: le cartelle, le parole private e le impronte delle chiavi di questo Mac (mai le chiavi);
-- due servizi che ripartono da soli all'accensione.
+- tre servizi che ripartono da soli all'accensione. Il terzo gira con l'utente di Titolare e copia per gli altri due lo stato di
+  «Ferma tutto», che loro non possono leggere: con la casa ferma, o se la copia è vecchia, non lavorano.
 NON accende il portiere: senza `accendi`, che vuole le chiavi, resta tutto fermo.
 
 Questo file parte con il Python di Apple, che è vecchio (3.9): in cima usa solo la libreria standard.
@@ -41,7 +42,9 @@ NUMERI = range(360, 400)  # quelli che macOS lascia ai programmi; si prendono i 
 CASA_PROGRAMMI, DATI, DATI_CONTROLLORE = "opt/portiere", "var/lib/portiere-progetto", "var/lib/portiere-controllore"
 REGISTRI, SERVIZI, ROTAZIONE = "var/log/portiere-progetto", "Library/LaunchDaemons", "etc/newsyslog.d/portiere-progetto.conf"
 APPLE = "Library/Developer/CommandLineTools/usr/bin"  # il git di Apple: lo cambia solo l'amministratore
-OGNI = {"giro": (PORTIERE, 600), "controllore": (CONTROLLORE, 300)}  # servizio → (utente, ogni quanti secondi)
+PADRONE = "padrone"  # sta per l'utente di Titolare: il nome vero si chiede al Mac
+OGNI = {"giro": (PORTIERE, 600), "controllore": (CONTROLLORE, 300), "interruttore": (PADRONE, 120)}  # servizio → (utente, ogni quanti secondi)
+CASA = "Ai-Software-House"  # dentro la cartella di Titolare
 LAUNCHCTL = "/bin/launchctl"  # solo-mac: ok (il portiere sta sul Mac, scelta di Titolare del 30/12/2026)
 CHIAVE, SCARICATA = "portiere.pem", "*.private-key.pem"  # il foglio della chiave di GitHub, e come si chiama appena scaricato
 UNISCI = "com.ai-software-house.unisci"  # le unioni da sole (O37): mai insieme al portiere
@@ -227,7 +230,7 @@ def _cartelle(mac: Mac, numeri: Dict[str, int]) -> None:
             (DATI, portiere, portiere, 0o711),
             *((f"{DATI}/{dentro}", portiere, portiere, 0o700) for dentro in ("casa", "casa/provvisori", "chiavi", "elenchi", "si")),
             (f"{DATI}/posta", portiere, posta, 0o750), (f"{DATI}/posta/biglietti", portiere, posta, 0o750),
-            (f"{DATI}/posta/risposte", controllore, posta, 0o750),
+            (f"{DATI}/posta/risposte", controllore, posta, 0o750), (f"{DATI}/interruttore", numeri[PADRONE], posta, 0o750),
             (DATI_CONTROLLORE, controllore, controllore, 0o700), (f"{DATI_CONTROLLORE}/provvisori", controllore, controllore, 0o700),
             (REGISTRI, mac.padrone, 0, 0o755)):
         cartella = mac.radice / nome
@@ -274,7 +277,7 @@ def _metti_elenchi(mac: Mac, testo: str, numeri: Dict[str, int]) -> None:
 
 
 def ambiente(utente: str) -> Dict[str, str]:
-    """Le voci con cui girano i due utenti. Nessun segreto: il foglio del servizio lo leggono tutti."""
+    """Le voci con cui girano i due utenti nuovi. Nessun segreto: il foglio del servizio lo leggono tutti."""
     casa = f"/{DATI}/casa" if utente == PORTIERE else f"/{DATI_CONTROLLORE}"
     return {"PATH": f"/{CASA_PROGRAMMI}/bin:/{APPLE}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": casa, "TMPDIR": f"{casa}/provvisori", "LANG": "it_IT.UTF-8",
             "PUBBLICO_GIRO_CARTELLA": f"/{DATI}/elenchi", "PYTHONDONTWRITEBYTECODE": "1", "DISABLE_AUTOUPDATER": "1"}
@@ -288,13 +291,19 @@ def _nome(servizio: str) -> str:
     return f"com.ai-software-house.portiere-{servizio}"
 
 
-def foglio_servizio(servizio: str) -> bytes:
+def foglio_servizio(servizio: str, nome: str, casa: Path) -> bytes:
+    """`nome` e `casa` sono di Titolare: servono solo al servizio che copia l'interruttore."""
     utente, ogni = OGNI[servizio]
     registro = f"/{REGISTRI}/{servizio}.log"
-    return plistlib.dumps({
+    voci: Dict[str, Any] = {
         "Label": _nome(servizio), "ProgramArguments": _riga(servizio), "WorkingDirectory": f"/{CASA_PROGRAMMI}/codice",
-        "UserName": utente, "GroupName": utente, "InitGroups": True, "Umask": 0o027, "EnvironmentVariables": ambiente(utente),
-        "StartInterval": ogni, "RunAtLoad": True, "ProcessType": "Background", "StandardOutPath": registro, "StandardErrorPath": registro})
+        "UserName": utente, "InitGroups": True, "Umask": 0o027, "EnvironmentVariables": ambiente(utente),
+        "StartInterval": ogni, "RunAtLoad": True, "ProcessType": "Background", "StandardOutPath": registro, "StandardErrorPath": registro}
+    if utente == PADRONE:
+        runs = f"{casa}/{CASA}/runs"  # WatchPaths: appena si preme il pulsante parte subito, senza aspettare il suo turno
+        voci.update(ProgramArguments=[*_riga(servizio), runs], UserName=nome, WatchPaths=[f"{runs}/ferma-tutto.txt"],
+                    EnvironmentVariables={"PATH": "/usr/bin:/bin", "HOME": str(casa), "PYTHONDONTWRITEBYTECODE": "1"})
+    return plistlib.dumps(voci)
 
 
 def _spegni_servizi(mac: Mac) -> None:
@@ -309,10 +318,10 @@ def _spegni_servizi(mac: Mac) -> None:
                 raise Fermo(f"il servizio «{servizio}» non si ferma")
 
 
-def _accendi_servizi(mac: Mac) -> None:
+def _accendi_servizi(mac: Mac, nome: str, casa: Path) -> None:
     for servizio in OGNI:
         foglio = mac.radice / SERVIZI / f"{_nome(servizio)}.plist"
-        foglio.write_bytes(foglio_servizio(servizio))
+        foglio.write_bytes(foglio_servizio(servizio, nome, casa))
         foglio.chmod(0o644)
         mac.chown(foglio, mac.padrone, 0)
         mac.fai(LAUNCHCTL, "bootstrap", "system", str(foglio))
@@ -329,24 +338,27 @@ def _scambia(mac: Mac, nuova: Path) -> None:
         shutil.rmtree(vecchia)
 
 
-def installa(mac: Mac, copia: Path, chi: str, claude: Path) -> str:
+def installa(mac: Mac, copia: Path, chi: str, casa: Path) -> str:
     """Prima tutto ciò che può andare storto, poi i servizi: fermarsi a metà lascia il portiere di prima, o nessuno."""
     for posto in (APPLE, CASA_PROGRAMMI.split("/")[0], "var/lib", SERVIZI):
         _solo_di_root(mac, mac.radice / posto)
+    claude = casa / ".local/bin/claude"
     if not claude.is_file():
         raise Fermo("non trovo Claude nella cartella di Titolare")
+    nome = mac.fai("/usr/bin/id", "-un", chi).decode().strip()
     versione = _versione(mac, copia, chi)
     nuova = _prepara_programmi(mac, copia, versione, chi, claude)
     testo = _leggi_elenchi(mac, nuova, chi)
-    numeri = _utenti(mac)
+    numeri = {**_utenti(mac), PADRONE: int(chi)}
     _spegni_servizi(mac)  # da qui nessuno dei due utenti lavora: le loro cartelle si possono toccare da amministratore
     _cartelle(mac, numeri)
     _metti_elenchi(mac, testo, numeri)
     _scambia(mac, nuova)
     rotazione = mac.radice / ROTAZIONE
-    rotazione.write_text("".join(f"/{REGISTRI}/{servizio}.log {utente}:wheel 644 3 1024 * N\n" for servizio, (utente, _) in OGNI.items()), encoding="utf-8")
+    rotazione.write_text("".join(f"/{REGISTRI}/{servizio}.log {nome if utente == PADRONE else utente}:wheel 644 3 1024 * N\n"
+                                 for servizio, (utente, _) in OGNI.items()), encoding="utf-8")
     rotazione.chmod(0o644)
-    _accendi_servizi(mac)
+    _accendi_servizi(mac, nome, casa)
     return f"Installato dalla versione {versione[:8]} di main. " + _stato(mac)
 
 
@@ -409,11 +421,23 @@ def togli(mac: Mac) -> str:
     return f"Portiere tolto: non entra più niente da lì. Restano le chiavi e i ricordi, in /{DATI} e /{DATI_CONTROLLORE}."
 
 
+def copia_interruttore(runs: Path, dove: Path) -> None:
+    """Con l'utente di Titolare: scrive lo stato di «Ferma tutto» dove i due utenti lo leggono. Se non trova la casa dice «fermo»."""
+    from tools import ferma_tutto
+
+    fermo = ferma_tutto.motivo(runs) if runs.is_dir() else "non trovo la casa"
+    quando = ferma_tutto.da_quando(runs)
+    ferma_tutto._scrivi(dove, f"{ferma_tutto.SPENTO} {quando}\n" if fermo else f"{ferma_tutto.ACCESO}\n")
+
+
 def corri(argv: List[str], radice: Path = Path("/")) -> int:
     """Quello che lanciano i servizi: legge il segreto del suo utente, se c'è, e chiama il portiere."""
     from tools import portiere_progetto
 
     os.umask(0o027)
+    if argv[0] == "interruttore":
+        copia_interruttore(Path(argv[1]), radice / DATI / portiere_progetto.INTERRUTTORE)
+        return 0
     foglio = radice / DATI_CONTROLLORE / "claude.json" if argv == ["controllore"] else radice / DATI / "chiavi/telegram.json"
     with contextlib.suppress(FileNotFoundError):
         os.environ.update(json.loads(foglio.read_text(encoding="utf-8")))
@@ -424,7 +448,7 @@ def _azione(argv: List[str], mac: Mac, chi: str, casa: Callable[[str], Path]) ->
     if not re.fullmatch(r"[1-9][0-9]*", chi):
         raise Fermo("va lanciato con sudo, dal tuo utente")
     if argv == ["installa"]:
-        return installa(mac, Path(__file__).resolve().parent.parent, chi, casa(chi) / ".local/bin/claude")
+        return installa(mac, Path(__file__).resolve().parent.parent, chi, casa(chi))
     if argv == ["chiavi"]:
         return chiavi(mac, casa(chi) / "Downloads")
     if argv == ["togli"]:

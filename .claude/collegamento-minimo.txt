@@ -1328,6 +1328,7 @@ docs/guida/mac-o-oracle.md
 
 # 1/1/2027 · sessione L518, ordine O38 · Titolare l'1/1/2027, sulla scheda per il file protetto tools/giri_da_oracle.py: «Sì, solo per questo lavoro»
 tools/portiere_installa.py
+tools/portiere_si.py
 tools/portiere_progetto.py
 # tools/giri_da_oracle.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L518, ordine O38; sì di Titolare con una scheda, 1/1/2027)
 docs/architettura/08-elenco-moduli.md
@@ -1339,3 +1340,7 @@ docs/guida/pezzi-solo-mac.md
 # tools/telegram_notifica.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
 docs/architettura/notifica-mac-prove.md
 docs/GUIDA_SEMPLICE.md
+# 1/1/2027 · sessione L531, ordine G107 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; sì al file protetto con la scheda dell'1/1/2027, solo per questo lavoro
+# tools/hooks/main_protetto.py · permesso chiuso il 1/1/2027
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
