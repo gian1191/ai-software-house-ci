@@ -80,6 +80,19 @@ class TestMutazioni(unittest.TestCase):
             self.assertEqual(sorted(str(p.relative_to(copia)) for p in copia.rglob("*.env*")), [".env.example"])
             self.assertTrue((radice / ".env").is_file())  # nella casa resta dov'è
 
+    def test_la_copia_nasce_con_la_data_di_adesso(self):
+        """S29: il Mac ogni notte toglie dalla cartella provvisoria i file fermi da 3 giorni, anche quelli della copia."""
+        with tempfile.TemporaryDirectory() as d:
+            radice, copia = finto_repo(Path(d) / "r"), Path(d) / "c"
+            vecchio = radice / "tools" / "calcolo.py"
+            vecchio.chmod(0o755)
+            os.utime(vecchio, (1_000_000_000, 1_000_000_000))
+            mc.copia_repo(radice, copia)
+            nuovo = (copia / "tools" / "calcolo.py").stat()
+            self.assertGreater(min(nuovo.st_mtime, nuovo.st_atime), 1_600_000_000)
+            self.assertEqual(nuovo.st_mode & 0o777, 0o755)  # i programmi restano eseguibili
+            self.assertEqual(vecchio.stat().st_mtime, 1_000_000_000)  # nella casa non cambia niente
+
     def test_prove_che_non_partono_dicono_perche(self):
         rotta = "raise PermissionError('lettura vietata')\n"
         with tempfile.TemporaryDirectory() as d:
