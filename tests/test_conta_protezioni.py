@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.nel_recinto import serve_fuori_dal_recinto
 from tools import conta_protezioni as conta
 
 # Un guardiano finto: ferma solo il comando «vietato»
@@ -88,6 +89,19 @@ class Guardiani(unittest.TestCase):
         self.assertGreater(len(voci), 1)
 
 
+class SottoUnProgettoRotto(unittest.TestCase):
+    def test_il_progetto_finto_nasce_lo_stesso(self):
+        """Nel recinto, sopra la cartella provvisoria, c'è un `.git` che git non capisce: lì non deve arrivare."""
+        with tempfile.TemporaryDirectory() as temporanea:
+            sopra = Path(temporanea).resolve()
+            (sopra / ".git").write_text("fuori da ogni progetto\n", encoding="utf-8")
+            (sopra / "base").mkdir()
+            casa, ambiente = conta.stanza(sopra / "base")
+            self.assertTrue((casa / ".git").is_dir())
+            with mock.patch.dict(os.environ, ambiente, clear=True):
+                self.assertEqual(conta.prova_allarme(casa)[0], conta.CE)
+
+
 class ProveVere(unittest.TestCase):
     """Le prove, chiamate qui su un progetto finto in una cartella provvisoria."""
 
@@ -104,15 +118,28 @@ class ProveVere(unittest.TestCase):
                       conta.prova_allarme):
             self.assertEqual(prova(self.casa)[0], conta.CE, prova.__name__)
 
-    def test_tutti_i_guardiani_con_una_prova_dicono_no(self):
+    LIBERI_IN_RUNS = {"usa_la_casa", "dati_privati"}  # lasciano scrivere in runs/: nel recinto il progetto finto sta lì
+
+    def dicono_no(self, nomi):
         esiti = {nome: (esito, motivo) for nome, esito, motivo in conta.prova_guardiani(self.casa)}
-        for nome in conta.prove_dei_guardiani(self.casa):
+        for nome in nomi:
             self.assertEqual(esiti[f"Guardiano `{nome}`"][0], conta.CE, f"{nome}: {esiti[f'Guardiano `{nome}`'][1]}")
+
+    def test_tutti_i_guardiani_con_una_prova_dicono_no(self):
+        self.dicono_no(conta.prove_dei_guardiani(self.casa).keys() - self.LIBERI_IN_RUNS)
+
+    @serve_fuori_dal_recinto("cartella")
+    def test_i_guardiani_che_lasciano_runs_dicono_no(self):
+        self.dicono_no(self.LIBERI_IN_RUNS)
 
     def test_recinto_finto(self):
         from tools import recinto
         with mock.patch.object(recinto, "chiuso", side_effect=recinto.RecintoMancante("non c'è")):
             self.assertEqual(conta.prova_recinto(self.casa)[0], conta.NON_PROVATA)
+
+    @serve_fuori_dal_recinto("server")  # il gesto permesso è un programma a parte che usa la rete vera
+    def test_recinto_che_non_chiude_niente(self):
+        from tools import recinto
 
         @contextlib.contextmanager
         def aperto(cmd, lavoro):  # un recinto che non chiude niente
