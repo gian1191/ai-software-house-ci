@@ -19,13 +19,15 @@ Mai a pagamento, nemmeno se un giorno il conto diventa «paghi quello che usi»:
 FORME, si lavora solo nella zona di casa del conto (il gratuito vale lì) e una seconda macchina Arm non si chiede. Prima
 di chiedere una macchina o una copia si sommano i dischi: oltre 200 GB ci si ferma. Macchine, dischi e copie si cercano
 in tutto il conto, anche nelle sottocartelle. Quello che sta fuori dalla zona di casa non si guarda.
-Le copie di scorta non passano mai le cinque gratuite. Per far posto si tolgono prima le nostre copie rotte, poi la
-nostra buona più vecchia, ma due buone restano sempre: se non basta ci si ferma e si avvisa.
-Se la copia buona più nuova ha più di 14 giorni parte un avviso, al massimo uno a settimana. Quando è partito l'ultimo
-si ricorda in un file accanto al registro, su questo computer.
+Le copie di scorta le lancia il Mac, mai un orario dentro Oracle: la pagina del gratuito non dice se quello si paga
+(ordine O50). Se ne tengono al massimo quattro, una in meno delle cinque gratuite. Per far posto si tolgono prima le
+nostre copie rotte, poi la nostra buona più vecchia, ma due buone restano sempre: se non basta ci si ferma e si avvisa.
+Se la copia buona più nuova ha più di 14 giorni parte un avviso, al massimo uno a settimana. Se invece non si riesce a
+guardare o a copiare, l'avviso dice «non so»: lo stesso motivo non torna prima di una settimana. Quando sono partiti gli
+ultimi si ricorda in un file accanto al registro, su questo computer.
 
 La copia a orario: `python -m tools.oracle_posto --help` mostra la riga pronta e dove metterla. Qui non si accende
-niente da solo: lo decide Titolare, insieme al trasloco della casa su Oracle.
+niente da solo: lo decide Titolare. Si accende sul Mac, così sulla macchina di Oracle non serve nessuna sua chiave.
 Mai le chiavi: qui non si aprono. All'attrezzo ufficiale (`oci`) si passa il nome del profilo e legge lui il resto.
 Quello che l'attrezzo risponde può contenere i codici del conto: a video, nel registro e negli avvisi vanno solo le
 frasi scritte in questo file. L'iscrizione, le chiavi e il passaggio a un conto a pagamento li fa solo Titolare.
@@ -54,10 +56,11 @@ PAUSA, PAUSA_INTOPPO = 5 * 60, 30 * 60  # secondi: dopo «posti esauriti» e dop
 RIPROVE = 48  # intoppi di fila sopportati: con mezz'ora di attesa sono un giorno intero
 TEMPO_COMANDO = 10 * 60  # secondi: oltre, l'attrezzo è piantato
 # Dischi e copie gratuiti di tutto il conto, dalla pagina di Oracle com'era il 22/12/2026:
-# docs.oracle.com/en-us/iaas/Content/FreeTier/resourceref.htm: 200 GB fra dischi di avvio e altri dischi, cinque copie.
+# docs.oracle.com/en-us/iaas/Content/FreeTier/resourceref.htm: 200 GB fra dischi di avvio e altri dischi, cinque copie in
+# tutto, anche per un conto a pagamento. Riletta l'1/1/2027 (aggiornata da Oracle il 12/6/2026): uguale.
 DISCHI_GRATUITI = 200
 DISCO_NUOVO = 50  # GB: il più piccolo che Oracle lascia scegliere. Si chiede scritto, così è proprio quello contato
-COPIE_GRATUITE = 5
+COPIE_TENUTE = 4  # scelta di Titolare del 31/12/2026: una delle cinque gratuite resta sempre libera
 COPIE_BUONE = 2  # sotto queste non si scende mai
 SETTIMANA = timedelta(days=6, hours=12)  # mezza giornata di margine: chi la lancia non è puntuale al secondo
 VECCHIA = 14  # giorni: con una buona più vecchia di così le copie non stanno riuscendo
@@ -67,8 +70,8 @@ CHIAVE_PUBBLICA = Path.home() / ".ssh" / "id_ed25519.pub"
 RIGA_ORARIO = ('30 12 * * * cd "$HOME/Ai-Software-House" && PATH="$HOME/bin:$HOME/.local/bin:'
                '/opt/homebrew/bin:'  # solo-mac: ok (una cartella in più dove cercare «oci»: su Linux non c'è e si salta)
                '/usr/local/bin:$PATH" .venv/bin/python -m tools.oracle_posto copia')
-GUIDA_ORARIO = f"""La copia di scorta a orario (la accende solo Titolare, insieme al trasloco su Oracle):
-1. sul computer che la deve lanciare, uno solo, scrivi nel Terminale: crontab -e
+GUIDA_ORARIO = f"""La copia di scorta a orario (la accende solo Titolare):
+1. sul Mac, non sulla macchina di Oracle, scrivi nel Terminale: crontab -e
 2. aggiungi in fondo questa riga, tutta intera, e salva:
 
 {RIGA_ORARIO}
@@ -299,14 +302,14 @@ def _da_togliere(quante: int, rotte: list[dict], buone: list[dict]) -> list[str]
 
     Si decide tutto prima di cancellare: se il posto non si può fare, non si tocca niente.
     """
-    if quante < COPIE_GRATUITE:
+    if quante < COPIE_TENUTE:
         return []
     restano = quante - len(rotte)
     via = rotte
-    if restano >= COPIE_GRATUITE:
-        if restano > COPIE_GRATUITE or len(buone) <= COPIE_BUONE:
-            raise Fermo("le cinque copie gratuite sono già usate e non posso far posto senza scendere sotto due copie "
-                        "buone: togline una dal sito di Oracle")
+    if restano >= COPIE_TENUTE:
+        if restano > COPIE_TENUTE or len(buone) <= COPIE_BUONE:
+            raise Fermo(f"sul conto ci sono già {quante} copie di scorta e non posso far posto senza scendere "
+                        "sotto due copie buone: togline una dal sito di Oracle")
         via = [*rotte, buone[0]]
     return [_prendi(c, "id") for c in via]
 
@@ -327,6 +330,27 @@ def _ricordato(ricordo: Path) -> dict:
     return dati if isinstance(dati, dict) else {}
 
 
+def _tocca_avvisare(ultimo, oggi: date) -> bool:
+    """Vero se l'avviso non è mai partito o è di almeno TRA_AVVISI giorni fa. Una data rovinata o futura non zittisce."""
+    giorno = _giorno(ultimo)
+    return giorno is None or not 0 <= (oggi - giorno).days < TRA_AVVISI
+
+
+def _avvisa_fermo(frase: str, oggi: date, ricordo: Path, avvisa) -> None:
+    """La copia si è fermata: un avviso solo, e lo stesso motivo non torna prima di TRA_AVVISI giorni."""
+    dati = _ricordato(ricordo)
+    segnati = dati.get("fermi")
+    fermi = segnati if isinstance(segnati, dict) else {}
+    if not _tocca_avvisare(fermi.get(frase), oggi):
+        return
+    partito = avvisa("Serve te: la copia di scorta di Oracle si è fermata",
+                     f"Non so se le copie di scorta vanno bene: {frase} ({_dove()}).\n"
+                     "Tu: guarda le copie di scorta sul sito di Oracle. Domani ci riprovo da solo")
+    if partito is not False:  # un avviso non partito si riprova al lancio dopo
+        dati["fermi"] = {**{f: g for f, g in fermi.items() if not _tocca_avvisare(g, oggi)}, frase: oggi.isoformat()}
+        ricordo.write_text(json.dumps(dati), encoding="utf-8")
+
+
 def _controlla_eta(buone: list[dict], adesso: datetime, ricordo: Path, avvisa, scrivi) -> None:
     """Avvisa se le copie non riescono da troppo. «buone» va dalla più vecchia alla più nuova; senza nessuna buona si
     conta dal primo giorno in cui non se ne è trovata."""
@@ -339,8 +363,7 @@ def _controlla_eta(buone: list[dict], adesso: datetime, ricordo: Path, avvisa, s
         dal = _giorno(dati.get("senza_buone_da")) or oggi
         dati["senza_buone_da"] = dal.isoformat()
     giorni = (oggi - dal).days
-    ultimo = _giorno(dati.get("ultimo_avviso"))
-    if giorni > VECCHIA and (ultimo is None or not 0 <= (oggi - ultimo).days < TRA_AVVISI):
+    if giorni > VECCHIA and _tocca_avvisare(dati.get("ultimo_avviso"), oggi):
         frase = f"la copia di scorta non riesce da {giorni} giorni"
         scrivi(frase)
         partito = avvisa("Serve te: la copia di scorta di Oracle non riesce",
@@ -372,6 +395,8 @@ def fai_copia(attrezzo: Attrezzo, adesso: datetime, controlla_eta) -> str:
     # Una copia che sta ancora nascendo può venire rotta: fra le buone non si conta.
     buone = [c for c in sane if c.get("lifecycle-state") == "AVAILABLE"]
     controlla_eta(buone)  # prima di ogni uscita: l'età si guarda a ogni lancio
+    if sane and _quando(sane[-1]) > adesso + timedelta(days=1):  # sembrerebbe nuova per sempre
+        raise Fermo("la copia più nuova ha una data che deve ancora venire")
     if sane and adesso - _quando(sane[-1]) < SETTIMANA:
         return "la copia di questa settimana c'è già"
     _controlla_dischi(attrezzo, cartelle, 0)  # una copia non aggiunge dischi
@@ -420,6 +445,9 @@ def _a_turno(opzioni: argparse.Namespace, esegui, dormi, avvisa, adesso, scrivi)
     except Exception as imprevisto:  # noqa: BLE001 - il testo può contenere codici del conto: si dice solo il tipo
         frase = f"errore del programmino ({type(imprevisto).__name__})"
     scrivi(f"mi fermo: {frase}")
+    if opzioni.cosa == "copia":  # parte ogni giorno da sola: lo stesso guasto non deve avvisare ogni giorno
+        _avvisa_fermo(frase, adesso().date(), opzioni.ricordo, avvisa)
+        return 1
     avvisa("Serve te: il programmino di Oracle si è fermato",
            f"{frase[0].upper()}{frase[1:]} ({_dove()}).\nTu: sistema questo e rilancialo")
     return 1

@@ -1315,3 +1315,8 @@ docs/guida/mac-o-oracle.md
 tools/mutazioni_critici.py
 docs/architettura/rete-anti-regressione.md
 docs/guida/mutazioni-notte-critici.md
+# 1/1/2027 · sessione L537, ordine O50 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/oracle_posto.py
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/GUIDA_SEMPLICE.md
+docs/guida/mac-o-oracle.md
