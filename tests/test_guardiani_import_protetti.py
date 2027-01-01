@@ -45,6 +45,10 @@ ECCEZIONI: dict[tuple[str, str], str] = {
         "si chiude mandando l'avviso senza passare da lì",
     ("tools/revisore.py", "model_gateway.py"):
         "DA RIVEDERE: è la strada verso Claude di tutta la casa e carica mezzo progetto; il land guarda comunque la firma",
+    ("tools/manca_iphone.py", "tools/static_unico.py"):
+        "nomi di pagine da confrontare con ciò che è cambiato (O49): non si caricano e non si eseguono",
+    ("tools/manca_iphone.py", "tools/visual_office.py"):
+        "nomi di pagine da confrontare con ciò che è cambiato (O49): non si caricano e non si eseguono",
     ("tools/session_sync.sh", "tools/registro_temi.py"): _AVVISO,
     ("tools/session_sync.sh", "tools/sovrapposizioni.py"): _AVVISO,
     ("tools/sonar_copertura.py", "scripts/check_ios_simulator.py"): "è un nome nell'elenco dei file misurati, non si esegue",

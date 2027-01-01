@@ -10,6 +10,8 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, List, Tuple
 
+from tools import portachiavi
+
 log = logging.getLogger(__name__)
 
 
@@ -50,6 +52,17 @@ def _without_watermark(data: bytes, width: int, height: int) -> bytes:
         return data
 
 
+def _col_biglietto(domanda: bytes, attesa: int) -> bytes:
+    """La stessa domanda dove c'è il portachiavi: un biglietto per ogni tentativo, mai la chiave del .env (O51)."""
+    try:
+        return portachiavi.chiedi_ai_modelli("immagine", domanda, attesa).corpo
+    except portachiavi.RispostaNo as no:
+        from email.message import Message
+        testate = Message()
+        testate["Retry-After"] = no.risposta.testate.get("Retry-After", "")
+        raise urllib.error.HTTPError(portachiavi.indirizzo_modelli(), no.risposta.codice, str(no), testate, None) from None
+
+
 def _from_gateway(prompt: str, width: int, height: int, timeout: int) -> bytes | None:
     """Immagine da FreeLLMAPI (senza marchio, qualità migliore di Pollinations), ritagliata alle proporzioni chieste.
 
@@ -58,8 +71,9 @@ def _from_gateway(prompt: str, width: int, height: int, timeout: int) -> bytes |
     import base64
     import json
     import os
-    key = os.getenv("FREELLMAPI_API_KEY")
-    if not key:
+    col_biglietto = portachiavi.c_e()
+    key = "" if col_biglietto else os.getenv("FREELLMAPI_API_KEY")
+    if not key and not col_biglietto:
         return None
     base = os.getenv("FREELLMAPI_BASE_URL", "http://localhost:3001/v1").rstrip("/")
     body = json.dumps({"prompt": f"{prompt}, {REALISM}", "n": 1, "size": f"{width}x{height}"}).encode()
@@ -68,6 +82,9 @@ def _from_gateway(prompt: str, width: int, height: int, timeout: int) -> bytes |
     try:
         for attempt in range(4):  # il limite di richieste passa da solo: si aspetta invece di ripiegare subito
             try:
+                if col_biglietto:
+                    raw = base64.b64decode(json.loads(_col_biglietto(body, max(timeout, 180)))["data"][0]["b64_json"])
+                    break
                 with urllib.request.urlopen(req, timeout=max(timeout, 180)) as resp:
                     raw = base64.b64decode(json.loads(resp.read())["data"][0]["b64_json"])
                 break

@@ -86,7 +86,7 @@ PROGRAMMI_DEI_GUARDIANI = tuple(f"tools/{nome}.py" for nome in """
     copertura_prove copertura_righe_nuove copertura_shell copia_accesa dati_privati doc_costanti doc_obbligatoria
     doc_prima_della_pr ferma_tutto fila_precedenza fila_scadenze file_nuovo_sessione fix_con_prova giri_da_oracle
     land_senza_rifare
-    limite_claude limite_tempo load_guard misura_rotta modifica_per_ancora modifica_per_funzione notifica_cliccabile
+    limite_claude limite_tempo load_guard manca_iphone misura_rotta modifica_per_ancora modifica_per_funzione notifica_cliccabile
     notifica_esito ordine_da_eseguire ordine_nomi_file ordine_semplice pacchetti_difetti percorsi
     percorsi_ordini percorso_sicuro pr_aperte pr_solo_vuoti promozione_avviso promozione_ci
     promozione_elenco promozione_passi promozione_pubblica promozione_verifica promuovi prove_di_regola

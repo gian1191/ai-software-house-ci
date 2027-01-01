@@ -39,7 +39,7 @@ for _cartella in ("/opt/homebrew/bin", "/usr/local/bin"):
 load_dotenv(HOUSE_DIR / ".env")
 
 from orchestrator import clean_sessions, database_url, load_config, run  # noqa: E402
-from tools import ferma_tutto, project_config  # noqa: E402
+from tools import ferma_tutto, portachiavi, project_config  # noqa: E402
 
 COMPOSE_HINT = f"docker compose -f {HOUSE_DIR / 'databases' / 'docker-compose.yml'} up -d"
 
@@ -66,7 +66,7 @@ def check_chromadb() -> str:
     return f"ChromaDB su {url}"
 
 
-def check_freellmapi(config: dict) -> str:
+def _elenco_con_la_chiave() -> dict:
     base = os.getenv("FREELLMAPI_BASE_URL", "http://localhost:3001/v1").rstrip("/")
     key = os.getenv("FREELLMAPI_API_KEY")
     if not key:
@@ -74,13 +74,25 @@ def check_freellmapi(config: dict) -> str:
     requests.get(f"{base.removesuffix('/v1')}/api/ping", timeout=5).raise_for_status()
     models = requests.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
     models.raise_for_status()
+    return models.json()
+
+
+def _elenco_col_biglietto() -> dict:
+    """Dove c'è il portachiavi la casa non deve avere la chiave: se la trova non parte, e dice di toglierla (O51)."""
+    if os.getenv("FREELLMAPI_API_KEY"):
+        raise RuntimeError("su questa macchina le chiavi le tiene il portachiavi: togli FREELLMAPI_API_KEY dal file .env")
+    return json.loads(portachiavi.chiedi_ai_modelli("elenco", attesa=10).corpo)
+
+
+def check_freellmapi(config: dict) -> str:
+    elenco = _elenco_col_biglietto() if portachiavi.c_e() else _elenco_con_la_chiave()
     import model_gateway
 
     model_gateway.configure(config["models"].get("chain"), config["models"].get("vision_chain"),
                             config["models"].get("anthropic"), config["models"].get("claude_code"))
     MODEL_CHAIN = [m for m in model_gateway.MODEL_CHAIN
                    if not model_gateway.is_claude(m) and not model_gateway.is_claude_code(m)]
-    available = {m["id"] for m in models.json()["data"] if m.get("available")}
+    available = {m["id"] for m in elenco["data"] if m.get("available")}
     missing = [m for m in MODEL_CHAIN if m not in available]
     if len(missing) == len(MODEL_CHAIN):
         raise RuntimeError(f"nessun modello della cascata è disponibile: {', '.join(missing)}")
@@ -140,7 +152,9 @@ def check_appium(config: dict) -> str:
 def preflight(config: dict) -> bool:
     checks = [("PostgreSQL", check_postgres, COMPOSE_HINT),
               ("ChromaDB", check_chromadb, COMPOSE_HINT),
-              ("FreeLLMAPI", lambda: check_freellmapi(config), "apri http://localhost:3001 e controlla chiavi e modelli")]
+              ("FreeLLMAPI", lambda: check_freellmapi(config),
+               "guarda lo stato: sudo python3 -I /opt/portachiavi/portachiavi.py stato" if portachiavi.c_e()
+               else "apri http://localhost:3001 e controlla chiavi e modelli")]
     checks.append(("Claude", lambda: check_claude(config), "controlla ANTHROPIC_API_KEY nel .env"))
     checks.append(("Abbonamento Claude", lambda: check_claude_code(config), "lancia start_house.py --claude-login"))
     if config["mobile"]["enabled"]:

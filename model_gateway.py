@@ -7,6 +7,7 @@ http://localhost:3001/v1. La chiave è la "unified key" che si copia dalla pagin
 Configurazione in ~/Ai-Software-House/.env:
     FREELLMAPI_BASE_URL=http://localhost:3001/v1
     FREELLMAPI_API_KEY=freellmapi-...
+Dove c'è il portachiavi (Oracle, tools/portachiavi.py) queste due righe non servono: si chiede un biglietto per ogni domanda.
 
 Le cascate dei modelli si possono cambiare da house-config.json (sezione "models"),
 senza toccare questo file: vedi configure().
@@ -53,11 +54,13 @@ from openai import (
     APIConnectionError,
     APIStatusError,
     APITimeoutError,
+    DefaultHttpxClient,
     OpenAI,
+    PermissionDeniedError,
     RateLimitError,
 )
 
-from tools import modelli_ammessi, workspace
+from tools import modelli_ammessi, portachiavi, workspace
 from tools.untrusted import RULE, wrap
 
 HOUSE_DIR = Path(os.getenv("ASH_HOME", Path(__file__).resolve().parent))
@@ -293,6 +296,11 @@ _model_provider: dict[str, str] = {}
 _status_read_at = 0.0
 _rate_strikes: dict[str, int] = {}  # 429 di fila per chiave (modello, o "gemini" per Google)
 _client: OpenAI | None = None
+_client_biglietti: OpenAI | None = None  # quello per il portachiavi: non ha nessuna chiave
+# Modelli che il portachiavi ha detto di non avere in elenco: per un po' non si richiedono, perché tanti no fanno partire
+# l'avviso «uso strano».
+FUORI_ELENCO_PAUSA = 600
+_fuori_elenco: dict[str, float] = {}
 
 # Consumo della sessione, per capire quanto delle quote gratuite si sta usando.
 USAGE_HOOK: Callable[[str], None] | None = None  # funzione chiamata ogni 10 chiamate con il riepilogo, impostata dall'orchestratore
@@ -341,6 +349,19 @@ class ModelloNonAmmesso(AllModelsFailed):
     """Il progetto è di un cliente e nessun modello scelto può vederlo (O47)."""
 
     definitivo = True
+
+
+class PortachiaviFermo(AllModelsFailed):
+    """Il portachiavi non c'è o dice di no: la domanda non parte, e aspettare non serve (O51)."""
+
+    definitivo = True
+
+    def __init__(self, motivo: object):
+        super().__init__(f"Il portachiavi non fa partire la domanda: {_per_registro(motivo)}")
+
+
+class FuoriElenco(Exception):
+    """Il portachiavi è aperto, ma questo modello non è nel suo elenco: si prova il prossimo."""
 
 
 # O47: la cartella del progetto su cui si lavora. Finché nessuno la dice, vale «di un cliente».
@@ -506,6 +527,36 @@ def _get_client() -> OpenAI:
             timeout=float(os.getenv("GATEWAY_TIMEOUT", "60")),
         )
     return _client
+
+
+def _col_biglietto(modello: str) -> OpenAI:
+    """Un client per una domanda sola: al posto della chiave ha un biglietto, che vale una volta (O51)."""
+    global _client_biglietti
+    if _fuori_elenco.get(modello, 0) > time.time():
+        raise FuoriElenco
+    try:
+        biglietto = portachiavi.biglietto_modelli("domanda", modello)
+    except portachiavi.Rifiuto as no:
+        if str(no) == portachiavi.NON_AMMESSO:
+            _fuori_elenco[modello] = time.time() + FUORI_ELENCO_PAUSA
+            raise FuoriElenco from None
+        raise PortachiaviFermo(no) from None
+    if _client_biglietti is None:
+        _client_biglietti = OpenAI(base_url=portachiavi.indirizzo_modelli(), api_key="nessuna", max_retries=0,
+                                   timeout=float(os.getenv("GATEWAY_TIMEOUT", "60")), http_client=DefaultHttpxClient(trust_env=False))
+    return _client_biglietti.with_options(api_key=biglietto)
+
+
+def _domanda_gratuita(chiamato: str, payload: list[dict], opzioni: dict):
+    """La domanda a FreeLLMAPI: con la chiave del .env, oppure, dove c'è il portachiavi, solo con un biglietto."""
+    col_biglietto = portachiavi.c_e()
+    client = _col_biglietto(chiamato) if col_biglietto else _get_client()
+    try:
+        return client.chat.completions.with_raw_response.create(model=chiamato, messages=payload, **opzioni)  # type: ignore[arg-type]
+    except PermissionDeniedError as err:
+        if col_biglietto and (motivo := _error_detail(err)).startswith("portachiavi: "):
+            raise PortachiaviFermo(motivo.removeprefix("portachiavi: ")) from None
+        raise
 
 
 def _get_claude_client():
@@ -844,6 +895,8 @@ def refresh_provider_status(force: bool = False) -> list[str]:
     if not _model_provider:
         _load_providers()
     try:
+        if portachiavi.c_e():
+            return _metti_in_pausa(json.loads(portachiavi.chiedi_ai_modelli("fornitori", attesa=10).corpo).get("providers", []))
         base = os.getenv("FREELLMAPI_BASE_URL", "http://localhost:3001/v1").rstrip("/")
         request = urllib.request.Request(base + "/providers", headers={
             "Authorization": f"Bearer {os.getenv('FREELLMAPI_API_KEY', '')}"})
@@ -852,6 +905,10 @@ def refresh_provider_status(force: bool = False) -> list[str]:
     except Exception as err:  # noqa: BLE001 - lo stato è un aiuto, non deve fermare nulla
         log.debug("stato dei fornitori non letto: %s", err)
         return []
+    return _metti_in_pausa(providers)
+
+
+def _metti_in_pausa(providers: list[dict]) -> list[str]:
     paused = []
     for provider in providers:
         resume = provider.get("resume_at")
@@ -892,11 +949,9 @@ def _complete(payload: list[dict], chain: list[str], **kwargs):
             refresh_provider_status()
         try:
             return _complete_once(payload, chain, **kwargs)
-        except ModelloNonAmmesso:
-            raise  # aspettare non cambia l'elenco dei modelli ammessi
         except AllModelsFailed as err:
-            # Richiesta troppo grande per tutti: aspettare non serve, decide il chiamante.
-            if attempt == len(delays) or _only_too_large(str(err)):
+            # Richiesta troppo grande per tutti, elenco dei modelli ammessi, portachiavi fermo: aspettare non serve.
+            if err.definitivo or attempt == len(delays) or _only_too_large(str(err)):
                 raise
 
 
@@ -941,8 +996,7 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
                 message, usage = _call_claude_code(model, payload, **kwargs)
                 provider = "abbonamento Claude"
             else:
-                raw = _get_client().chat.completions.with_raw_response.create(model=chiamato, messages=payload,  # type: ignore[arg-type]
-                                                                             **call_kwargs)
+                raw = _domanda_gratuita(chiamato, payload, call_kwargs)
                 response = raw.parse()
                 message, usage, provider = response.choices[0].message, response.usage, raw.headers.get("x-routed-via") or ""
                 _controlla_chi_ha_risposto(model, chiamato, provider)
@@ -982,6 +1036,9 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
             _save_cooldowns()
             errors.append(f"{model}: limiti dell'abbonamento: {err}")
             log.warning("%s: limiti dell'abbonamento raggiunti, passo ai modelli gratuiti", model)
+        except FuoriElenco:
+            errors.append(f"{model}: non è nell'elenco del portachiavi (/etc/portachiavi/regole.json)")
+            log.warning("%s non è nell'elenco del portachiavi, passo al successivo", model)
         except RateLimitError:  # solo FreeLLMAPI: gli errori di Claude passano da _should_fall_back
             pause = _rate_limited(model, chain)
             errors.append(f"{model}: 429 rate limit")

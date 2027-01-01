@@ -1297,3 +1297,13 @@ tools/servizi_installa.sh
 docs/architettura/avvio-servizi.md
 docs/guida/avvio-servizi.md
 docs/guida/mac-o-oracle.md
+# 1/1/2027 · sessione L539, ordine O49 · Titolare l'1/1, sulla scheda per i tre file protetti: «Sì, solo per questo lavoro»
+# tools/promuovi.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L539, ordine O49)
+# tools/workspace.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L539, ordine O49)
+# 1/1/2027 · sessione L541, ordine O51 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+model_gateway.py
+start_house.py
+tools/imagegen.py
+tools/portachiavi.py
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
