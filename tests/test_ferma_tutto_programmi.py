@@ -49,6 +49,8 @@ NON_SONO_SERVIZI = {
     "tools/unioni-automatiche-installa.sh": "mette l'orario a tools/unioni_automatiche.sh",
     "tools/hooks/main_protetto.py": "è un guardiano: «crontab» è una parola che cerca nei comandi",
 }
+# L'orario di questi sta in un foglio di docs/ che non viaggia nella copia pubblica: lì non si possono trovare.
+ORARIO_SOLO_IN_DOCS = {"tools/avvio_servizi.py"}
 _ORARIO = re.compile(r"StartInterval|StartCalendarInterval|OnCalendar|OnUnitActiveSec|crontab -e|lanciare da launchd|va lanciato ogni")
 _LEGGE = re.compile(r"ferma_tutto\.(?:ferma|motivo)\(|\bcasa_ferma \S")
 
@@ -72,12 +74,26 @@ def con_un_orario(radice: Path, gruppi: dict) -> set[str]:
     return trovati - set(NON_SONO_SERVIZI)
 
 
+def non_partono_piu(radice: Path, noti: set[str], trovati: set[str]) -> list[str]:
+    """Le voci dell'elenco da togliere. Solo dove manca tutta docs/architettura (copia pubblica) i fogli di docs/ non si pretendono."""
+    senza_foglio = set() if (radice / "docs" / "architettura").is_dir() else ORARIO_SOLO_IN_DOCS
+    return sorted(noti - trovati - senza_foglio)
+
+
 class Elenco(unittest.TestCase):
     def test_nessun_servizio_fuori_dall_elenco(self):
         noti = {*SI_FERMANO, *CON_UNA_PROVA_LORO, *RESTANO_ACCESI}
         trovati = con_un_orario(RADICE, servizi_elenco.GRUPPI)
         self.assertEqual(sorted(trovati - noti), [], "servizio nuovo: deve leggere tools/ferma_tutto.py prima di cominciare un lavoro")
-        self.assertEqual(sorted(noti - trovati), [], "non parte più da solo: va tolto da questo elenco")
+        self.assertEqual(non_partono_piu(RADICE, noti, trovati), [], "non parte più da solo: va tolto da questo elenco")
+
+    def test_senza_i_fogli_di_docs_si_perdona_solo_chi_sta_li(self):
+        noti = {"tools/avvio_servizi.py", "tools/altro.py"}
+        with tempfile.TemporaryDirectory() as cartella:
+            radice = Path(cartella)
+            self.assertEqual(non_partono_piu(radice, noti, set()), ["tools/altro.py"])
+            (radice / "docs" / "architettura").mkdir(parents=True)
+            self.assertEqual(non_partono_piu(radice, noti, set()), sorted(noti))
 
     def test_chi_si_ferma_legge_l_interruttore(self):
         for nome in (*SI_FERMANO, *CON_UNA_PROVA_LORO):
