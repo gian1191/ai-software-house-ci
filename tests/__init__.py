@@ -15,3 +15,12 @@ def _casa_accesa_nelle_prove() -> None:
 
 
 _casa_accesa_nelle_prove()
+
+
+def _senza_portachiavi_vero() -> None:
+    """O51: le prove non chiedono biglietti al portachiavi vero di questo computer (Oracle), solo a quelli finti."""
+    from tools import portachiavi
+    portachiavi.INSTALLATO = ()
+
+
+_senza_portachiavi_vero()

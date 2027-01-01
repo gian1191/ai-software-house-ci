@@ -51,14 +51,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
-
+# `cryptography` si carica solo dove si apre la cassaforte: la casa usa questo file per chiedere i biglietti, e non le serve
 DATI = Path("/var/lib/portachiavi")
 REGOLE = Path("/etc/portachiavi/regole.json")
 PORTA_CASA = Path("/run/portachiavi/porta.sock")
 TUBO = Path("/run/portachiavi-freellmapi/chiave")
+# Se c'è una di queste cartelle il portachiavi è installato, anche quando è fermo. Le scrive e le toglie solo root
+INSTALLATO = (REGOLE.parent, Path("/opt/portachiavi"))
+ASCOLTI = (Path("/proc/net/tcp"), Path("/proc/net/tcp6"))  # l'elenco di Linux: chi aspetta su quale porta
 PORTA_HTTP = 3101
 UTENTE_CASA = "casa"
 
@@ -83,13 +83,14 @@ class Servizio:
     azioni: dict[str, tuple[str, str]]  # nome → (metodo, percorso): tutto il resto è rifiutato
     tetto: int                          # domande al giorno
     con_modello: tuple[str, ...] = ()   # le azioni che nominano un modello, e deve essere uno di quelli ammessi
+    padrone: int | None = None          # se sta su questa macchina: l'utente che deve tenere aperta la sua porta
 
 
 # L'elenco fisso. Il nome del servizio è anche il nome della sua chiave.
 SERVIZI = {
     "modelli": Servizio("http://127.0.0.1:3001/v1",
                         {"domanda": ("POST", "/chat/completions"), "immagine": ("POST", "/images/generations"),
-                         "elenco": ("GET", "/models"), "fornitori": ("GET", "/providers")}, 5000, ("domanda",)),
+                         "elenco": ("GET", "/models"), "fornitori": ("GET", "/providers")}, 5000, ("domanda",), padrone=0),  # la porta la apre Docker, che è root
     "avvisi": Servizio("https://api.telegram.org", {"avviso": ("POST", "/sendMessage")}, 300),
 }
 # Gettoni di GitHub, che durano poco. La chiave qui è solo quella per CHIEDERLI a chi li fa, fuori da questa macchina.
@@ -99,8 +100,15 @@ TETTO_TUBO = 10
 NOMI = (*SERVIZI, *GETTONI, APRE_FREELLMAPI)
 
 
+NON_AMMESSO = "modello non ammesso"
+
+
 class Rifiuto(RuntimeError):
     """Il portachiavi dice di no. Il testo è per la casa: non contiene mai una chiave."""
+
+
+class Estraneo(Rifiuto):
+    """Sulla porta di un servizio di questa macchina c'è qualcun altro: la chiave non parte."""
 
 
 def _adesso() -> str:
@@ -132,6 +140,8 @@ def _scrivi(foglio: Path, testo: str) -> None:
 
 
 def _maestra(parola: str, sale: bytes) -> bytes:
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
     return Scrypt(salt=sale, length=32, n=FORZA, r=8, p=1).derive(parola.encode("utf-8"))
 
 
@@ -159,6 +169,8 @@ class Cassaforte:
 
     @staticmethod
     def _chiudi(maestra: bytes, nome: str, valore: str, scade: str | None) -> dict[str, Any]:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         voce: dict[str, Any] = {"messa": _adesso()[:10], "scade": scade}
         numero = secrets.token_bytes(12)
         voce["dato"] = _b64(numero + AESGCM(maestra).encrypt(numero, valore.encode("utf-8"), _legame(nome, voce)))
@@ -166,6 +178,9 @@ class Cassaforte:
 
     @staticmethod
     def _svela(maestra: bytes, nome: str, voce: dict[str, Any]) -> str:
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
         try:
             dato = base64.b64decode(voce["dato"], validate=True)
             return AESGCM(maestra).decrypt(dato[:12], dato[12:], _legame(nome, voce)).decode("utf-8")
@@ -257,12 +272,51 @@ class Risposta:
     corpo: bytes
 
 
-def chiama(metodo: str, indirizzo: str, testate: dict[str, str], corpo: bytes | None, attesa: float) -> Risposta:
-    """Una richiesta sola, all'indirizzo dato: niente rimandi ad altri siti e niente «proxy» presi dall'ambiente."""
+def chi_ascolta(porta: int) -> set[tuple[int, str]]:
+    """Chi può ricevere una chiamata a 127.0.0.1 su questa porta: (utente, numero della sua linea), detti da Linux."""
+    trovati = set()
+    for foglio in ASCOLTI:
+        try:
+            righe = foglio.read_text(encoding="ascii").splitlines()[1:]
+        except FileNotFoundError:
+            if foglio == ASCOLTI[0]:
+                raise  # senza elenco non si sa chi c'è: la domanda non parte
+            continue   # IPv6 spento
+        for voci in map(str.split, righe):
+            posto, _, numero = voci[1].partition(":")
+            # 0A = in attesa di chiamate; gli indirizzi: tutti, 127.0.0.1, e 127.0.0.1 scritto alla maniera di IPv6
+            if voci[3] == "0A" and int(numero, 16) == porta and (not posto.strip("0") or posto in (
+                    "0100007F", "0000000000000000FFFF00000100007F")):
+                trovati.add((int(voci[7]), voci[9]))
+    return trovati
+
+
+def _solo_lui(porta: int, padrone: int) -> set[tuple[int, str]]:
+    """Chi ascolta, se è soltanto il padrone giusto. Se non c'è nessuno il servizio è spento, e non è un allarme."""
+    presenti = chi_ascolta(porta)
+    if not presenti:
+        raise ConnectionRefusedError
+    if any(utente != padrone for utente, _ in presenti):
+        raise Estraneo("al posto del servizio risponde qualcun altro")
+    return presenti
+
+
+def chiama(metodo: str, indirizzo: str, testate: dict[str, str], corpo: bytes | None, attesa: float,
+           padrone: int | None = None) -> Risposta:
+    """Una richiesta sola, all'indirizzo dato: niente rimandi ad altri siti e niente «proxy» presi dall'ambiente.
+
+    Con `padrone` guarda chi c'è dall'altra parte prima di mandare qualsiasi cosa. Lo guarda due volte, prima e dopo essersi
+    collegato: se è sempre la stessa linea, anche il collegamento è con lei."""
     pezzi = urllib.parse.urlsplit(indirizzo)
     tipo = http.client.HTTPSConnection if pezzi.scheme == "https" else http.client.HTTPConnection
     linea = tipo(pezzi.netloc, timeout=attesa)
     try:
+        if padrone is not None:
+            porta = pezzi.port or 80
+            prima = _solo_lui(porta, padrone)
+            linea.connect()
+            if _solo_lui(porta, padrone) != prima:
+                raise Estraneo("il servizio è cambiato mentre lo chiamavo")
         linea.request(metodo, pezzi.path + (f"?{pezzi.query}" if pezzi.query else ""), body=corpo, headers=testate)
         risposta = linea.getresponse()
         dato = risposta.read(CORPO_MASSIMO + 1)
@@ -467,7 +521,7 @@ class Portachiavi:
         if voce is None or azione not in voce.azioni:
             raise Rifiuto("richiesta fuori elenco")
         if azione in voce.con_modello and modello not in self.regole.modelli:
-            raise Rifiuto("modello non ammesso")
+            raise Rifiuto(NON_AMMESSO)
         if azione not in voce.con_modello and modello:
             raise Rifiuto("questa richiesta non vuole un modello")
         segno = secrets.token_urlsafe(32)
@@ -501,7 +555,12 @@ class Portachiavi:
                 risposta = self._telegram(chiave, str((dato or {}).get("text", "")))
             else:
                 risposta = self.rete(metodo, servizio.base + strada, {"Authorization": f"Bearer {chiave}", "Content-Type": "application/json"},
-                                     None if dato is None else json.dumps(dato).encode("utf-8"), ATTESA_MODELLI)
+                                     None if dato is None else json.dumps(dato).encode("utf-8"), ATTESA_MODELLI,
+                                     padrone=servizio.padrone)
+        except Estraneo:
+            self.avvisa("estraneo", "Qualcuno si è messo al posto di FreeLLMAPI. La chiave non è partita. "
+                                    "Se non stavi lavorando tu sulla macchina, spegni le chiavi.")
+            raise
         except (OSError, http.client.HTTPException) as errore:
             self.registra(f"{buono.servizio} non risponde ({type(errore).__name__})")
             return Risposta(502, {"Content-Type": "application/json"}, b'{"error":{"message":"il servizio non risponde"}}')
@@ -782,6 +841,18 @@ def acceso(portachiavi: Portachiavi, porta: Path, numero_http: int, tubo: Path |
             p.server_close()
 
 
+class RispostaNo(Rifiuto):
+    """La domanda è arrivata, ma la risposta è un errore: del portachiavi o del servizio."""
+
+    def __init__(self, risposta: Risposta):
+        self.risposta = risposta
+        try:
+            testo = str(json.loads(risposta.corpo)["error"]["message"])
+        except (ValueError, KeyError, TypeError):
+            testo = "nessun motivo"
+        super().__init__(f"errore {risposta.codice}: {testo[:300]}")
+
+
 # --- per la casa: chiedere ---------------------------------------------------------------------------------------------
 
 def chiedi(domanda: dict[str, str], porta: Path = PORTA_CASA, attesa: float = 60) -> Any:
@@ -798,6 +869,33 @@ def chiedi(domanda: dict[str, str], porta: Path = PORTA_CASA, attesa: float = 60
     if "ok" not in dato:
         raise Rifiuto(dato.get("no", "risposta sconosciuta"))
     return dato["ok"]
+
+
+def c_e() -> bool:
+    """Vero se su questa macchina le chiavi le tiene il portachiavi, anche se adesso è fermo: allora si passa solo da lui."""
+    return any(os.path.lexists(posto) for posto in INSTALLATO)
+
+
+def indirizzo_modelli() -> str:
+    return f"http://127.0.0.1:{PORTA_HTTP}/modelli"
+
+
+def biglietto_modelli(azione: str, modello: str = "") -> str:
+    """Un biglietto per una domanda sola ai modelli. Solleva Rifiuto se il portachiavi dice di no o non c'è."""
+    return chiedi({"cosa": "biglietto", "servizio": "modelli", "azione": azione, "modello": modello}, PORTA_CASA)
+
+
+def chiedi_ai_modelli(azione: str, corpo: bytes | None = None, attesa: float = 60) -> Risposta:
+    """Un biglietto e la sua domanda (quelle che non nominano un modello). Solleva Rifiuto se il portachiavi dice di no."""
+    metodo, strada = SERVIZI["modelli"].azioni[azione]
+    testate = {"Authorization": f"Bearer {biglietto_modelli(azione)}", "Content-Type": "application/json"}
+    try:
+        risposta = chiama(metodo, indirizzo_modelli() + strada, testate, corpo, attesa)
+    except (OSError, http.client.HTTPException) as errore:
+        raise Rifiuto(f"il portachiavi non risponde ({type(errore).__name__})") from None
+    if risposta.codice >= 400:
+        raise RispostaNo(risposta)
+    return risposta
 
 
 @contextlib.contextmanager
@@ -873,12 +971,15 @@ WantedBy=multi-user.target
 
 
 def _modelli_della_casa(foglio: Path) -> list[str]:
-    """I modelli gratuiti scritti in model_gateway.py, letti come testo: qui non si esegue niente della casa."""
+    """I modelli gratuiti scritti in model_gateway.py, letti come testo: qui non si esegue niente della casa.
+
+    In più i nomi «servizio:modello» usati per i progetti dei clienti (tools/modelli_ammessi.json, O47)."""
     trovati: set[str] = set()
     for nodo in ast.parse(foglio.read_text(encoding="utf-8")).body:
         if isinstance(nodo, ast.Assign) and any(isinstance(n, ast.Name) and n.id in ("MODEL_CHAIN", "VISION_CHAIN") for n in nodo.targets):
             trovati |= set(ast.literal_eval(nodo.value))
-    return sorted(trovati)
+    ammessi = json.loads((foglio.parent / "tools/modelli_ammessi.json").read_text(encoding="utf-8"))
+    return sorted(trovati.union(*(servizio["modelli"].values() for servizio in ammessi["servizi"])))
 
 
 def fogli_per(chi=pwd.getpwnam) -> tuple[int, dict[str, str]]:

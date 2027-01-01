@@ -51,7 +51,16 @@ Vuol dire che il Mac non si spegne per sempre. **Quando si accende:** prima di o
 quello che si vede sul telefono, e almeno una volta al mese per provare che la riserva funziona.
 **Chi se ne accorge se non è stato fatto:** un controllo della casa su Oracle. Se un lavoro tocca le pagine dell'ufficio e
 manca la prova sull'iPhone finto di quella versione, il lavoro non va in `main` e ti arriva un avviso con scritto
-«accendi il Mac». Questo controllo è un ordine piccolo da scrivere. Nasce alla tappa 9, prima del giorno del cambio.
+«accendi il Mac». Il controllo si chiama `tools/manca_iphone.py` (tappa 9, ordine O49). Su un lavoro dell'ufficio puoi
+leggere «iPhone finto: provato» oppure «iPhone finto: da provare sul Mac»:
+
+- `python3 -m tools.manca_iphone stato` dice come siamo;
+- `python3 -m tools.manca_iphone elenco` dice quali lavori aspettano;
+- sul Mac, dopo la prova, `python3 -m tools.manca_iphone segna <punta>` la segna.
+
+La «punta» è il codice di un salvataggio preciso: se arriva un salvataggio nuovo, la prova va rifatta. Il controllo si fa
+prima di scrivere in `main`: se la pubblicazione parte dal Mac avvisa e non ferma niente, se parte da un altro computer
+(Oracle) e la prova manca, `main` resta com'era e l'avviso dice di accendere il Mac. `sviluppo` non si ferma mai.
 
 ## 3. Come gira un lavoro dopo il cambio
 
@@ -124,6 +133,12 @@ Oracle non è ancora acceso: si accende con una riga lanciata da te.
 
 - La casa non riceve le chiavi dei modelli e degli avvisi. Chiede un **biglietto** e con quello fa una domanda sola.
   Il biglietto vale una volta, per una cosa, per cinque minuti. Poi non funziona più.
+- La casa lo usa già: dove c'è il portachiavi chiede un biglietto per **ogni** domanda ai modelli (ordine O51). Se il
+  portachiavi è spento o chiuso, la domanda non parte e la casa ti dice il perché. Non usa mai la chiave fissa al suo posto.
+- Su Oracle la chiave `FREELLMAPI_API_KEY` non va scritta nel file `.env`. Se c'è, la casa non parte e ti dice di toglierla.
+- Prima di mandare la chiave, il portachiavi controlla che dall'altra parte ci sia il programma giusto. Se c'è qualcun
+  altro, la chiave resta al sicuro e ti arriva un avviso.
+- Sul Mac non cambia niente.
 - Ci sono un elenco fisso di domande permesse e un tetto al giorno. Oltre il tetto si ferma e ti avvisa una volta.
 - Per GitHub arriva un gettone che dura al massimo un'ora. Finito il lavoro si spegne subito. Chi fa i gettoni sta fuori
   da Oracle, ed è ancora da costruire.
