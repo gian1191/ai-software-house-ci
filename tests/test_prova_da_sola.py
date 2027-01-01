@@ -273,6 +273,14 @@ class IlVerdetto(unittest.TestCase):
 
 
 class SviluppoSiMuove(Scena):
+    def test_con_la_casa_ferma_non_la_rifa(self):
+        self.richiesta(1)
+        self.durante = [lambda: self.salva("nuovo.txt")]
+        with mock.patch.object(prova_da_sola.ferma_tutto, "ferma", return_value=True):
+            self.gira()
+        self.assertEqual(len(self.partite), 1)
+        self.assertIn("La casa è ferma e non la rifaccio: questa prova non vale", self.commento())
+
     def test_lo_dice_e_rifa_una_volta(self):
         self.richiesta(1)
         self.durante = [lambda: self.salva("nuovo.txt")]

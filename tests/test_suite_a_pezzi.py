@@ -59,6 +59,23 @@ class Progetto(unittest.TestCase):
         return (self.casa / "runs" / "suite-su-main.txt").read_text(encoding="utf-8")
 
 
+class CasaFerma(Progetto):
+    def interruttore(self, testo):
+        (self.casa / "runs").mkdir(exist_ok=True)
+        (self.casa / "runs" / "ferma-tutto.txt").write_text(testo, encoding="utf-8")
+
+    def test_non_parte(self):
+        self.interruttore("spento\n")
+        self.assertEqual(self.notte(), 2)
+        self.assertFalse((self.casa / "runs" / "suite-su-main.txt").exists())
+
+    def test_fermata_fra_un_pezzo_e_l_altro(self):
+        self.assertEqual(self.notte(dormi=lambda _: self.interruttore("spento\n")), 2)
+        self.assertIn("suite non finita", self.esito())
+        self.assertIn("hai premuto «Ferma tutto»", self.avvisi[0])
+        self.assertIn("Finiti 1 pezzi su 2", (self.casa / "runs" / "suite-su-main.log").read_text(encoding="utf-8"))
+
+
 class PezziTest(unittest.TestCase):
     def test_la_somma_dei_pezzi_e_l_elenco_intero(self):
         with tempfile.TemporaryDirectory() as tmp:

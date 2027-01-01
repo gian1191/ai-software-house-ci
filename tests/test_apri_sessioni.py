@@ -508,8 +508,8 @@ class Freni(Banco):
         self.assertIn("rete giù", self.avvisi[0])
 
 
-class Claude(Banco):
-    """Il guscio e la chiamata, con un programma finto al posto di Claude."""
+class ConClaude(Banco):
+    """Un programma finto al posto di Claude."""
 
     def setUp(self):
         super().setUp()
@@ -521,6 +521,10 @@ class Claude(Banco):
         self.enterContext(mock.patch.object(apri_sessioni.spezzatore, "trova_claude", return_value=str(finto)))
         self.finto = finto
         self.enterContext(mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x", "TELEGRAM_BOT_TOKEN": "x"}))
+
+
+class Claude(ConClaude):
+    """Il guscio e la chiamata."""
 
     def test_il_guscio_lancia_claude_con_le_protezioni_accese(self):
         self.gira()
@@ -581,6 +585,67 @@ class Claude(Banco):
         self.assertTrue(lanciati[0][1]["start_new_session"])
         self.assertEqual(lanciati[1][0][:2], ["systemd-run", "--user"])
         self.assertEqual(lanciati[1][0][-4:], lanciati[0][0][-4:])
+
+
+class CasaFerma(ConClaude):
+    """O45: con «Ferma tutto» non si apre e non si chiama nessuno; tutto riparte quando Titolare riaccende."""
+
+    def interruttore(self, testo):
+        (self.casa / "runs").mkdir(exist_ok=True)
+        (self.casa / "runs" / "ferma-tutto.txt").write_text(testo, encoding="utf-8")
+
+    def test_non_apre_niente_e_lo_dice_poi_riparte(self):
+        for testo in ("spento\n2026-12-31 02:10:00\n", "", "boh"):  # un foglio che non si capisce vale «ferma»
+            self.interruttore(testo)
+            self.assertIn("casa ferma", self.gira(), testo)
+        self.assertEqual(self.partite, [])
+        self.assertNotIn("L10", self.ricordo()["sessioni"])
+        self.interruttore("acceso\n")
+        self.gira()
+        self.assertEqual(self.partite, ["L10"])
+
+    def test_una_bloccata_non_chiama_claude(self):
+        self.gira()
+        self.interruttore("spento\n")
+        self.scrive("L10")
+        self.gira(dopo=MEZZORA)
+        self.assertEqual((self.stato(), self.richiami), ("bloccata", []))
+
+    def test_quella_gia_aperta_aspetta_e_poi_lavora(self):
+        self.gira()
+        self.interruttore("spento\n")
+        pause = []
+
+        def dorme(secondi):
+            pause.append(secondi)
+            if len(pause) == apri_sessioni.LO_DICE_OGNI + 1:
+                self.interruttore("acceso\n")
+
+        with mock.patch.object(apri_sessioni.time, "sleep", dorme):
+            self.assertEqual(apri_sessioni.guscio("L10", self.registri), 0)
+        self.assertEqual(pause, [apri_sessioni.ATTESA_CASA] * (apri_sessioni.LO_DICE_OGNI + 1))
+        righe = self.nuovo().righe("L10")
+        self.assertEqual(sum("casa ferma" in riga for riga in righe), 2)
+        self.assertLess(righe.index("parte L10"), len(righe) - 1)
+        # le righe «aspetto» arrivano molto prima che la sessione sembri bloccata
+        self.assertLess(apri_sessioni.ATTESA_CASA * apri_sessioni.LO_DICE_OGNI * 2, apri_sessioni.MUTA)
+
+    def test_fermata_mentre_aspettava_il_posto(self):
+        self.gira()
+        posti = []
+
+        @contextlib.contextmanager
+        def posto(*_, **__):
+            posti.append(1)
+            if len(posti) == 1:
+                self.interruttore("spento\n")
+            yield
+
+        with mock.patch.object(load_guard, "slot", posto), \
+                mock.patch.object(apri_sessioni.time, "sleep", lambda _: self.interruttore("acceso\n")):
+            self.assertEqual(apri_sessioni.guscio("L10", self.registri), 0)
+        self.assertEqual(len(posti), 2)
+        self.assertEqual(self.nuovo().righe("L10").count("parte L10"), 1)
 
 
 class RigaDiComando(Banco):

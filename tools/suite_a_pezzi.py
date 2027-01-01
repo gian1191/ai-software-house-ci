@@ -96,6 +96,10 @@ def _avvisa(testo: str) -> None:
 def notte(casa: Path = RADICE, quanti: int = FOGLI_PER_PEZZO, lancia=_lancia, dormi=time.sleep,
           aspetta_notte=aspetta_le_prove_sulle_prove, avvisa=_avvisa) -> int:
     """0 verde, 1 rosso, 2 non finita."""
+    from tools import ferma_tutto
+    if ferma := ferma_tutto.motivo(casa / "runs"):
+        print(f"La prova di notte non parte: {ferma}.", flush=True)
+        return 2
     (casa / "runs").mkdir(exist_ok=True)
     with open(casa / "runs" / "suite-su-main.lock", "a", encoding="utf-8") as lucchetto:
         try:
@@ -107,7 +111,7 @@ def notte(casa: Path = RADICE, quanti: int = FOGLI_PER_PEZZO, lancia=_lancia, do
 
 
 def _notte(casa, quanti, lancia, dormi, aspetta_notte, avvisa) -> int:
-    from tools import load_guard, workspace
+    from tools import ferma_tutto, load_guard, workspace
 
     def git(*args: str) -> subprocess.CompletedProcess:
         return workspace.lancia_git(casa, *args, text=True, timeout=600)
@@ -134,10 +138,14 @@ def _notte(casa, quanti, lancia, dormi, aspetta_notte, avvisa) -> int:
             tutti = fogli(copia)
             gruppi = pezzi(tutti, quanti)
             colori: list[str | None] = []
+            ferma = ""
             for numero, gruppo in enumerate(gruppi, 1):
                 if numero > 1:
                     dormi(3 * load_guard.CHECK_EVERY)  # chi è in fila guarda ogni CHECK_EVERY: passa lui
                 aspetta_notte(casa)
+                if ferma := ferma_tutto.motivo(casa / "runs"):
+                    scrivi(f"Mi fermo prima del pezzo {numero}: {ferma}.")
+                    break
                 fatto = lancia(["-m", "tools.load_guard", "run", "suite", "--", sys.executable,
                                 str(Path(__file__).resolve()), "pezzo", *gruppo], copia)
                 intatta = workspace.lancia_git(copia, "diff", "--quiet", "HEAD", "--", "tests", timeout=600)
@@ -157,7 +165,8 @@ def _notte(casa, quanti, lancia, dormi, aspetta_notte, avvisa) -> int:
     with open(casa / "runs" / "suite-su-main.txt", "a", encoding="utf-8") as f:
         f.write(f"{ora} main {sha[:8]}: suite {parola} (log: {registro})\n")
     if codice:
-        perche = (f"{len(gruppi) - finiti} pezzi su {len(gruppi)} non sono finiti" if codice == 2
+        perche = ("hai premuto «Ferma tutto»" if ferma
+                  else f"{len(gruppi) - finiti} pezzi su {len(gruppi)} non sono finiti" if codice == 2
                   else f"{colori.count('rosso')} pezzi su {len(gruppi)} hanno prove rosse")
         avvisa(f"La prova di notte di main è {parola.lower()}\nPerché: {perche}\nTu: niente, il registro è in "
                f"runs/{registro.name}")
