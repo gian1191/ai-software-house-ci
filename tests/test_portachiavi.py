@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import http.server
 import io
 import json
@@ -36,8 +37,10 @@ class Rete:
     def __init__(self):
         self.viste: list[tuple] = []
         self.risposte: dict[str, object] = {}
+        self.padroni: list[int | None] = []  # chi deve tenere aperta la porta chiamata (O51)
 
-    def __call__(self, metodo, indirizzo, testate, corpo, attesa):
+    def __call__(self, metodo, indirizzo, testate, corpo, attesa, padrone=None):
+        self.padroni.append(padrone)
         self.viste.append((metodo, indirizzo, testate, corpo))
         for pezzo, risposta in self.risposte.items():
             if pezzo in indirizzo:
@@ -82,7 +85,7 @@ class Base(unittest.TestCase):
 
     def tetto(self, base, quanto):
         voce = pk.SERVIZI["modelli"]
-        pezza = mock.patch.dict(pk.SERVIZI, {"modelli": pk.Servizio(base or voce.base, voce.azioni, quanto, voce.con_modello)})
+        pezza = mock.patch.dict(pk.SERVIZI, {"modelli": dataclasses.replace(voce, base=base or voce.base, tetto=quanto)})
         pezza.start()
         self.addCleanup(pezza.stop)
 
@@ -143,6 +146,7 @@ class Base(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.tetto(f"http://127.0.0.1:{server.server_address[1]}/v1", 9)
+        self.cambia(pk, "chi_ascolta", lambda _porta: {(0, "1")})  # come se l'avesse aperto Docker
         return viste
 
 
@@ -858,7 +862,10 @@ class InstallaTest(Base):
         regole = cartella / "etc/portachiavi/regole.json"
         import model_gateway
         gratuiti = json.loads(regole.read_text())["modelli"]
-        self.assertTrue(gratuiti and set(gratuiti) <= {*model_gateway.MODEL_CHAIN, *model_gateway.VISION_CHAIN})
+        scritti = json.loads((Path(model_gateway.__file__).parent / "tools/modelli_ammessi.json").read_text())["servizi"]
+        per_i_clienti = {nome for servizio in scritti for nome in servizio["modelli"].values()}  # «servizio:modello» (O47)
+        self.assertTrue(per_i_clienti and per_i_clienti < set(gratuiti))
+        self.assertTrue(set(gratuiti) - per_i_clienti <= {*model_gateway.MODEL_CHAIN, *model_gateway.VISION_CHAIN})
         self.assertEqual((cartella / "opt/portachiavi/portachiavi.py").read_text(), Path(pk.__file__).read_text())
         regole.write_text("mie")
         pk.installa(cartella, esegui=esegui, chi=_utente)
