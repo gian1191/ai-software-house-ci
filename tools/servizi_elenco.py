@@ -15,6 +15,9 @@ acceso su un computer solo, oggi il Mac. Con «sessioni» (ordine O36) si parla 
 Claude: per ora solo sul Mac. Con «giri-mac» (ordine O27) si parla del solo servizio che fa il pezzo dei giri del Mac.
 Con «unisci» (ordine O37) si parla dei due servizi che uniscono da soli i lavori pronti e che guardano se il primo è vivo.
 
+Al posto di un gruppo si possono scrivere uno o più nomi fra ufficio, pulizia e unioni (ordine O48): si parla solo di
+quelli. Su Linux «scrivi» vuole sempre una scelta, e finché lavora il Mac rifiuta pulizia e unioni (esce con 3).
+
 Dove scrivere non si dice da fuori: è il posto fisso in cui il gestore cerca i suoi file, dentro la cartella
 dell'utente, e ogni file passa da tools/percorso_sicuro (un rimando che porta fuori da lì viene rifiutato).
 """
@@ -29,7 +32,9 @@ from tools import percorso_sicuro, sistema
 
 # Le chiavi di Telegram su Linux: i servizi non leggono l'ambiente del Terminale. Il «-» vuol dire «se c'è».
 AMBIENTE_LINUX = "-%h/.config/ai-software-house/ambiente.env"
-USO = "Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> [clone | giri | giri-mac | prove | checklist | sessioni | unisci] | nomi <launchd|systemd> [clone | giri | giri-mac | prove | checklist | sessioni | unisci]"
+QUALI = "[clone | giri | giri-mac | prove | checklist | sessioni | unisci] oppure uno o più fra: ufficio pulizia unioni"
+USO = f"Uso: python -m tools.servizi_elenco scrivi <launchd|systemd> <casa> | nomi <launchd|systemd>, e in fondo {QUALI}"
+RIFIUTO = 3  # il codice d'uscita di un «no» già spiegato a parole
 # Dove ogni gestore cerca i suoi file, dentro la cartella dell'utente
 POSTI = {"launchd": Path("Library") / "LaunchAgents",  # solo-mac: ok (il posto dei fogli sul Mac)
          "systemd": Path(".config") / "systemd" / "user"}
@@ -98,6 +103,9 @@ GUARDIA_UNISCI = Servizio("com.ai-software-house.guardia-unisci", "guardia-unisc
                           "ai-software-house-guardia-unisci.log", ogni_minuti=10, percorsi_mac=SERVIZI[2].percorsi_mac, percorsi_linux=ALLINEA.percorsi_linux)
 GRUPPI = {"casa": SERVIZI, "clone": (ALLINEA,), "giri": (GIRI,), "giri-mac": (GIRI_MAC,), "prove": (PROVE,), "checklist": (CHECKLIST,), "sessioni": (SESSIONI,),
           "unisci": (UNISCI, GUARDIA_UNISCI)}
+# O48: i nomi con cui si sceglie fra i tre servizi della casa
+SCELTE = {"ufficio": SERVIZI[0], "unioni": SERVIZI[1], "pulizia": SERVIZI[2]}
+SOLO_CHI_LAVORA = ("pulizia", "unioni")  # mai in due posti insieme: cancellano rami e uniscono
 
 
 def _registro(servizio: Servizio, registri: Path | None) -> str:
@@ -192,17 +200,55 @@ def scrivi(gestore: str, casa: Path, cartella: Path | None = None,
     return nomi(gestore, cartella, servizi)
 
 
+def quali_servizi(parole: list[str]) -> tuple[Servizio, ...]:
+    """Nessuna parola: i tre della casa. Un gruppo da solo, oppure uno o più nomi di SCELTE. Una parola sbagliata: KeyError."""
+    if not parole:
+        return SERVIZI
+    if len(parole) == 1 and parole[0] in GRUPPI and parole[0] != "casa":
+        return GRUPPI[parole[0]]
+    scelti = [SCELTE[parola] for parola in parole]
+    return tuple(servizio for servizio in SERVIZI if servizio in scelti)
+
+
+def _lavora_questo_linux(casa: Path) -> bool:
+    from tools import allinea_copia  # qui e non in cima: quel programma usa questo foglio
+
+    try:
+        return allinea_copia.chi_lavora(casa) == "linux"
+    except ValueError:  # un foglio illeggibile non dà permessi
+        return False
+
+
+def perche_no(gestore: str, casa: Path, parole: list[str]) -> str:
+    """Perché su questo computer la scelta non si può accendere; vuoto se si può. Sul Mac niente cambia (O48)."""
+    if gestore != "systemd":
+        return ""
+    if not parole:
+        return "Non ho acceso niente: su questa macchina devi dire tu quali servizi vuoi. Puoi scrivere ufficio, pulizia, unioni (anche più di uno)."
+    vietati = [parola for parola in SOLO_CHI_LAVORA if parola in parole]
+    if vietati and not _lavora_questo_linux(casa):
+        return (f"Non ho acceso niente: qui non si può accendere {' e '.join(vietati)}, perché adesso la casa lavora sul Mac. "
+                "In due posti insieme si darebbero fastidio e si potrebbe perdere un lavoro. Puoi scegliere: ufficio.")
+    return ""
+
+
 def main(argomenti: list[str] | None = None) -> int:
     argomenti = sys.argv[1:] if argomenti is None else argomenti
-    gruppo = argomenti[-1] if argomenti[-1:] in ([nome] for nome in GRUPPI if nome != "casa") else "casa"
-    argomenti = argomenti if gruppo == "casa" else argomenti[:-1]
     cosa, gestore, *resto = argomenti if len(argomenti) >= 2 else ["", ""]
-    if gestore not in POSTI or (cosa, len(resto)) not in (("scrivi", 1), ("nomi", 0)):
+    casa, parole = (resto[:1], resto[1:]) if cosa == "scrivi" else ([], resto)
+    try:
+        servizi = quali_servizi(parole)
+    except KeyError:
+        servizi = ()
+    if (not servizi or gestore not in POSTI or cosa not in ("scrivi", "nomi") or len(casa) != (cosa == "scrivi")
+            or casa and casa[0] in GRUPPI | SCELTE):
         print(USO, file=sys.stderr)
         return 2
+    if cosa == "scrivi" and (motivo := perche_no(gestore, Path(casa[0]), parole)):
+        print(motivo, file=sys.stderr)
+        return RIFIUTO
     try:
-        servizi = GRUPPI[gruppo]
-        elenco = (scrivi(gestore, Path(resto[0]), servizi=servizi) if cosa == "scrivi"
+        elenco = (scrivi(gestore, Path(casa[0]), servizi=servizi) if cosa == "scrivi"
                   else nomi(gestore, cartella_del_gestore(gestore), servizi))
     except ValueError:
         print("Non scrivo i file dei servizi: il loro posto porta fuori dalla cartella dell'utente.", file=sys.stderr)

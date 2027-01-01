@@ -1,7 +1,7 @@
 from tools import pr_solo_vuoti, revisione_firma, revisore_testo
 from tools import revisore_controlli, unione_giudizio
 from tools.qa_verdetto import ha_verdetto, PROMEMORIA
-from tools.revisore import MODELLO, diff_del_ramo, chiama_claude
+from tools.revisore import MODELLO, diff_del_ramo, chiama_claude, per_la_casa
 
 
 def revisiona(radice: str, tema: str, richiesta: str, chiama=None, cartella_lavoro: str | None = None, raccogli=None) -> tuple[bool, str]:
@@ -35,6 +35,7 @@ def revisiona(radice: str, tema: str, richiesta: str, chiama=None, cartella_lavo
     messaggi = revisore_testo.messaggi(tema, diff, prove)
 
     # 3. Chiama Claude (prima volta)
+    per_la_casa(radice)
     try:
         testo = chiama("Revisore", messaggi)
     except Exception:

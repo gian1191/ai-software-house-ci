@@ -201,8 +201,8 @@ segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggi
 **Il codice di un cliente.** Va solo ai modelli **ammessi**. La casa sceglie da sola, come sempre, ma pesca solo fra
 quelli. Regola scelta da te il 31 dicembre: è ammesso solo un servizio che nelle sue condizioni ufficiali, lette e
 segnate con la data, promette di non usare i testi per addestrare e di non farli leggere ad altri. Un servizio nuovo o
-non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta o passa a Claude. Finché la regola
-non c'è ed è provata, con gli altri modelli si lavora solo sui tuoi progetti.
+non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta. Anche Claude deve essere
+nell'elenco. Dall'1 gennaio 2027 la regola è nel programma: ogni progetto vale «di un cliente», finché non dici tu che è tuo.
 
 ## 5. L'ufficio
 
@@ -345,11 +345,11 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   quanti lavori insieme regge.
 - **Attenzione:** nel periodo in doppio su Oracle **non** si accendono la pulizia e le unioni automatiche. La pulizia
   cancella rami e chiude richieste, e guarda solo le sessioni del suo computer. Le unioni le fa un posto solo: il Mac.
-  n8n non gira mai in due posti. Oggi il comando che installa i servizi li
-  accende tutti e tre insieme: prima serve un ordine piccolo per poter scegliere quali accendere.
+  n8n non gira mai in due posti. Il comando su Oracle accende solo i servizi che scrivi per nome
+  (`tools/servizi_installa.sh installa ufficio`), e rifiuta pulizia e unioni finché la casa lavora sul Mac.
 - **Nasce qui** anche il controllo che ferma un lavoro dell'ufficio senza la prova sull'iPhone finto (capitolo 2).
 - **Indietro:** si spengono i servizi su Oracle e tu spegni le chiavi di prova.
-- **Primo ordine:** poter scegliere quali servizi accendere. Poi il controllo dell'iPhone finto.
+- **Primo ordine:** poter scegliere quali servizi accendere (fatto, ordine O48). Poi il controllo dell'iPhone finto.
 
 ### Tappa 10. Il giorno del cambio (ordine O08b, seconda parte)
 Lo decidi tu, con un sì apposta per le chiavi. In fila:
@@ -357,7 +357,7 @@ Lo decidi tu, con un sì apposta per le chiavi. In fila:
 1. Si aspetta che la casa sul Mac abbia finito il lavoro che ha in mano. Niente a metà.
 2. Tu metti le chiavi su Oracle, con le righe pronte. Password e chiave di n8n comprese.
 3. Un comando solo passa il testimone: spegne la casa sul Mac, fa l'ultimo allineamento, controlla, accende Oracle.
-4. Su Oracle si accendono i servizi, pulizia compresa: adesso sì, perché il Mac è spento.
+4. Su Oracle si accendono i servizi, scritti per nome (`ufficio pulizia unioni`), pulizia compresa: adesso sì, perché il Mac è spento.
 5. Un ordine vero, piccolo, fa tutto il giro del capitolo 3 fino al tuo tocco.
 6. Arriva un avviso di prova su Telegram da Oracle. L'ufficio si apre dal tuo telefono.
 

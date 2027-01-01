@@ -2251,6 +2251,7 @@ def run(config: dict, task: str | None, thread_id: str) -> dict:
     visual_office.activate()  # solo le sessioni vere parlano con l'ufficio, non i test
     model_gateway.configure(config["models"].get("chain"), config["models"].get("vision_chain"),
                             config["models"].get("anthropic"), config["models"].get("claude_code"))
+    model_gateway.per_progetto(config["project"].get("path"))  # O47: il codice di un cliente va solo ai modelli ammessi
     model_gateway.USAGE_HOOK = lambda summary: visual_office.emit("Orchestratore", "say", f"📊 {summary}")
     run_config = {"configurable": {"thread_id": thread_id},
                   "recursion_limit": config["workflow"].get("recursion_limit", 60)}
@@ -2311,7 +2312,7 @@ def run(config: dict, task: str | None, thread_id: str) -> dict:
                 except AllModelsFailed as err:
                     # Modelli tutti esauriti insieme: si aspetta e si riprende da soli, invece di
                     # lasciare la sessione ferma finché qualcuno non rilancia --thread-id a mano.
-                    if resumes >= int(workflow.get("auto_resume", 3)):
+                    if err.definitivo or resumes >= int(workflow.get("auto_resume", 3)):
                         raise
                     resumes += 1
                     wait = int(workflow.get("resume_wait", 600))

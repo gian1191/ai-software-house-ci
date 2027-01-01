@@ -57,7 +57,7 @@ from openai import (
     RateLimitError,
 )
 
-from tools import workspace
+from tools import modelli_ammessi, workspace
 from tools.untrusted import RULE, wrap
 
 HOUSE_DIR = Path(os.getenv("ASH_HOME", Path(__file__).resolve().parent))
@@ -333,6 +333,40 @@ class UsageLimitReached(RuntimeError):
 
 class AllModelsFailed(RuntimeError):
     """Tutti i modelli della cascata hanno fallito."""
+
+    definitivo = False  # vero se aspettare e riprovare non cambia niente
+
+
+class ModelloNonAmmesso(AllModelsFailed):
+    """Il progetto è di un cliente e nessun modello scelto può vederlo (O47)."""
+
+    definitivo = True
+
+
+# O47: la cartella del progetto su cui si lavora. Finché nessuno la dice, vale «di un cliente».
+_progetto: Path | None = None
+
+
+def per_progetto(cartella: str | Path | None) -> None:
+    """Dice su quale progetto si lavora: per quello di un cliente passano solo i modelli ammessi."""
+    global _progetto
+    _progetto = Path(cartella) if cartella else None
+
+
+def _nome_da_chiamare(model: str) -> str | None:
+    """Il nome con cui chiamare il modello, o None se non può vedere questo progetto (O47)."""
+    if not modelli_ammessi.di_un_cliente(_progetto):
+        return model
+    diretto = (modelli_ammessi.ABBONAMENTO_CLAUDE if is_claude_code(model)
+               else modelli_ammessi.API_CLAUDE if is_claude(model) else None)
+    return modelli_ammessi.nome_ammesso(model, diretto)
+
+
+def _controlla_chi_ha_risposto(model: str, chiamato: str, provider: str) -> None:
+    """Il nome «servizio:modello» obbliga il router a usare quel servizio: se ha risposto un altro, ci si ferma."""
+    if chiamato != model and provider.split("/")[0] not in (chiamato.split(":")[0], "cache", "idempotency"):
+        raise ModelloNonAmmesso(f"{model}: doveva rispondere {chiamato.split(':')[0]}, ha risposto {provider or 'non si sa chi'}. "
+                                "Il progetto è di un cliente: mi fermo")
 
 
 def configure(chain: list[str] | None = None, vision_chain: list[str] | None = None,
@@ -858,6 +892,8 @@ def _complete(payload: list[dict], chain: list[str], **kwargs):
             refresh_provider_status()
         try:
             return _complete_once(payload, chain, **kwargs)
+        except ModelloNonAmmesso:
+            raise  # aspettare non cambia l'elenco dei modelli ammessi
         except AllModelsFailed as err:
             # Richiesta troppo grande per tutti: aspettare non serve, decide il chiamante.
             if attempt == len(delays) or _only_too_large(str(err)):
@@ -880,7 +916,13 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
     ordered = sorted(_usable(chain, tools="tools" in kwargs or has_images),
                      key=lambda m: _cooldown_until.get(m, 0) > now)
     cooled_at_start = {m for m in ordered if _cooldown_until.get(m, 0) > now}
+    fermati = 0
     for position, model in enumerate(ordered):
+        chiamato = _nome_da_chiamare(model)  # a ogni tentativo, ripieghi compresi (O47)
+        if chiamato is None:
+            fermati += 1
+            errors.append(f"{model}: non ammesso, il progetto è di un cliente")
+            continue
         if model not in cooled_at_start and _cooldown_until.get(model, 0) > time.time():
             continue  # messo in pausa durante questo giro: 429 di un modello con la stessa chiave
         started = time.monotonic()
@@ -899,10 +941,11 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
                 message, usage = _call_claude_code(model, payload, **kwargs)
                 provider = "abbonamento Claude"
             else:
-                raw = _get_client().chat.completions.with_raw_response.create(model=model, messages=payload,  # type: ignore[arg-type]
+                raw = _get_client().chat.completions.with_raw_response.create(model=chiamato, messages=payload,  # type: ignore[arg-type]
                                                                              **call_kwargs)
                 response = raw.parse()
                 message, usage, provider = response.choices[0].message, response.usage, raw.headers.get("x-routed-via") or ""
+                _controlla_chi_ha_risposto(model, chiamato, provider)
             # Tratta None, stringa vuota o sola whitespace come risposta non valida → fallback
             content = message.content or ""
             if not content.strip() and not message.tool_calls:
@@ -972,6 +1015,9 @@ def _complete_once(payload: list[dict], chain: list[str], **kwargs):
                         _error_detail(err))
 
     _notify_office(model="nessuno", ok=False, failures=list(errors), messages=payload)
+    if ordered and fermati == len(ordered):
+        raise ModelloNonAmmesso("Il progetto è di un cliente e nessuno di questi modelli è ammesso. Non è partito niente. "
+                                "L'elenco è in tools/modelli_ammessi.json:\n  " + "\n  ".join(errors))
     raise AllModelsFailed("Nessun modello ha risposto:\n  " + "\n  ".join(errors))
 
 
