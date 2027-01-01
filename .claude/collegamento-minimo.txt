@@ -1267,6 +1267,16 @@ docs/guida/02-come-si-usa.md
 docs/guida/sessioni-da-sole.md
 # 31/12/2026 · sessione L535, ordine O46 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 # model_gateway.py · permesso chiuso il 31/12/2026: lavoro finito (sessione L535, ordine O46)
+# 1/1/2027 · sessione L536, ordine O47 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# model_gateway.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# orchestrator.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# tools/modelli_ammessi.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# tools/modelli_ammessi.json · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# tools/workspace.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# docs/architettura/02-agenti-e-modelli.md · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# docs/architettura/08-elenco-moduli.md · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# docs/guida/mac-o-oracle.md · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
+# docs/guida/03-cosa-contiene.md · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47)
 # 1/1/2027 · sessione L519, ordine O39 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/portachiavi.py
 docs/architettura/08-elenco-moduli.md
@@ -1279,3 +1289,5 @@ docs/architettura/avvio-servizi.md
 docs/guida/mac-o-oracle.md
 # 1/1/2027 · sessione L534, ordine O45 · Titolare l'1/1, sulla scheda per il file fra i guardiani: «Sì, solo per questo lavoro»
 # tools/hooks/copertura_notte.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L534, ordine O45)
+# tools/revisore.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47; sì di Titolare con una scheda, 1/1/2027)
+# tools/revisore_revisiona.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L536, ordine O47; sì di Titolare con una scheda, 1/1/2027)

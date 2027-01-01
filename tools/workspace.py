@@ -66,6 +66,8 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/__init__.py", "tools/notifica_mac.py",
                      # G74f: tiene il ricordo dei sì di Titolare ai fogli dei progetti.
                      "tools/project_config.py",
+                     # O47: quali modelli possono vedere il codice di un cliente, e quali progetti non lo sono.
+                     "tools/modelli_ammessi.json", "tools/modelli_ammessi.py",
                      # K95h: da questo esempio nasce il foglio dei progetti che non ne hanno uno.
                      "house-config.example.json",
                      # K98a: da questi nascono le impostazioni di Claude e i controlli dei progetti nuovi, e i lavori del Mac.

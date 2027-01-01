@@ -255,6 +255,7 @@ class PathEscapeTest(unittest.TestCase):
     def test_model_gateway_fallback_on_none(self):
         from model_gateway import _complete
         with mock.patch.dict(os.environ, {"GATEWAY_RETRY_DELAYS": ""}), \
+             mock.patch.object(model_gateway.modelli_ammessi, "di_un_cliente", return_value=False), \
              mock.patch.object(model_gateway, "_client") as client:
             # Primo modello: risposta con content=None (simula risposta vuota/None)
             # La struttura deve avere choices[0].message.content per essere compatibile con _complete_once

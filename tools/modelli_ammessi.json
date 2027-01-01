@@ -1,0 +1,16 @@
+{
+  "servizi": [
+    {
+      "nome": "cloudflare",
+      "pagina": "https://developers.cloudflare.com/workers-ai/platform/data-usage/",
+      "letta_il": "2026-12-31",
+      "non_addestra": true,
+      "non_fa_leggere": true,
+      "modelli": {
+        "nemotron-3-120b": "cloudflare:@cf/nvidia/nemotron-3-120b-a12b",
+        "mistral-small-3.1-24b": "cloudflare:@cf/mistralai/mistral-small-3.1-24b-instruct"
+      }
+    }
+  ],
+  "progetti_miei": [".", "~/progetti/mio-progetto"]
+}

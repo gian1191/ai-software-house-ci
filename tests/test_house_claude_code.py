@@ -19,6 +19,7 @@ os.environ["GATEWAY_PROVIDER_STATUS"] = "0"  # niente chiamate a FreeLLMAPI nei 
 import model_gateway  # noqa: E402
 import orchestrator as orch  # noqa: E402
 import start_house  # noqa: E402
+from tests.progetto_mio import setUpModule, tearDownModule  # noqa: E402,F401
 from tests.test_house import FakeCompletions  # noqa: E402
 
 
