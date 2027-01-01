@@ -1310,3 +1310,8 @@ tools/portiere_progetto.py
 docs/architettura/08-elenco-moduli.md
 docs/architettura/avvio-servizi.md
 docs/guida/mac-o-oracle.md
+
+# 1/1/2027 · sessione L461, ordine S29 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/mutazioni_critici.py
+docs/architettura/rete-anti-regressione.md
+docs/guida/mutazioni-notte-critici.md
