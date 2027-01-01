@@ -8,6 +8,7 @@ torna si va avanti e lo si scrive nel registro (stderr), così chi chiama non re
 G51: dove il programma delle notifiche del Mac non c'è (Oracle, cloud) l'avviso va lo stesso a Telegram.
 G51b: lì, se manca lo script di Telegram del Mac, lo manda tools/telegram_notifica.py (chiave solo nell'ambiente); e
 `manda` risponde la verità: vero solo se l'avviso è partito da almeno una delle due strade.
+S32: le prove si riconoscono in qualunque modo siano lanciate, e lo sanno anche i programmi che fanno partire.
 O03: chi ha solo un titolo e un testo chiama `manda_ovunque`, che sceglie la strada giusta per questo computer.
 """
 from __future__ import annotations
@@ -15,24 +16,53 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from importlib.machinery import PathFinder
 from pathlib import Path
 
 _VERI = (subprocess.run, subprocess.Popen)
 FINTI = Path(__file__).resolve().parent / "senza_notifiche"
 
 
-def sotto_prova(moduli=sys.modules) -> bool:
-    """Vero se il processo è un `python -m unittest` (suite intera, mirata o prove di regola)."""
+CHIAVE_PROVE = "CASA_SOTTO_PROVA"  # nell'ambiente: la ereditano i programmi lanciati da una prova
+
+
+def _foglio_di_prove(percorso: object) -> bool:
+    """Vero se il file sta nella cartella `tests` di questo progetto o di una sua copia (un progetto diverso non conta)."""
+    return isinstance(percorso, str) and "tests" in percorso and any(
+        cartella.name == "tests" and (cartella.parent / "tools" / "notifica_mac.py").is_file()
+        for cartella in Path(percorso).parents)
+
+
+def sotto_prova(moduli=sys.modules, ambiente=os.environ) -> bool:
+    """Vero dentro le prove, comunque siano partite: `python -m unittest`, un foglio di prove del progetto caricato da
+    chiunque (pytest, un programmino), o un processo lanciato da una prova (ha CHIAVE_PROVE nell'ambiente).
+
+    Non basta vedere `unittest` fra i moduli: lo caricano anche le librerie della casa che lavora."""
     spec = getattr(moduli.get("__main__"), "__spec__", None)
-    return getattr(spec, "name", "").partition(".")[0] == "unittest"
+    return bool(ambiente.get(CHIAVE_PROVE)) or getattr(spec, "name", "").partition(".")[0] == "unittest" or any(
+        _foglio_di_prove(getattr(modulo, "__dict__", {}).get("__file__")) for modulo in list(moduli.values()))
 
 
 def zittisci(ambiente=os.environ) -> None:
-    """Mette l'osascript finto davanti nel PATH: vale anche per tutto ciò che parte da questo processo."""
+    """Mette l'osascript finto davanti nel PATH e la chiave delle prove: valgono anche per tutto ciò che parte da qui."""
     parti = ambiente.get("PATH", os.defpath).split(os.pathsep)
     ambiente["PATH"] = os.pathsep.join([str(FINTI), *(p for p in parti if p != str(FINTI))])
+    ambiente[CHIAVE_PROVE] = "1"
 
 
+class Vedetta:
+    """In `sys.meta_path` zittisce appena si carica un foglio di prove, anche se gli strumenti erano già caricati.
+    Non trova mai niente lei: risponde None e Python cerca come sempre."""
+
+    @staticmethod
+    def find_spec(nome, percorsi=None, _modulo=None) -> None:
+        if nome.rpartition(".")[2].startswith("test"):
+            trovato = PathFinder.find_spec(nome, percorsi)
+            if trovato and _foglio_di_prove(trovato.origin):
+                zittisci()
+
+
+sys.meta_path.insert(0, Vedetta)
 _NOTIFICA = "display notification "
 _CON_TITOLO = ' with title "'
 TELEGRAM = Path.home() / ".house-notify" / "telegram_notifica.py"

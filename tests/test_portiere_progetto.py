@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from tests.fagotto_finto import VERA, fagotto
 from tests.github_dei_giri import INIZIO, GitHubFinto
 from tools import portiere_progetto as pp
 from tools import pubblico_giro, verde_per_unire, workspace
@@ -80,6 +81,7 @@ class Scena(unittest.TestCase):
         self.cartella = self.radice / "portiere"
         for nome in ("posta/biglietti", "posta/risposte"):
             (self.cartella / nome).mkdir(parents=True)
+        (self.cartella / "dal-mac.json").write_text(fagotto(), encoding="utf-8")
         (self.cartella / pp.ACCESO).touch()
         self.github, self.avvisi, self.adesso = Copia(), [], INIZIO
         self.github.alberi[MAIN_COPIA] = {"solo-copia.txt": ("100644", "9" * 40)}
@@ -332,6 +334,20 @@ class Blocca(Scena):
         self.git(self.lavoro, "push", "-q", str(self.progetto), BASE)
         self.buono(f"chiave = '{SEGRETO}'\nuno = 2\n")
         self.assertIn("non ha ancora risposto", self.giro())
+
+    def test_chiave_vera_del_mac(self):
+        self.buono(f"uno = '{VERA}'\n")
+        self.ferma("c'è una chiave vera del Mac")
+        self.assertNotIn(VERA, str(self.avvisi))
+
+    def test_dato_del_mac(self):
+        self.buono("uno = 'computer-di-mario'\n")
+        self.ferma("c'è un segreto o un dato privato (dato-del-mac)")
+
+    def test_senza_le_impronte_del_mac_resta_fermo(self):
+        self.buono()
+        (self.cartella / "dal-mac.json").unlink()
+        self.ferma("un controllo non risponde", avvisi=0)
 
     def test_senza_l_elenco_delle_parole(self):
         self.buono()

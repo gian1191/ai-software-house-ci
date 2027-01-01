@@ -58,7 +58,7 @@ from tools import (
     workspace,
 )
 from tools.allinea_copia import leggi_json, scrivi_json
-from tools.giri_da_oracle import Aiutante, NonPronto
+from tools.giri_da_oracle import Aiutante, NonPronto, con_una_chiave_vera, leggi_fagotto
 from tools.verde_per_unire import BASE, COPIA, PRIVATO, NonLetto
 
 CARTELLA = Path("/var/lib/portiere-progetto")
@@ -82,7 +82,8 @@ IMMAGINI = re.compile(r"(?i)\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf)")
 STRANI = {"120000": "un collegamento a un altro file", "160000": "un deposito dentro il deposito"}
 
 # Il portiere e ciò che usa per decidere: chi li cambia cambia le regole con cui viene giudicato.
-DEL_PORTIERE = ["tools/portiere_progetto.py", "tests/test_portiere_progetto.py", "agenti/controllore.md", ".gitmodules", "*/.gitmodules",
+DEL_PORTIERE = ["tools/portiere_progetto.py", "tests/test_portiere_progetto.py", "tools/portiere_installa.py", "tests/test_portiere_installa.py",
+                "agenti/controllore.md", ".gitmodules", "*/.gitmodules",
                 *(f"tools/{nome}.py" for nome in (
                     "allinea_copia", "controlli_pubblici", "esito_giro", "giri_da_oracle", "notifica_mac", "promuovi", "pubblico_giro",
                     "pubblico_scanner", "riferimento_git", "spezzatore", "uscita_protetta", "verde_per_unire", "workspace"))]
@@ -305,6 +306,16 @@ def _casi(portiere: Portiere, oggetto: str, percorso: str, elenchi: Elenchi) -> 
     return {f"{categoria} {impronta}" for categoria, _, _, _, impronta in trovati}
 
 
+def _un_pezzo(portiere: Portiere, sviluppo: str, oggetto: str, percorso: str, elenchi: Elenchi, fagotto: dict[str, Any]) -> str:
+    """Che cosa c'è di vietato in un pezzo nuovo, o niente. Ciò che in `sviluppo` c'era già in quel file non conta."""
+    if con_una_chiave_vera([(percorso, portiere.leggi("cat-file", "blob", oggetto))], fagotto):
+        return "una chiave vera del Mac"
+    prima = portiere.git("rev-parse", "--verify", "--quiet", f"{sviluppo}:{percorso}")
+    noti = _casi(portiere, prima.stdout.decode().strip(), percorso, elenchi) if prima.returncode == 0 else set()
+    casi = sorted(_casi(portiere, oggetto, percorso, elenchi) - noti)
+    return f"un segreto o un dato privato ({casi[0].split()[0]})" if casi else ""
+
+
 def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
     """Guarda ogni pezzo nuovo della storia: un segreto scritto e poi tolto entrerebbe lo stesso nel progetto."""
     elenchi: Elenchi = (pubblico_giro.parole_private(), pubblico_giro.ammessi(), pubblico_giro.personali())
@@ -314,7 +325,8 @@ def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
                            sha, f"^{sviluppo}").split()
     if len(righe) > OGGETTI:
         raise Blocco(f"ha più di {OGGETTI} pezzi nuovi: è troppo grande per controllarlo")
-    nuovi = set(righe)
+    nuovi, fagotto = set(righe), leggi_fagotto(portiere.cartella)
+    elenchi[2].update(dict.fromkeys(fagotto["dati"], "dato-del-mac"))  # questo utente non può leggerli da solo
     for commit in portiere.testo("rev-list", f"{sviluppo}..{sha}").split():
         scheda = portiere.leggi("cat-file", "commit", commit).decode("utf-8", "replace")
         # Il nome e l'indirizzo di chi salva ci sono in ogni salvataggio, e il deposito è privato: qui si cercano solo i segreti.
@@ -326,11 +338,8 @@ def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
             if oggetto not in nuovi:
                 continue
             nuovi.discard(oggetto)
-            prima = portiere.git("rev-parse", "--verify", "--quiet", f"{sviluppo}:{percorso}")
-            noti = _casi(portiere, prima.stdout.decode().strip(), percorso, elenchi) if prima.returncode == 0 else set()
-            if casi := _casi(portiere, oggetto, percorso, elenchi) - noti:
-                tipo = sorted(casi)[0].split()[0]
-                raise Blocco(f"in {esito_giro.pulita(percorso)} c'è un segreto o un dato privato ({tipo}), nel salvataggio {commit[:8]}")
+            if motivo := _un_pezzo(portiere, sviluppo, oggetto, percorso, elenchi, fagotto):
+                raise Blocco(f"in {esito_giro.pulita(percorso)} c'è {motivo}, nel salvataggio {commit[:8]}")
     if nuovi:
         raise Aspetta("non ho potuto leggere tutti i pezzi del lavoro")
 

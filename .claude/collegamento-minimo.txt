@@ -1310,6 +1310,11 @@ tools/portiere_progetto.py
 docs/architettura/08-elenco-moduli.md
 docs/architettura/avvio-servizi.md
 docs/guida/mac-o-oracle.md
+# 1/1/2027 · sessione L521, ordine O41 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/portiere_si.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
 
 # 1/1/2027 · sessione L461, ordine S29 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/mutazioni_critici.py
@@ -1320,3 +1325,17 @@ tools/oracle_posto.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/GUIDA_SEMPLICE.md
 docs/guida/mac-o-oracle.md
+
+# 1/1/2027 · sessione L518, ordine O38 · Titolare l'1/1/2027, sulla scheda per il file protetto tools/giri_da_oracle.py: «Sì, solo per questo lavoro»
+tools/portiere_installa.py
+tools/portiere_progetto.py
+# tools/giri_da_oracle.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L518, ordine O38; sì di Titolare con una scheda, 1/1/2027)
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
+docs/guida/pezzi-solo-mac.md
+# 1/1/2027 · sessione L469, ordine S32 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per i due file protetti il suo sì è dell'1/1/2027 («Sì, solo per questo lavoro», scheda nel thread)
+# tools/notifica_mac.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
+# tools/telegram_notifica.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
+docs/architettura/notifica-mac-prove.md
+docs/GUIDA_SEMPLICE.md
