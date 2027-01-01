@@ -60,6 +60,7 @@ class TelegramFinto(unittest.TestCase):
                 filo.sock = FiloFinto(prova, inizio + filo.host)
             self.cambia(mock.patch.object(tipo, "connect", collega))
         self.cambia(mock.patch.dict(os.environ, {"no_proxy": "*"}))
+        self.cambia(mock.patch.object(notifica_mac, "sotto_prova", return_value=False))  # il filo è finto: qui può partire
 
     def cambia(self, patch):
         patch.start()
@@ -110,6 +111,15 @@ class Chiavi(unittest.TestCase):
                 self.assertIn("mancano le chiavi TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID", motivo)
                 self.assertNotIn(CHIAVE, motivo)
         apri.assert_not_called()
+
+    def test_dentro_le_prove_la_rete_vera_non_si_usa(self):
+        for prova, chiamate in ((True, 0), (False, 1)):
+            with self.subTest(prova=prova), mock.patch.object(notifica_mac, "sotto_prova", return_value=prova), \
+                    mock.patch.object(tn.urllib.request, "build_opener") as apre:
+                apre.return_value.open.side_effect = TimeoutError
+                motivo = tn.invia("Titolo", "testo", AMBIENTE)
+                self.assertIn("qui girano le prove" if prova else "non risponde", motivo)
+                self.assertEqual(apre.call_count, chiamate)
 
     def test_si_leggono_dall_ambiente(self):
         with mock.patch.dict(os.environ, {**AMBIENTE, "TELEGRAM_CHAT_ID": " @canale \n"}):
