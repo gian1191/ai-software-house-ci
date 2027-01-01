@@ -1150,5 +1150,81 @@ class TestUnPassoDopoLAltro(ConLeCartelle):
             "init=1; git init; ", "cp -r $X sub; ", "cp -r sotto/. . && ", "tar -xf a.tar && ")] + ["timeout 60 git push -u origin HEAD", "esegui git push -u origin HEAD"])
 
 
+class TestLaCartellaDeiCodici(ConLeCartelle):
+    """G107: un salvataggio scritto dentro un pezzetto di programma si giudica nella cartella da cui il programma parte."""
+
+    SALVA = "git " + "commit -m x"
+    PY = f"python3 -c \"import os; os.system('{SALVA}')\""
+    DOVE = ("cd ../principale; @", "cd ../principale && @", "cd ../principale\n@", "pushd ../principale; @", "cd $PWD/../principale; @",
+            "D=../principale; cd \"$D\" && @", "cd $IGNOTA; @", "(cd ../principale; @)", "{ cd ../principale; @; }", "f() { @; }; cd ../principale; f",
+            "if cd ../principale; then @; fi", "for d in ../principale; do cd $d; @; done", "cd ..; cd principale/sotto; @", "cd -P L/..; @",
+            "cd L/.. && cd ../lato; cd -P ../w/L; cd ..; @", "bash -c 'cd ../principale'; cd ../principale; @")
+    CODICI = (PY, f"env {PY}", f"nice -n 5 {PY}", f"timeout 5 {PY}", f"X=1 {PY}", f"python3 <<< \"import os; os.system('{SALVA}')\"", f"perl -e \"system('{SALVA}')\"",
+              f"ruby -e \"system('{SALVA}')\"", f"node -e \"require('child_process').execSync('{SALVA}')\"", "awk 'BEGIN{system(\"" + SALVA + "\")}'",
+              f"php -r \"system('{SALVA}');\"", f"echo a | sed '1e {SALVA}'", f"vim -es -c '!{SALVA}' -c q", f"gdb -batch -ex 'shell {SALVA}'",
+              f"python3 -c \"import subprocess; subprocess.run({SALVA.split()})\"", "python3 -c \"import os; os.system('git \\x63ommit -m x')\"",
+              f"find . -maxdepth 0 -exec perl -e \"system('{SALVA}')\" \\;", f"echo $({PY})", f"G=git; {PY.replace('git', '$G', 1)}",
+              f"T='{SALVA}'; export T; python3 -c 'import os; os.system(os.environ[\"T\"])'", f"python3 -c 'import os, sys; os.system(sys.argv[1])' '{SALVA}'",
+              f"bash -c 'python3 -c \"$0\"' \"import os; os.system('{SALVA}')\"")
+    SCRITTI = (f"echo \"import os; os.system('{SALVA}')\" | python3", f"echo \"import os; os.system('{SALVA}')\" > f.py; python3 f.py",
+               f"echo '{SALVA}' > f.sh; sh f.sh", f"echo '{SALVA}' > f.sh; . ./f.sh", f"printf 'a:\\n\\t{SALVA}\\n' | make -f -",
+               f"printf 'a:\\n\\t{SALVA}\\n' > Makefile; make", f"echo '{SALVA}' | tee f.sh; chmod +x f.sh; ./f.sh", f"echo '{SALVA}' | cat | bash")
+
+    def setUp(self):
+        super().setUp()
+        os.symlink(os.path.join(self.casa, "principale", "sotto"), os.path.join(self.w, "L"))
+
+    def test_dopo_un_cambio_di_cartella(self):
+        self.tutti_fermi(dove.replace("@", codice) for dove in self.DOVE for codice in (self.PY, *self.SCRITTI))
+        self.tutti_fermi(dove.replace("@", codice) for dove in self.DOVE[:3] for codice in self.CODICI)
+
+    def test_la_cartella_detta_a_chi_lancia(self):
+        self.tutti_fermi(f"{davanti} {codice}" for davanti in ("env -C ../principale", "env --chdir=../principale", "env -C L/..") for codice in self.CODICI[:5])
+
+    def test_un_blocco_di_righe(self):
+        self.tutti_fermi((f"cd ../principale\npython3 {apre}\nimport os; os.system(\"{self.SALVA}\")\nE" for apre in ("<<E", "- <<'E'")))
+        self.tutti_fermi((f"cd ../principale; cat > f.py <<E\nimport os; os.system(\"{self.SALVA}\")\nE\npython3 f.py",
+                          f"cat > f.sh <<E\n{self.SALVA}\nE\ncd ../principale; sh ../w/f.sh"))
+
+    def test_il_codice_si_sposta_da_solo(self):
+        self.tutti_fermi(forma.replace("@", self.SALVA).replace("#", dove) for dove in ("../principale", "L/..", "../principale/sotto") for forma in (
+            "python3 -c \"import os; os.chdir('#'); os.system('@')\"", "python3 -c \"import subprocess; subprocess.run('@', shell=True, cwd='#')\"",
+            "python3 -c \"import os; os.system('cd # && @')\"", "python3 -c \"import os; os.system('env -C # @')\"", "perl -e 'chdir(\"#\"); system(\"@\")'",
+            "perl -e 'chdir q(#); system(\"@\")'", "ruby -e 'Dir.chdir \"#\"; system \"@\"'", "ruby -e 'system(\"@\", chdir: \"#\")'",
+            "node -e \"require('child_process').execSync('@', {cwd: '#'})\"", "python3 <<'E'\nimport os\nd = '#'\nos.chdir(d)\nos.system('@')\nE"))
+        self.tutti_fermi((f"cd sub; python3 -c \"import os; os.system('{self.SALVA.replace('git', 'git -C ../../principale')}')\"",))
+
+    def test_la_cartella_vera_dietro_un_collegamento(self):
+        self.tutti_fermi(forma.replace("@", self.SALVA) for forma in (
+            "cd -P $PWD/L/.. && @", "cd -P \"$PWD\"/L/..; @", "cd -P ${PWD}/L/..\n@", "cd -LP $PWD/L/..; @", "cd L; cd -P .; cd ..; @", "cd $(realpath L)/..; @",
+            "cd L; cd $(pwd -P)/..; @", "cd $(readlink -f L)/..; @"))
+        self.tutti_liberi(forma.replace("@", self.SALVA) for forma in (
+            "cd -P sub; @", "cd -P ../lato && @", "cd -P $(realpath sub); @", "cd $(realpath sub) && @", "cd $(pwd -P)/sub; @", "cd L/..; @"))
+
+    def test_un_comando_dato_a_pezzi(self):
+        pezzi = str([P, "origin", "HEAD:main"])
+        self.tutti_fermi((f"python3 -c \"import subprocess; subprocess.run({['git', P, 'origin', 'HEAD:main']})\"",
+                          f"node -e \"require('child_process').execFileSync('git', {pezzi})\"", f"perl -e 'system(\"git\", \"{P}\", \"origin\", \"main\")'",
+                          f"make -f - <<< 'a: ; git {INVIO}'"))
+        self.tutti_liberi((f"python3 -c \"import subprocess; subprocess.run({['git', P, 'origin', 'ai/x']})\"",
+                           "python3 -c \"import subprocess; subprocess.run(['git', 'log', 'main'])\"", "make -f - <<< 'a: ; git status'"))
+
+    def test_troppi_pezzi(self):
+        self.tutti_fermi(("python3 -c \"os.system " + "'git', 'a', " * 900 + "\"",), mp.MOTIVO_CHIARO)
+        valori = "".join(f"{nome}=1; {nome}=2; " for nome in "abcdefghi")
+        codice = "perl -e 'system(\"ls " + "".join("$ENV{%s}" % nome for nome in "abcdefghi") + f" git {P}\")'"
+        self.tutti_fermi((f"{valori}cd ../lato; {codice}",), mp.MOTIVO_CHIARO)
+
+    def test_quello_che_resta_libero(self):
+        guarda = "python3 -c \"import os; os.system('git status')\""
+        self.tutti_liberi((
+            self.PY, f"cd sub; {self.PY}", f"cd ../lato && {self.PY}", f"cd ../principale && git pull; cd ../w && {self.PY}", f"(cd ../principale; ls); {self.PY}",
+            f"cd ../principale; {guarda}", "cd ../principale; python3 x.py", f"echo '{self.SALVA}'; cd ../principale; ls | python3 x.py",
+            f"{self.SALVA} && cd ../principale && ls | python3 -m json.tool", f"cd ../principale; grep -rn '{self.SALVA}' .", f"cd ../principale; echo '{self.SALVA}'",
+            f"cd ../principale; echo '{self.SALVA}' > n.md; cat n.md",
+            f"python3 -c \"import subprocess; subprocess.run('{self.SALVA}', shell=True, cwd='../lato')\"", f"echo '{self.SALVA}' > f.sh; cd ../lato; sh ../w/f.sh",
+            f"env -C ../lato {self.PY}"))
+
+
 if __name__ == "__main__":
     unittest.main()
