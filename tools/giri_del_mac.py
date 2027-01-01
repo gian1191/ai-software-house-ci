@@ -23,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from tools import esito_giro, giri_da_soli, notifica_mac, prove_di_regola, pubblico_giro, sistema, test_mirati, verde_per_unire
+from tools import esito_giro, ferma_tutto, giri_da_soli, notifica_mac, prove_di_regola, pubblico_giro, sistema, test_mirati, verde_per_unire
 from tools import promozione_pubblica as copia
 
 REGISTRO = "ai-software-house-giri-mac.json"
@@ -98,6 +98,9 @@ def _sul_mac(registro: Path, solo: int | None) -> giri_da_soli.Giro:
 
 
 def main(argv: list[str] | None = None, registri: Path | None = None) -> int:
+    if ferma := ferma_tutto.motivo():
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Non faccio niente: {ferma}.")
+        return 0
     fermo = None if pronto() else "questo pezzo dei giri lo fa solo il Mac, con il suo portiere della copia pubblica al suo posto"
     return giri_da_soli.dal_comando(argv, (registri or sistema.cartella_registri()) / REGISTRO, fermo, _sul_mac, __doc__)
 

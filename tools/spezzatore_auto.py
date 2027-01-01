@@ -5,13 +5,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from tools import da_spezzare_elenco, spezzatore, spezzatore_tetto
+from tools import da_spezzare_elenco, ferma_tutto, spezzatore, spezzatore_tetto
 from tools.percorsi_ordini import cartella_ordini
 
 
 def giro_auto(cartella: Path | None = None, chiama=spezzatore.chiedi_a_claude) -> list[str]:
     """Spezza gli ordini bocciati entro il tetto del giorno. Esce senza fare niente se il tetto è finito."""
     cartella = cartella or cartella_ordini(Path("runs"))
+    if ferma := ferma_tutto.motivo(cartella.parent):  # O45: runs/ sta sopra la cartella degli ordini
+        return [ferma]
     conteggio = cartella / "spezzatore-tetto"
     posti = spezzatore_tetto.rimaste(conteggio)
     if posti == 0:

@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import attese_ferme, cartella_neutra, promozione_giro, pulizia_automatica, pulizia_cestino, pulizia_fila, pulizia_rami_inutili, pulizia_rami_locali
+from tools import attese_ferme, cartella_neutra, ferma_tutto, promozione_giro, pulizia_automatica, pulizia_cestino, pulizia_fila, pulizia_rami_inutili, pulizia_rami_locali
 from tools import pulizia_non_pronti, pulizia_runs
 from tools import pulizia_sessioni_inutili, pulizia_sessioni_superate, pulizia_superate, tetto_runs
 from tools import allarme_rami_casa, doc_giro_settimanale, pulizia_sessioni_archivia, ramo_cervello
@@ -211,6 +211,8 @@ FASI = [("promozione", _fase_promozione), ("allarme rami", _fase_allarme_rami), 
         ("ordini già in main", _fase_ordini_in_main), ("copertura non peggiora", _fase_copertura),
         ("guide aggiornate", _fase_guide), ("sentinella del recinto", _fase_sentinella_recinto),
         ("specchio verso Oracle", _fase_specchio), ("tetto di runs/", _fase_tetto_runs)]
+# O45: con «Ferma tutto» restano solo queste due, che proteggono (il campanello di main e il lucchetto dei rami): non sono lavori.
+ANCHE_DA_FERMA = ("allarme rami", "lucchetto dei rami")
 
 
 def passo_tutto(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.run, fasi=None,
@@ -221,6 +223,11 @@ def passo_tutto(cwd: Path, oggi: str, applica: bool = False, esegui=subprocess.r
     """
     righe: list[str] = []
     for nome, fase in (fasi if fasi is not None else FASI):
+        # si rilegge a ogni fase: «Ferma tutto» vale anche a metà di un giro
+        if applica and nome not in ANCHE_DA_FERMA and (ferma := ferma_tutto.motivo(cwd / "runs")):
+            if (riga := f"Pulizie saltate: {ferma}.") not in righe:
+                righe.append(riga)
+            continue
         try:
             nuove = fase(cwd, oggi, applica, esegui)
             righe += nuove

@@ -41,6 +41,7 @@ from tools import (
     ambiente_pulito,
     controlli_pubblici,
     esito_giro,
+    ferma_tutto,
     giri_da_oracle,
     load_guard,
     promuovi,
@@ -387,6 +388,9 @@ def lancia(giro: Giro, richieste: dict[int, dict[str, Any]]) -> None:
     occupati = in_corso(giro.esegui) | {controlli_pubblici.ramo_copia(voce["ramo"]) for voce in giro.voci.values()
                                         if giro.adesso - voce.get("lanciato", 0) < APPENA_PARTITO}
     for numero in nuove:
+        if fermo := ferma_tutto.motivo(giro.casa / "runs"):  # O45: anche se si preme «Ferma tutto» fra un giro e l'altro
+            giro.di(f"Non lancio altro: {fermo}.")
+            return
         try:
             if motivo := perche_no(numero, richieste[numero], occupati, giro.esegui, giro.mac):
                 giro.di(f"{numero}: non lancio, {motivo}.")
@@ -483,6 +487,9 @@ def prove_qui(giro: Giro, solo: int | None = None) -> None:
     for chiave, voce in list(giro.voci.items()):
         if solo not in (None, int(chiave)) or voce.get("esito") != esito_giro.VERDE or voce.get("prove", {}).get("scritto"):
             continue
+        if fermo := ferma_tutto.motivo(giro.casa / "runs"):
+            giro.di(f"{chiave}: le prove {giro.di_chi} aspettano, {fermo}.")
+            return
         posto = load_guard._try_take("suite")  # senza aspettare: una prova lunga di altri non deve fermare i giri
         if posto is None:
             giro.di(f"{chiave}: un'altra suite sta girando, le prove {giro.di_chi} aspettano il prossimo giro.")
@@ -560,6 +567,9 @@ def dal_comando(argv: list[str] | None, registro: Path, fermo: str | None, fai: 
 
 
 def main(argv: list[str] | None = None, registri: Path | None = None) -> int:
+    if ferma := ferma_tutto.motivo():
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Non faccio niente: {ferma}.")
+        return 0
     fermo = None if giri_da_oracle.pronto() else "i giri da soli partono solo dalla macchina Oracle, con l'aiutante dei giri al suo posto"
     return dal_comando(argv, (registri or sistema.cartella_registri()) / REGISTRO, fermo, _su_oracle, __doc__)
 

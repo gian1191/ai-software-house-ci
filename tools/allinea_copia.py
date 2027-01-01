@@ -4,7 +4,8 @@
 
 Lo lancia ogni 10 minuti il servizio `ai-software-house-allinea` (`tools/servizi_installa.sh installa clone`). Prende da
 GitHub quello che è già in `main` e va avanti SOLO in avanti veloce e SOLO se la copia è pulita: se non può lascia tutto
-com'è, scrive perché e avvisa. Non butta mai via niente e non tocca `work/` e `runs/`. I guardiani che fermano i comandi
+com'è, scrive perché e avvisa. Con la casa ferma (tools/ferma_tutto.py) non prende niente, ma i controlli li fa lo stesso.
+Non butta mai via niente e non tocca `work/` e `runs/`. I guardiani che fermano i comandi
 pericolosi stanno in questa copia: per questo si aggiorna per prima. Usa solo pezzi di Python di base, così funziona anche
 quando le librerie della casa sono a metà.
 """
@@ -19,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import cerca_chiavi, notifica_esito, notifica_mac, programmi_voluti, servizi_elenco, sistema, workspace
+from tools import cerca_chiavi, ferma_tutto, notifica_esito, notifica_mac, programmi_voluti, servizi_elenco, sistema, workspace
 
 RADICE = Path(__file__).resolve().parent.parent
 RAMI = ("main", "cartella-condivisa")  # il secondo segue main con un nome suo (tools/session_sync.sh)
@@ -237,7 +238,8 @@ def giro(casa: Path = RADICE, registri: Path | None = None, esegui=subprocess.ru
     registri = registri or sistema.cartella_registri()
     stato = leggi_json(registri / STATO)
     rosse = []
-    if problema := _codice(casa, stato, adesso, esegui):
+    # O45: con «Ferma tutto» il codice non si muove; le chiavi e l'allarme si guardano sempre
+    if problema := None if ferma_tutto.ferma(casa / "runs") else _codice(casa, stato, adesso, esegui):
         frase = f"Il codice resta com'è: {problema}."
         rosse.append(frase)
         if stato["tipo"] != "rete" or adesso - stato["dal"] > 3600:  # la rete spesso torna da sola
@@ -266,7 +268,7 @@ def giro(casa: Path = RADICE, registri: Path | None = None, esegui=subprocess.ru
 def main() -> int:
     rosse = giro()
     ora = time.strftime("%Y-%m-%d %H:%M:%S")
-    for riga in rosse or ["La copia è allineata a main."]:
+    for riga in rosse or [ferma_tutto.motivo() or "La copia è allineata a main."]:
         print(f"{ora} {riga}")
     return 1 if rosse else 0
 
