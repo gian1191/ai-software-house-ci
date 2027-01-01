@@ -119,6 +119,53 @@ la macchina mentre è accesa. Per questo su Oracle ci sono poche chiavi, deboli,
 
 Consiglio: la prima. Oracle si riavvia di rado, e scrivere una parola dal telefono costa un minuto.
 
+**Il portachiavi, com'è fatto** (ordine O39, 1 gennaio 2027). Il programma c'è ed è provato con chiavi finte. Su
+Oracle non è ancora acceso: si accende con una riga lanciata da te.
+
+- La casa non riceve le chiavi dei modelli e degli avvisi. Chiede un **biglietto** e con quello fa una domanda sola.
+  Il biglietto vale una volta, per una cosa, per cinque minuti. Poi non funziona più.
+- Ci sono un elenco fisso di domande permesse e un tetto al giorno. Oltre il tetto si ferma e ti avvisa una volta.
+- Per GitHub arriva un gettone che dura al massimo un'ora. Finito il lavoro si spegne subito. Chi fa i gettoni sta fuori
+  da Oracle, ed è ancora da costruire.
+- «Ferma tutto» chiude anche le chiavi. Per riaprirle serve di nuovo la tua parola.
+- C'è una chiave finta che fa da esca: se qualcuno la usa o ne apre il file, ti arriva un avviso.
+
+**I comandi, su Oracle** (davanti ci va `sudo python3 -I /opt/portachiavi/portachiavi.py`):
+
+| Scrivi | Che cosa fa |
+| --- | --- |
+| `stato` | dice quali chiavi ci sono, solo i nomi, e quando scadono |
+| `apri` | dopo un riavvio: chiede la tua parola e apre |
+| `metti modelli --scade 2027-06-30` | mette o cambia una chiave; non si vede mentre la scrivi |
+| `spegni` | le spegne tutte, in pochi secondi. Va bene anche dal telefono, con Termius |
+| `riaccendi`, poi `apri` | le rimette in funzione |
+
+**Se pensi che qualcuno le abbia prese:** 1. `spegni`. 2. Sul sito di ogni servizio cancella la chiave di Oracle: solo
+così smette di valere anche per chi l'ha copiata. 3. Fai una chiave nuova. 4. `riaccendi`, `apri`, `metti`. 5. Guarda
+`stato`. Il Mac ha chiavi sue e continua a lavorare.
+
+**Che cosa NON è protetto:**
+
+- chi comanda **tutta** la macchina mentre le chiavi sono aperte può leggerle;
+- chi entra come la casa non legge le chiavi, ma può fare domande fino al tetto, finché non premi `spegni`;
+- se la parola è facile, chi ruba il disco può indovinarla: servono cinque parole a caso;
+- se perdi la parola, le chiavi si rimettono da capo. Tienine una copia in un posto tuo;
+- dopo un riavvio, finché non scrivi la parola, il portachiavi non può mandarti avvisi: anche quella chiave è
+  chiusa. Se intanto qualcuno tocca l'esca, te lo dice appena apri.
+
+**Chiavi con scadenza o tetto: che cosa offrono i servizi** (pagine ufficiali lette il 1 gennaio 2027):
+
+| Servizio | Scadenza | Tetto o limite sulla chiave |
+| --- | --- | --- |
+| [GitHub](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) (gettoni di un aiutante) | sì, un'ora | solo i progetti e i permessi scelti; si spegne con un comando |
+| [OpenRouter](https://openrouter.ai/docs/api/api-reference/api-keys/create-keys) | sì | sì, tetto di spesa al giorno, settimana o mese |
+| [Cloudflare](https://developers.cloudflare.com/fundamentals/api/how-to/restrict-tokens/) | sì | si può usare solo dall'indirizzo di Oracle |
+| [Google Gemini](https://ai.google.dev/gemini-api/docs/api-key) | la pagina non ne parla | si può usare solo dall'indirizzo di Oracle |
+| [Groq](https://console.groq.com/docs/spend-limits) | la pagina non ne parla | tetto solo per i conti a pagamento, non per chiave |
+| NVIDIA, Cohere | non ancora verificato | non ancora verificato |
+
+Dove la scadenza non c'è, la metti tu con `--scade`: da quel giorno il portachiavi non usa più la chiave.
+
 **I segreti verso i modelli.** Dopo la tappa 3, prima che un testo parta verso un modello, la casa toglierà sempre i
 segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggio.
 
@@ -227,7 +274,8 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
 - **Si prova:** su Linux Arm, con uno strumento gratuito. Si legge il disco come farebbe un ladro: le chiavi non si
   leggono. Dal recinto si prova a chiedere una chiave: non arriva. Si spegne tutto in un minuto, anche dal telefono.
 - **Indietro:** si toglie il portachiavi. Le chiavi vere non ci sono ancora.
-- **Primo ordine:** O39, partendo dalla scelta dello strumento e dalla tabella del capitolo 4.
+- **Fatto il 1 gennaio:** il programma, provato con chiavi finte fuori da Oracle. Non serve nessun programma nuovo.
+- **Manca:** la prova su Oracle con un riavvio vero, il collegamento con la casa e chi fa i gettoni di GitHub.
 
 ### Tappa 5. La cassetta, il portiere e il controllore più forte (ordini O38, O41, O42)
 - **Si sposta:** nasce la cassetta. Il portiere e il controllore nascono fuori da Oracle.
