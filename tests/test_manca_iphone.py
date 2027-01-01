@@ -119,8 +119,9 @@ class Indietro(Progetto):
         self.salva("tools/altro.py", "Non tocca l'ufficio")
         punta = self.salva("tools/visual_office.py", "Pagina nuova")
         chiedi = lambda: m.indietro(punta, self.main, cartella=self.radice, esegui=self.esegui)
-        self.assertEqual([t.split(" ", 1)[1] for t in chiedi()], ["Pagina nuova", "Bottone nuovo"])
-        self.assertEqual(chiedi(), chiedi())  # niente ricordi in memoria: si rilegge da git e da GitHub
+        prima = chiedi()
+        self.assertEqual([t.split(" ", 1)[1] for t in prima], ["Pagina nuova", "Bottone nuovo"])
+        self.assertEqual(chiedi(), prima)  # niente ricordi in memoria: si rilegge da git e da GitHub
         self.esiti[punta] = [BUONO]
         self.assertEqual(chiedi(), [])
 
