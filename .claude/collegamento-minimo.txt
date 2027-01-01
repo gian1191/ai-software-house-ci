@@ -1305,5 +1305,13 @@ model_gateway.py
 start_house.py
 tools/imagegen.py
 tools/portachiavi.py
+# 1/1/2027 · sessione L518, ordine O38 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/portiere_progetto.py
+docs/architettura/08-elenco-moduli.md
 docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
+# 1/1/2027 · sessione L537, ordine O50 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/oracle_posto.py
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/GUIDA_SEMPLICE.md
 docs/guida/mac-o-oracle.md

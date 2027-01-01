@@ -247,13 +247,40 @@ fuori dalla tua rete privata l'ufficio **non** deve aprirsi.
 | Che cosa | Dove va | Chi la lancia |
 | --- | --- | --- |
 | Il codice | GitHub | C'è già, a ogni salvataggio |
-| La macchina intera | Dentro Oracle, una a settimana, al massimo 4 tenute | Oracle da sola, con un orario che accendi tu una volta |
+| La macchina intera | Dentro Oracle, una a settimana, al massimo 4 tenute | Il Mac, con un orario che accendi tu una volta |
 | I dati della casa (`runs/` e simili) | Sul Mac | Il Mac, ogni volta che si accende: lo specchio gira al contrario |
 
 Così su Oracle non serve nessuna chiave di Oracle, e nessuna chiave verso il Mac: è sempre il Mac che apre la strada.
 Il punto debole: se il Mac resta spento un mese, la copia dei dati fuori da Oracle ha un mese. Per questo il Mac si
 accende almeno una volta al mese, e se la copia è più vecchia di due settimane arriva un avviso.
-Da provare prima, senza spendere: che l'orario delle copie di Oracle resti dentro le 5 gratuite.
+
+**Perché le lancia il Mac e non Oracle da sola.** Il 1° gennaio hai detto: «deve essere sempre gratuito». La pagina
+ufficiale di Oracle sul gratuito (aggiornata il 12 giugno 2026, riletta il 1° gennaio 2027) dice: cinque copie in tutto,
+anche per i conti a pagamento. Non scrive se valga anche per le copie con l'orario di Oracle. Nel dubbio vale «no»:
+quell'orario non si usa. Il Mac ne fa una a settimana e ne tiene quattro. La quinta gratuita resta libera.
+
+**Come si accende.** Sul Mac, una volta sola. La riga da incollare la dice `python -m tools.oracle_posto --help`. Parte ogni
+giorno alle 12:30, se il Mac è acceso, ma la copia la fa una volta a settimana. Nel sito di Oracle le vedi in **Boot Volume
+Backups**, con la data nel nome. Non accendere «Backup policy» sul disco: è l'orario di Oracle.
+
+**Quando ti avvisa.** Se l'ultima copia buona ha più di 14 giorni, o se non riesce a guardare o a copiare. In quel caso dice
+«non so», mai che va tutto bene. Lo stesso avviso torna dopo 7 giorni, se il problema c'è ancora. Con il Mac spento non
+parte nessuna copia e nessun avviso.
+
+**Come si rimette in piedi una copia, se la VPS si rompe.** Da una copia nasce un disco nuovo, grande almeno come il vecchio.
+Il disco della VPS è da 200 GB: sono già tutti quelli gratuiti. Due dischi insieme si pagano. Quindi, per non spendere:
+
+1. Guarda in **Boot Volume Backups** che ci sia una copia buona (**Available**). Le copie non si toccano.
+2. Togli la macchina rotta e il suo disco. **Da qui non si torna indietro**: va bene solo se è rotta davvero.
+3. Dalla copia scegli **Restore Boot Volume**, senza cambiare la grandezza e senza scegliere una «Backup policy».
+4. Dal disco nuovo crea la macchina, con la stessa forma e lo stesso nome `casa-oracle`. Se Oracle dice «posti esauriti»,
+   si riprova più tardi: intanto la casa lavora sul Mac.
+
+Provarlo prima, con la VPS sana, vorrebbe dire avere due dischi: si paga. Quindi **non è stato provato**. Lo sappiamo solo
+dalle pagine di Oracle.
+
+**Le chiavi.** La copia è una foto del disco: quello che sul disco si legge, si legge anche lì. Oracle cripta le copie, ma
+chi entra nel tuo conto le può aprire. Per questo le chiavi vere arrivano su Oracle solo dentro il portachiavi (tappa 4).
 
 ## 7. Le protezioni: sul Mac, su Oracle, e come si sono provate lì
 
@@ -331,7 +358,14 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   un lavoro con un trucco dentro, uno che dice «approvami», uno cambiato dopo il verde, uno arrivato col controllore
   spento. Il tuo sì per `main` vale solo con tocco e codice.
 - **Indietro:** si spegne il portiere. Spento vuol dire tutto fermo. Le unioni tornano come oggi.
-- **Primo ordine:** O38, che comincia dicendo dove può stare il portiere restando gratis e te lo chiede con una scheda.
+- **Dove sta il portiere:** sul Mac, scelto da te il 30 dicembre. A Mac spento i lavori aspettano nella cassetta e non si perdono.
+- **Fatto il 1 gennaio:** il programma del portiere e le domande al controllore, provati con una cassetta e un GitHub finti.
+  È **spento**: da solo non fa niente.
+- **Manca:** creare la cassetta vera, le chiavi (le metti tu), la riga che lo installa sul Mac, le prove da Oracle e il voto
+  del controllo di sicurezza. Solo dopo lo accendi tu, con una riga.
+- **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
+  non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
+  controlli restano.
 
 ### Tappa 6. Il testimone (ordine O08b, prima parte)
 - **Si sposta:** niente ancora. Nasce il comando che passa il lavoro, e si prova con una casa finta.
@@ -343,10 +377,10 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   dal Mac. Poi le prove che il Mac lancia da solo a ogni accensione, prima di poter prendere il testimone.
 
 ### Tappa 7. Le copie di scorta
-- **Si sposta:** l'orario delle copie dentro Oracle e la copia dei dati verso il Mac.
-- **Si prova:** si rimette in piedi una copia per davvero, senza spendere. Dentro la copia non ci sono chiavi leggibili.
-- **Indietro:** si spegne l'orario. Le copie vecchie restano.
-- **Primo ordine:** provare, senza spendere, l'orario delle copie dentro Oracle. Poi lo specchio al contrario, aperto dal Mac.
+- **Si sposta:** niente: le copie della VPS le lancia il Mac. Si aggiunge la copia dei dati verso il Mac.
+- **Si prova:** le copie ci sono, con la data, e non sono mai più di quattro. Dentro la copia non ci sono chiavi leggibili.
+- **Indietro:** si toglie la riga dal Mac. Le copie vecchie restano.
+- **Primo ordine:** le copie a orario dal Mac (ordine O50, capitolo 6). Poi lo specchio al contrario, aperto dal Mac.
 
 ### Tappa 8. Il finto ladro e il voto (ordine O43)
 - **Si sposta:** niente.
@@ -395,7 +429,7 @@ le spegni tu dal telefono, con il foglio del capitolo 4.
 1. **La scelta in cima a questa pagina:** fatta il 31 dicembre.
 2. **Le copie di scorta** (capitolo 6): scelte il 31 dicembre. Da te resta solo accendere l'orario, una volta, con una riga pronta.
 3. **La regola dei modelli ammessi** (capitolo 4): scelta il 31 dicembre. Da te non serve altro.
-4. **Dove sta il portiere** e **come si aprono le chiavi**: te lo chiedono gli ordini O38 e O39, dopo aver provato.
+4. **Dove sta il portiere** e **come si aprono le chiavi**: scelti il 30 dicembre (sul Mac) e il 1 gennaio (le apri tu, con una parola).
 5. **Le chiavi vere su Oracle:** un sì apposta, il giorno del cambio. Nessun sì di oggi vale per quello.
 
 ## 10. Che cosa non è scritto qui

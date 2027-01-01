@@ -581,9 +581,9 @@ class CopiaTest(Base):
         self.assertEqual(self.copia(copia(3, stato="FAULTY"), copia(10)), 0)
         self.assertEqual((self.fatte, self.tolte), (1, []))
 
-    def test_alla_quinta_toglie_la_piu_vecchia_e_poi_copia(self):
-        self.assertEqual(self.copia(copia(14), copia(35), copia(7), copia(28), copia(21)), 0)
-        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.35"]))
+    def test_alla_quarta_toglie_la_piu_vecchia_e_poi_copia(self):
+        self.assertEqual(self.copia(copia(14), copia(28), copia(7), copia(21)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.28"]))
         ordine = [" ".join(c) for c in self.finto.chiamate[-2:]]
         self.assertIn("delete", ordine[0])
         self.assertIn("--wait-for-state TERMINATED", ordine[0])
@@ -591,29 +591,30 @@ class CopiaTest(Base):
 
     def test_se_togliere_non_riesce_non_copia(self):
         no = rifiuto("NotAuthorizedOrNotFound", SEGRETO, 404)
-        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28, 35)), bv_boot__volume__backup_delete=no), 1)
+        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28)), bv_boot__volume__backup_delete=no), 1)
         self.assertEqual((self.fatte, len(self.avvisi)), (0, 1))
 
     def test_le_copie_di_altri_non_si_toccano(self):
-        # Contano nel tetto di cinque, ma il programma cancella solo le sue. Neanche quelle rotte degli altri.
+        # Contano nel tetto di quattro, ma il programma cancella solo le sue. Neanche quelle rotte degli altri.
         altre = [copia(41, disco="ocid1.bootvolume.altro", stato="FAULTY")]
-        self.assertEqual(self.copia(*altre, copia(7), copia(14), copia(21), blocchi=[copia(50)]), 0)
+        self.assertEqual(self.copia(*altre, copia(7), copia(14), copia(21)), 0)
         self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.21"]))
         self.assertEqual(self.copia(copia(40, nome="a mano", stato="FAULTY"), *altre, copia(7), copia(14),
                                     blocchi=[copia(50)]), 1)
         self.assertEqual((self.fatte, self.tolte), (0, []))
 
-    def test_mai_meno_di_due_copie_buone_ne_piu_di_cinque(self):
+    def test_mai_meno_di_due_copie_buone_ne_piu_di_quattro(self):
         def altre(quante):
             return [copia(40 + n, nome="a mano") for n in range(quante)]
 
-        casi = {"una buona": [*altre(4), copia(7)], "due buone": [*altre(3), copia(7), copia(14)],
-                "due buone e una che nasce": [*altre(2), copia(7, stato="CREATING"), copia(14), copia(21)],
-                "già oltre cinque": [*altre(3), copia(7), copia(14), copia(21)],
-                "oltre cinque anche senza la rotta": [*altre(4), copia(1, stato="FAULTY"), copia(7), copia(14)]}
+        casi = {"una buona": [*altre(3), copia(7)], "due buone": [*altre(2), copia(7), copia(14)],
+                "due buone e una che nasce": [*altre(1), copia(7, stato="CREATING"), copia(14), copia(21)],
+                "già oltre quattro": [*altre(2), copia(7), copia(14), copia(21)],
+                "oltre quattro anche senza la rotta": [*altre(3), copia(1, stato="FAULTY"), copia(7), copia(14)]}
         for nome, copie in casi.items():
             with self.subTest(nome):
                 self.avvisi.clear()
+                (self.cartella / op.RICORDO).unlink(missing_ok=True)
                 self.assertEqual(self.copia(*copie), 1)
                 self.assertEqual((self.fatte, self.tolte, len(self.avvisi)), (0, [], 1))
         self.assertIn("due copie buone", self.scritto)
@@ -624,12 +625,12 @@ class CopiaTest(Base):
         self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.1", "ocid1.bootvolumebackup.2"]))
         self.assertIn("copie rotte trovate: 2", self.scritto)
         # Se tolte le rotte manca ancora il posto, per ultima va la buona più vecchia.
-        self.assertEqual(self.copia(*rotte[:1], copia(7), copia(14), copia(21), copia(28), copia(35)), 0)
-        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.1", "ocid1.bootvolumebackup.35"]))
+        self.assertEqual(self.copia(*rotte[:1], copia(7), copia(14), copia(21), copia(28)), 0)
+        self.assertEqual((self.fatte, self.tolte), (1, ["ocid1.bootvolumebackup.1", "ocid1.bootvolumebackup.28"]))
 
     def test_copie_rotte_per_giorni_non_mandano_via_le_buone(self):
         # La prova del controllore di O12: prima da quattro buone ne restava una.
-        for buone in (2, 3, 4, 5):
+        for buone in (2, 3, 4):
             with self.subTest(buone=buone):
                 sul_conto = [copia(7 * n) for n in range(1, buone + 1)]
                 for giorno in range(1, 11):
@@ -637,10 +638,10 @@ class CopiaTest(Base):
                     self.assertEqual(self.fatte, 1)
                     sul_conto = [c for c in sul_conto if c["id"] not in self.tolte]
                     sul_conto.append({**copia(0, stato="FAULTY"), "id": f"ocid1.bootvolumebackup.rotta{giorno}"})
-                    self.assertLessEqual(len(sul_conto), op.COPIE_GRATUITE)
-                self.assertEqual(len([c for c in sul_conto if c["lifecycle-state"] == "AVAILABLE"]), min(buone, 4))
+                    self.assertLessEqual(len(sul_conto), op.COPIE_TENUTE)
+                self.assertEqual(len([c for c in sul_conto if c["lifecycle-state"] == "AVAILABLE"]), min(buone, 3))
 
-    def test_le_copie_nelle_sottocartelle_contano_nelle_cinque(self):
+    def test_le_copie_nelle_sottocartelle_contano_nelle_quattro(self):
         cambi = {"iam_compartment_list": sottocartelle("ACTIVE"),
                  "bv_boot__volume__backup_list": {CONTO: esito([copia(7), copia(14)]),
                                                   SOTTO: esito([copia(40, nome="a mano")])},
@@ -695,8 +696,8 @@ class CopiaTest(Base):
                 self.assertEqual(self.fatte, 0)
 
     def test_dice_quante_copie_buone_restano(self):
-        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28, 35))), 0)
-        self.assertIn("buone rimaste: 4)", self.scritto)
+        self.assertEqual(self.copia(*(copia(g) for g in (7, 14, 21, 28))), 0)
+        self.assertIn("buone rimaste: 3)", self.scritto)
 
     def test_con_la_copia_della_settimana_i_dischi_non_si_controllano(self):
         self.assertEqual(self.copia(copia(3), bv_volume_list=dischi(201)), 0)
@@ -766,6 +767,64 @@ class CopiaVecchiaTest(Base):
                 (self.cartella / op.RICORDO).write_text(scritto, encoding="utf-8")
                 self.assertEqual(len(self.giorno(0, copia(15))), 1)
                 self.assertEqual(self.giorno(0, copia(15)), [])
+
+
+class CopiaFermaTest(Base):
+    """O50: se la copia non si fa, o non si riesce a guardare, l'avviso è uno solo e dice «non so»."""
+
+    copia = CopiaTest.copia
+
+    def giorno(self, quanti, *copie, **cambi):
+        """Un lancio «quanti» giorni dopo ADESSO. Torna (codice, testi degli avvisi partiti)."""
+        self.avvisi.clear()
+        self.adesso = ADESSO + timedelta(days=quanti)
+        return self.copia(*copie, **cambi), [testo for _titolo, testo in self.avvisi]
+
+    def test_un_anno_di_copie_non_passa_mai_quattro(self):
+        sul_conto = []
+        for giorno in range(365):
+            self.assertEqual(self.giorno(giorno, *sul_conto), (0, []))
+            sul_conto = [c for c in sul_conto if c["id"] not in self.tolte]
+            if self.fatte:
+                sul_conto.append(copia(-giorno))
+            self.assertLessEqual(len(sul_conto), 4)
+        self.assertEqual(len(sul_conto), 4)
+        piu_vecchia = ADESSO + timedelta(days=364) - min(datetime.fromisoformat(c["time-created"]) for c in sul_conto)
+        self.assertLessEqual(piu_vecchia, timedelta(days=28))
+
+    def test_se_non_riesce_a_guardare_dice_non_so_una_volta_sola(self):
+        casi = {"rete": {"iam_region-subscription_list": senza_rete()},
+                "permesso": {"bv_boot__volume__backup_list": rifiuto("NotAuthorizedOrNotFound", SEGRETO, 404)},
+                "illeggibile": {"bv_backup_list": subprocess.CompletedProcess([], 0, f"{{{SEGRETO}", "")},
+                "strana": {"bv_boot__volume__backup_list": esito([SEGRETO])},
+                "futuro": {"bv_boot__volume__backup_list": esito([copia(-30)])}}
+        for nome, cambi in casi.items():
+            with self.subTest(nome):
+                (self.cartella / op.RICORDO).unlink(missing_ok=True)
+                codice, (testo,) = self.giorno(0, **cambi)
+                self.assertEqual((codice, self.fatte), (1, 0))
+                self.assertIn("Non so se le copie di scorta vanno bene", testo)
+                self.assertIn("\nTu: ", testo)
+                self.assertEqual([len(self.giorno(g, **cambi)[1]) for g in range(1, 8)], [0] * 6 + [1])
+
+    def test_un_motivo_diverso_avvisa_subito(self):
+        self.giorno(0, **{"iam_region-subscription_list": senza_rete()})
+        self.assertEqual(len(self.giorno(1, compute_instance_list=esito())[1]), 1)
+        self.assertEqual(self.giorno(2, **{"iam_region-subscription_list": senza_rete()}), (1, []))
+
+    def test_un_avviso_non_partito_si_riprova_e_un_ricordo_rovinato_non_zittisce(self):
+        senza = {"compute_instance_list": esito()}
+        self.avviso_parte = False
+        self.assertEqual(len(self.giorno(0, **senza)[1]), 1)
+        self.avviso_parte = None
+        self.assertEqual(len(self.giorno(1, **senza)[1]), 1)
+        (self.cartella / op.RICORDO).write_text('{"fermi": 3}', encoding="utf-8")
+        self.assertEqual(len(self.giorno(2, **senza)[1]), 1)
+
+    def test_l_avviso_di_copia_vecchia_resta_segnato(self):
+        self.assertEqual(len(self.giorno(0, copia(15))[1]), 1)
+        self.giorno(1, compute_instance_list=esito())
+        self.assertEqual(self.giorno(2, copia(15)), (0, []))
 
 
 class AvvioTest(Base):
