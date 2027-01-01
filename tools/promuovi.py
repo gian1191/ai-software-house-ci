@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from tools import ferma_tutto, percorsi_ordini, ramo_cervello
+from tools import ferma_tutto, manca_iphone, percorsi_ordini, ramo_cervello
 
 MANIFESTO = "tools/produzione_manifesto.txt"
 # modi git che non sono file veri: collegamento simbolico e progetto git annidato. Non entrano mai nella copia.
@@ -144,6 +144,7 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
         ("Analisi Sonar di sviluppo (copertura e sicurezza)",
          None if blocco is None else lambda: blocco(_git(["rev-parse", sviluppo]).strip())),
         ("Prove sui file da promuovere", None if verifica is None else lambda: verifica(albero)),
+        ("Prova sull'iPhone finto (pagine dell'ufficio)", lambda: manca_iphone.motivo(sviluppo, main, git=_git)),  # O49
     )
     for nome, funzione in controlli:
         if motivo := passi(nome, funzione):

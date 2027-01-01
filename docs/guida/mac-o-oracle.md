@@ -51,7 +51,16 @@ Vuol dire che il Mac non si spegne per sempre. **Quando si accende:** prima di o
 quello che si vede sul telefono, e almeno una volta al mese per provare che la riserva funziona.
 **Chi se ne accorge se non è stato fatto:** un controllo della casa su Oracle. Se un lavoro tocca le pagine dell'ufficio e
 manca la prova sull'iPhone finto di quella versione, il lavoro non va in `main` e ti arriva un avviso con scritto
-«accendi il Mac». Questo controllo è un ordine piccolo da scrivere. Nasce alla tappa 9, prima del giorno del cambio.
+«accendi il Mac». Il controllo si chiama `tools/manca_iphone.py` (tappa 9, ordine O49). Su un lavoro dell'ufficio puoi
+leggere «iPhone finto: provato» oppure «iPhone finto: da provare sul Mac»:
+
+- `python3 -m tools.manca_iphone stato` dice come siamo;
+- `python3 -m tools.manca_iphone elenco` dice quali lavori aspettano;
+- sul Mac, dopo la prova, `python3 -m tools.manca_iphone segna <punta>` la segna.
+
+La «punta» è il codice di un salvataggio preciso: se arriva un salvataggio nuovo, la prova va rifatta. Il controllo si fa
+prima di scrivere in `main`: se la pubblicazione parte dal Mac avvisa e non ferma niente, se parte da un altro computer
+(Oracle) e la prova manca, `main` resta com'era e l'avviso dice di accendere il Mac. `sviluppo` non si ferma mai.
 
 ## 3. Come gira un lavoro dopo il cambio
 
@@ -201,8 +210,8 @@ segreti. Ci sarà una prova che diventa rossa se qualcuno toglie questo passaggi
 **Il codice di un cliente.** Va solo ai modelli **ammessi**. La casa sceglie da sola, come sempre, ma pesca solo fra
 quelli. Regola scelta da te il 31 dicembre: è ammesso solo un servizio che nelle sue condizioni ufficiali, lette e
 segnate con la data, promette di non usare i testi per addestrare e di non farli leggere ad altri. Un servizio nuovo o
-non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta o passa a Claude. Finché la regola
-non c'è ed è provata, con gli altri modelli si lavora solo sui tuoi progetti.
+non controllato non è ammesso. Se nessun modello ammesso è libero, il lavoro aspetta. Anche Claude deve essere
+nell'elenco. Dall'1 gennaio 2027 la regola è nel programma: ogni progetto vale «di un cliente», finché non dici tu che è tuo.
 
 ## 5. L'ufficio
 
