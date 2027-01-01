@@ -10,6 +10,7 @@ RADICE = Path(__file__).resolve().parent.parent
 class TestPercorsoDiAvvio(unittest.TestCase):
     def percorso_dopo_l_avvio(self, percorso_iniziale):
         ambiente = {**os.environ, "PATH": percorso_iniziale}
+        ambiente.pop("CASA_SOTTO_PROVA", None)  # si guarda l'avvio vero: dentro le prove davanti c'è l'osascript finto
         out = subprocess.run([sys.executable, "-c", "import start_house, os; print(os.environ['PATH'])"], cwd=RADICE,
                              env=ambiente, capture_output=True, text=True, check=True)
         return out.stdout.strip().splitlines()[-1].split(os.pathsep)

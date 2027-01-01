@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from typing import Mapping
 
-from tools import telegram_testi
+from tools import notifica_mac, telegram_testi
 
 CHIAVI = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
 FORME = (re.compile(r"\d{5,20}:[\w-]{20,100}", re.ASCII), re.compile(r"-?\d{1,20}|@\w{3,64}", re.ASCII))
@@ -66,6 +66,8 @@ def invia(titolo: str, testo: str, ambiente: Mapping[str, str] | None = None, ap
     trovate = chiavi(ambiente)
     if trovate is None:
         return f"mancano le chiavi {' e '.join(CHIAVI)}, o non sono scritte bene"
+    if apri is apri_senza_rimandi and notifica_mac.sotto_prova():
+        return "qui girano le prove, l'avviso non parte"
     messaggio = telegram_testi.messaggio("🔔", titolo, testo)
     for inizio in range(0, len(messaggio), PEZZO):
         if motivo := _spedisci(*trovate, messaggio[inizio:inizio + PEZZO], apri):

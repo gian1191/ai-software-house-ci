@@ -1320,3 +1320,8 @@ tools/oracle_posto.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/GUIDA_SEMPLICE.md
 docs/guida/mac-o-oracle.md
+# 1/1/2027 · sessione L469, ordine S32 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per i due file protetti il suo sì è dell'1/1/2027 («Sì, solo per questo lavoro», scheda nel thread)
+# tools/notifica_mac.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
+# tools/telegram_notifica.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
+docs/architettura/notifica-mac-prove.md
+docs/GUIDA_SEMPLICE.md
