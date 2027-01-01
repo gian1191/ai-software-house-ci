@@ -257,6 +257,14 @@ class ProveQui(ConGit):
         giri_da_soli.un_giro(giro, solo)
         return giro
 
+    def test_con_la_casa_ferma_le_prove_aspettano(self):
+        with mock.patch.object(giri_da_soli.ferma_tutto, "motivo", return_value="casa ferma") as motivo:
+            self.assertIn("aspettano, casa ferma", " ".join(self.gira().dette))
+        self.assertEqual(motivo.call_args.args, (self.casa / "runs",))
+        self.assertEqual(self.comandi, [])
+        self.gira()
+        self.assertEqual(len(self.comandi), 1)
+
     def test_dopo_un_verde_partono_solo_quelle_e_si_scrive_quali(self):
         nomi = list(giri_da_soli.SOLO_QUI)
         self.uscita = f"test_x ({nomi[0]})\nUna frase. ... ok\ntest_y ({nomi[1]}) ... skipped 'manca'\nOK\n"
@@ -362,6 +370,14 @@ class ElencoDelleProve(unittest.TestCase):
 
 
 class Parte(Base):
+    def test_fermata_fra_un_giro_e_l_altro(self):
+        self.github.richiesta(1, "ai/l1-uno")
+        self.github.richiesta(2, "ai/l2-due")
+        with mock.patch.object(giri_da_soli.ferma_tutto, "motivo", side_effect=["", "casa ferma"]):
+            giro = self.gira()
+        self.assertEqual(len(self.lanciati), 1)
+        self.assertIn("Non lancio altro: casa ferma.", giro.dette)
+
     def test_una_richiesta_nuova_parte_da_sola_e_dopo_mezz_ora_c_e_un_commento(self):
         self.github.richiesta()
         self.gira()

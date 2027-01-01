@@ -37,4 +37,4 @@ ferma. Non apre i lavori riservati. Sulla VPS per ora non si accende: arriva col
 - fermare subito le aperture: `touch runs/sessioni-ferme` (per ripartire: `rm runs/sessioni-ferme`)
 - ripartire dopo tre bloccate: `.venv/bin/python -m tools.apri_sessioni riparti`
 
-Con il foglio `sessioni-ferme` non parte più niente. Una sessione già partita finisce il suo lavoro.
+Con il foglio `sessioni-ferme`, o con il pulsante «Ferma tutto», non parte più niente. Una sessione già partita finisce il suo lavoro.

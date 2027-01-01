@@ -43,7 +43,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from tools import log_tetto, notifica_esito, sistema
+from tools import ferma_tutto, log_tetto, notifica_esito, sistema
 
 FORMA = "VM.Standard.A1.Flex"
 FORME = {FORMA: {"ocpus": 2, "memoryInGBs": 12}}  # la parte gratuita di Oracle, letta sul suo sito il 22/12/2026
@@ -260,6 +260,10 @@ def chiedi(attrezzo: Attrezzo, forma: str, chiave: Path, dormi, scrivi) -> None:
         raise Fermo("non trovo la chiave pubblica: serve un file che finisce con .pub (opzione --chiave-pubblica)")
     pronto, intoppi = None, 0
     while True:
+        if ferma := ferma_tutto.motivo():
+            scrivi(f"non chiedo niente, {ferma}")
+            dormi(PAUSA)
+            continue
         try:
             pronto = pronto or _prepara(attrezzo, forma, chiave)
             conto, zone, lancio = pronto
@@ -390,6 +394,9 @@ def _lavora(opzioni: argparse.Namespace, esegui, dormi, avvisa, adesso, scrivi) 
     if not _PROFILO.fullmatch(opzioni.profilo):
         raise Fermo("il nome del profilo non è valido")
     attrezzo = Attrezzo(opzioni.profilo, esegui)
+    if opzioni.cosa == "copia" and (ferma := ferma_tutto.motivo()):
+        scrivi(f"nessuna copia di scorta, {ferma}")
+        return
     if opzioni.cosa == "copia":
         ora = adesso()
         scrivi(fai_copia(attrezzo, ora, lambda buone: _controlla_eta(buone, ora, opzioni.ricordo, avvisa, scrivi)))

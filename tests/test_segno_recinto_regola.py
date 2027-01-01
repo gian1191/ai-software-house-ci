@@ -32,6 +32,8 @@ LEGGE_UN_FILE = {"read_text", "read_bytes", "stat"}
 # Chi porta il segno oggi, riga per riga come in `senza_segno`: «foglio: Classe[.prova] (cosa)».
 SEGNATE = """\
 test_avvio_servizi.py: AvvioServiziTest.test_con_i_file_delle_password_crea_i_mancanti (chiavi)
+test_conta_protezioni.py: ProveVere.test_recinto_che_non_chiude_niente (server)
+test_conta_protezioni.py: ProveVere.test_i_guardiani_che_lasciano_runs_dicono_no (cartella)
 test_controlli_qui.py: RecintoVeroTest (recinto)
 test_ferma_tutto.py: LavoriInCorso (ps)
 test_giri_da_oracle.py: RecintoVeroTest (recinto)

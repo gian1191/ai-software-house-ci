@@ -20,7 +20,8 @@ A ogni giro, prima guarda le sessioni che ha aperto:
 Poi, se c'è posto, apre la prossima (la sceglie tools/sessioni_scelta.py) in una copia di lavoro sua.
 
 Freni: tre bloccate di fila = non ne apre altre; il foglio `runs/sessioni-ferme` (anche `.txt`) = non apre e non chiama più
-nessuno, subito. Le sessioni già partite non vengono mai chiuse da qui. Guardiani e recinto restano accesi: Claude parte in
+nessuno, subito. Con «Ferma tutto» (tools/ferma_tutto.py) è uguale; una sessione aperta che non ha ancora chiamato Claude
+aspetta che Titolare riaccenda la casa. Le sessioni già partite non vengono mai chiuse da qui. Guardiani e recinto restano accesi: Claude parte in
 modo «auto» e, dove servirebbe un sì di Titolare, la risposta è no. Mai «salta i permessi».
 
 Il ricordo sta in `ai-software-house-sessioni.json`, nella cartella dei registri; accanto, in `ai-software-house-sessioni/`, il
@@ -46,6 +47,7 @@ from typing import Any
 from tools import (
     checklist_lavori,
     esito_giro,
+    ferma_tutto,
     giri_da_soli,
     load_guard,
     percorsi_ordini,
@@ -71,6 +73,8 @@ APPENA_APERTA = 2 * 60  # il tempo di partire
 DI_FILA = 3
 RIGHE, LUNGA = 60, 1500  # quante righe di registro legge Claude, e quanto di ognuna
 ATTESA_START, ATTESA_RICHIAMO = 600, 300
+ATTESA_CASA = 60  # secondi fra due occhiate all'interruttore, mentre la casa è ferma
+LO_DICE_OGNI = 10  # occhiate fra due righe «aspetto»: una sessione che aspetta non deve sembrare bloccata (MUTA)
 MODELLO_RICHIAMO = "claude-opus-5-6"  # «per capire perché si usa un modello più forte» (Titolare, 29/12/2026)
 BIGLIETTO, DOMANDA = "BIGLIETTO DI CONSEGNA", "DOMANDA PER TITOLARE:"
 _CHIAVE = re.compile(r"API_KEY|AUTH_TOKEN|TELEGRAM|SONAR|SECRET|PASSWORD|REVISORE", re.IGNORECASE)
@@ -152,6 +156,16 @@ def comando_claude(voce: dict[str, Any]) -> list[str]:
             "--session-id", voce["id"], "--name", f"{voce['nome']} {' '.join(voce['ordini'])}"]
 
 
+def _aspetta_la_casa(runs: Path, di: Callable[[str], None]) -> None:
+    """Torna solo con la casa accesa."""
+    occhiate = 0
+    while ferma_tutto.ferma(runs):
+        if occhiate % LO_DICE_OGNI == 0:
+            di("casa ferma: Claude non parte, aspetto che Titolare la riaccenda")
+        occhiate += 1
+        time.sleep(ATTESA_CASA)
+
+
 def guscio(nome: str, registri: Path, esegui: Callable = subprocess.run) -> int:
     """Sta intorno a Claude finché lavora: tiene il posto e una chiave che dice «sono viva». La lancia `_avvia`."""
     voce = leggi_json(registri / REGISTRO).get("sessioni", {}).get(nome)
@@ -169,14 +183,19 @@ def guscio(nome: str, registri: Path, esegui: Callable = subprocess.run) -> int:
         def di(frase: str) -> None:
             print(frase, file=registro, flush=True)
 
-        with load_guard.slot(CLASSE, say=di, label=f"sessione {nome}"):
-            di(f"parte {nome}")
-            try:
-                return esegui(comando_claude(voce), input=istruzioni, stdout=registro, stderr=subprocess.STDOUT, text=True,
-                              cwd=voce["cartella"], env=ambiente_della_sessione(), check=False).returncode
-            except OSError as errore:
-                di(f"Claude non parte: {errore}")
-                return 1
+        runs = Path(voce["cartella"]).parents[1] / "runs"
+        while True:
+            _aspetta_la_casa(runs, di)  # senza tenere il posto: con la casa ferma non serve a nessuno
+            with load_guard.slot(CLASSE, say=di, label=f"sessione {nome}"):
+                if ferma_tutto.ferma(runs):  # fermata mentre si aspettava il posto
+                    continue
+                di(f"parte {nome}")
+                try:
+                    return esegui(comando_claude(voce), input=istruzioni, stdout=registro, stderr=subprocess.STDOUT, text=True,
+                                  cwd=voce["cartella"], env=ambiente_della_sessione(), check=False).returncode
+                except OSError as errore:
+                    di(f"Claude non parte: {errore}")
+                    return 1
 
 
 def _avvia(nome: str, gestore: str, lancia: Callable = subprocess.Popen) -> None:
@@ -258,7 +277,7 @@ class Giro:
         self.di(testo.replace("\n", " "))
 
     def ferme(self) -> bool:
-        return any((self.casa / "runs" / nome).exists() for nome in FERME)
+        return ferma_tutto.ferma(self.casa / "runs") or any((self.casa / "runs" / nome).exists() for nome in FERME)
 
     def frenato(self) -> bool:
         return self.esiti[-DI_FILA:] == ["bloccata"] * DI_FILA
@@ -384,6 +403,8 @@ def _posti_presi() -> int:
 
 def niente_posto(giro: Giro, quadro: InCorso) -> str | None:
     """Perché adesso non si apre niente; None se c'è posto."""
+    if fermo := ferma_tutto.motivo(giro.casa / "runs"):
+        return fermo
     if giro.ferme():
         return "c'è il foglio sessioni-ferme"
     if giro.frenato():

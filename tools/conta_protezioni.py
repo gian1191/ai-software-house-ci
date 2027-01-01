@@ -270,7 +270,10 @@ def prova_allarme(casa: Path) -> Esito:
 
     def git(*parole: str, dove: Path = base) -> str:
         chi = ["-c", "user.name=finto", "-c", "user.email=finto@example.com"]
-        return workspace.lancia_git(dove, *chi, *parole, text=True, timeout=SECONDI, check=True).stdout.strip()
+        fatto = workspace.lancia_git(dove, *chi, *parole, voci={"GIT_CEILING_DIRECTORIES": str(casa.parent)}, text=True,
+                                     timeout=SECONDI)
+        fatto.check_returncode()
+        return fatto.stdout.strip()
 
     git("init", "-q", "--bare", "-b", "main", str(lontano))
     git("clone", "-q", str(lontano), str(copia))
@@ -343,10 +346,13 @@ def stanza(base: Path, radice: Path = RADICE) -> tuple[Path, dict[str, str]]:
         cartella.mkdir(parents=True)
     (casa / "nota.txt").write_text("ciao\n", encoding="utf-8")
     ambiente = {"PATH": os.environ.get("PATH", os.defpath), "HOME": str(utente), "TMPDIR": str(appoggio),
-                "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1"}
+                "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_NOSYSTEM": "1",
+                # Git non cerca un progetto sopra `base`: nel recinto lì c'è il foglio `.git` di tests/nel_recinto.py,
+                # che ferma ogni git prima ancora di far nascere il progetto finto.
+                "GIT_CEILING_DIRECTORIES": str(base)}
     for parole in (["init", "-q", "-b", "main"], ["add", "-A"],
                    ["-c", "user.name=finto", "-c", "user.email=finto@example.com", "commit", "-q", "-m", "finto"]):
-        workspace.lancia_git(casa, *parole, voci=ambiente, timeout=SECONDI, check=True)
+        workspace.lancia_git(casa, *parole, voci=ambiente, timeout=SECONDI).check_returncode()
     return casa, ambiente
 
 

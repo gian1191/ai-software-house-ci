@@ -31,7 +31,7 @@ import zlib
 from pathlib import Path
 from typing import NamedTuple
 
-from tools import ambiente_pulito, notifica_esito, recinto
+from tools import ambiente_pulito, ferma_tutto, notifica_esito, recinto
 
 RADICE = Path(__file__).resolve().parent.parent
 RAPPORTO = RADICE / "runs" / "mutazioni-critici.json"
@@ -333,6 +333,9 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[:1] != ["--forza"] and datetime.datetime.now().hour not in ORE_NOTTE:
         print("Non è notte: niente da fare (usa --forza per lanciarlo ora).")
+        return 0
+    if ferma := ferma_tutto.motivo():
+        print(f"Niente prove stanotte: {ferma}.")
         return 0
     risultato = giro()
     for modulo, e in risultato["moduli"].items():

@@ -131,6 +131,8 @@ del Mac. Apri `http://localhost:3002` nel browser per vedere l'avanzamento in te
 ### Il pulsante «Ferma tutto»
 In cima all'ufficio, anche dal telefono, c'è un pulsante rosso: **Ferma tutto**. È il freno a mano della casa.
 - **Cosa succede quando lo premi**: ti chiede se sei sicuro. Poi i lavori della casa in corso si fermano in pochi secondi, la fila non fa partire niente e la casa non pubblica. Le sessioni di Claude già aperte non vengono chiuse. Il lavoro già fatto non si perde.
+- **Si fermano anche i programmi che partono da soli**: le pulizie, i giri di prova, le prove di notte, le unioni e il programma che apre le sessioni di Claude. Chi sta già facendo un pezzo di lavoro lo finisce, ma non ne comincia un altro. Due controlli di sicurezza restano sempre accesi.
+- **Vale per il computer dove lo premi**: se lo premi sul Mac, la macchina Oracle va avanti.
 - **Come vedi che è ferma**: in cima resta una striscia rossa, «Casa ferma dalle …». Ti arriva anche un avviso.
 - **Come la riaccendi**: premi **Riaccendi** nella striscia e conferma. Puoi farlo solo tu: Claude viene bloccato.
 - **Se l'ufficio non risponde**, dal Terminale, nella cartella della casa: `.venv/bin/python -m tools.ferma_tutto ferma`. Per riaccendere: `.venv/bin/python -m tools.ferma_tutto riaccendi --conferma RIACCENDI`. Per sapere com'è: `.venv/bin/python -m tools.ferma_tutto stato`.
