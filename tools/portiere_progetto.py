@@ -491,7 +491,7 @@ def chiedi_al_modello(modello: str, domanda: str, esegui: Callable = subprocess.
 def giudizio(testo: str) -> tuple[bool, list[str]]:
     """Sì solo con «pronta» e con tutti i pericoli guardati e assenti. Una risposta che non si capisce è un no."""
     try:
-        dati = json.loads(re.sub(r"\A```(?:json)?\n|\n```\Z", "", testo.strip()))
+        dati = json.loads(re.sub(r"(?:\A```(?:json)?\n)|(?:\n```\Z)", "", testo.strip()))
         pericoli, motivi = dati["pericoli"], [str(uno)[:300] for uno in dati["motivi"]][:5]
         visti, voto = {nome: pericoli[nome] for nome in PERICOLI}, dati["voto"]
     except (ValueError, KeyError, TypeError, RecursionError):
