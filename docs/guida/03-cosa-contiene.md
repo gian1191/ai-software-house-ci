@@ -63,6 +63,7 @@ L'ufficio mostra la cronaca in parole semplici (con «Mostra originale»), la sc
 Prima di spostare la casa su un altro computer si conta che cosa manca. Il comando è `python -m tools.conta_protezioni`.
 Prova a fare le cose vietate, per finta, e guarda se qualcosa lo ferma. Per ogni protezione scrive «c'è», «manca» o «non provata», con il perché.
 Non tocca il progetto vero. Se gli dai il registro di un giro di prove (`--giro < registro`), elenca anche le prove saltate.
+Funziona anche nella stanza chiusa dove il Mac prova il codice: il progetto finto nasce anche lì. Se non riesce a nascere, il conto lo dice invece di far finta di niente.
 
 ## La documentazione si controlla da sola
 
