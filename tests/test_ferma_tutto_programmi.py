@@ -40,6 +40,7 @@ RESTANO_ACCESI = {
     "tools/visual_office.py": "è l'ufficio: lì c'è il pulsante per riaccendere, e quello che fa partire lo chiede a tools/rilancio.py, che si ferma",
     "tools/checklist_lavori.py": "guarda soltanto e manda un messaggio: non scrive nel progetto, non unisce, non lancia",
     "tools/guardia_unisci.py": "guarda soltanto se un altro servizio è vivo, e avvisa",
+    "tools/siti_permessi.py": "è la porta d'uscita di Oracle, una protezione: ferma i siti fuori elenco e avvisa, non comincia nessun lavoro",
     "tools/avvio_servizi.py": "riaccende i contenitori dopo un riavvio del Mac: non comincia nessun lavoro",
     "tools/keep-awake/com.softwarehouse.ac-nosleep.plist": "tiene sveglio il Mac attaccato alla corrente: non comincia nessun lavoro",
 }
