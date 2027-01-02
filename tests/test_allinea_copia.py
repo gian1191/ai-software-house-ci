@@ -108,7 +108,7 @@ class Codice(Base):
             self.assertEqual(self.giro(), [])
         self.assertEqual(self.dov_e(), nuova)
         unioni = [chiamata.args[1:] for chiamata in lancia.call_args_list if "merge" in chiamata.args]
-        self.assertEqual(unioni, [("merge", "--ff-only", "--quiet", "origin/main")])
+        self.assertEqual(unioni, [("merge", "--ff-only", "--quiet", nuova)])  # proprio quella controllata (O53)
 
     def test_copia_sporca_resta_com_e_e_parte_un_avviso(self):
         prima = self.dov_e()

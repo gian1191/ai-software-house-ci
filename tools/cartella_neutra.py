@@ -13,13 +13,14 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from tools import fila_appesi
+from tools import fila_appesi, notifica_esito, si_per_main, sistema, workspace
 from tools.percorsi import cartella_ordini
 
 PERCORSO_GANCIO = "hooks/post-checkout"
 SALVATO = "tools/git-hooks/post-checkout"  # dove sta nel progetto quando arriva salvato in git
 SEGNO = "# gancio-cartella-neutra"
 NEUTRO = "cartella-condivisa"
+AVVISI = "ai-software-house-senza-si.json"  # le versioni senza il sì già dette a Titolare (O53)
 # Sta tutto qui (non chiama file del progetto): deve funzionare anche dopo il checkout di un commit vecchio.
 # Agisce solo nella cartella principale (non nei worktree) e solo in avanti: mai commit persi.
 GANCIO = f"""#!/bin/sh
@@ -120,9 +121,38 @@ def _cede_il_posto(cwd: Path, esegui) -> Path | None:
     return file
 
 
+def _solo_con_il_si(cwd: Path, esegui, pubblica: bytes):
+    """O53: porta la cartella proprio alla versione controllata, non a quella che potrebbe arrivare un attimo dopo."""
+    def lancia(*parole: str):
+        comando, ambiente = workspace.git_sicuro(*parole)
+        return esegui(comando, cwd=cwd, capture_output=True, text=True, timeout=300, env=ambiente)
+
+    git = si_per_main.git_di(lancia)
+    arrivo = ""
+    try:
+        git("fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/sviluppo:refs/remotes/origin/sviluppo")
+        arrivo = git("rev-parse", "--verify", "origin/main").strip()
+        si_per_main.controlla_arrivo(git, git("rev-parse", "--verify", "HEAD").strip(), arrivo, pubblica)
+    except si_per_main.NonVale as errore:
+        if arrivo and not isinstance(errore, si_per_main.NonLeggo):
+            notifica_esito.manda_una_volta(f"senza-si-{arrivo}", "Serve te: main senza il tuo sì",
+                                           f"In main c'è una versione che il Mac non usa ({arrivo[:8]}): {errore}. Tengo quella di prima.\n"
+                                           "Tu: guarda su GitHub chi l'ha messa", sistema.cartella_registri() / AVVISI)
+        return subprocess.CompletedProcess([], 1, "", f"error: {errore}")
+    if _ramo(cwd, esegui) == "main":
+        lancia("switch", "--quiet", *([] if _git(cwd, esegui, "rev-parse", "--verify", "--quiet", f"refs/heads/{NEUTRO}") else ["-c"]), NEUTRO)
+    return lancia("merge", "--ff-only", "--quiet", arrivo)
+
+
 def _sincronizza(cwd: Path, esegui):
+    try:
+        pubblica = si_per_main.chiave()
+    except si_per_main.NonLeggo as errore:
+        return subprocess.CompletedProcess([], 1, "", f"error: {errore}")
     tolto = _cede_il_posto(cwd, esegui)
     try:
+        if pubblica is not None:
+            return _solo_con_il_si(cwd, esegui, pubblica)
         # RAMO_BASE=main: con l'interruttore su sviluppo «sync-main» da solo non farebbe niente
         return esegui(["bash", "tools/session_sync.sh", "sync-main"], cwd=cwd, capture_output=True, text=True,
                       env={**os.environ, "RAMO_BASE": "main"}, timeout=300)

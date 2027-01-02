@@ -369,6 +369,10 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   «elementi in background» nuovi: sono questi. Il pulsante «Ferma tutto» ferma anche il portiere. **Resta spento**: come si entra in `main` e in `sviluppo` non cambia.
 - **I comandi dopo:** `sudo /opt/portiere/portiere stato` dice come sta. Al posto di `stato` puoi scrivere `chiavi` (le metti
   tu, non si vedono), `accendi`, `spegni`, `togli`. Con le unioni da sole accese (ordine O37) `accendi` dice di no.
+- **La consegna da Oracle è scritta** (2 gennaio). Oracle avrà una chiave fissa che apre **solo** la cassetta: l'hai scelto tu, così
+  consegna anche a Mac spento. Chi prendesse Oracle arriverebbe alla cassetta, non al progetto. La chiave la crei tu, mai in chat.
+- **L'allarme dei rami** sa riconoscere i lavori portati dal portiere. Guarda chi li ha spinti, scritto da GitHub: un titolo
+  copiato non basta.
 - **Manca:** le chiavi, le prove da Oracle e il voto del controllo di sicurezza. Solo dopo lo accendi tu.
 - **Il tuo sì, come funzionerà:** un bot fatto solo per questo ti scrive che cosa entra. Guardi il **numero corto**: deve
   essere uguale a quello scritto su GitHub. Tocchi il tasto e scrivi il codice a 6 cifre della tua app, entro 5 minuti.
@@ -401,6 +405,9 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
 - **Se perdi il telefono, o pensi che qualcuno abbia il bot:** apri Telegram sul computer con il tuo account, cerca `@BotFather`, scrivi `/revoke` e scegli il bot:
   la sua chiave vecchia non vale più. Poi rilancia la riga che accende il bot (il punto 4 di «Accendere il bot dei sì»): rifà tutto, e l'app e i codici di prima non valgono più.
 - **Su Oracle** il programma che accende funziona uguale, ma non va usato lì: le chiavi dei sì devono stare lontane da Oracle.
+- **Il sì obbligatorio** (ordine O53) è pronto a metà ed è **spento**. Quando sarà acceso, il Mac e Oracle useranno una versione nuova di
+  `main` solo se c'è il tuo sì. Se manca, tengono quella di prima e ti arriva un avviso. Da te adesso non serve niente: non accenderlo,
+  manca ancora il pezzo che ti chiede il sì.
 - **Il diario dei sì:** il portiere scrive che cosa è entrato e chi ha detto sì. Ogni riga è legata a quella prima, come gli anelli di
   una catena. Se qualcuno cambia o toglie una riga si vede, e il comando dice quale. Se il diario è rotto non entra più niente.
 - **Il rimedio da solo:** se in `main` c'è una versione senza il tuo sì, un programma rimette l'ultima che hai approvato e ti avvisa.

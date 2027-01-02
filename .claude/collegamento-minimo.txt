@@ -316,7 +316,7 @@ tools/sviluppo_rosso.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L94, ordine K65)
 tools/rea_tool.py
 # 13/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L134, ordine C79)
-tools/cartella_neutra.py
+# tools/cartella_neutra.py
 docs/architettura/03-moduli-tools.md
 docs/guida/cartella-condivisa-nome.md
 # 13/12/2026: sessione L217, ordine G15
@@ -576,7 +576,7 @@ tools/untrusted.py
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L326, ordine G26b)
 # tools/rami_locali.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L316, ordine G95)
-tools/cartella_neutra.py
+# tools/cartella_neutra.py
 # 22/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (Titolare, 7/12/2026), sessione L340, ordine G74b
 scripts/import_project.sh
 # 22/12/2026: Titolare il 7/12 ha scritto nel thread «crea le sessioni per effettuare questi ordini tu senza passare dalla casa» (sessione L279, ordine G53)
@@ -730,7 +730,7 @@ docs/guida/02-come-si-usa.md
 # tools/install_git_hooks.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # tools/hooks/lucchetto_fuori.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 # tools/hooks/main_protetto.py · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
-tools/cartella_neutra.py
+# tools/cartella_neutra.py
 tools/pulizia_tutta.py
 # tools/session_sync.sh · permesso chiuso il 27/12/2026: lavoro finito (sessione L450, ordine K99b)
 docs/architettura/03-moduli-tools.md
@@ -909,7 +909,7 @@ docs/guida/hook-di-controllo.md
 docs/architettura/05-qualita-e-rilascio.md
 docs/guida/recinto.md
 # 27/12/2026 · sessione L455, ordine O20 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/allinea_copia.py
+# tools/allinea_copia.py
 tools/specchio_casa.py
 tools/cerca_chiavi.py
 tools/programmi_voluti.py
@@ -996,7 +996,7 @@ docs/guida/03-cosa-contiene.md
 # 29/12/2026 · sessione L485, ordine O22 · Titolare il 7/12: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per la chiave su Oracle il suo sì è del 29/12 (scheda nel thread)
 # tools/controlli_pubblici.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
 # tools/giri_da_oracle.py · permesso chiuso il 29/12/2026: lavoro finito (sessione L485, ordine O22)
-tools/allinea_copia.py
+# tools/allinea_copia.py
 docs/architettura/controlli-pubblici.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/portiere-copia-pubblica.md
@@ -1250,7 +1250,7 @@ docs/architettura/controlli-pubblici.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/portiere-copia-pubblica.md
 # 31/12/2026 · sessione L534, ordine O45 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
-tools/allinea_copia.py
+# tools/allinea_copia.py
 tools/apri_sessioni.py
 tools/giri_da_soli.py
 tools/giri_del_mac.py
@@ -1397,6 +1397,15 @@ docs/architettura/03-moduli-tools.md
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/portiere-copia-pubblica.md
 docs/GUIDA_SEMPLICE.md
+
+# 2/1/2027, sessione L518, ordine O38 (consegna da Oracle e allarme dei rami). Titolare, 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; 2/1/2027, scheda: la macchina Oracle tiene una chiave fissa che apre solo la cassetta.
+tools/consegna_cassetta.py
+tools/portiere_progetto.py
+tools/allarme_rami_casa.py
+docs/architettura/avvio-servizi.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/mac-o-oracle.md
+tools/portiere_installa.py
 # 2/1/2027 · sessione L509, ordine O32 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
 tools/pulizia_copie_finite.py
 tools/pulizia_rami_fermi.py
@@ -1405,3 +1414,11 @@ tools/giri_da_soli.py
 docs/architettura/pulizia-un-solo-job.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/rami-su-github-da-soli.md
+# 2027-01-02, L543, O53: Titolare 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+# tools/si_per_main.py
+# tools/promuovi.py
+# tools/workspace.py
+# tools/portiere_si.py
+# tools/allinea_copia.py
+# tools/allarme_rami_casa.py
+# tools/cartella_neutra.py

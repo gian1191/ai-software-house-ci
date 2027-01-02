@@ -373,6 +373,32 @@ class Comandi(Scena):
         self.assertIn("Messe: nessuna", self.metti([""], ["", ""]))
         self.assertIn("Telegram sì, gettone di Claude sì", self.azione("stato"))
 
+    def test_le_chiavi_non_passano_da_un_collegamento(self):
+        """Chi ha rubato l'utente del portiere scambia una sua cartella: l'amministratore non deve scrivere altrove."""
+        self.azione("installa")
+        (self.casa / "Downloads/x.finta").write_text("chiave finta", encoding="utf-8")
+        altrove = self.radice / "altrove"
+        (altrove / "chiavi").mkdir(parents=True)
+        for scambiata, meta in ((self.mac.dati / "chiavi", altrove / "chiavi"), (self.mac.dati, altrove)):
+            vera = scambiata.rename(scambiata.with_name("vera"))
+            scambiata.symlink_to(meta)
+            with self.subTest(scambiata.name), self.assertRaisesRegex(pi.Fermo, "non è una cartella vera"):
+                self.metti(["12"], [])
+            self.assertEqual(list((altrove / "chiavi").iterdir()), [])
+            scambiata.unlink()
+            vera.rename(scambiata)
+
+    def test_un_foglio_messo_li_apposta_non_porta_altrove(self):
+        self.azione("installa")
+        (self.casa / "Downloads/x.finta").write_text("chiave finta", encoding="utf-8")
+        bersaglio = self.radice / "bersaglio"
+        bersaglio.write_text("mio", encoding="utf-8")
+        for nome in (".portiere.txt.nuovo", "portiere.txt"):
+            (self.mac.dati / "chiavi" / nome).symlink_to(bersaglio)
+        self.metti(["12"], ["", ""])
+        self.assertEqual(bersaglio.read_text(encoding="utf-8"), "mio")
+        self.assertEqual((self.mac.dati / "chiavi/portiere.txt").read_text(encoding="utf-8"), "12\n")
+
     def test_chiavi_dalla_riga(self):
         self.azione("installa")
         with mock.patch.object(pi, "chiavi", return_value="fatto") as messe:
@@ -398,7 +424,9 @@ class Riga(Scena):
         self.assertIn("MANCA", detto)
 
     def test_casa_di(self):
-        self.assertEqual(pi._casa_di("0"), Path(os.path.expanduser("~root")))
+        with mock.patch("pwd.getpwuid", return_value=mock.Mock(pw_dir="/Users/u")) as elenco:  # nel recinto l'utente 0 può non esserci
+            self.assertEqual(pi._casa_di("501"), Path("/Users/u"))
+        elenco.assert_called_once_with(501)
 
     def test_elenchi_e_corri(self):
         with mock.patch.object(giri_da_oracle, "fagotto_del_mac", return_value={"casa": CASA_MAC}):

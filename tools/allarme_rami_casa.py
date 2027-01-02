@@ -5,7 +5,9 @@ dall'ultimo visto. Per ognuno chiede a GitHub le richieste che lo contengono (`c
 - una richiesta unita proprio in quel ramo lo contiene;
 - è una promozione vera: il titolo dice quale, ma a decidere sono i file. In `main` devono essere quelli di produzione
   del commit di `sviluppo` promosso, e quel commit non può venire prima dell'ultimo già promosso; in `sviluppo`
-  l'unione di `main` non deve cambiare nessun file;
+  l'unione di `main` non deve cambiare nessun file. Con il sì obbligatorio (O53) in `main` serve anche la firma di Titolare;
+- l'ha portato in `sviluppo` il portiere del progetto (O38): il titolo dice solo di controllare, a decidere è GitHub, che
+  scrive da sé chi ha spinto ogni versione. Deve essere l'aiutante del portiere, e i file quelli del lavoro consegnato;
 - sta in `sviluppo` ma è già in `main` (ci è arrivato con la promozione, e `main` ha il suo controllo).
 Suona anche se il ramo è tornato indietro (push forzato) o è sparito. Nel dubbio suona: GitHub che non risponde, una
 risposta strana, un commit che non si legge. Ogni fatto suona una volta; se succede di nuovo, suona di nuovo. Uno
@@ -31,7 +33,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from tools import notifica_esito, promuovi, workspace
+from tools import notifica_esito, promuovi, si_per_main, workspace
 
 RAMI = ("main", "sviluppo")
 MEMORIA = Path.home() / ".house-notify" / "allarme-rami.json"
@@ -40,6 +42,8 @@ FARE_SICURO = "Tu: guarda se è voluto"
 FARE_DUBBIO = "Tu: guarda su GitHub se è tutto a posto"
 PROMOZIONE_MAIN = re.compile(r"Promozione da sviluppo ([0-9a-f]{7,40})\b")  # come tools/promozione_elenco.PREFISSO
 PROMOZIONE_SVILUPPO = "Unisce main in sviluppo"  # come tools/promozione_allinea.MESSAGGIO
+DAL_PORTIERE = re.compile(r"Unisce il lavoro \S+ dalla cassetta")  # come tools/portiere_progetto._porta
+PORTIERE = "portiere-progetto-gian1191[bot]"  # come tools/portiere_progetto.AIUTANTE: il nome lo scrive GitHub, non chi salva
 COPIA = "refs/campanello/"  # la copia dell'ultimo commit visto, nella cartella git della casa
 STATI = ("rete:", "sparito:", "copia:")  # avvisi di uno stato che dura: si ripetono solo se lo stato ricomincia
 SVILUPPO, MAIN = "refs/remotes/origin/sviluppo", "refs/remotes/origin/main"
@@ -92,6 +96,34 @@ def basi_unite(repo: str | None, sha: str, cwd: Path, esegui=subprocess.run) -> 
     if not isinstance(dati, list) or not all(isinstance(r, dict) and isinstance(r.get("base"), dict) for r in dati):
         return None
     return [str(r["base"].get("ref")) for r in dati if r.get("merged_at")]
+
+
+def _portata(cwd: Path, sha: str, genitori: list[str], repo: str | None, esegui) -> bool | None:
+    """Vero se l'unione `sha` l'ha spinta il portiere, da sola e con i file del lavoro; None se GitHub non lo dice ancora."""
+    if len(genitori) != 2 or _git(esegui, cwd, "diff-tree", "--quiet", genitori[1], sha)[0] != 0:
+        return False
+    codice, uscita = _comando(esegui, ["gh", "api", f"repos/{repo}/activity?ref=refs/heads/sviluppo&per_page=100"], cwd)
+    try:
+        storia = json.loads(uscita) if codice == 0 and repo else None
+        invii = [(voce["before"], voce["activity_type"], (voce["actor"] or {}).get("login")) for voce in storia or [] if voce["after"] == sha]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+    return all(invio == (genitori[0], "push", PORTIERE) for invio in invii) if invii else None
+
+
+def _dal_portiere(cwd: Path, nuovi: list[str], repo: str | None, esegui) -> dict[str, bool]:
+    """I commit nuovi arrivati con un'unione del portiere → vero se è sicuro, falso se GitHub non lo ha detto."""
+    portati: dict[str, bool] = {}
+    for sha in nuovi:
+        codice, uscita = _git(esegui, cwd, "log", "-1", "--format=%P%x1f%s", sha)
+        madri, _, titolo = uscita.strip().partition("\x1f")
+        genitori = madri.split()
+        if codice != 0 or not DAL_PORTIERE.fullmatch(titolo) or (sua := _portata(cwd, sha, genitori, repo, esegui)) is False:
+            continue
+        codice, uscita = _git(esegui, cwd, "rev-list", sha, "--not", genitori[0])
+        for commit in uscita.split() if codice == 0 else []:
+            portati[commit] = portati.get(commit, False) or sua is True
+    return portati
 
 
 def _testa(cwd: Path, ramo: str, esegui) -> tuple[str, str | None]:
@@ -199,9 +231,24 @@ def _unione_in_sviluppo(cwd: Path, sha: str, genitori: list[str], titolo: str, e
     return {0: True, 1: False}.get(_git(esegui, cwd, "diff-tree", "--quiet", genitori[0], sha)[0])
 
 
+def _con_il_si(cwd: Path, sha: str, esegui) -> bool | None:
+    """O53: se il sì è obbligatorio, vero solo con la firma di Titolare per quella versione; None se non si riesce a guardare."""
+    try:
+        if pubblica := si_per_main.chiave():
+            git = si_per_main.git_di(lambda *parole: subprocess.CompletedProcess(parole, *_git(esegui, cwd, *parole)))
+            si_per_main.controlla_promozione(git, sha, pubblica)
+    except si_per_main.NonLeggo:
+        return None
+    except si_per_main.NonVale:
+        return False
+    return True
+
+
 def _promozione(cwd: Path, ramo: str, sha: str, genitori: list[str], titolo: str, esegui) -> bool | None:
     """Vero se il commit è una promozione della casa, guardando i file; None se non si riesce a controllare."""
-    return (_promozione_in_main if ramo == "main" else _unione_in_sviluppo)(cwd, sha, genitori, titolo, esegui)
+    if ramo != "main":
+        return _unione_in_sviluppo(cwd, sha, genitori, titolo, esegui)
+    return _promozione_in_main(cwd, sha, genitori, titolo, esegui) and _con_il_si(cwd, sha, esegui)
 
 
 def _innocuo(testo: str, massimo: int) -> str:
@@ -266,8 +313,13 @@ def controlla_ramo(cwd: Path, ramo: str, visto: str | None, repo: str | None, in
     if len(nuovi) > TETTO_COMMIT:
         return testa, avvisi + [(f"troppi:{ramo}:{visto}:{testa}",
                                  f"{ramo} ha {len(nuovi)} commit nuovi tutti insieme: troppi da controllare, guarda tu.")]
+    portati = _dal_portiere(cwd, nuovi, repo, esegui) if ramo == "sviluppo" else {}
     for sha in nuovi:
-        if avviso := _giudica(cwd, ramo, sha, repo, in_main, esegui):
+        if portati.get(sha):
+            continue
+        if sha in portati:
+            avvisi.append((f"dubbio:{ramo}:{sha}", f"{ramo}: GitHub non dice se il commit {sha[:8]} l'ha portato il portiere: guarda tu."))
+        elif avviso := _giudica(cwd, ramo, sha, repo, in_main, esegui):
             avvisi.append(avviso)
     return testa, avvisi
 
