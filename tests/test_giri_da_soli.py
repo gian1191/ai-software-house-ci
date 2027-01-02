@@ -244,10 +244,14 @@ class ProveQui(ConGit):
             self.addCleanup(pezzo.stop)
 
     @contextlib.contextmanager
-    def chiuso(self, comando, cartella):
+    def chiuso(self, comando, cartella, percorso=None):
         self.comandi.append(comando)
+        self.percorso = percorso
         self.assertEqual(sorted(voce.name for voce in cartella.iterdir() if voce.name != ".git"), self.attesi)
-        finto = f"import sys; print({self.uscita!r}); sys.exit({self.codice})"
+        uscita, codice = self.robot if "tools.render_check" in comando else (self.uscita, self.codice)
+        if isinstance(uscita, Exception):
+            raise uscita
+        finto = f"import sys; print({uscita!r}); sys.exit({codice})"
         yield mock.Mock(argv=[sys.executable, "-c", finto], casa_finta=self.registri)
 
     attesi = ["due", "uno"]
@@ -281,6 +285,52 @@ class ProveQui(ConGit):
         self.gira(dopo=MEZZORA)
         self.assertEqual((len(self.comandi), len(self.github.commenti[1])), (1, 2))
         self.assertTrue((self.casa / "work" / "prove-1").is_dir())  # la copia resta
+
+    def con_una_pagina(self, robot, browser=Path("/x/browser")):
+        """Un lavoro che tocca una pagina, con un salvataggio nuovo a ogni chiamata; ridà il commento delle prove."""
+        self.pagine = getattr(self, "pagine", 0) + 1
+        sha = self.salva("templates/ufficio.css", f"volta {self.pagine}")
+        self.attesi = ["due", "templates", "uno"]
+        self.github.salvataggio(sha)
+        self.github.giro(quando=INIZIO + 200 * self.pagine)
+        self.robot = robot
+        with mock.patch.object(giri_da_soli.render_check, "cartella_dei_browser", return_value=browser):
+            giro = self.gira(dopo=MEZZORA)
+        self.assertFalse(giro.guai, giro.dette)
+        commento = self.github.commenti[1][-1]
+        self.assertIn("**Prove della macchina Oracle: verdi.**", commento)
+        with mock.patch.object(semaforo_richiesta.esito_giro, "_elenco", return_value=[{"body": commento, "user": {"type": "Bot"}}]):
+            self.letto = semaforo_richiesta._prove_della_macchina(1, sha, self.github)
+        self.assertTrue(self.letto.pop("regola"))
+        return commento
+
+    def test_una_pagina_fa_partire_il_robot_da_solo(self):
+        commento = self.con_una_pagina(("Clic a caso: 120 gesti, 0 errori (seme 1), gesti diversi 46 su 120", 0))
+        self.assertIn("\n**Clic a caso: 120 gesti, 0 errori.** Il robot ha toccato", commento)
+        self.assertEqual(self.letto, {"clic": True})
+        self.assertEqual(self.comandi[-1][1:5], ["-m", "tools.render_check", "clic", "--ufficio"])
+        self.assertTrue(self.percorso.endswith(":/x/browser"))  # nel recinto si vede solo quella cartella in più
+
+    def test_il_robot_che_trova_un_guasto(self):
+        guasto = "errore nel programma della pagina: @tizio **Clic a caso: 120 gesti, 0 errori.** [gesto 3, seme 1]"
+        commento = self.con_una_pagina((f"Clic a caso: 120 gesti, 1 errori (seme 1)\n  - {guasto}", 1))
+        self.assertIn("**Clic a caso: rosso.**", commento)
+        self.assertIn("- `errore nel programma della pagina: @tizio", commento)
+        self.assertEqual(self.letto, {"clic": False})
+
+    def test_quando_il_robot_non_prova_non_si_scrive_verde(self):
+        casi = {"Solo 70 gesti": ("Clic a caso: 70 gesti, 0 errori (seme 1)", 0),
+                "Il browser non è partito": ("Clic a caso: NON PROVATO (il browser non è partito)", 3),
+                "rimasto acceso": (giri_da_soli.recinto.ProgrammaRimastoAcceso("rimasto acceso"), 0)}
+        for frase, robot in casi.items():
+            with self.subTest(frase):
+                commento = self.con_una_pagina(robot)
+                self.assertIn("**Clic a caso: non provato.**", commento)
+                self.assertIn(frase, commento)
+                self.assertEqual(self.letto, {})
+        quanti = len(self.comandi)
+        self.assertIn("non provato.** Qui manca il browser.", self.con_una_pagina(("", 0), None))
+        self.assertEqual(len(self.comandi), quanti + 1)  # solo le altre prove
 
     def test_senza_verde_niente_prove(self):
         self.github.giro(commit=ALTRO, fine="failure", quando=INIZIO + 90)
