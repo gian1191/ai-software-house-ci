@@ -97,8 +97,8 @@ class TestAltreFormeDellaFamiglia(Base):
                       "GIT_EDITOR=\"$C\" git commit --amend"), motivi=(mp.MOTIVO_CHIARO,), rami=("ai/x",))
 
     def test_graffe_e_dollaro_nel_comando_fatto_partire(self):
-        self.fermati(("git rebase --exec 'git push origin ai/x{:main,}' HEAD~1",
-                      "git -c core.pager='git push origin ai/x$A' log -1"), motivi=(mp.MOTIVO_CHIARO,))
+        self.fermati(("git -c core.pager='git push origin ai/x$A' log -1",), motivi=(mp.MOTIVO_CHIARO,))
+        self.fermati(("git rebase --exec 'git push origin ai/x{:main,}' HEAD~1",), motivi=(mp.MOTIVO_CHIARO, mp.MOTIVO_MAIN))  # su main: G102
 
     def test_scrivere_un_programma_nelle_impostazioni(self):
         self.fermati(("git config core.editor 'vim'", f"git config sequence.editor '{INVIO}'",
@@ -177,7 +177,7 @@ class TestGitEsegueDavvero(Base):
                 self._git(finta, "commit", "-q", "-m", nome)
             fuori = self._git(finta, "rebase", "--exec", "echo ESEGUITO push origin ai/x{:main,}", "HEAD~1")
             self.assertIn("ESEGUITO push origin ai/x", fuori.stdout + fuori.stderr)
-        self.fermati(("git rebase --exec 'git push origin ai/x{:main,}' HEAD~1",), motivi=(mp.MOTIVO_CHIARO,))
+        self.fermati(("git rebase --exec 'git push origin ai/x{:main,}' HEAD~1",), motivi=(mp.MOTIVO_CHIARO, mp.MOTIVO_MAIN))  # su main: G102
 
     def test_il_programma_della_riga_parte_davvero(self):
         # `sequence.editor` passato con -c: git lo fa partire con una shell (qui scrive un file, nessun invio)
