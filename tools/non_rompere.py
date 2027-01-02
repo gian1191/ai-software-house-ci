@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools import percorsi, usi_simboli
+from tools import ambiente_pulito, percorsi, usi_simboli
 
 RIFERIMENTO = re.compile(r"^[\w./-]{1,100}$")
 ESENZIONE_PROVE = re.compile(r"test-prove-tolte:\s*\S+")
@@ -183,7 +183,7 @@ def main(base: str = "origin/main") -> int:
     moduli = prove_dipendenti(base)
     if moduli:
         print(f"Prove dei file che dipendono da quelli cambiati: {len(moduli)}")
-        if subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{m}" for m in moduli]], check=False).returncode != 0:
+        if ambiente_pulito.lancia_coperto([sys.executable, "-m", "unittest", *[f"tests.{m}" for m in moduli]]) != 0:
             trovati.append("una prova di un file che dipende da quelli cambiati è rossa: la novità rompe qualcosa che c'era")
     if not trovati:
         print("Niente di già consolidato risulta rotto.")

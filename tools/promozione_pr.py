@@ -12,7 +12,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from tools import promozione_elenco
+from tools import ambiente_pulito, promozione_elenco
 
 TITOLO = "Promozione sviluppo → main (controllo Sonar)"
 CORPO = "PR tenuta aperta dalla promozione: serve a far analizzare sviluppo da Sonar prima di portare la produzione in main."
@@ -44,8 +44,8 @@ def assicura(cartella: Path, esegui=subprocess.run) -> str | None:
         if r.returncode != 0:
             return None
         titoli = promozione_elenco.modifiche(cwd=str(cartella), esegui=esegui)
-        titolo = promozione_elenco.titolo_pr(titoli)
-        corpo = promozione_elenco.corpo_pr(titoli, CORPO)
+        titolo = ambiente_pulito.copri(promozione_elenco.titolo_pr(titoli))
+        corpo = ambiente_pulito.copri(promozione_elenco.corpo_pr(titoli, CORPO))  # S33
         aperte = json.loads(r.stdout or "[]")
         if aperte:
             if titoli:  # aggiorna l'elenco delle PR incluse

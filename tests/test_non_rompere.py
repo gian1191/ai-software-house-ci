@@ -32,7 +32,7 @@ class TestNonRompere(unittest.TestCase):
         with mock.patch.object(non_rompere, "problemi", return_value=["x"]), mock.patch.object(non_rompere, "prove_dipendenti", return_value=[]):
             self.assertEqual(non_rompere.main("origin/main"), 1)
         with mock.patch.object(non_rompere, "problemi", return_value=[]), mock.patch.object(non_rompere, "prove_dipendenti", return_value=["a"]), \
-                mock.patch.object(non_rompere.subprocess, "run", return_value=mock.Mock(returncode=1)):
+                mock.patch.object(non_rompere.ambiente_pulito, "lancia_coperto", return_value=1):
             self.assertEqual(non_rompere.main("origin/main"), 1)
 
     def test_problemi_su_repo_reale_non_esplode(self):

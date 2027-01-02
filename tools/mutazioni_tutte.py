@@ -180,7 +180,7 @@ def lancia(argv: list[str], copia: Path, limite: float) -> str:
     Il posto «suite» lo tiene già chi lancia: le prove non rifanno la coda, o aspetterebbero sé stesse (S19c)."""
     try:
         esito = subprocess.run(argv, cwd=copia, capture_output=True, check=False, timeout=limite,
-                               env=ambiente_pulito.per_node({**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "LOAD_GUARD_OFF": "1"}))
+                               env=ambiente_pulito.per_node({**ambiente_pulito.per_prove(), "PYTHONDONTWRITEBYTECODE": "1", "LOAD_GUARD_OFF": "1"}))
     except subprocess.TimeoutExpired:
         return "tempo"
     except OSError:

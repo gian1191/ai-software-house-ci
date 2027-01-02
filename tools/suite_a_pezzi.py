@@ -84,8 +84,11 @@ def aspetta_le_prove_sulle_prove(casa: Path, adesso=datetime.datetime.now, dormi
 
 
 def _lancia(argv: list[str], cartella: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, *argv], cwd=cartella, capture_output=True, text=True,
-                          errors="replace", check=False)
+    from tools import ambiente_pulito
+    fatto = subprocess.run([sys.executable, *argv], cwd=cartella, capture_output=True, text=True,
+                           errors="replace", check=False, env=ambiente_pulito.per_prove())
+    fatto.stdout, fatto.stderr = ambiente_pulito.copri(fatto.stdout), ambiente_pulito.copri(fatto.stderr)  # S33
+    return fatto
 
 
 def _avvisa(testo: str) -> None:

@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tools import load_guard, prove_senza_suite
+from tools import ambiente_pulito, load_guard, prove_senza_suite
 
 SUITE_INTERA = ["-m", "unittest", "discover", "-s", "tests"]
 FALLIREBBE = "fallirebbe quando la casa pubblica"
@@ -81,12 +81,12 @@ def verifica(albero: str, cartella: str | Path | None = None, esegui=subprocess.
         fila = ["run", "suite", *([load_guard.PRIMO_PIANO] if primo_piano else []), "--"]
         try:
             prove = esegui([sys.executable, "-m", "tools.load_guard", *fila, sys.executable, *argomenti], cwd=tmp,
-                           capture_output=True, text=True, timeout=limite)
+                           capture_output=True, text=True, timeout=limite, env=ambiente_pulito.per_prove())
         except subprocess.TimeoutExpired:
             return (f"le prove non sono finite in {limite // 60} minuti (attesa in fila compresa): forse il computer "
                     "è occupato da un'altra suite; riprova quando è libero")
         if prove.returncode != 0:
-            return f"le prove falliscono sui file da promuovere: {_coda(prove.stdout + prove.stderr)}"
+            return f"le prove falliscono sui file da promuovere: {_coda(ambiente_pulito.copri(prove.stdout + prove.stderr))}"
     return None
 
 
