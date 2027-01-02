@@ -9,6 +9,7 @@ import json
 import os
 import re
 import runpy
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -58,11 +59,15 @@ class Rete:
         self.risposte = ["sì", ""]
         self.aperte: list[str] = []
         self.ogni_attesa = lambda: None
+        self.avvisi: list[tuple[str, str]] = []
+        self.cartella = tempfile.TemporaryDirectory()
+        self.foglio_mac = Path(self.cartella.name, "sua", "computer.json")
         self.chiavi = ["github-chiave", "cloud-chiave", "9:bot-chiave"]
 
     def attrezzi(self):
         return ins.Attrezzi(self.chiedi, lambda _: self.chiavi.pop(0), lambda testo: self.stampato.append(testo) or self.risposte.pop(0),
-                            self.di, self.apre, lambda: self.adesso, self.dormi)
+                            self.di, self.apre, lambda: self.adesso, self.dormi,
+                            lambda *avviso: self.avvisi.append(avviso), self.foglio_mac)
 
     def di(self, testo):
         self.stampato.append(testo)
@@ -116,6 +121,8 @@ class Rete:
             self.sotto = scelte["json"]["subdomain"]
             risultato = scelte["json"]
         elif metodo == "PUT":
+            if not self.sotto:  # il Cloudflare vero risponde così, visto il 2/1/2027
+                return 403, {"success": False, "errors": [{"message": "manca l'indirizzo workers.dev"}]}
             self.foglio = json.loads(scelte["files"]["metadata"][1])
             nomi = {uno["name"].lower(): uno["text"] for uno in self.foglio["bindings"] if uno["type"] == "secret_text"}
 
@@ -130,13 +137,14 @@ class Rete:
         asyncio.run(self.sportello.porta("POST", "/telegram", testate.get, json.dumps({"update_id": next(self.conta), **cosa})))
 
     def codice(self):
-        app = self.sportello.stato.get("app") or self.sportello.stato["nuova"]
+        app = self.sportello.stato.get("nuova") or self.sportello.stato["app"]
         return si.codice(self.sportello._segreto(app), int(self.adesso // 30))
 
     def titolare(self):
         """Fa quello che farebbe lui: il primo codice, poi il tocco, uno sbagliato e uno giusto."""
         stato, io = self.sportello.stato, {"from": {"id": IO}, "chat": {"type": "private"}}
         if stato.get("nuova"):
+            self.adesso += 30
             self.al_bot(message={**io, "text": self.codice()})
         elif stato.get("richiesta") and not stato["richiesta"]["firma"]:
             self.adesso += 60
@@ -153,8 +161,10 @@ class Scena(unittest.TestCase):
         self.rete = Rete()
         self.rete.ogni_attesa = lambda: self.rete.sportello and self.rete.titolare()
 
-    def lancia(self):
-        return ins.main(self.rete.attrezzi())
+        self.addCleanup(self.rete.cartella.cleanup)
+
+    def lancia(self, fai=None):
+        return ins.main(self.rete.attrezzi(), fai)
 
     def si_ferma(self, frase, niente=True):
         self.assertEqual(self.lancia(), 1)
@@ -285,6 +295,62 @@ class DopoAverCaricato(Scena):
                                 ([{"stato": "si", "testo": '{"base": "x"}', "firma": ""}], "la firma non è quella")):
             with self.subTest(frase), self.assertRaisesRegex(ins.Fermo, frase):
                 ins.prova(self.rete.attrezzi(), mock.Mock(side_effect=risposte), "a" * 40, b"\0" * 32)
+
+
+class CambioApp(Scena):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.lancia(), 0, self.rete.detto())
+        self.prima = self.rete.sportello.stato["app"]
+        self.rete.risposte = [""]
+        self.rete.stampato.clear()
+
+    def permesso(self):
+        self.rete.adesso += 60
+        io = {"from": {"id": IO}, "chat": {"type": "private"}}
+        self.rete.al_bot(message={**io, "text": si.CAMBIA})
+        self.rete.al_bot(message={**io, "text": self.rete.codice()})
+
+    def test_il_foglio_lo_legge_solo_lui(self):
+        foglio = self.rete.foglio_mac
+        self.assertEqual((foglio.stat().st_mode & 0o777, foglio.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        self.assertEqual(json.loads(foglio.read_text(encoding="utf-8")), {"indirizzo": INDIRIZZO, "parola": self.rete.sportello.chiavi.parola_mac})
+        self.assertEqual(list(foglio.parent.iterdir()), [foglio])
+
+    def test_l_app_nuova(self):
+        self.permesso()
+        self.assertEqual(self.lancia(ins.cambia), 0, self.rete.detto())
+        self.assertNotEqual(self.rete.sportello.stato["app"], self.prima)
+        self.assertEqual(len(self.rete.aperte), 2)
+        self.assertEqual([titolo for titolo, _ in self.rete.avvisi], ["Riuscito: cambiata l'app dei codici"])
+
+    def test_senza_il_permesso_del_bot(self):
+        self.assertEqual(self.lancia(ins.cambia), 1)
+        self.assertIn(f"prima tocca «{si.CAMBIA}»", self.rete.detto())
+        self.assertEqual((len(self.rete.aperte), self.rete.avvisi), (1, []))
+
+    def test_se_scade_non_dice_che_e_fatta(self):
+        self.permesso()
+        self.rete.ogni_attesa = lambda: None
+        self.assertEqual(self.lancia(ins.cambia), 1)
+        self.assertIn("il tempo per il QR è finito", self.rete.detto())
+        self.assertEqual((self.rete.sportello.stato["app"], self.rete.avvisi), (self.prima, []))
+
+    def test_da_un_altro_computer(self):
+        for testo in (None, "{}", "[]", "non è json"):
+            with self.subTest(testo):
+                self.rete.foglio_mac.unlink(missing_ok=True)
+                if testo:
+                    self.rete.foglio_mac.write_text(testo, encoding="utf-8")
+                self.assertEqual(self.lancia(ins.cambia), 1)
+                self.assertIn("questo computer non è quello", self.rete.detto())
+
+    def test_la_parola_cambia_chiama_il_cambio(self):
+        with mock.patch.object(sys, "argv", ["x", "cambia"]), mock.patch.object(Path, "home", return_value=Path(self.rete.cartella.name)), \
+                mock.patch("builtins.print") as detto, self.assertRaises(SystemExit) as fine:
+            runpy.run_path(ins.__file__, run_name="__main__")
+        self.assertEqual(fine.exception.code, 1)
+        self.assertIn("questo computer non è quello", detto.call_args.args[0])
 
 
 class LaPagina(unittest.TestCase):

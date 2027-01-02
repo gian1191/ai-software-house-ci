@@ -371,7 +371,7 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
 - **L'app dei codici** deve capire il calcolo «SHA-256». La tua lo capisce: provato con te il 1 gennaio. Altre app possono dare
   codici sbagliati. Se un giorno la cambi, lo scopri subito: l'app nuova vale solo dopo un primo codice giusto.
 - **Il tuo sì, a che punto è:** il 1 gennaio è pronto il programma, provato con Telegram e GitHub finti. Non è ancora acceso.
-  C'è anche la riga che lo accende, con il QR e i codici di riserva. Mancano la prova vera con te, il cambio dell'app e il
+  C'è anche la riga che lo accende, con il QR e i codici di riserva. C'è anche il cambio dell'app. Mancano la prova vera con te e il
   collegamento con il portiere: finché non c'è, in `main` si entra come oggi.
 - **Accendere il bot dei sì** (una volta sola, solo quando questa pagina è in `main`). Le chiavi si incollano nel Terminale, mai in chat:
   1. **Il bot nuovo.** In Telegram apri `@BotFather`, scrivi `/newbot`, scegli un nome. Ti dà la chiave del bot.
@@ -383,9 +383,16 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
      `d=$(mktemp -d) && git clone -q --depth 1 -b main https://github.com/gian1191/ai-software-house.git "$d/casa" && ~/Ai-Software-House/.venv/bin/python -I "$d/casa/tools/portiere_si_installa.py"`
   5. La riga ti guida: scrivi un numero al bot, inquadri il QR, salvi i codici di riserva (una copia su carta), e fai la prova con un
      codice sbagliato e uno giusto. In `main` non entra niente.
+- **Cambiare l'app dei codici, o il telefono:** si fa davanti al Mac che ha acceso il bot.
+  1. Nel bot dei sì tocca «Cambia app dei codici». Se il tasto non si vede, scrivi quelle parole.
+  2. Scrivi il codice a 6 cifre dell'app di adesso. Se non ce l'hai più, scrivi un codice di riserva (comincia con R): vale una volta sola.
+  3. Il bot ti manda una riga. Incollala nel Terminale del Mac entro 5 minuti. Deve essere identica a questa, se no non incollarla:
+     `~/Ai-Software-House/.venv/bin/python -I ~/Ai-Software-House/tools/portiere_si_installa.py cambia`
+  4. Si apre la pagina con il QR: inquadralo con l'app nuova e scrivi al bot il suo codice. Da quel momento la vecchia non vale più.
+     Salva i codici di riserva nuovi e butta quelli di prima. Se ti fermi a metà, vale ancora l'app vecchia.
 - **Il telefono:** chiudi l'app dei codici con il volto o il dito, perché Telegram e i codici stanno sullo stesso telefono.
 - **Se perdi il telefono, o pensi che qualcuno abbia il bot:** apri Telegram sul computer con il tuo account, cerca `@BotFather`, scrivi `/revoke` e scegli il bot:
-  la sua chiave vecchia non vale più. Poi rilancia la riga qui sopra: rifà tutto, e l'app e i codici di prima non valgono più.
+  la sua chiave vecchia non vale più. Poi rilancia la riga che accende il bot (il punto 4 di «Accendere il bot dei sì»): rifà tutto, e l'app e i codici di prima non valgono più.
 - **Su Oracle** il programma che accende funziona uguale, ma non va usato lì: le chiavi dei sì devono stare lontane da Oracle.
 - **Il diario dei sì:** il portiere scrive che cosa è entrato e chi ha detto sì. Ogni riga è legata a quella prima, come gli anelli di
   una catena. Se qualcuno cambia o toglie una riga si vede, e il comando dice quale. Se il diario è rotto non entra più niente.
