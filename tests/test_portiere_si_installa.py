@@ -6,11 +6,14 @@ import base64
 import hashlib
 import itertools
 import json
+import os
 import re
 import runpy
+import tempfile
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 import requests
@@ -338,6 +341,15 @@ class LaRete(unittest.TestCase):
             self.assertEqual(ins.chiedi_vero("GET", "https://x"), (200, {"a": 1}))
             self.assertEqual(ins.chiedi_vero("GET", "https://x"), (200, None))
         self.assertIs(chiede.call_args.kwargs["allow_redirects"], False)
+
+    def test_il_foglio_netrc_non_cambia_la_chiave(self):
+        with tempfile.TemporaryDirectory() as cartella:
+            foglio = Path(cartella, "netrc")
+            foglio.write_text("default login altro password altra\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, NETRC=str(foglio)), mock.patch.object(requests.Session, "send", side_effect=requests.ConnectionError) as manda, \
+                    self.assertRaises(ins.Fermo):
+                ins.chiedi_vero("GET", "https://x.example", {"Authorization": "Bearer mia"})
+        self.assertEqual(manda.call_args.args[0].headers["Authorization"], "Bearer mia")
 
     def test_un_guasto_non_racconta_la_chiave(self):
         with mock.patch.object(requests, "request", side_effect=requests.ConnectionError("https://x/bot9:segreta/")), \

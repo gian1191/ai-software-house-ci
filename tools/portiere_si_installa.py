@@ -58,7 +58,9 @@ Domanda = Callable[..., tuple[int, Any]]
 def chiedi_vero(metodo: str, indirizzo: str, testate: dict[str, str] | None = None, **scelte: Any) -> tuple[int, Any]:
     """Il numero della risposta e il suo contenuto. Nell'errore non si scrive l'indirizzo: quello di Telegram contiene la chiave."""
     try:
-        risposta = requests.request(metodo, indirizzo, headers={"User-Agent": NOME, **(testate or {})}, timeout=40, allow_redirects=False, **scelte)
+        # Con un `auth` suo, requests non va a prendere un'altra chiave dal foglio ~/.netrc del computer.
+        risposta = requests.request(metodo, indirizzo, headers={"User-Agent": NOME, **(testate or {})}, timeout=40, allow_redirects=False,
+                                    auth=lambda domanda: domanda, **scelte)
     except requests.RequestException:
         raise Fermo("un sito non risponde: guarda la connessione e rilancia la stessa riga") from None
     try:
@@ -280,7 +282,7 @@ class Pagina:
 
         self.servizio = ThreadingHTTPServer(("127.0.0.1", 0), Risponde)
         self.posto = f"127.0.0.1:{self.servizio.server_port}"
-        self.indirizzo = f"http://{self.posto}{strada}"
+        self.indirizzo = f"http://127.0.0.1:{self.servizio.server_port}{strada}"
         threading.Thread(target=self.servizio.serve_forever, daemon=True).start()
 
 

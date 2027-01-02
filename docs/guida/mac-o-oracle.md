@@ -385,7 +385,7 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
      codice sbagliato e uno giusto. In `main` non entra niente.
 - **Il telefono:** chiudi l'app dei codici con il volto o il dito, perché Telegram e i codici stanno sullo stesso telefono.
 - **Se perdi il telefono, o pensi che qualcuno abbia il bot:** apri Telegram sul computer con il tuo account, cerca `@BotFather`, scrivi `/revoke` e scegli il bot:
-  da quel momento è muto. Poi rilancia la riga qui sopra: rifà tutto, e l'app e i codici di prima non valgono più.
+  la sua chiave vecchia non vale più. Poi rilancia la riga qui sopra: rifà tutto, e l'app e i codici di prima non valgono più.
 - **Su Oracle** il programma che accende funziona uguale, ma non va usato lì: le chiavi dei sì devono stare lontane da Oracle.
 - **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
   non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
