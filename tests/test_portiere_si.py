@@ -9,6 +9,7 @@ import re
 import runpy
 import sys
 import unittest
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import mock
 
@@ -147,7 +148,7 @@ class Scena(unittest.TestCase):
         return self.arriva(callback_query={"id": "7", "from": {"id": chi}, "data": dati or self.tasto()})
 
     def tasto(self):
-        return next(uno for uno in reversed(self.mondo.scritti) if "reply_markup" in uno)["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        return next(uno for uno in reversed(self.mondo.scritti) if "inline_keyboard" in uno.get("reply_markup", {}))["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
 
     def scrive(self, testo=None, chi=IO, chat="private"):
         return self.arriva(message={"from": {"id": chi}, "chat": {"id": chi, "type": chat}, "text": testo or self.codice()})
@@ -554,7 +555,7 @@ class LAppDeiCodici(Scena):
         self.assertEqual(self.app(), {"stato": "aspetta"})
         self.assertEqual(self.apri()["stato"], "non so")
         self.assertIn("è collegata", self.scrive())
-        self.assertEqual(self.app("qr"), {"stato": "accesa"})
+        self.assertEqual(self.app("qr")["stato"], "accesa")
         self.apri()
         self.tocca()
         self.assertIn("già usato", self.scrive())  # il codice dell'accensione non dà anche un sì
@@ -606,7 +607,7 @@ class LAppDeiCodici(Scena):
         self.scrive()
         ricordo = json.loads(self.salvati[-1])
         self.sportello = self.nuovo(ricordo)
-        self.assertEqual(self.app(), {"stato": "accesa"})
+        self.assertEqual(self.app()["stato"], "accesa")
         with mock.patch.dict(CHIAVI, codici="altra"):
             self.sportello = self.nuovo(ricordo)
         self.assertEqual(self.app(), {"stato": "spenta"})
@@ -616,6 +617,144 @@ class LAppDeiCodici(Scena):
         for parola in ("porti", "tele", ""):
             self.assertEqual(self.porta("/app", {"cosa": "qr"}, Authorization=f"Bearer {parola}"), (404, {}))
         self.assertEqual(self.porta("/apri", {"punta": self.punta}, Authorization="Bearer mac"), (404, {}))
+
+
+class CambioApp(Scena):
+    """L'app vecchia vale finché quella nuova non ha dato il suo primo codice giusto."""
+
+    def setUp(self):
+        super().setUp()
+        self.sportello = self.nuovo({})
+        dati = self.app("qr")
+        self.segreto, self.riserva = dati["segreto"], dati["riserva"]
+        self.scrive()
+        self.adesso += 60
+
+    def app(self, cosa=None):
+        return self.porta("/app", {"cosa": cosa}, Authorization="Bearer mac")[1]
+
+    def sbagliato(self):
+        return next(f"{numero:06d}" for numero in range(9) if f"{numero:06d}" not in {self.codice(posto) for posto in (-1, 0, 1)})
+
+    def permesso(self, codice=None):
+        self.assertIn("app di adesso", self.scrive(si.CAMBIA))
+        return self.scrive(codice)
+
+    def test_dal_tasto_all_app_nuova(self):
+        vecchio, tasto = self.segreto, self.mondo.scritti[-1]["reply_markup"]["keyboard"][0][0]["text"]
+        prima = self.app()
+        self.scrive(tasto)
+        risposta = self.scrive()
+        pezzo = self.mondo.scritti[-1]["entities"][0]
+        self.assertEqual(risposta.encode("utf-16-le")[pezzo["offset"] * 2:][:pezzo["length"] * 2].decode("utf-16-le"), si.RIGA)
+        self.assertNotIn("Ti restano", risposta)
+        nuova = self.app("qr")
+        self.assertEqual(nuova["stato"], "qr")
+        self.assertNotEqual(nuova["quale"], prima["quale"])
+        self.assertEqual(self.app("qr"), {"stato": "aspetta"})
+        self.adesso += 60
+        self.assertIn("dell'app nuova", self.scrive())  # un codice della vecchia non collega la nuova
+        self.assertEqual(self.app(), {"stato": "aspetta"})
+        self.segreto = nuova["segreto"]
+        self.assertIn("adesso vale l'app nuova", self.scrive())
+        self.assertEqual(self.app(), {"stato": "accesa", "quale": nuova["quale"]})
+        self.adesso += 60
+        self.apri()
+        self.tocca()
+        self.assertIn("sbagliato", self.scrive(si.codice(vecchio, int(self.adesso // 30))))
+        self.assertIn("Codice giusto", self.scrive())
+        self.controlla(self.apri())
+        self.assertIn("sbagliato", self.permesso(self.riserva[0]))  # i codici di riserva di prima non valgono più
+
+    def test_senza_codice_niente_qr(self):
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+        self.scrive(si.CAMBIA)
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+        self.assertIn("sbagliato", self.scrive(self.sbagliato()))
+        self.assertIn("Mi serve il codice", self.scrive("R-ABC"))
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+        self.assertEqual(self.scrive(si.CAMBIA, chi=ALTRO).count("altro account"), 1)
+
+    def test_lo_stesso_codice_non_vale_per_il_cambio_e_per_un_si(self):
+        self.permesso()
+        self.apri()
+        self.tocca()
+        self.assertIn("già usato", self.scrive())
+        self.niente()
+
+    def test_i_minuti_contano(self):
+        self.scrive(si.CAMBIA)
+        self.adesso += si.PER_IL_CODICE
+        self.assertIn("non aspetto nessun codice", self.scrive())
+        self.assertIn("Codice giusto", self.permesso())
+        self.adesso += si.PER_IL_QR
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+
+    def test_se_ci_si_ferma_vale_ancora_la_vecchia(self):
+        self.permesso()
+        self.app("qr")
+        self.apri()
+        self.assertIn("Stai collegando l'app nuova", self.tocca())
+        self.assertIn("app nuova", self.scrive("ciao"))
+        for _ in range(si.ERRORI):
+            self.adesso += 30
+            risposta = self.scrive()
+        self.assertIn("Vale ancora l'app vecchia", risposta)
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+        self.adesso += 30
+        self.tocca()
+        self.assertIn("Codice giusto", self.scrive())
+
+    def test_codice_di_riserva_una_volta_sola(self):
+        self.assertIn("Codice giusto", self.permesso(self.riserva[0].lower()))
+        self.assertIn("sbagliato", self.permesso(self.riserva[0]))
+        for codice in self.riserva[1:6]:
+            self.assertNotIn("Ti restano", self.permesso(codice))
+        self.assertIn("Ti restano 3", self.permesso(self.riserva[6]))
+
+    def test_un_codice_di_riserva_non_da_un_si(self):
+        self.apri()
+        self.tocca()
+        self.assertIn("solo le 6 cifre", self.scrive(self.riserva[0]))
+        self.niente()
+
+    def test_gli_errori_si_contano_insieme_a_quelli_del_si(self):
+        self.apri()
+        self.tocca()
+        for _ in range(3):
+            self.scrive(self.sbagliato())
+        self.scrive(si.CAMBIA)
+        self.assertIn("ancora 1 volte", self.scrive("R-AAAA-AAAA-AAAA-AAAA"))
+        self.assertIn("Troppi", self.scrive(self.sbagliato()))
+        self.assertIn("Troppi", self.scrive(si.CAMBIA))
+        self.assertIn("Troppi", self.scrive())
+        self.assertEqual(self.app("qr")["stato"], "accesa")
+
+    def test_il_codice_serve_all_ultima_cosa_toccata(self):
+        self.apri()
+        self.tocca()
+        self.assertIn("Terminale", self.permesso())
+        self.assertIn("prima tocca", self.scrive(self.codice(1)))  # il tocco di prima non vale più
+        self.niente()
+        self.adesso += 60
+        self.scrive(si.CAMBIA)
+        self.tocca()
+        self.assertIn("Il tuo sì", self.scrive())
+
+    def test_un_si_dato_con_l_app_vecchia_non_vale_piu(self):
+        self.apri()
+        self.tocca()
+        self.scrive()
+        self.assertEqual(self.apri()["stato"], "si")
+        self.adesso += 60
+        self.permesso()
+        self.segreto = self.app("qr")["segreto"]
+        self.scrive()
+        self.niente()
+
+    def test_la_riga_e_quella_della_guida(self):
+        guida = Path(__file__).resolve().parent.parent / "docs/guida/mac-o-oracle.md"
+        self.assertIn(f"`{si.RIGA}`", guida.read_text(encoding="utf-8"))
 
 
 class IlControllo(Scena):
