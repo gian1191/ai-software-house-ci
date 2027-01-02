@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 from tests.github_dei_giri import ALTRO, COMMIT, INIZIO, SHA, SONAR_PULITO, GitHubFinto
-from tools import controlli_pubblici, foglio_fatti, giri_da_oracle, giri_da_soli, prova_da_sola, semaforo_richiesta
+from tools import controlli_pubblici, foglio_fatti, giri_da_oracle, giri_da_soli, prova_da_sola, pulizia_copie_finite
+from tools import semaforo_richiesta
 from tools.controlli_pubblici import ATTESA, CONFLITTO, FERMO, Esito
 
 MEZZORA = giri_da_soli.PRIMA_DI_LEGGERE
@@ -781,6 +782,12 @@ class Guai(Base):
 
 
 class Comando(Base):
+    def setUp(self):
+        super().setUp()
+        finte = mock.patch.object(pulizia_copie_finite, "fase", return_value=["Copie contate."])
+        self.copie = finte.start()
+        self.addCleanup(finte.stop)
+
     def lancia(self, *argv, pronto=True, collegato=None):
         @contextlib.contextmanager
         def finto():
@@ -798,9 +805,13 @@ class Comando(Base):
 
     def test_un_giro_dal_comando(self):
         self.assertEqual(self.lancia()[0], 0)
+        self.assertIn("Copie contate", self.lancia()[1])  # O32
+        self.copie.return_value = []
         self.assertIn("Niente da fare", self.lancia()[1])
         self.github.richiesta()
+        self.copie.reset_mock()
         codice, detto = self.lancia("--solo", "1")
+        self.copie.assert_not_called()
         self.assertEqual(codice, 0)
         self.assertIn("giro lanciato", detto)
 

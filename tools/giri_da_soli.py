@@ -21,7 +21,8 @@ su quel ramo sta già girando un giro. Con il main della copia indietro si parte
 Le richieste da una copia di altri non si guardano.
 
 Le prove del punto 4 girano nel recinto, una suite alla volta (`tools/load_guard.py`), nella copia `work/prove-<numero>`: il
-lavoro unito a sviluppo. Se il posto è occupato si riprova al giro dopo. Le copie restano lì: qui non si cancella niente.
+lavoro unito a sviluppo. Se il posto è occupato si riprova al giro dopo. Le copie restano lì.
+Per ultimo, una volta al giorno, guarda le copie finite di giri e prove (tools/pulizia_copie_finite.py, O32).
 
 Quello che ha lanciato lo ricorda in `ai-software-house-giri.json`, nella cartella dei registri.
 """
@@ -577,7 +578,10 @@ def _su_oracle(registro: Path, solo: int | None) -> Giro:
     with aiutante_richieste.collegato() as esegui:
         giro = Giro(esegui, registro, time.time())
         un_giro(giro, solo)
-        return giro
+    if solo is None:  # O32: qui la pulizia della casa è spenta, le copie finite le guarda questo servizio
+        from tools import pulizia_copie_finite
+        giro.dette += pulizia_copie_finite.fase(giro.casa, "", True, subprocess.run)
+    return giro
 
 
 def dal_comando(argv: list[str] | None, registro: Path, fermo: str | None, fai: Callable[[Path, int | None], Giro], uso: str | None) -> int:
