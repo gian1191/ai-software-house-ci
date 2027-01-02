@@ -57,6 +57,10 @@ NON_CHIAVI = re.compile(r"data:(?:image|font|audio|video)/[a-z0-9.+-]{1,40};base
                         r"|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}|%[0-9A-F]{2}|(?i:0123456789abcdef)(?![0-9A-Za-z])")
 NOMI_CON_NUMERI = re.compile(r"(?i)base64|utf(?:8|16)|sha(?:1|256|512)|oauth[12]|md5|n8n|i18n|ipv[46]|h264|mp[34]|iso8601|u?int(?:8|16|32|64)|float(?:32|64)")
 SENZA_VOCALI = re.compile(r"[bcdfghjklmnpqrstvwxz]{6}")
+# Coppie di lettere che nelle parole vere quasi non ci sono: due in una parola sola dicono che è scritta a caso
+COPPIE_RARE = re.compile(r"(?i)q(?!u)|[jvwxz](?=[bcdfghjkmnpqtvwxz])|[bcdfgkpt](?=[jqvxz])")
+QUASI_MUTA = re.compile(r"(?i)[bcdfghjklmnpqrstvwxz]{4}|^[^aeiouy]+$")
+ALFABETO = "abcdefghijklmnop"
 PAROLA = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
 INDIRIZZO_DI_POSTA = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # La password dentro un indirizzo (`tipo://utente:…@posto`) o fra le sue opzioni (`password=…`)
@@ -164,14 +168,25 @@ def _voci(nodo) -> Iterator[tuple[str, str, bool]]:
                 yield from _voci(figlio)
 
 
+def _nome_di_parole(pezzo: str, parole: list[str]) -> bool:
+    """Vero per un nome fatto di tante parole corte che si leggono (`isUserReelFeedURL`), con al massimo una sigla."""
+    sigle = [parola for parola in parole if parola.isupper()]
+    return (pezzo.isalpha() and len(sigle) <= 1 and all(2 <= len(parola) <= 12 for parola in parole)
+            and not any(QUASI_MUTA.search(parola) for parola in parole if parola not in sigle))
+
+
 def _a_caso(pezzo: str) -> bool:
     """Vero se le lettere e i numeri si alternano come in una chiave, e non come in un nome (`item1Name`, `base64Data`)."""
     parole = PAROLA.findall(NOMI_CON_NUMERI.sub("x", pezzo))
     lungo, misto = sum(map(len, parole)), re.search(r"[a-zA-Z]", pezzo) and re.search(r"\d", pezzo)
     if not misto:
+        if _nome_di_parole(pezzo, parole):
+            return False
+        if len(parole) == 1 and lungo >= 16 and len(COPPIE_RARE.findall(pezzo)) >= 2 and ALFABETO not in pezzo.lower():
+            return True
         return lungo >= 10 and (lungo < (2.5 if lungo < 16 else 3.5) * len(parole) or (lungo >= 16 and bool(SENZA_VOCALI.search(pezzo))))
     salti = sum(parola.isdigit() != dopo.isdigit() for parola, dopo in pairwise(parole))
-    return salti >= 4 or (lungo >= MINIMO and lungo < (2 if lungo < 10 else 3) * len(parole))
+    return salti >= 4 or (lungo >= MINIMO and len(parole) > (3 if lungo < 10 else lungo / 3))
 
 
 def _sembra_una_chiave(pezzo: str, virgolette: int) -> bool:
