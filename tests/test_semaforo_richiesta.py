@@ -226,6 +226,22 @@ class Controllo(unittest.TestCase):
 class DalTesto(unittest.TestCase):
     """Quello che il nome del file non dice: la prova di regola nuova o tolta, e le righe del foglio dei permessi."""
 
+    def setUp(self):
+        """Un progetto piccolo con il git vero: la prova di unione gira anche in una copia senza `.git`."""
+        temporanea = tempfile.TemporaryDirectory()
+        self.addCleanup(temporanea.cleanup)
+        radice = Path(temporanea.name)
+        for nome in ("tools/hooks/main_protetto.py", "tools/workspace.py", "tools/x.py", ".claude/settings.json", ".github/workflows/ci.yml"):
+            (radice / nome).parent.mkdir(parents=True, exist_ok=True)
+            (radice / nome).touch()
+        for comando in (["init", "-q"], ["add", "-A"]):
+            subprocess.run(["git", "-C", str(radice), *comando], check=True, capture_output=True)
+        finta = mock.patch.object(s, "RADICE", radice)
+        finta.start()
+        self.addCleanup(finta.stop)
+        s._file_protetti.cache_clear()
+        self.addCleanup(s._file_protetti.cache_clear)
+
     def test_foglio_dei_permessi(self):
         casi = [
             ("@@ -1 +1,3 @@\n vecchia\n+# nota\n+\n+tools/x.py", s.GIALLO),
@@ -247,8 +263,6 @@ class DalTesto(unittest.TestCase):
                 self.assertFalse(s._permessi_normali(f"@@ -1 +1,2 @@\n vecchia\n+{voce}"))
 
     def test_se_git_non_risponde_non_si_dice_un_colore(self):
-        s._file_protetti.cache_clear()
-        self.addCleanup(s._file_protetti.cache_clear)
         rotto = subprocess.CompletedProcess([], 128, "", "rotto")
         with mock.patch.object(s.workspace, "lancia_git", return_value=rotto), self.assertRaises(s.Fermo):
             s._permessi_normali("@@ -1 +1,2 @@\n vecchia\n+tools/x.py")
