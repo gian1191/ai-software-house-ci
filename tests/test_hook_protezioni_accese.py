@@ -5,11 +5,11 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.rapporto_tempi import controlla_il_tempo
 from tools.hooks import protezioni_accese as p
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -123,12 +123,10 @@ class ComandiScrittiInCodiceTest(unittest.TestCase):
         self.assertEqual("".join(p._un_giro(parola)[0] + "|" for parola in parole), vero)
 
     def test_un_comando_lunghissimo_si_legge_in_fretta(self):
-        # molto sotto gli 8 secondi dopo i quali il guardiano ferma tutto nel dubbio
-        for testo in ("\\" * 50000, "eval " * 3000, "$'" * 20000, "a 'b c' " * 5000):
-            with self.subTest(testo=testo[:8]):
-                inizio = time.process_time()
-                p.decidi_comando(testo)
-                self.assertLess(time.process_time() - inizio, 4)
+        # se il tempo esplode il guardiano arriva agli 8 secondi e ferma tutto nel dubbio
+        for pezzo, misure in (("\\", (5000, 50000)), ("eval ", (300, 3000)), ("$'", (2000, 20000)), ("a 'b c' ", (500, 5000))):
+            with self.subTest(pezzo=pezzo):
+                controlla_il_tempo(self, p.decidi_comando, lambda n, pezzo=pezzo: pezzo * n, misure)
 
 
 class FuoriDalRecintoTest(unittest.TestCase):

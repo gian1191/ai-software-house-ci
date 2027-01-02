@@ -34,11 +34,12 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 PROGETTO = "gian1191/ai-software-house"
 PORTIERE, CONTROLLORE, POSTA = "_portiere", "_controllore", "_postaportiere"
 NUMERI = range(360, 400)  # quelli che macOS lascia ai programmi; si prendono i primi liberi
+DATI_DI_TUTTI = "var/lib"  # dell'amministratore: le due cartelle dei dati stanno qui
 CASA_PROGRAMMI, DATI, DATI_CONTROLLORE = "opt/portiere", "var/lib/portiere-progetto", "var/lib/portiere-controllore"
 REGISTRI, SERVIZI, ROTAZIONE = "var/log/portiere-progetto", "Library/LaunchDaemons", "etc/newsyslog.d/portiere-progetto.conf"
 APPLE = "Library/Developer/CommandLineTools/usr/bin"  # il git di Apple: lo cambia solo l'amministratore
@@ -246,14 +247,36 @@ def _cartelle(mac: Mac, numeri: Dict[str, int]) -> None:
         mac.chown(foglio, numeri[chi], 0)
 
 
+@contextlib.contextmanager
+def _aperta(mac: Mac, cartella: Path) -> Iterator[int]:
+    """La cartella aperta, un pezzo per volta, senza mai passare da un collegamento.
+
+    `var/lib` è dell'amministratore; da lì in giù le cartelle sono dei due utenti, e uno rubato potrebbe scambiarle."""
+    sopra = mac.radice / DATI_DI_TUTTI
+    numero = os.open(sopra, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for pezzo in cartella.relative_to(sopra).parts:
+            try:
+                dentro = os.open(pezzo, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=numero)
+            except OSError:
+                raise Fermo(f"{cartella} non è una cartella vera: non ci scrivo") from None
+            os.close(numero)
+            numero = dentro
+        yield numero
+    finally:
+        os.close(numero)
+
+
 def _scrivi_chiuso(mac: Mac, file: Path, testo: str, numero: int) -> None:
     """Un foglio che legge solo il suo utente. Nasce già chiuso, e quello di prima resta finché il nuovo non è intero."""
-    nuovo = file.with_name(f".{file.name}.nuovo")
-    nuovo.unlink(missing_ok=True)
-    with os.fdopen(os.open(nuovo, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as foglio:
-        foglio.write(testo)
-        mac.chown(foglio.fileno(), numero, numero)  # il foglio aperto, non il nome: la cartella è di un altro utente
-    nuovo.replace(file)
+    nuovo = f".{file.name}.nuovo"
+    with _aperta(mac, file.parent) as qui:  # da qui in poi vale questa cartella, anche se qualcuno ne cambia il nome
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(nuovo, dir_fd=qui)
+        with os.fdopen(os.open(nuovo, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=qui), "w", encoding="utf-8") as foglio:
+            foglio.write(testo)
+            mac.chown(foglio.fileno(), numero, numero)  # il foglio aperto, non il nome: la cartella è di un altro utente
+        os.replace(nuovo, file.name, src_dir_fd=qui, dst_dir_fd=qui)
 
 
 def elenchi() -> str:
