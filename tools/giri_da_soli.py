@@ -12,7 +12,8 @@ allarme, soli rami casa/…) e qui non se ne scavalca nessuna. A ogni giro:
 3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo. Un attimo prima, se il ramo è
    indietro e non ci sono scontri, lo porta alla pari con sviluppo (tools/rami_alla_pari.py, O31);
 4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
-Prima di tutto tiene aggiornato, su ogni richiesta aperta, il foglio dei fatti per il controllore (tools/foglio_fatti.py, O28).
+Prima di tutto tiene aggiornato, su ogni richiesta aperta, il foglio dei fatti per il controllore (tools/foglio_fatti.py, O28)
+e il colore in cima alla descrizione (tools/semaforo_richiesta.py, O14b).
 Non parte e non scrive l'esito: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
 se il lavoro cambia .github/workflows; se la richiesta ha l'etichetta `giro-mac` (la fa il Mac, tools/giri_del_mac.py); se
 su quel ramo sta già girando un giro. Con il main della copia indietro si parte lo stesso: ci pensa `giri_da_oracle` (O23).
@@ -507,9 +508,10 @@ def prove_qui(giro: Giro, solo: int | None = None) -> None:
 # --- riga di comando ----------------------------------------------------------------------------------------------
 
 def un_giro(giro: Giro, solo: int | None = None) -> None:
-    from tools import foglio_fatti  # qui dentro: quel modulo usa questo
+    from tools import foglio_fatti, semaforo_richiesta  # qui dentro: quei moduli usano questo
     richieste = aperte(giro.esegui, solo)
     foglio_fatti.aggiorna(giro, richieste)  # solo qui e non sul Mac: un foglio solo per richiesta (O28)
+    semaforo_richiesta.aggiorna(giro, richieste)  # il colore in cima alla richiesta, anche senza «pronta» (O14b)
     passi(giro, richieste, solo)
 
 

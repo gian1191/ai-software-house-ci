@@ -378,7 +378,29 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
 - **L'app dei codici** deve capire il calcolo «SHA-256». La tua lo capisce: provato con te il 1 gennaio. Altre app possono dare
   codici sbagliati. Se un giorno la cambi, lo scopri subito: l'app nuova vale solo dopo un primo codice giusto.
 - **Il tuo sì, a che punto è:** il 1 gennaio è pronto il programma, provato con Telegram e GitHub finti. Non è ancora acceso.
-  Mancano il QR per la tua app, i codici di riserva e le prove vere con te.
+  C'è anche la riga che lo accende, con il QR e i codici di riserva. Mancano la prova vera con te, il cambio dell'app e il
+  collegamento con il portiere: finché non c'è, in `main` si entra come oggi.
+- **Accendere il bot dei sì** (una volta sola, solo quando questa pagina è in `main`). Le chiavi si incollano nel Terminale, mai in chat:
+  1. **Il bot nuovo.** In Telegram apri `@BotFather`, scrivi `/newbot`, scegli un nome. Ti dà la chiave del bot.
+  2. **La chiave di GitHub, che può solo leggere.** Apri [questa pagina](https://github.com/settings/personal-access-tokens/new?name=si-per-main&expires_in=366&contents=read).
+     Alla voce «Repository access» scegli «Only select repositories» e poi solo `ai-software-house`. Dura un anno.
+  3. **La chiave di Cloudflare.** Apri [questa pagina](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=*&zoneId=all&name=si-per-main),
+     guarda che ci siano solo «Workers Scripts: Edit» e «Account Settings: Read», e creala. Alla fine la togli: serve solo per accendere.
+  4. **La riga nel Terminale del Mac:**
+     `d=$(mktemp -d) && git clone -q --depth 1 -b main https://github.com/gian1191/ai-software-house.git "$d/casa" && ~/Ai-Software-House/.venv/bin/python -I "$d/casa/tools/portiere_si_installa.py"`
+  5. La riga ti guida: scrivi un numero al bot, inquadri il QR, salvi i codici di riserva (una copia su carta), e fai la prova con un
+     codice sbagliato e uno giusto. In `main` non entra niente.
+- **Il telefono:** chiudi l'app dei codici con il volto o il dito, perché Telegram e i codici stanno sullo stesso telefono.
+- **Se perdi il telefono, o pensi che qualcuno abbia il bot:** apri Telegram sul computer con il tuo account, cerca `@BotFather`, scrivi `/revoke` e scegli il bot:
+  la sua chiave vecchia non vale più. Poi rilancia la riga qui sopra: rifà tutto, e l'app e i codici di prima non valgono più.
+- **Su Oracle** il programma che accende funziona uguale, ma non va usato lì: le chiavi dei sì devono stare lontane da Oracle.
+- **Il diario dei sì:** il portiere scrive che cosa è entrato e chi ha detto sì. Ogni riga è legata a quella prima, come gli anelli di
+  una catena. Se qualcuno cambia o toglie una riga si vede, e il comando dice quale. Se il diario è rotto non entra più niente.
+- **Il rimedio da solo:** se in `main` c'è una versione senza il tuo sì, un programma rimette l'ultima che hai approvato e ti avvisa.
+  Lo fa **una volta sola**. Se succede ancora non rimette niente: ti avvisa e spegne tutto. I lavori restano salvati.
+  Solo tu puoi azzerare il conto e riaccendere. Se non è sicuro, non tocca niente e ti chiede.
+- **Il diario e il rimedio, a che punto sono:** il 1 gennaio i programmi sono pronti e provati con un progetto finto. Sono **spenti**.
+  Prima si accendono solo gli avvisi. Il rimedio vero lo accendi tu, dopo una prova fatta insieme.
 - **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
   non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
   controlli restano.

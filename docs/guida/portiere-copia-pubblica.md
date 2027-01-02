@@ -178,6 +178,10 @@ con `fatti: …`. Dice quali file protetti cambiano, se cambiano i controlli di 
 andato il giro. Non dà mai un giudizio. Se un fatto cambia, corregge lo stesso commento. Per un lavoro riservato dice solo
 quanti sono i file protetti, senza nomi.
 
+Poi mette il **semaforo** in cima alla richiesta: 🟢 verde, 🟡 giallo o 🔴 rosso, con il perché. Il colore dipende dai file
+cambiati. Sotto c'è l'elenco dei controlli: ✅ solo se un controllo vero lo ha detto, se no ❌. Se qualcuno cambia a mano il
+colore o una ✅, il programmino lo scrive in un commento e rimette tutto a posto. Il colore aiuta a capire: non decide se unire.
+
 Le frasi `verde della copia pubblica: sì` e `Sonar: 0 segnalazioni nuove` ci sono solo se sono vere. Se non è sicuro
 scrive «non so», mai «verde».
 
