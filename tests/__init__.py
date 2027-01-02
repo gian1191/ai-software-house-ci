@@ -24,3 +24,14 @@ def _senza_portachiavi_vero() -> None:
 
 
 _senza_portachiavi_vero()
+
+
+def _senza_pulizie_di_git() -> None:
+    """S39: i depositi creati dalle prove nascono con le pulizie di git spente."""
+    import os
+
+    from tests.senza_pulizie_di_git import FOGLIO
+    os.environ.update(FOGLIO)
+
+
+_senza_pulizie_di_git()

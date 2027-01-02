@@ -303,6 +303,8 @@ class NienteParteTest(ConUnProgrammaDentro):
     def test_git_non_fa_partire_le_sue_pulizie_dentro_il_salvataggio(self):
         globale = self.dir / "gitconfig"
         globale.write_text("[gc]\n\tauto = 1\n\tautoDetach = false\n[maintenance]\n\tautoDetach = false\n", encoding="utf-8")
+        for nome, valore in (("maintenance.auto", "true"), ("maintenance.strategy", "gc")):  # qui le pulizie servono (S39 le spegne)
+            self.voce(nome, valore)
         cartella = self.progetto / ".git/objects/17"
         cartella.mkdir(exist_ok=True)
         for numero in range(3):  # git conta i file di questa cartella per decidere se c'è da pulire

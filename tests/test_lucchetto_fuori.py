@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.nel_recinto import serve_fuori_dal_recinto
+from tests.senza_pulizie_di_git import FOGLIO
 
 RADICE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RADICE / "tools" / "hooks"))
@@ -40,7 +41,7 @@ class Progetto(unittest.TestCase):
         (self.base / "casa").mkdir()
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CLAUDE"))},
                     "HOME": str(self.base / "casa"), "XDG_CONFIG_HOME": str(self.base / "casa" / ".config"),
-                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", **FOGLIO}
         for nome, valore in (("AUTHOR", "t"), ("COMMITTER", "t")):
             self.env |= {f"GIT_{nome}_NAME": valore, f"GIT_{nome}_EMAIL": "t@t"}
         self.remoto, self.qui = self.base / "remoto.git", self.base / "qui"

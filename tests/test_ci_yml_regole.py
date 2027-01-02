@@ -12,6 +12,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from tests.senza_pulizie_di_git import FOGLIO
+
 RADICE = Path(__file__).resolve().parent.parent
 CI = RADICE / ".github" / "workflows" / "ci.yml"
 
@@ -95,7 +97,7 @@ class PassiEseguiti(Base):
         self.repo = self.fuori / "repo"
         (self.repo / "tools").mkdir(parents=True)
         self.ambiente = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "RUNNER_TEMP": str(self.fuori),
+                         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO, "RUNNER_TEMP": str(self.fuori),
                          "PYTHONPATH": str(RADICE), "GITHUB_ENV": str(self.fuori / "env")}
         self.git("init", "-q", "-b", "sviluppo")
 

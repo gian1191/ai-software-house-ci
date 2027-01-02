@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.senza_pulizie_di_git import FOGLIO
+
 RADICE = Path(__file__).resolve().parents[1]
 
 
@@ -24,7 +26,7 @@ class Lucchetto(unittest.TestCase):
         casa.mkdir()
         tolte = {k for k in os.environ if k.startswith("GIT_")}
         self.env = {**{k: v for k, v in os.environ.items() if k not in tolte}, "HOME": str(casa),
-                    "XDG_CONFIG_HOME": str(casa / ".config"), "GIT_CONFIG_NOSYSTEM": "1"}
+                    "XDG_CONFIG_HOME": str(casa / ".config"), "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO}
         self.remoto, self.qui = base / "remoto.git", base / "qui"
         self.git(base, "init", "-q", "--bare", "-b", "main", str(self.remoto))
         self.git(base, "init", "-q", "-b", "main", str(self.qui))
