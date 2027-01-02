@@ -1397,3 +1397,11 @@ docs/architettura/03-moduli-tools.md
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/portiere-copia-pubblica.md
 docs/GUIDA_SEMPLICE.md
+# 2/1/2027 · sessione L509, ordine O32 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/pulizia_copie_finite.py
+tools/pulizia_rami_fermi.py
+tools/pulizia_tutta.py
+tools/giri_da_soli.py
+docs/architettura/pulizia-un-solo-job.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/rami-su-github-da-soli.md
