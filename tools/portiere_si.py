@@ -1,4 +1,4 @@
-"""Il sì di Titolare per `main`: un tocco su Telegram e un codice a 6 cifre (ordine O41, prima parte).
+"""Il sì di Titolare per `main`: un tocco su Telegram e un codice a 6 cifre (ordine O41, prima e seconda parte).
 
 Perché: in `main` entra solo quello che ha approvato lui, e nessuno può fingersi lui. Questo programma gira su Cloudflare, lontano
 dalla macchina Oracle e dal Mac. Non porta niente in `main`: dà solo un sì firmato, e chi porta il lavoro lo controlla.
@@ -7,6 +7,9 @@ dalla macchina Oracle e dal Mac. Non porta niente in `main`: dà solo un sì fir
 2. Il bot dei sì scrive a Titolare che cosa entra, con un numero corto: deve essere uguale a quello che il portiere scrive su GitHub.
 3. Titolare tocca il tasto, poi scrive il codice della sua app: due chiavi diverse. Il codice vale una volta sola.
 4. Il programma firma il sì per quella versione, sopra quel `main`, per pochi minuti. Il portiere lo ritira rifacendo `/apri`.
+
+La prima volta l'app dei codici si collega con `/app`: la chiede solo il programma che installa, tools/portiere_si_installa.py,
+e il QR si vede una volta sola sul computer di Titolare. L'app vale dopo il primo codice giusto scritto al bot.
 
 Ogni dubbio è un no. Senza sì si ferma solo `main`: nessuno entra «perché non ha risposto».
 Qui dentro si usa solo Python senza librerie, perché Cloudflare carica questo file da solo. Solo `controlla`, che gira nella casa,
@@ -40,6 +43,8 @@ VALE = 1800  # secondi in cui il portiere può usare il sì
 OROLOGIO = 120  # secondi di differenza fra due orologi
 ERRORI = 5
 GIORNO = 86400
+PER_IL_QR = 300  # secondi per inquadrare il QR e scrivere il primo codice
+RISERVA = 10  # codici di riserva, usa e getta
 GRANDE = 64_000  # byte di una domanda che arriva da fuori
 RIGHE = 20  # lavori scritti nel messaggio
 PAGINE = 10  # da 100 salvataggi: più indietro di così non si cerca
@@ -51,7 +56,7 @@ PROTETTI = re.compile(
     r"[^/]+(?<!\.md)|(.*/)?(\.git|__init__\.[^/]*)(/.*)?|(.*/)?\.git(attributes|modules)|.*\.(so|pyc|plist\.esempio)"
     r"|(\.github|\.claude|skills|agenti|tools/hooks|tools/git-hooks|templates/progetto_nuovo)/.*"
     r"|tools/[^/]*\.sh|tools/(portiere|promozione|revision|revisore|sonar|test_mirati)[^/]*"
-    r"|tests/(test_office_ux_nonperdita|test_portiere_progetto|test_portiere_si)\.py|tests/prove_di_regola_tolte\.txt"
+    r"|tests/(test_office_ux_nonperdita|test_portiere_progetto|test_portiere_si[^/]*)\.py|tests/prove_di_regola_tolte\.txt"
     r"|tools/(" + "|".join("""
     allinea_copia ambiente_pulito avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola
     controlli_pubblici controllo_utf8 copertura_js copertura_prove copertura_righe_nuove copertura_shell copia_accesa
@@ -235,8 +240,9 @@ class Chiavi:
     bot: str = field(repr=False)
     parola_telegram: str = field(repr=False)
     parola_portiere: str = field(repr=False)
+    parola_mac: str = field(repr=False)
     padrone: str = field(repr=False)
-    codici: str = field(repr=False)
+    codici: str = field(repr=False)  # la radice: il segreto dell'app e le impronte di riserva nascono da qui, e nella memoria non c'è
     github: str = field(repr=False)
     firma: str = field(repr=False)
 
@@ -267,6 +273,62 @@ class Sportello:
     chiedi: Chiedi
     firma: Callable[[str, bytes], Awaitable[bytes]]
     ora: Callable[[], float] = time.time
+
+    def __post_init__(self) -> None:
+        """Con una radice nuova (il bot rifatto da capo) tutto quello che era ricordato non vale più."""
+        radice = self._impronta("radice")
+        if self.stato.get("radice") != radice:
+            self.stato.clear()
+            self.stato["radice"] = radice
+
+    # --- l'app dei codici ---
+
+    def _impronta(self, cosa: str) -> str:
+        return hmac.new(self.chiavi.codici.encode(), cosa.encode(), hashlib.sha256).hexdigest()
+
+    def _segreto(self, app: dict[str, Any]) -> str:
+        """Il segreto di quell'app (32 byte). Si rifà ogni volta: nella memoria resta solo `sale`, che da solo non serve a niente."""
+        return base64.b32encode(bytes.fromhex(self._impronta(f"app {app['sale']}"))).decode().rstrip("=")
+
+    def _in_prova(self) -> dict[str, Any] | None:
+        """L'app che aspetta il suo primo codice, se c'è ancora tempo."""
+        nuova = self.stato.get("nuova")
+        return nuova if nuova and self.ora() < nuova["scade"] else None
+
+    def app(self, cosa: Any) -> dict[str, Any]:
+        """La prima accensione. «qr» dà il segreto e i codici di riserva, una volta sola; il resto dice solo a che punto siamo."""
+        if self.stato.get("app"):
+            return {"stato": "accesa"}
+        if self._in_prova():
+            return {"stato": "aspetta"}
+        if cosa != "qr":
+            return {"stato": "spenta"}
+        riserva = ["R-" + "-".join(pezzo[posto:posto + 4] for posto in range(0, 16, 4))
+                   for pezzo in (base64.b32encode(secrets.token_bytes(10)).decode() for _ in range(RISERVA))]
+        nuova = {"sale": secrets.token_hex(16), "riserva": [self._impronta(f"riserva {uno}") for uno in riserva],
+                 "scade": self.ora() + PER_IL_QR, "errori": 0}
+        self.stato["nuova"] = nuova
+        self.salva(self.stato)
+        return {"stato": "qr", "segreto": self._segreto(nuova), "riserva": riserva}
+
+    def _primo_codice(self, scritto: str) -> str:
+        nuova = self._in_prova()
+        if not nuova:
+            return "L'app dei codici non è ancora collegata. Rilancia la riga sul Mac: compare il QR da inquadrare."
+        if not CODICE.fullmatch(scritto):
+            return "Mi servono solo le 6 cifre che vedi nella tua app."
+        passo = passo_giusto(self._segreto(nuova), scritto, self.ora(), 0)
+        if passo is None:
+            nuova["errori"] += 1
+            restano = ERRORI - nuova["errori"]
+            if restano <= 0:
+                self.stato["nuova"] = None
+            self.salva(self.stato)
+            return (f"Codice sbagliato. L'app non è ancora collegata. Puoi provare ancora {restano} volte." if restano > 0 else
+                    "Troppi codici sbagliati: questo QR non vale più. Rilancia la riga sul Mac per averne uno nuovo.")
+        self.stato |= {"app": {"sale": nuova["sale"], "riserva": nuova["riserva"]}, "nuova": None, "usato": passo, "errori": 0}
+        self.salva(self.stato)
+        return "Codice giusto: l'app dei codici è collegata. Adesso salva i codici di riserva che vedi sul computer."
 
     # --- Telegram ---
 
@@ -300,6 +362,8 @@ class Sportello:
         """La domanda del portiere, che la rifà quando vuole: «si» con la firma, oppure «aspetta» con il numero da scrivere su GitHub."""
         if not isinstance(punta, str) or not COMMIT.fullmatch(punta):
             raise NonSo("manca la versione")
+        if not self.stato.get("app"):
+            raise NonSo("l'app dei codici non è ancora collegata")
         github = GitHub(self.chiedi, self.chiavi.github)
         base = (await github.punte())[0]
         richiesta = self.stato.get("richiesta")
@@ -388,6 +452,8 @@ class Sportello:
         return f"Richiesta {richiesta['numero']}. Scrivi qui il codice a 6 cifre della tua app. Hai 5 minuti."
 
     async def _codice(self, scritto: str) -> str:
+        if not self.stato.get("app"):
+            return self._primo_codice(scritto)
         richiesta = self.stato.get("richiesta")
         if self._fermo():
             return "Troppi codici sbagliati: per un giorno non accetto sì. main resta com'è."
@@ -400,7 +466,7 @@ class Sportello:
         if not CODICE.fullmatch(scritto):
             return "Mi servono solo le 6 cifre che vedi nella tua app."
         # Da qui al ricordo non si aspetta nessuno: due messaggi insieme non possono usare lo stesso codice.
-        passo = passo_giusto(self.chiavi.codici, scritto, self.ora(), self.stato.get("usato", 0))
+        passo = passo_giusto(self._segreto(self.stato["app"]), scritto, self.ora(), self.stato.get("usato", 0))
         if passo is None:
             return self._sbagliato(richiesta)
         self.stato |= {"usato": passo, "errori": 0}
@@ -432,9 +498,10 @@ class Sportello:
     # --- la porta ---
 
     async def porta(self, metodo: str, strada: str, testate: Callable[[str], str | None], corpo: str) -> tuple[int, dict[str, Any]]:
-        """Due sole strade, ognuna con la sua parola segreta. A chi non la sa si risponde sempre uguale."""
+        """Tre sole strade, ognuna con la sua parola segreta. A chi non la sa si risponde sempre uguale."""
         parole = {"/telegram": ("X-Telegram-Bot-Api-Secret-Token", self.chiavi.parola_telegram),
-                  "/apri": ("Authorization", f"Bearer {self.chiavi.parola_portiere}")}
+                  "/apri": ("Authorization", f"Bearer {self.chiavi.parola_portiere}"),
+                  "/app": ("Authorization", f"Bearer {self.chiavi.parola_mac}")}
         testata, attesa = parole.get(strada, ("", ""))
         detta = (testate(testata) or "") if testata else ""
         if metodo != "POST" or not testata or not hmac.compare_digest(detta.encode(), attesa.encode()):
@@ -448,6 +515,8 @@ class Sportello:
         if strada == "/telegram":
             await self.telegram(dati)
             return 200, {}
+        if strada == "/app":
+            return 200, self.app(dati.get("cosa"))
         try:
             return 200, await self.apri(dati.get("punta", ""))
         except NonSo as perche:
