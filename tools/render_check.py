@@ -3,12 +3,14 @@
 Usa il Chrome installato sul Mac. Se non c'è, o se Playwright manca, non controlla niente (lista vuota).
 
 Il «clicca a caso» (O16) tocca i comandi di una pagina e scrive cose assurde nei campi:
-    python -m tools.render_check clic <pagina.html> [--seme 1]
+    python -m tools.render_check clic <pagina.html> [--seme 1] [--radice <cartella del sito, se la pagina sta più in basso>]
     python -m tools.render_check clic --ufficio          (ufficio con dati finti, anche la pagina /git)
 La pagina si apre da un piccolo server usa e getta (solo 127.0.0.1, porta a caso), così funzionano anche
 le pagine fatte di più file. Il server dà solo i file della cartella della pagina, mai quelli nascosti.
 Gira anche con il browser di Playwright (Linux); CLIC_CHROME indica un altro programma Chrome.
 Esce con 0 (verde), 1 (rosso) o 3 (non provato).
+Sull'ufficio parte da solo (O16b): lo lancia la macchina Oracle (tools/giri_da_soli.py) per le richieste che toccano una
+pagina, dopo il giro verde. La copia pubblica non ha il browser: lì non si prova e non si scrive «verde».
 """
 import argparse
 import contextlib
@@ -212,9 +214,11 @@ def _measure(tab) -> list[dict]:
 
 def browser_vero() -> str | None:
     """Il programma del browser che si userebbe: CLIC_CHROME, il Chrome del Mac, quello di Playwright. None = nessuno."""
-    scelto = os.getenv("CLIC_CHROME") or (CHROME if Path(CHROME).exists() else "")
-    if scelto:
-        return scelto
+    return os.getenv("CLIC_CHROME") or (CHROME if Path(CHROME).exists() else "") or _di_playwright()
+
+
+def _di_playwright() -> str | None:
+    """Il Chromium scaricato da Playwright, se c'è davvero sul disco."""
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
@@ -222,6 +226,12 @@ def browser_vero() -> str | None:
     except Exception:  # noqa: BLE001 - Playwright assente o rotto: non c'è un browser
         return None
     return suo if Path(suo).exists() else None
+
+
+def cartella_dei_browser() -> Path | None:
+    """La cartella dove Playwright tiene i suoi browser, e nient'altro: è quella che si fa vedere dentro il recinto."""
+    suo = _di_playwright()
+    return Path(suo).parents[2] if suo else None  # <cartella>/chromium-1234/chrome-linux/chrome
 
 
 def _del_mac() -> bool:
@@ -492,23 +502,63 @@ ELENCO_SCRIPT = """() => [...document.querySelectorAll('__COMANDI__')].map((e, p
 }).filter(Boolean)""".replace("__COMANDI__", COMANDI)
 
 NASCOSTA = "la pagina è tutta nascosta"
+BIANCA = "la pagina è bianca"
 PAGINA_CRUSCOTTO = "/git"  # la seconda pagina dell'ufficio
 
 # pagina bianca o tutta nascosta, oppure testo tagliato dal bordo destro (non conta quello dentro un riquadro che scorre)
 GUASTI_SCRIPT = """() => {
   const out = [], w = document.documentElement.clientWidth, body = document.body;
-  if (!body || (!body.innerText.trim() && !body.querySelector('img,canvas,svg,video,input,button'))) return ['la pagina è bianca'];
-  const inVista = (e, r) => r.width > 1 && r.height > 1 && e.checkVisibility({opacityProperty: true, visibilityProperty: true});
-  const testoInVista = () => {
-    const nodi = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  if (!body || (!body.innerText.trim() && !body.querySelector('img,canvas,svg,video,input,button'))) return ['__BIANCA__'];
+  const stile = e => getComputedStyle(e);
+  // `display: contents` non ha un riquadro suo: vale quello di chi lo contiene
+  const conRiquadro = e => { while (e !== body && stile(e).display === 'contents') e = e.parentElement; return e; };
+  const visibile = e => stile(e).visibility === 'visible' && conRiquadro(e).checkVisibility({opacityProperty: true});
+  // dentro un contenitore schiacciato a zero che taglia il resto (chi è «absolute» esce dai contenitori non posizionati)
+  const schiacciato = e => {
+    let posto = 'static';
+    for (let n = conRiquadro(e); n && n !== body; n = n.parentElement) {
+      const s = stile(n), r = n.getBoundingClientRect();
+      const conta = posto === 'static' || (posto === 'absolute' && s.position !== 'static');
+      if (conta && s.display !== 'contents' && s.display !== 'inline'
+          && ((s.overflowY !== 'visible' && r.height <= 1) || (s.overflowX !== 'visible' && r.width <= 1))) return true;
+      if (conta) posto = s.position === 'fixed' || s.position === 'absolute' ? s.position : 'static';
+      if (posto === 'fixed') return false;
+    }
+    return false;
+  };
+  // in un punto dove nemmeno scorrendo si arriva
+  const pagina = document.scrollingElement || document.documentElement;
+  const fermo = [document.documentElement, body].some(e => /hidden|clip/.test(stile(e).overflowX));
+  const fuori = r => stile(body).direction !== 'rtl' && (r.right + scrollX <= 0 || r.bottom + scrollY <= 0
+    || r.left + scrollX >= (fermo ? w : Math.max(w, pagina.scrollWidth)) || r.top + scrollY >= Math.max(innerHeight, pagina.scrollHeight));
+  const inVista = (e, r) => r.width > 1 && r.height > 1 && visibile(e) && !fuori(r) && !schiacciato(e);
+  const testoInVista = (dove = body) => {
+    const nodi = document.createTreeWalker(dove, NodeFilter.SHOW_TEXT);
     for (let t = nodi.nextNode(); t; t = nodi.nextNode()) {
       const pezzo = document.createRange(); pezzo.selectNodeContents(t);
       if (t.textContent.trim() && inVista(t.parentElement, pezzo.getBoundingClientRect())) return true;
     }
     return false;
   };
-  if (![...body.querySelectorAll('img,canvas,svg,video,iframe,input,button,select,textarea')]
-      .some(e => inVista(e, e.getBoundingClientRect())) && !testoInVista()) return ['__NASCOSTA__'];
+  const COSE = 'img,canvas,svg,video,iframe,input,button,select,textarea';
+  const qualcosa = dove => [...dove.querySelectorAll(COSE)].some(e => inVista(e, e.getBoundingClientRect())) || testoInVista(dove);
+  // un velo: un elemento solo, pieno di colore e vuoto, davanti a tutto lo schermo
+  const velo = () => {
+    const punti = [.02, .25, .5, .75, .98].flatMap(x => [.02, .25, .5, .75, .98].map(y => [x * w, y * innerHeight]));
+    const davanti = new Set(punti.map(([x, y]) => document.elementFromPoint(x, y)));
+    const e = [...davanti][0];
+    if (davanti.size !== 1 || !e || e === body || e === document.documentElement || e.matches(COSE)) return false;
+    const s = stile(e), colore = s.backgroundColor.match(/[\\d.]+/g) || [];
+    if (!/fixed|absolute/.test(s.position) || s.backgroundImage !== 'none' || (colore.length > 3 && Number(colore[3]) < .99)) return false;
+    for (let n = e; n && n !== body; n = n.parentElement) if (Number(stile(n).opacity) < .99) return false;
+    if (qualcosa(e)) return false;
+    // qualcosa di vero sta davanti al colore, in un punto che la griglia non ha guardato: è uno sfondo, non un velo
+    return ![...body.querySelectorAll('*')].some(n => { const r = n.getBoundingClientRect();
+      if (n === e || !(n.matches(COSE) || [...n.childNodes].some(t => t.nodeType === 3 && t.textContent.trim())) || !inVista(n, r)) return false;
+      const davanti = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return davanti && n.contains(davanti); });
+  };
+  if (!qualcosa(body) || velo()) return ['__NASCOSTA__'];
   if (document.documentElement.scrollWidth > w + 2) out.push('la pagina scorre di lato: qualcosa esce dallo schermo');
   const riparato = e => { for (let n = e; n && n !== body; n = n.parentElement) {
     if (/auto|scroll|hidden|clip/.test(getComputedStyle(n).overflowX) && n.getBoundingClientRect().right <= w + 2) return true; }
@@ -523,7 +573,34 @@ GUASTI_SCRIPT = """() => {
       out.push(`un testo esce dallo schermo: "${testo.slice(0, 40)}"`); break; }
   }
   return out;
-}""".replace("__NASCOSTA__", NASCOSTA)
+}""".replace("__NASCOSTA__", NASCOSTA).replace("__BIANCA__", BIANCA)
+
+# Si può fare adesso questo gesto? Falso se l'elemento è coperto o bloccato: così si passa oltre subito, senza aspettare
+# tutto ATTESA_GESTO. Se una dissolvenza sta finendo si aspetta la sua fine, che non dipende da quanto è veloce il computer.
+TOCCABILE_SCRIPT = """async ([posto, come, voce]) => {
+  const e = document.querySelectorAll('__COMANDI__')[posto];
+  if (!e || e.matches(':disabled') || e.closest('[aria-disabled="true"]')) return false;
+  if (come === 'scrivo') return !e.readOnly;
+  if (come === 'scelgo') return !!e.options[voce] && !e.options[voce].matches(':disabled');
+  const miei = [e.closest('button,a,[role=button],[role=link]') || e, ...(e.labels || [])];
+  const libero = () => {
+    for (const r of e.getClientRects()) {
+      const da = [Math.max(r.left, 0), Math.max(r.top, 0)], a = [Math.min(r.right, innerWidth), Math.min(r.bottom, innerHeight)];
+      if (a[0] - da[0] < 1 || a[1] - da[1] < 1) continue;
+      const davanti = document.elementFromPoint((da[0] + a[0]) / 2, (da[1] + a[1]) / 2);
+      return miei.some(m => m.contains(davanti));
+    }
+    return false;
+  };
+  const provo = () => libero() || ['center', 'end', 'start'].some(block => {
+    e.scrollIntoView({block, inline: 'nearest', behavior: 'instant'}); return libero(); });
+  if (provo()) return true;
+  const limite = performance.now() + __ATTESA__;
+  const inMoto = () => document.getAnimations().some(a => a.playState === 'running' && a.effect
+    && Number.isFinite(a.effect.getComputedTiming().endTime));
+  while (inMoto() && performance.now() < limite) await new Promise(requestAnimationFrame);
+  return provo();
+}"""
 
 NUMERI = ("-1", "0", "-999999999", "999999999999", "0.0000001", "1e308")
 TESTI = ("", "   ", "x" * 3000, "<img src=x onerror=alert(1)>", "'\";--{}[]%s\\", "😀🔥 مرحبا", "-1", "null")
@@ -531,8 +608,10 @@ SCRITTURA = ("text", "search", "textarea", "email", "password", "tel", "url", "n
 
 
 # millisecondi concessi a un gesto. Con pochi (500) un computer carico rispondeva tardi: il gesto, pur fatto,
-# risultava «non riuscito» e lo stesso seme dava storie diverse. Chi è coperto o bloccato aspetta fino in fondo.
+# risultava «non riuscito» e lo stesso seme dava storie diverse. Chi è coperto o bloccato si salta subito (TOCCABILE_SCRIPT).
 ATTESA_GESTO = 5000
+TOCCHI_A_VUOTO = 8  # se così tanti tocchi vanno tutti a vuoto, la pagina non si usa: mai un verde
+TOCCABILE_SCRIPT = TOCCABILE_SCRIPT.replace("__COMANDI__", COMANDI).replace("__ATTESA__", str(ATTESA_GESTO))
 
 
 # I timer della pagina (setTimeout, setInterval) non seguono l'orologio vero: avanzano solo fra un gesto e l'altro,
@@ -558,7 +637,8 @@ OROLOGIO_SCRIPT = """(() => {
       const [id, t] = primo;
       ora = t.quando;
       if (t.ogni) t.quando += t.ogni; else coda.delete(id);
-      try { if (typeof t.cosa === 'function') t.cosa(...t.argomenti); } catch (errore) { reportError(errore); }
+      // un timer scritto a parole si esegue come farebbe il browser
+      try { if (typeof t.cosa === 'function') t.cosa(...t.argomenti); else (0, eval)(String(t.cosa)); } catch (errore) { reportError(errore); }
     }
     ora = fine;
   };
@@ -638,7 +718,10 @@ class _Guardiano:
     def calma(self, pagina, millisecondi: int = PASSO_OROLOGIO) -> None:
         """Aspetta le risposte in arrivo, poi fa avanzare l'orologio della pagina e aspetta quelle nuove."""
         self._rete_ferma(pagina)
-        _chiedi(pagina, "ms => window.__avanza && window.__avanza(ms)", millisecondi)
+        for numero, cornice in enumerate(pagina.frames):  # la pagina e i suoi riquadri (iframe): ognuno ha i suoi timer
+            if numero and not cornice.url:
+                continue  # un riquadro «loading=lazy» non ancora caricato non risponde mai: non si aspetta
+            _chiedi(cornice, "ms => window.__avanza && window.__avanza(ms)", millisecondi)
         self._rete_ferma(pagina)
 
     def _rete_ferma(self, pagina) -> None:
@@ -695,7 +778,8 @@ class _Guardiano:
         for fine in ("requestfinished", "requestfailed"):
             pagina.on(fine, lambda richiesta: self.in_volo.discard(richiesta))
         contesto.route("**/*", self.rotta)
-        contesto.route_web_socket("**/*", lambda presa: presa.close())
+        # la presa resta aperta e muta, e fuori non arriva niente: chiudendola qui Playwright 1.64 si bloccava per sempre
+        contesto.route_web_socket("**/*", lambda _presa: None)
         pagina.on("console", self.console)
         pagina.on("pageerror", lambda errore: self.guasto(f"errore nel programma della pagina: {errore}"))
         pagina.on("response", self.risposta)
@@ -704,12 +788,24 @@ class _Guardiano:
 
     def guarda(self, pagina) -> None:
         trovati = pagina.evaluate(GUASTI_SCRIPT)
-        if NASCOSTA in trovati:
-            pagina.wait_for_timeout(800)  # una dissolvenza fra due schermate non è un guasto: si riguarda
-            self.calma(pagina, 800)
+        for passo in (800, 0, 0):  # una dissolvenza, o una pagina che compare con calma, non è un guasto: si riguarda
+            if not {BIANCA, NASCOSTA}.intersection(trovati) or not set(trovati).difference(self.errori):
+                break
+            pagina.wait_for_timeout(800)
+            self.calma(pagina, passo)  # l'orologio della pagina avanza una volta sola: la storia non dipende dal computer
             trovati = pagina.evaluate(GUASTI_SCRIPT)
         for testo in trovati:
             self.guasto(testo)
+
+    def saluta(self, pagina) -> None:
+        """Prima di lasciare una pagina: un errore può uscire un attimo dopo l'ultimo gesto."""
+        pagina.wait_for_timeout(1000)
+        self.calma(pagina)
+        self.guarda(pagina)
+
+
+class _NonToccabile(Exception):
+    """L'elemento è coperto o bloccato: il gesto non si può fare."""
 
 
 def _gesto(pagina, caso: random.Random, comandi: list, toccati: set) -> tuple:
@@ -722,22 +818,28 @@ def _gesto(pagina, caso: random.Random, comandi: list, toccati: set) -> tuple:
     toccati.add((scelto["tipo"], scelto["nome"]))
     tipo, nome = scelto["tipo"], scelto["nome"]
 
-    def elemento():
-        return pagina.locator(COMANDI).nth(scelto.get("posto", 0))
+    posto = scelto.get("posto", 0)
+
+    def elemento(come: str, voce: int = 0):
+        if _chiedi(pagina, TOCCABILE_SCRIPT, [posto, come, voce]) is False:
+            raise _NonToccabile
+        return pagina.locator(COMANDI).nth(posto)
 
     if tipo in SCRITTURA:
         valore = caso.choice(NUMERI if tipo in ("number", "range") else TESTI)
         corto = valore if len(valore) <= 30 else f"{valore[:10]}… ({len(valore)} segni)"
-        return f"scrivo «{corto}» in {tipo} «{nome}»", lambda: elemento().fill(valore, timeout=ATTESA_GESTO)
+        return f"scrivo «{corto}» in {tipo} «{nome}»", lambda: elemento("scrivo").fill(valore, timeout=ATTESA_GESTO)
     if tipo == "select":
         voce = caso.randrange(4) % (scelto.get("voci") or 4)  # una voce che c'è: se manca si aspetta a vuoto
-        return f"scelgo la voce {voce + 1} di «{nome}»", lambda: elemento().select_option(index=voce, timeout=ATTESA_GESTO)
-    return f"tocco {tipo} «{nome}»", lambda: elemento().click(timeout=ATTESA_GESTO)
+        return (f"scelgo la voce {voce + 1} di «{nome}»",
+                lambda: elemento("scelgo", voce).select_option(index=voce, timeout=ATTESA_GESTO))
+    return f"tocco {tipo} «{nome}»", lambda: elemento("tocco").click(timeout=ATTESA_GESTO)
 
 
 def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, gesti: int, finito,
            storia: list, toccati: set) -> None:
     """Aggiunge gesti a `storia` finché ne contiene `gesti`."""
+    tocchi = riusciti = 0
     while len(storia) < gesti and not finito():
         comandi = pagina.evaluate(ELENCO_SCRIPT)
         if not comandi:
@@ -751,9 +853,13 @@ def _tocca(pagina, guardiano: _Guardiano, indirizzo: str, caso: random.Random, g
             azione()
         except Exception:  # noqa: BLE001 - coperto, sparito o non scrivibile: non è un guasto della pagina
             nome += " (non riuscito)"
+        if nome.startswith("tocco "):
+            tocchi, riusciti = tocchi + 1, riusciti + (not nome.endswith(" (non riuscito)"))
         storia.append(nome)
         guardiano.calma(pagina)  # comincia con una piccola attesa vera
         guardiano.guarda(pagina)
+    if tocchi >= TOCCHI_A_VUOTO and not riusciti:
+        guardiano.guasto("nessun pulsante si lascia toccare: qualcosa copre la pagina")
 
 
 def _apri(pagina, guardiano: _Guardiano, indirizzo: str) -> None:
@@ -763,12 +869,21 @@ def _apri(pagina, guardiano: _Guardiano, indirizzo: str) -> None:
     guardiano.guarda(pagina)
 
 
+def _in_piu(gesti: int) -> int:
+    """I gesti che si aggiungono per ogni pagina in più."""
+    return max(1, gesti // 5)
+
+
+GESTI = 100  # quanti se non si dice
+GESTI_UFFICIO = GESTI + _in_piu(GESTI)  # l'ufficio ha una pagina in più, /git
+
+
 def _non_provato(seme: int, motivo: str) -> dict:
     return {"ok": None, "seme": seme, "gesti": 0, "errori": [], "storia": [],
             "riga": f"Clic a caso: NON PROVATO ({motivo})"}
 
 
-def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float = 600.0,
+def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = GESTI, secondi: float = 600.0,
                 orologio=time.monotonic, altre: tuple = ()) -> dict:
     """Apre `indirizzo` su uno schermo da telefono e fa fino a `gesti` gesti a caso, per al massimo `secondi`.
 
@@ -799,11 +914,13 @@ def clic_a_caso(indirizzo: str, seme: int = 1, gesti: int = 100, secondi: float 
                     return orologio() >= limite
 
                 _tocca(pagina, guardiano, indirizzo, caso, gesti, finito, storia, toccati)
+                guardiano.saluta(pagina)
                 for altra in altre:
                     dove = urllib.parse.urljoin(indirizzo, altra)
                     guardiano.gesto = f"apertura di {altra}"
                     _apri(pagina, guardiano, dove)
-                    _tocca(pagina, guardiano, dove, caso, len(storia) + max(1, gesti // 5), finito, storia, toccati)
+                    _tocca(pagina, guardiano, dove, caso, len(storia) + _in_piu(gesti), finito, storia, toccati)
+                    guardiano.saluta(pagina)
             finally:
                 browser.close()
     except Exception as err:  # noqa: BLE001 - senza un browser funzionante non si dice mai «verde»
@@ -860,14 +977,18 @@ class _Cartella(SimpleHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def pagina_servita(pagina: Path):
-    """Accende un server locale sulla cartella della pagina e dà l'indirizzo con cui aprirla."""
+def pagina_servita(pagina: Path, radice: Path | None = None):
+    """Accende un server locale sulla cartella della pagina e dà l'indirizzo con cui aprirla.
+
+    `radice`: la cartella del sito, se la pagina sta più in basso e usa file delle cartelle sopra."""
     pagina = pagina.resolve()
-    gestore = functools.partial(_Cartella, directory=str(pagina.parent))
+    radice = radice.resolve() if radice else pagina.parent
+    nome = pagina.relative_to(radice).as_posix()
+    gestore = functools.partial(_Cartella, directory=str(radice))
     server = ThreadingHTTPServer(("127.0.0.1", 0), gestore)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}/{urllib.parse.quote(pagina.name)}"
+        yield f"http://127.0.0.1:{server.server_address[1]}/{urllib.parse.quote(nome)}"
     finally:
         server.shutdown()
         server.server_close()
@@ -910,7 +1031,7 @@ def ufficio_finto():
             server = visual_office.serve(port=0, runs_dir=runs, watch=False)
             server.RequestHandlerClass.do_POST = _comando_finto
             server.office.since = _niente_di_nuovo
-            threading.Thread(target=server.serve_forever, daemon=True).start()
+            threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
                 yield f"http://127.0.0.1:{server.server_address[1]}/"
             finally:
@@ -936,17 +1057,20 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("cosa", choices=["clic"])
     parser.add_argument("pagina", nargs="?", default="index.html")
     parser.add_argument("--ufficio", action="store_true", help="prova l'ufficio, acceso con dati finti")
+    parser.add_argument("--radice", type=Path, help="la cartella del sito, se la pagina usa file delle cartelle sopra")
     parser.add_argument("--seme", type=int, default=1)
-    parser.add_argument("--gesti", type=int, default=100)
+    parser.add_argument("--gesti", type=int, default=GESTI)
     parser.add_argument("--secondi", type=float, default=600.0)
     args = parser.parse_args(argv)
     altre: tuple = ()
     if args.ufficio:
         dove, altre = ufficio_finto(), (PAGINA_CRUSCOTTO,)
     else:
-        dove = pagina_servita(Path(args.pagina))
+        dove = pagina_servita(Path(args.pagina), args.radice)
     if not args.ufficio and not Path(args.pagina).is_file():
         esito = _non_provato(args.seme, "la pagina non c'è")
+    elif args.radice and not Path(args.pagina).resolve().is_relative_to(args.radice.resolve()):
+        esito = _non_provato(args.seme, "la pagina non sta nella cartella del sito")
     else:
         with dove as indirizzo:
             esito = clic_a_caso(indirizzo, seme=args.seme, gesti=args.gesti, secondi=args.secondi, altre=altre)

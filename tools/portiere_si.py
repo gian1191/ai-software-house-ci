@@ -1,4 +1,4 @@
-"""Il sì di Titolare per `main`: un tocco su Telegram e un codice a 6 cifre (ordine O41, prima e seconda parte).
+"""Il sì di Titolare per `main`: un tocco su Telegram e un codice a 6 cifre (ordine O41).
 
 Perché: in `main` entra solo quello che ha approvato lui, e nessuno può fingersi lui. Questo programma gira su Cloudflare, lontano
 dalla macchina Oracle e dal Mac. Non porta niente in `main`: dà solo un sì firmato, e chi porta il lavoro lo controlla.
@@ -10,6 +10,8 @@ dalla macchina Oracle e dal Mac. Non porta niente in `main`: dà solo un sì fir
 
 La prima volta l'app dei codici si collega con `/app`: la chiede solo il programma che installa, tools/portiere_si_installa.py,
 e il QR si vede una volta sola sul computer di Titolare. L'app vale dopo il primo codice giusto scritto al bot.
+Per cambiarla c'è un tasto sul bot: vuole un codice dell'app vecchia o uno di riserva, poi dà la riga da lanciare sul Mac. L'app
+vecchia vale finché quella nuova non ha dato il suo primo codice giusto.
 
 Ogni dubbio è un no. Senza sì si ferma solo `main`: nessuno entra «perché non ha risposto».
 Qui dentro si usa solo Python senza librerie, perché Cloudflare carica questo file da solo. Solo `controlla`, che gira nella casa,
@@ -36,6 +38,10 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 PROMOSSO = re.compile(r"Promozione da sviluppo ([0-9a-f]{7,40})\b")
 RICHIESTA = re.compile(r"Unisce la PR (\d+): (.+)")
 CODICE = re.compile(r"[0-9]{6}", re.ASCII)
+DI_RISERVA = re.compile(r"R(-[A-Z2-7]{4}){4}")
+CAMBIA = "Cambia app dei codici"  # il tasto sul bot
+# Sempre uguale, senza segreti e senza scaricare niente. La guida riporta la stessa: se ne arriva una diversa non va incollata.
+RIGA = "~/Ai-Software-House/.venv/bin/python -I ~/Ai-Software-House/tools/portiere_si_installa.py cambia"
 
 PASSO = 30  # secondi di un codice (RFC 6238)
 PER_IL_CODICE = 300  # secondi fra il tocco e il codice
@@ -43,8 +49,9 @@ VALE = 1800  # secondi in cui il portiere può usare il sì
 OROLOGIO = 120  # secondi di differenza fra due orologi
 ERRORI = 5
 GIORNO = 86400
-PER_IL_QR = 300  # secondi per inquadrare il QR e scrivere il primo codice
+PER_IL_QR = 300  # secondi per inquadrare il QR e scrivere il primo codice, e prima ancora per lanciare la riga che lo mostra
 RISERVA = 10  # codici di riserva, usa e getta
+POCHI = 3  # quando ne restano così pochi si dice
 GRANDE = 64_000  # byte di una domanda che arriva da fuori
 RIGHE = 20  # lavori scritti nel messaggio
 PAGINE = 10  # da 100 salvataggi: più indietro di così non si cerca
@@ -290,33 +297,40 @@ class Sportello:
         """Il segreto di quell'app (32 byte). Si rifà ogni volta: nella memoria resta solo `sale`, che da solo non serve a niente."""
         return base64.b32encode(bytes.fromhex(self._impronta(f"app {app['sale']}"))).decode().rstrip("=")
 
+    def _quale(self, app: dict[str, Any]) -> str:
+        """Un nome per quell'app, che non è segreto: chi ha mostrato il QR capisce se adesso vale proprio quella."""
+        return self._impronta(f"nome {app['sale']}")[:16]
+
     def _in_prova(self) -> dict[str, Any] | None:
         """L'app che aspetta il suo primo codice, se c'è ancora tempo."""
         nuova = self.stato.get("nuova")
         return nuova if nuova and self.ora() < nuova["scade"] else None
 
     def app(self, cosa: Any) -> dict[str, Any]:
-        """La prima accensione. «qr» dà il segreto e i codici di riserva, una volta sola; il resto dice solo a che punto siamo."""
-        if self.stato.get("app"):
-            return {"stato": "accesa"}
+        """«qr» dà il segreto e i codici di riserva, una volta sola; il resto dice solo a che punto siamo.
+
+        Se un'app c'è già, il QR di una nuova si dà solo nei minuti dopo un codice giusto scritto al bot."""
         if self._in_prova():
             return {"stato": "aspetta"}
-        if cosa != "qr":
+        collegata = self.stato.get("app")
+        if collegata and not (cosa == "qr" and self.ora() < (self.stato.get("cambio") or {}).get("qr_fino", 0)):
+            return {"stato": "accesa", "quale": self._quale(collegata)}
+        if cosa != "qr" and not collegata:
             return {"stato": "spenta"}
         riserva = ["R-" + "-".join(pezzo[posto:posto + 4] for posto in range(0, 16, 4))
                    for pezzo in (base64.b32encode(secrets.token_bytes(10)).decode() for _ in range(RISERVA))]
         nuova = {"sale": secrets.token_hex(16), "riserva": [self._impronta(f"riserva {uno}") for uno in riserva],
                  "scade": self.ora() + PER_IL_QR, "errori": 0}
-        self.stato["nuova"] = nuova
+        self.stato |= {"nuova": nuova, "cambio": None}
         self.salva(self.stato)
-        return {"stato": "qr", "segreto": self._segreto(nuova), "riserva": riserva}
+        return {"stato": "qr", "quale": self._quale(nuova), "segreto": self._segreto(nuova), "riserva": riserva}
 
     def _primo_codice(self, scritto: str) -> str:
-        nuova = self._in_prova()
+        nuova, vecchia = self._in_prova(), self.stato.get("app")
         if not nuova:
             return "L'app dei codici non è ancora collegata. Rilancia la riga sul Mac: compare il QR da inquadrare."
         if not CODICE.fullmatch(scritto):
-            return "Mi servono solo le 6 cifre che vedi nella tua app."
+            return f"Mi servono solo le 6 cifre che vedi nella tua app{' nuova' if vecchia else ''}."
         passo = passo_giusto(self._segreto(nuova), scritto, self.ora(), 0)
         if passo is None:
             nuova["errori"] += 1
@@ -324,11 +338,48 @@ class Sportello:
             if restano <= 0:
                 self.stato["nuova"] = None
             self.salva(self.stato)
+            if vecchia:
+                return (f"Codice sbagliato. Serve quello dell'app nuova. Puoi provare ancora {restano} volte." if restano > 0 else
+                        f"Troppi codici sbagliati: questo QR non vale più. Vale ancora l'app vecchia. Per riprovare tocca «{CAMBIA}».")
             return (f"Codice sbagliato. L'app non è ancora collegata. Puoi provare ancora {restano} volte." if restano > 0 else
                     "Troppi codici sbagliati: questo QR non vale più. Rilancia la riga sul Mac per averne uno nuovo.")
-        self.stato |= {"app": {"sale": nuova["sale"], "riserva": nuova["riserva"]}, "nuova": None, "usato": passo, "errori": 0}
+        self.stato |= {"app": {"sale": nuova["sale"], "riserva": nuova["riserva"]}, "nuova": None, "usato": passo, "errori": 0,
+                       "richiesta": None}  # un sì cominciato o dato con l'app vecchia non vale più: il portiere lo richiede
         self.salva(self.stato)
+        if vecchia:
+            return ("Codice giusto: adesso vale l'app nuova. Quella vecchia e i suoi codici di riserva non valgono più. "
+                    "Salva i codici di riserva nuovi che vedi sul computer.")
         return "Codice giusto: l'app dei codici è collegata. Adesso salva i codici di riserva che vedi sul computer."
+
+    def _vuole_cambiare(self) -> str:
+        if self.stato.get("richiesta"):
+            self.stato["richiesta"]["toccata"] = None  # il prossimo codice serve al cambio, non a un sì
+        self.stato["cambio"] = {"codice_fino": self.ora() + PER_IL_CODICE}
+        self.salva(self.stato)
+        return ("Vuoi cambiare l'app dei codici. Scrivi qui il codice a 6 cifre dell'app di adesso. Se non ce l'hai più, scrivi un codice "
+                "di riserva: comincia con R. Hai 5 minuti. Se non l'hai chiesto tu, non scrivere niente.")
+
+    def _codice_per_cambiare(self, scritto: str) -> str:
+        """Un codice giusto apre per pochi minuti la strada al QR nuovo. L'app di adesso continua a valere."""
+        app, riserva = self.stato["app"], scritto.upper()
+        if DI_RISERVA.fullmatch(riserva):
+            impronta = self._impronta(f"riserva {riserva}")
+            if impronta not in app["riserva"]:
+                return self._sbagliato(self.stato["cambio"])
+            app["riserva"].remove(impronta)
+        elif CODICE.fullmatch(scritto):
+            passo = passo_giusto(self._segreto(app), scritto, self.ora(), self.stato.get("usato", 0))
+            if passo is None:
+                return self._sbagliato(self.stato["cambio"])
+            self.stato["usato"] = passo
+        else:
+            return "Mi serve il codice a 6 cifre dell'app di adesso, oppure un codice di riserva intero, che comincia con R."
+        self.stato |= {"errori": 0, "cambio": {"qr_fino": self.ora() + PER_IL_QR}}
+        self.salva(self.stato)
+        restano = len(app["riserva"])
+        return (f"Codice giusto. Entro 5 minuti incolla questa riga nel Terminale del Mac:\n\n{RIGA}\n\nÈ la stessa scritta nella guida: se è "
+                "diversa non incollarla. Il QR si vede solo sul Mac. L'app di adesso vale finché non colleghi quella nuova."
+                + (f"\nTi restano {restano} codici di riserva." if restano <= POCHI else ""))
 
     # --- Telegram ---
 
@@ -343,6 +394,10 @@ class Sportello:
         dati: dict[str, Any] = {"chat_id": int(self.chiavi.padrone), "text": testo, "link_preview_options": {"is_disabled": True}}
         if tasto:
             dati["reply_markup"] = {"inline_keyboard": [[{"text": "Sì, portalo in main", "callback_data": f"si:{tasto}"}]]}
+        elif self.stato.get("app"):
+            dati["reply_markup"] = {"keyboard": [[{"text": CAMBIA}]], "resize_keyboard": True, "is_persistent": True}
+        if RIGA in testo:  # si copia con un tocco; Telegram conta le lettere in UTF-16
+            dati["entities"] = [{"type": "pre", "offset": len(testo.partition(RIGA)[0].encode("utf-16-le")) // 2, "length": len(RIGA)}]
         return await self._telegram("sendMessage", dati)
 
     # --- il portiere chiede ---
@@ -445,18 +500,25 @@ class Sportello:
             return "Questo messaggio è vecchio: non vale più. Guarda l'ultimo."
         if richiesta["firma"]:
             return "Il sì per questa richiesta c'è già."
+        if self._in_prova():
+            return "Stai collegando l'app nuova: prima finisci quello, oppure aspetta 5 minuti. Poi tocca ancora il tasto."
         if no := await self._ancora_buona(richiesta):
             return no
         richiesta["toccata"] = self.ora()
+        self.stato["cambio"] = None  # il prossimo codice serve a questo sì
         self.salva(self.stato)
         return f"Richiesta {richiesta['numero']}. Scrivi qui il codice a 6 cifre della tua app. Hai 5 minuti."
 
     async def _codice(self, scritto: str) -> str:
-        if not self.stato.get("app"):
+        if self._in_prova() or not self.stato.get("app"):
             return self._primo_codice(scritto)
         richiesta = self.stato.get("richiesta")
         if self._fermo():
             return "Troppi codici sbagliati: per un giorno non accetto sì. main resta com'è."
+        if scritto.casefold() == CAMBIA.replace(" ", "").casefold():
+            return self._vuole_cambiare()
+        if self.ora() < (self.stato.get("cambio") or {}).get("codice_fino", 0):
+            return self._codice_per_cambiare(scritto)
         if not richiesta or not richiesta["toccata"] or richiesta["firma"]:
             return "Adesso non aspetto nessun codice. Quando c'è qualcosa da approvare, prima tocca il tasto nel messaggio."
         if not self._occupata(richiesta):
@@ -484,12 +546,13 @@ class Sportello:
         self.salva(self.stato)
         return f"Codice giusto. Il tuo sì per la richiesta {richiesta['numero']} è pronto: vale 30 minuti, solo per questa versione."
 
-    def _sbagliato(self, richiesta: dict[str, Any]) -> str:
+    def _sbagliato(self, aperta: dict[str, Any]) -> str:
+        """Gli errori si contano insieme, per un sì e per il cambio dell'app: non si prova a indovinare passando dall'uno all'altro."""
         self.stato["errori"] = self.stato.get("errori", 0) + 1
         restano = ERRORI - self.stato["errori"]
         if restano <= 0:
             self.stato |= {"errori": 0, "fermo_fino": self.ora() + GIORNO}
-            richiesta["toccata"] = None
+            aperta["toccata"] = None
         self.salva(self.stato)
         if restano <= 0:
             return "Troppi codici sbagliati: per un giorno non accetto sì. main resta com'è. Se non eri tu, cambia la parola di Telegram."
