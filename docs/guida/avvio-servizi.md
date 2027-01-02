@@ -67,8 +67,12 @@ Quando arriva un avviso:
 
 - **«Lo specchio è FERMO»**: in un file c'è qualcosa che sembra una chiave. Quel file non è partito. Guardalo: se la chiave
   è finta scrivi `python -m tools.specchio_casa visto <file>`, se è vera toglila dal file.
+  Al posto di `<file>` copia il nome che leggi nell'avviso, per esempio `n8n/1.json`.
   Se aggiungi una chiave nuova, la casa riguarda anche i file già copiati. Se la trova in uno, svuota la copia su Oracle e
   ti avvisa: il file sul Mac resta com'è, e torna su Oracle quando togli la chiave.
+  Se l'avviso dice che ci sono ancora altre copie vecchie, non devi fare niente: le sistema da sola nei giri dopo.
+  Attenzione: la casa non vede proprio tutte le chiavi. Una chiave corta, o fatta di sole cifre, scritta a mano dentro uno
+  schema di n8n può sfuggire. Le chiavi mettile sempre fra le credenziali di n8n.
 - **«La casa risulta accesa in due posti»**: su Oracle si è acceso qualcosa che deve dormire. Va spento.
 - **«Oracle non risponde»**: la macchina è spenta o la rete non va.
 
