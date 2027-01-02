@@ -4299,11 +4299,14 @@ def _cartella_di_un_programma(parole, da):
     """G80f: la cartella stampata da un programma solo: `pwd`, `git rev-parse`, `dirname x`, `echo x`."""
     _, via, prima, _ = da
     if parole[0] == "pwd":
-        return _QUI + via
+        # G107: `pwd -P`, `realpath`, `readlink`: se la cartella vera è un'altra, nel dubbio non si sa
+        return None if "-P" in parole and _sul_disco(via, prima) != via else _QUI + via
     if parole == ["git", "rev-parse", "--show-toplevel"]:
         return _QUI + _cima(via, prima)
     if parole[0] in ("dirname", "realpath", "readlink"):
         sola = _cartella_sola([p for p in parole[1:] if not p.startswith("-")], da)
+        if sola and parole[0] != "dirname" and _sul_disco(sola[1:], prima) != sola[1:]:
+            return None
         return _QUI + (os.path.dirname(sola[1:]) or ".") if sola and parole[0] == "dirname" else sola
     stampa = _stampa(parole)
     return None if stampa is None or _DINAMICO.search(stampa) else stampa
@@ -4498,6 +4501,13 @@ def _letture_della_parola(parola, stato):
     return [altra for letta in lette for altra in _con_le_graffe_della_shell([letta]) or ["\0"]]
 
 
+def _sul_disco(via, dove):
+    """G107: la cartella vera, senza collegamenti; com'è scritta se non si sa da dove si parte o se non cambia."""
+    intera = os.path.join(_partenza(dove), os.path.expanduser(via))
+    vera = os.path.realpath(intera)
+    return via if not _partenza(dove) or vera == os.path.normpath(intera) else vera
+
+
 def _dal_disco(via, dove):
     """G106: dove porta davvero una cartella con `..` dopo un collegamento: il disco sale da dove il collegamento arriva, `cd` torna
     dov'era. Niente se si arriva nello stesso posto."""
@@ -4513,6 +4523,8 @@ def _con_quelle_che_nascono(vie, stato, dove):
     """G101: None al posto di una cartella che il comando può creare o cambiare; di una nuova e vuota, anche quella sopra. G106: per
     un programma (`git -C`, `env -C`) anche quella dove porta il disco."""
     vere = () if stato.get("sposta_la_shell") else [vera for via in vie for vera in _dal_disco(via, dove)]
+    if stato.get("segue_il_disco"):  # G107: `cd -P x`: da lì anche `cd ..` sale dalla cartella vera
+        vere = [vera for via in vie if via is not None and (vera := _sul_disco(via, dove)) != via]
     vie = dict.fromkeys(None if _torna_su_da_una_nuova(via, stato, dove) else _via_pulita(via) for via in vie)
     vie = dict.fromkeys(None if via is not None and _puo_cambiare(via, stato, dove) else via for via in vie)
     vuote = [via for via in vie if via is not None and stato.get("cartelle_vuote") and not _c_e(via, dove)]
@@ -4739,7 +4751,8 @@ def _cambia_cartella(argomenti, stato, pushd=False, programma=False):
     `programma` non è la shell a spostarsi (`env -C x`)."""
     prima, (_, inizio) = stato["dove"], _opzioni_e_resto(argomenti, ())
     parola = argomenti[inizio] if inizio < len(argomenti) else "~"
-    chi = stato if programma else {**stato, "sposta_la_shell": True}
+    dal_disco = not programma and any(a.startswith("-") and "P" in a for a in argomenti[:inizio])
+    chi = stato if programma else {**stato, "sposta_la_shell": not dal_disco, "segue_il_disco": dal_disco}
     vie = [v for via in prima.get("vie", (".",)) for v in _vie_di_una_parola(parola, chi, via, prima)]
     if parola in ("$OLDPWD", "${OLDPWD}"):  # se è vuota si va a casa
         vie += _vie_di_una_parola("~", stato, ".", prima)
@@ -5391,7 +5404,7 @@ def _con_le_variabili_fra_apici(parole, segmento, stato, profondita, da_xargs):
 
 def _giudica_le_parole(parole, segmento, stato, profondita, da_xargs):
     """Giudica un comando semplice dalla prima parola e, nella lettura di G96a, anche più avanti."""
-    risultato = _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs)
+    risultato = _giudica_dal_nome(parole, segmento, stato, profondita, da_xargs) or _giudica_il_codice_da_qui(parole, segmento, stato, profondita)
     if risultato or not stato.get("piu_avanti"):
         return risultato
     if "strade" in stato:
@@ -8133,7 +8146,7 @@ def _rete_di_sicurezza(comando, ramo, ramo_di, certo=False):
     # G96 punto 5.1: anche nei testi riletti, con `$'…'` e `$"…"` scritti come li legge la shell di dentro
     # (`bash -c '$'"'"'\x67h'"'"' pr merge 5'`)
     testi = [comando, *(_tutti_i_riletti(comando) or ())]
-    vietati = _vietati_nel_testo(testi, ramo, ramo_di)
+    vietati = _vietati_nel_testo([*testi, *_distesi(testi)], ramo, ramo_di)
     # G81, nota 1 del giudizio della 988: un invio in un ramo principale lo dice anche nell'avviso
     nel_ramo = MOTIVO_MAIN in vietati
     # G80: con un esecutore, un invio con un pezzo che la shell allarga (`{`, `$`, apici rovesciati, `*`, …) è
@@ -8169,6 +8182,7 @@ _FINTO_TERMINALE = re.compile(r"(?:^|[\s/(])(?:script|expect|spawn|unbuffer|tmux
 _SENZA_OPZIONI = re.compile(r"gh\s+repo\s+(?:edit|create|new)\b(?![^;&|\n]*\s-)", re.I)
 
 
+@lru_cache(maxsize=256)  # G107: lo chiedono in due
 def _elenco_disteso(testo):
     """K99a: `['gh', 'repo', 'edit', r, '-x']` scritto come lo vedrebbe la shell: `gh repo edit $r -x`. Una barra dentro una parola
     (`'.[] | .name'`) non divide il comando."""
@@ -8178,6 +8192,15 @@ def _elenco_disteso(testo):
     elenco = _RIEMPITO.sub("", _VIRGOLA_IN_FONDO.sub("", _NOTA_NEL_CODICE.sub("", elenco))).replace("#{", "{").replace("|", " ")
     elenco = _PEZZI_SOMMATI.sub(r'{\1}"', _SOMMA_DAVANTI.sub(r'"{\1}', elenco))
     return _FRA_DUE_PAROLE.sub(" ", _FINE_ELENCO.sub(" ; ", _VARIABILE_IN_ELENCO.sub(r'"$\1"', elenco)))
+
+
+def _distesi(testi):
+    """G107: i testi dove un comando è dato a pezzi (`['git', 'push', 'origin', 'HEAD:main']`), scritti come li vedrebbe la shell. Ogni
+    git si rilegge fino in fondo alla riga: con migliaia, nel dubbio è fermo."""
+    distesi = [disteso for testo in testi if (disteso := _elenco_disteso(testo)) != testo]
+    if sum(len(_GIT_O_GH.findall(riga)) * len(riga) for testo in distesi for riga in testo.split("\n")) > _TETTO_TRADOTTE:
+        raise _TroppoLungo
+    return distesi
 
 
 def _gh_nel_testo(testi):
@@ -8341,6 +8364,8 @@ class _Strade:
         self.rilette = 0  # le parole rilette cercando i nomi oscuri
         self.stampati = ("stampati", 0)  # il posto di quello che i comandi fin qui hanno letto: vale per `{ …; } > file`
         self.usa_un_canale = re.search(r">&\s*[$\"'{3-9]", comando) is not None  # `exec 3> f; echo … >&3`
+        self.testi_scritti: list = []  # G107: quello che il comando ha stampato o scritto fin qui
+        self.file_con_testo: set = set()  # G107: i file dove forse è finito
         self.elenchi: dict = {}  # `A=(git); A+=(push)`: i pezzi di ogni elenco, in fila
 
     def segna(self, da, verso):
@@ -8501,7 +8526,11 @@ def _segna_la_strada(segmento, stato):
     stato["letti_adesso"] |= letti
     fino_a_qui, strade.stampati = strade.stampati, ("stampati", strade.stampati[1] + 1)
     strade.segna(letti | {fino_a_qui}, {strade.stampati})
-    strade.segna(letti, _verso_dove(parole, segmento, stato))
+    strade.segna(letti, verso := _verso_dove(parole, segmento, stato))
+    strade.file_con_testo.update(posto for posto in verso if posto[0] == "file")
+    stampa, _ = _senza_davanti(parole, {"variabili": {}})  # `{ echo …`, `then echo …`
+    if _nome_del_programma(stampa) in _STAMPANO:
+        strade.testi_scritti.append(" ".join(_valore_scritto(p, stato) for p in stampa[1:]))
     _segna_chi_esegue(segmento, letti, stato)
 
 
@@ -8580,7 +8609,7 @@ def _lancia_un_testo(parole, segmento):
     if nome == "rsync":
         return any(p.startswith(("-e", "--rsh")) for p in argomenti)
     if nome in ("make", "gmake"):
-        return bool(segmento["da_pipe"] or segmento["testo_incorporato"])
+        return bool(segmento["da_pipe"] or segmento["testo_incorporato"] or segmento["ingressi"])
     if nome in ("sed", "gsed"):
         return any(map(_ESEGUE_SED.search, argomenti))
     if nome.endswith("awk"):
@@ -8872,6 +8901,90 @@ def _giudica_i_codici(lettura, strade, ramo, ramo_di):
     if motivi or _gh_nel_testo(ricevuti):
         return ("blocca", MOTIVO_RETE_MAIN if MOTIVO_MAIN in motivi else MOTIVO_RETE)
     return _giudica_nel_codice(ricevuti, ramo, ramo_di)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# G107: la cartella da cui parte un comando scritto dentro un pezzetto di programma. Un salvataggio è vietato solo su un ramo
+# principale: per saperlo serve la cartella, e le letture di prima davano al codice quella dove comincia il comando. Qui il codice si
+# giudica mentre si legge il programma che lo lancia, nella cartella dove si è arrivati; e in quelle dove si sposta da solo. È una
+# lettura in più: può solo fermare.
+# ---------------------------------------------------------------------------------------------------------------
+_TESTO_FRA_APICI = r"[\"']([^\"'\n]*)[\"']"
+# dove va il codice: `cd x`, `env -C x` (un testo per la shell); `os.chdir("x")`, `cwd="x"`, `{cwd: "x"}` (un valore del linguaggio)
+_SI_SPOSTA_LA_SHELL = re.compile(r"(?<![\w.$/-])(?:cd|pushd)(?:[ \t]+-[LPe@-]+)*[ \t]+([^\s;&|()\"']+|%s)|(?<![\w.$/-])env[ \t][^;&|\n]*?(?:-C|--chdir)[ \t=]*([^\s;&|()\"']+|%s)"
+                                 % ((_TESTO_FRA_APICI.replace("(", "(?:"),) * 2))
+_SI_SPOSTA_IL_CODICE = re.compile(rf"(?:\bf?chdir\b[\"']?\s*(?:\(|=>?|:)?|\bcwd\b[\"']?\s*(?:=>?|:|,))\s*(?:{_TESTO_FRA_APICI}\s*(?=[,;)}}\]\n]|$))?")
+
+
+def _dove_va_il_codice(testo):
+    """G107: le cartelle dove il codice dice di andare; None per una che non si legge."""
+    testo = re.sub(r"(?<!\\)\\+([\"'])", r"\1", testo)
+    for trovato in _SI_SPOSTA_LA_SHELL.finditer(testo):
+        cartella = re.sub(r"[\"']", "", trovato[1] or trovato[2])
+        yield None if re.search(r"[${}%`*?\[]", cartella) else cartella
+    for trovato in _SI_SPOSTA_IL_CODICE.finditer(testo):
+        yield trovato[1] or None
+
+
+def _testi_del_codice(parole, segmento, stato):
+    """G107: i testi che questo programma può far partire: le sue parole, quello che riceve, i file scritti da questo stesso comando."""
+    nome, punto = _nome_del_programma(parole), parole[0] in ("source", ".")
+    if nome in _SOLO_TESTO and not punto:
+        return []
+    scritte, corpi = [_valore_scritto(p, stato) for p in parole], stato["corpi"]
+    testi = [*segmento["ingressi"], *(corpi if segmento["testo_incorporato"] else ())]
+    testi += [] if punto else [" ".join(parole[1:]), " ".join(scritte[1:])]
+    suoi = {_file(p) for p in (*scritte, *segmento["letti"])} | {("file", f) for f in _FILE_LETTI_DA_SOLI.get(nome, ())}
+    riceve = segmento["da_pipe"] and _come_esegue(parole, segmento, stato) == "tutto"
+    if riceve or not stato["strade"].file_con_testo.isdisjoint(suoi):
+        testi += [*stato["strade"].testi_scritti, *corpi]
+    return testi
+
+
+def _dove_parte_il_codice(testi, stato):
+    """G107: lo `stato` con tutte le cartelle da cui il codice può far partire un comando: quella di adesso e quelle dove va da solo.
+    None se è solo quella dove comincia il comando: l'hanno già guardata le letture di prima."""
+    dove = stato["dove"]
+    vie, nuove = dove.get("vie", (".",)), []
+    for cartella, da in itertools.product(dict.fromkeys(c for testo in testi for c in _dove_va_il_codice(testo)), vie):
+        nuove += (None,) if cartella is None else _vie_di_una_parola(cartella, stato, da, dove)
+    if not nuove and vie == (".",):
+        return None
+    tutte = _poche((*vie, *nuove))
+    rami = (_ForseMain("main") if via is None else stato["ramo_di"](via) for via in tutte if via is None or _c_e(via, dove))
+    return {**stato, "dove": {**dove, "vie": tutte}, "ramo": _piu_delicato([stato["ramo"], *rami])}
+
+
+def _giudica_il_codice_da_qui(parole, segmento, stato, profondita):
+    """G107: il codice lanciato da questo programma, giudicato nella cartella dove parte."""
+    nome = _nome_del_programma(parole)
+    if "strade" not in stato or not stato["ramo_di"] or nome in (*_SORVEGLIATI, "eval"):
+        return None
+    testi, della_shell = _testi_del_codice(parole, segmento, stato), _e_shell(nome) or parole[0] in ("source", ".")
+    if _shell_con_testo(parole):  # il testo di `sh -c` è già letto; quello che ha dopo (`$0`, `$1`) può diventare un codice
+        testo, della_shell = _comando_della_shell(parole[1:]), False
+        testi = parole[parole.index(testo) + 1:]
+    testi = [testo for testo in dict.fromkeys(testi) if _ne_parla(testo)]
+    if della_shell:  # si legge come fa la shell
+        return _primo_fermo(testi, _copia_dello_stato(stato), profondita)
+    posto = _dove_parte_il_codice(testi, stato) if testi else None
+    return _giudica_i_testi_da_qui(testi, posto) if posto else None
+
+
+def _giudica_i_testi_da_qui(testi, stato):
+    """G107: i comandi vietati in quei testi, con i valori al loro posto, nel ramo e nelle cartelle di `stato`."""
+    ramo_di, letti = _ramo_di_qui(stato), []
+    for testo in dict.fromkeys(letto for scritto in testi for letto in (scritto, _dall_ambiente(scritto))):
+        valori = {nome: _valori_da_mettere(nome, stato) for nome in _nomi_in(testo) if nome not in _AMBIENTE and not nome.startswith("__annidato")}
+        con_i_valori = _coi_valori(testo, valori) if valori else [testo]
+        if con_i_valori is None:
+            return ("blocca", MOTIVO_CHIARO)
+        letti += [testo, *con_i_valori]
+    ricevuti = list(dict.fromkeys(ricevuto for testo in dict.fromkeys(letti) if _ne_parla(testo) for ricevuto in _come_lo_riceve(testo)))
+    motivi = _vietati_nel_testo([*ricevuti, *map(_elenco_disteso, ricevuti)], stato["ramo"], ramo_di)
+    if motivi:
+        return ("blocca", MOTIVO_RETE_MAIN if MOTIVO_MAIN in motivi else MOTIVO_CARTELLA if MOTIVO_CARTELLA in motivi else MOTIVO_RETE)
+    return _giudica_nel_codice(ricevuti, stato["ramo"], ramo_di)
 
 
 def _ne_parla(testo):
