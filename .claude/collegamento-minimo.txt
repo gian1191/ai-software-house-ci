@@ -1325,6 +1325,16 @@ tools/oracle_posto.py
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/GUIDA_SEMPLICE.md
 docs/guida/mac-o-oracle.md
+
+# 1/1/2027 · sessione L518, ordine O38 · Titolare l'1/1/2027, sulla scheda per il file protetto tools/giri_da_oracle.py: «Sì, solo per questo lavoro»
+tools/portiere_installa.py
+# tools/portiere_si.py · permesso chiuso il 2/1/2027: lavoro finito (sessione L518, ordine O38)
+tools/portiere_progetto.py
+# tools/giri_da_oracle.py · permesso chiuso l'1/1/2027: lavoro finito (sessione L518, ordine O38; sì di Titolare con una scheda, 1/1/2027)
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
+docs/guida/pezzi-solo-mac.md
 # 1/1/2027 · sessione L470, ordine S33 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; file protetti: suo sì sulla scheda dell'1/1/2027
 # tools/ambiente_pulito.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L470, ordine S33)
 # tools/workspace.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L470, ordine S33)
@@ -1387,3 +1397,11 @@ docs/architettura/03-moduli-tools.md
 docs/architettura/07-novita-reverse-e-controlli.md
 docs/guida/portiere-copia-pubblica.md
 docs/GUIDA_SEMPLICE.md
+# 2/1/2027 · sessione L509, ordine O32 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/pulizia_copie_finite.py
+tools/pulizia_rami_fermi.py
+tools/pulizia_tutta.py
+tools/giri_da_soli.py
+docs/architettura/pulizia-un-solo-job.md
+docs/architettura/08-elenco-moduli.md
+docs/guida/rami-su-github-da-soli.md

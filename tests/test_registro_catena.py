@@ -14,6 +14,7 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
+from tools import ferma_tutto
 from tools import portiere_progetto as pp
 from tools import registro_catena as rc
 
@@ -283,6 +284,10 @@ class IlPortiere(Scena):
         cartella, avvisi, aperti = self.radice / "portiere", [], []
         (cartella / "posta").mkdir(parents=True)
         (cartella / pp.ACCESO).touch()
+        acceso = cartella / pp.INTERRUTTORE / ferma_tutto.FILE  # la casa è accesa: qui si guarda solo il registro
+        acceso.parent.mkdir()
+        acceso.write_text("acceso\n", encoding="utf-8")
+        os.utime(acceso, (1000.0, 1000.0))
         self.righe(2)
         self.cambia(lambda r: r[:1])
 
