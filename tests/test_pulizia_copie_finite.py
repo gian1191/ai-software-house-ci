@@ -10,7 +10,7 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
-from tools import pulizia_copie_finite as finite, pulizia_tutta, recinto
+from tools import ferma_tutto, pulizia_copie_finite as finite, pulizia_tutta, recinto, workspace
 
 GIORNO = 86400
 ORA = 1_800_000_000
@@ -23,7 +23,11 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.casa = Path(tmp.name).resolve() / "casa"
         self.casa.mkdir()
-        self.avvisi, self.vivi, self.comandi, self.prima_di = [], [], [], {}
+        self.avvisi, self.vivi, self.rami, self.comandi, self.prima_di = [], [], [], [], {}
+        self.vero = workspace.lancia_git
+        finto = mock.patch.object(workspace, "lancia_git", self.lancia_git)
+        finto.start()
+        self.addCleanup(finto.stop)
         self.git("init", "-q", "-b", "main")
         (self.casa / ".gitignore").write_text("runs/\nwork/\n__pycache__/\n.env\n", encoding="utf-8")
         (self.casa / "foglio.txt").write_text("uno\n", encoding="utf-8")
@@ -48,22 +52,22 @@ class Base(unittest.TestCase):
         for foglio in (*posto.iterdir(), posto, dati / "HEAD", dati / "index", dati / "logs" / "HEAD"):
             os.utime(foglio, (quando, quando), follow_symlinks=False)
 
-    def esegui(self, comando, **extra):
+    def lancia_git(self, dove, *comando, **extra):
         self.comandi.append(comando)
         for pezzo, azione in list(self.prima_di.items()):
             if pezzo in comando:
                 del self.prima_di[pezzo]
                 if azione() == "rifiuta":
                     return subprocess.CompletedProcess(comando, 1, "", "no")
-        return subprocess.run(comando, **extra)
+        return self.vero(dove, *comando, **extra)
 
     def avvisa(self, _titolo, testo):
         self.avvisi.append(testo)
         return "mac"
 
     def giro(self, giorno, applica=True):
-        return finite.passo(self.casa, self.esegui, applica=applica, adesso=ORA + giorno * GIORNO, avvisa=self.avvisa,
-                            accesi=lambda: self.vivi)
+        return finite.passo(self.casa, applica=applica, adesso=ORA + giorno * GIORNO, avvisa=self.avvisa,
+                            accesi=lambda: self.vivi, rami=lambda _casa: self.rami)
 
     def comando(self, giorno, *argomenti):
         with contextlib.redirect_stdout(io.StringIO()) as detto:
@@ -85,8 +89,8 @@ class Base(unittest.TestCase):
         self.assertEqual(self.comando(7, "guardato", finite.fermi.impronta(self.stato()))[0], 0)
 
     def gruppo(self, nome, giorno=0):
-        voce = finite.copie(self.casa, self.esegui)[nome]
-        return finite.giudica(self.casa, nome, voce, self.vivi, self.esegui, ORA + giorno * GIORNO)
+        voce = finite.copie(self.casa)[nome]
+        return finite.giudica(self.casa, nome, voce, self.vivi, self.rami, ORA + giorno * GIORNO)
 
 
 class ElencoTest(Base):
@@ -99,8 +103,13 @@ class ElencoTest(Base):
         self.assertFalse((self.casa / "runs").exists())
 
     def test_guardarla_non_la_fa_sembrare_usata_oggi(self):
+        os.utime(self.casa / "work/giro-vecchio/foglio.txt", (ORA - 9 * GIORNO,) * 2)  # così git vorrebbe riscrivere l'indice
         for _ in range(2):
             self.assertEqual(self.gruppo("giro-vecchio"), finite.DA_TOGLIERE)
+
+    def test_se_git_non_sa_dire_se_e_pulita_resta(self):
+        self.prima_di["status"] = lambda: "rifiuta"
+        self.assertEqual(self.gruppo("giro-vecchio"), finite.NON_SALVATI)
 
     def test_recente_mai(self):
         self.copia("prova-nuova", giorni=6)
@@ -135,6 +144,24 @@ class ElencoTest(Base):
         self.git("branch", "ai/salvato", self.git("rev-parse", "HEAD@{1}", dove=posto))
         self.assertEqual(self.gruppo("controllo-1"), finite.DA_TOGLIERE)
 
+    def test_conta_solo_un_ramo_che_su_github_c_e_ancora(self):
+        origin = self.casa.parent / "origin.git"
+        self.git("init", "-q", "--bare", str(origin))
+        self.git("remote", "add", "origin", str(origin))
+        posto = self.copia("controllo-2")
+        self.git("commit", "-q", "--allow-empty", "-m", "spinto", dove=posto)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/ai/x", dove=posto)
+        self.git("fetch", "-q", "origin")
+        self.invecchia(posto)
+        self.rami = finite.rami_veri(self.casa)
+        self.assertEqual(self.gruppo("controllo-2"), finite.DA_TOGLIERE)
+        self.git("--git-dir", str(origin), "update-ref", "-d", "refs/heads/ai/x")  # qui origin/ai/x resta ricordato
+        self.rami = finite.rami_veri(self.casa)
+        self.assertEqual((self.rami, self.gruppo("controllo-2")), ([], finite.SENZA_RAMO))
+        self.git("remote", "set-url", "origin", str(origin / "non-esiste"))
+        self.assertIsNone(finite.rami_veri(self.casa))
+        self.assertIsNone(finite.rami_veri(self.casa, mock.Mock(side_effect=subprocess.TimeoutExpired("git", 1))))
+
     def test_programma_acceso_mai(self):
         for testo in (f"python {self.casa}/work/giro-vecchio/x.py", "cd work/giro-vecchio", str(self.casa / "work/giro-vecchio")):
             self.vivi = [testo]
@@ -154,7 +181,7 @@ class ElencoTest(Base):
         self.copia("giro-x;echo")
         self.git("worktree", "add", "-q", "--detach", str(self.casa.parent / "giro-fuori"), "main")
         (self.casa / "work" / "giro-cartella-normale").mkdir()
-        self.assertEqual(set(finite.copie(self.casa, self.esegui)), {"giro-vecchio"})
+        self.assertEqual(set(finite.copie(self.casa)), {"giro-vecchio"})
 
     def test_nel_dubbio_niente(self):
         self.vivi = None
@@ -162,11 +189,13 @@ class ElencoTest(Base):
         self.vivi = []
         with mock.patch.object(finite, "copie", return_value=None):
             self.assertIn("non tolgo niente", self.giro(0)[0])
-        self.assertIsNone(finite.copie(self.casa.parent, self.esegui))
+        self.rami = None
+        self.assertIn("non tolgo niente", self.giro(0)[0])
+        self.assertIsNone(finite.copie(self.casa.parent))
         voce = {"sha": self.base, "lucchetto": False}
-        self.assertEqual(finite.giudica(self.casa, "giro-sparito", voce, [], self.esegui, ORA), finite.NON_SO)
+        self.assertEqual(finite.giudica(self.casa, "giro-sparito", voce, [], [], ORA), finite.NON_SO)
         (self.casa / "work" / "giro-cartella-normale").mkdir()
-        self.assertEqual(finite.giudica(self.casa, "giro-cartella-normale", voce, [], self.esegui, ORA), finite.NON_SO)
+        self.assertEqual(finite.giudica(self.casa, "giro-cartella-normale", voce, [], [], ORA), finite.NON_SO)
 
     def test_un_file_sparito_mentre_si_pesa(self):
         with mock.patch.object(finite.os, "lstat", side_effect=OSError):
@@ -219,10 +248,24 @@ class TogliereTest(Base):
         nuovo = self.casa / "work/giro-vecchio/nuovo.txt"
         runs = self.casa / "runs"
         nuovo.write_text("x", encoding="utf-8")
-        riga, fermata = finite.togli(self.casa, "giro-vecchio", self.base, runs, self.esegui, ORA, lambda: [])
+        riga, fermata = finite.togli(self.casa, "giro-vecchio", self.base, runs, ORA, lambda: [], lambda _casa: [])
         self.assertIn("è cambiata nel frattempo", riga)
         self.assertEqual((fermata, self.registro()), ("", ""))
         self.assertTrue(nuovo.exists())
+
+    def test_passata_a_un_altro_salvataggio_resta(self):
+        riga, _ = finite.togli(self.casa, "giro-vecchio", "1" * 40, self.casa, ORA, lambda: [], lambda _casa: [])
+        self.assertIn("è cambiata nel frattempo", riga)
+        self.assertEqual(self.presenti(), {"giro-vecchio"})
+
+    def test_ferma_tutto_vale_anche_a_meta_del_giro(self):
+        self.copia("giro-2")
+        self.accendi()
+        runs = self.casa / "runs"
+        self.prima_di["remove"] = lambda: ferma_tutto._scrivi(runs, "fermo\n")
+        self.giro(7)
+        self.assertEqual(self.presenti(), {"giro-vecchio"})
+        self.assertEqual(self.giro(8), [])
 
     def test_senza_registro_non_toglie_e_si_ferma(self):
         self.accendi()
@@ -291,9 +334,11 @@ class ComandoTest(Base):
         self.assertEqual(uscita.exception.code, 2)
 
     def test_la_fase_della_pulizia_tutta(self):
+        self.git("init", "-q", "--bare", str(self.casa.parent / "origin.git"))
+        self.git("remote", "add", "origin", str(self.casa.parent / "origin.git"))
         fase = dict(pulizia_tutta.FASI)["copie finite di giri e prove"]
-        self.assertTrue(fase(self.casa, "oggi", False, self.esegui))
-        righe = fase(self.casa, "oggi", True, self.esegui)
+        self.assertTrue(fase(self.casa, "oggi", False, subprocess.run))
+        righe = fase(self.casa, "oggi", True, subprocess.run)
         self.assertIn(righe[0], (self.casa / "runs" / "pulizia-automatica.log").read_text(encoding="utf-8"))
 
 

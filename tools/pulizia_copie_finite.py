@@ -21,9 +21,10 @@ import sys
 import time
 from pathlib import Path
 
-from tools import notifica_mac, pulizia_automatica, recinto
+from tools import ferma_tutto, notifica_mac, pulizia_automatica, recinto, workspace
 from tools import pulizia_rami_fermi as fermi
 from tools import pulizia_rami_inutili as inutili
+from tools import pulizia_rami_remoti as remoti
 
 GIORNI, GIORNO = fermi.GIORNI, fermi.GIORNO
 PER_GIRO = 20  # al giorno
@@ -64,14 +65,28 @@ def salva_stato(runs: Path, stato: dict) -> None:
 
 # --- quali copie --------------------------------------------------------------------------------------------------
 
-def _git(esegui, dove: Path, *argomenti: str) -> subprocess.CompletedProcess:
+def _git(dove: Path, *argomenti: str, **altro) -> subprocess.CompletedProcess:
     # senza i lucchetti facoltativi `git status` non riscrive l'indice: guardare una copia non la fa sembrare usata oggi
-    return esegui(["git", "--no-optional-locks", *argomenti], cwd=str(dove), capture_output=True, text=True, timeout=120)
+    return workspace.lancia_git(dove, *argomenti, voci={"GIT_OPTIONAL_LOCKS": "0"}, text=True, timeout=120, **altro)
 
 
-def copie(casa: Path, esegui) -> dict[str, dict] | None:
+def rami_veri(casa: Path, esegui=subprocess.run) -> list[str] | None:
+    """I salvataggi in cima ai rami che su GitHub ci sono adesso e che questo computer ha. Un `origin/…` ricordato ma già
+    tolto da GitHub non conta. None se GitHub non risponde (allora non si toglie niente)."""
+    try:
+        rami = remoti.rami_remoti(casa, esegui)
+    except (OSError, subprocess.SubprocessError):
+        rami = None
+    if rami is None:
+        return None
+    domanda = "".join(f"{sha}\n" for sha in sorted(set(rami.values())))
+    esito = _git(casa, "cat-file", "--batch-check=%(objectname) %(objecttype)", input=domanda)
+    return [riga.split()[0] for riga in esito.stdout.splitlines() if riga.endswith(" commit")]
+
+
+def copie(casa: Path) -> dict[str, dict] | None:
     """Nome → {sha, lucchetto} delle copie di lavoro di giri e prove che stanno proprio in `work/`. None se git non risponde."""
-    esito = _git(esegui, casa, "worktree", "list", "--porcelain", "-z")
+    esito = _git(casa, "worktree", "list", "--porcelain", "-z")
     if esito.returncode != 0:
         return None
     trovate = {}
@@ -111,22 +126,22 @@ def _un_resto(percorso: str) -> bool:
     return bool(_RESTI.intersection(pezzi)) or percorso.startswith(_RESTI_RUNS) or pezzi[-1] == ".DS_Store"
 
 
-def _tutto_salvato(copia: Path, dati: Path, esegui) -> bool:
+def _tutto_salvato(copia: Path, dati: Path) -> bool:
     """Nessun file cambiato, nuovo o ignorato, tranne i resti delle prove; e nessuna unione lasciata a metà."""
-    esito = _git(esegui, copia, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
+    esito = _git(copia, "status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
     righe = [riga for riga in esito.stdout.split("\0") if riga]
     return esito.returncode == 0 and all(riga.startswith("!! ") and _un_resto(riga[3:]) for riga in righe) \
         and not any((dati / nome).exists() for nome in _A_META)
 
 
-def _tutto_in_un_ramo(copia: Path, sha: str, dati: Path, esegui) -> bool:
-    """Ogni salvataggio su cui la copia è passata sta in un ramo. Se git non ne trova uno: no."""
+def _tutto_in_un_ramo(copia: Path, sha: str, dati: Path, rami: list[str]) -> bool:
+    """Ogni salvataggio su cui la copia è passata sta in un ramo, di qui o di GitHub. Se git non ne trova uno: no."""
     passati = {sha}
     if (dati / "logs" / "HEAD").exists():  # tolta la copia, questo elenco sparisce con lei
         for riga in (dati / "logs" / "HEAD").read_text(encoding="utf-8", errors="replace").splitlines():
             passati.update(riga.split(" ", 2)[:2])
     passati.discard("0" * 40)
-    esito = _git(esegui, copia, "rev-list", "--max-count=1", *sorted(passati), "--not", "--branches", "--remotes=origin", "--")
+    esito = _git(copia, "rev-list", "--max-count=1", *sorted(passati), "--not", "--branches", *rami, "--")
     return esito.returncode == 0 and not esito.stdout.strip()
 
 
@@ -142,7 +157,7 @@ def _peso(copia: Path) -> int:
     return totale
 
 
-def giudica(casa: Path, nome: str, voce: dict, accesi: list[str], esegui, adesso: float) -> str:
+def giudica(casa: Path, nome: str, voce: dict, accesi: list[str], rami: list[str], adesso: float) -> str:
     """Che cosa è questa copia: una delle voci di ORDINE. Solo DA_TOGLIERE si può togliere."""
     copia = casa / "work" / nome
     if voce["lucchetto"]:
@@ -150,16 +165,16 @@ def giudica(casa: Path, nome: str, voce: dict, accesi: list[str], esegui, adesso
     if _usata(nome, accesi):
         return ACCESA
     try:
-        esito = _git(esegui, copia, "rev-parse", "--absolute-git-dir")
+        esito = _git(copia, "rev-parse", "--absolute-git-dir")
         dati = Path(esito.stdout.strip())
         if esito.returncode != 0 or dati.parent.name != "worktrees":
             return NON_SO
-        if not _tutto_salvato(copia, dati, esegui):
+        if not _tutto_salvato(copia, dati):
             return NON_SALVATI
-        if not _tutto_in_un_ramo(copia, voce["sha"], dati, esegui):
+        if not _tutto_in_un_ramo(copia, voce["sha"], dati, rami):
             return SENZA_RAMO
         return DA_TOGLIERE if adesso - _ultimo_uso(copia, dati) > GIORNI * GIORNO else RECENTE
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, workspace.WorkspaceError):
         return NON_SO
 
 
@@ -191,30 +206,32 @@ def _scrivi_registro(runs: Path, riga: str) -> bool:
         return False
 
 
-def togli(casa: Path, nome: str, sha: str, runs: Path, esegui, adesso: float, accesi=programmi) -> tuple[str, str]:
+def togli(casa: Path, nome: str, sha: str, runs: Path, adesso: float, accesi=programmi, rami=rami_veri) -> tuple[str, str]:
     """(riga per il registro della pulizia, perché fermarsi: vuoto se si può andare avanti). Ricontrolla tutto un attimo prima."""
     resta = f"Non tolgo la copia work/{nome}: "
-    voce, vivi = (copie(casa, esegui) or {}).get(nome), accesi()
-    if voce is None or vivi is None or voce["sha"] != sha or giudica(casa, nome, voce, vivi, esegui, adesso) != DA_TOGLIERE:
+    voce, vivi, veri = (copie(casa) or {}).get(nome), accesi(), rami(casa)
+    if voce is None or vivi is None or veri is None or voce["sha"] != sha \
+            or giudica(casa, nome, voce, vivi, veri, adesso) != DA_TOGLIERE:
         return resta + "è cambiata nel frattempo.", ""
     quando = time.strftime("%Y-%m-%d %H:%M:%S")
     if not _scrivi_registro(runs, f"{quando} | {nome} | {sha} | per rifarla: git worktree add --detach work/{nome} {sha}"):
         return resta + "non riesco a scrivere il registro.", "non riesco a scrivere il registro delle copie tolte"
     try:
-        tolta = _git(esegui, casa, "worktree", "remove", str(casa / "work" / nome)).returncode == 0
-    except (OSError, subprocess.SubprocessError):
+        tolta = _git(casa, "worktree", "remove", str(casa / "work" / nome)).returncode == 0
+    except (OSError, subprocess.SubprocessError, workspace.WorkspaceError):
         tolta = False
     if not tolta:
         return resta + "git ha rifiutato.", f"git ha rifiutato di togliere la copia work/{nome}"
     return f"Tolta la copia work/{nome}: era finita. Come rifarla: runs/{REGISTRO}.", ""
 
 
-def _togli_le_prime(casa: Path, stato: dict, scelte: dict[str, str], runs: Path, esegui, adesso: float, accesi) -> list[str]:
+def _togli_le_prime(casa: Path, stato: dict, scelte: dict[str, str], runs: Path, adesso: float, accesi, rami) -> list[str]:
     righe: list[str] = []
     for nome in sorted(scelte)[:PER_GIRO]:
-        if not fermi.accesa(leggi_stato(runs, adesso), adesso):  # qualcuno ha detto «sbagliato» a metà del giro
+        # «sbagliato» e «Ferma tutto» valgono anche a metà del giro
+        if not fermi.accesa(leggi_stato(runs, adesso), adesso) or ferma_tutto.ferma(runs):
             break
-        riga, fermata = togli(casa, nome, scelte[nome], runs, esegui, adesso, accesi)
+        riga, fermata = togli(casa, nome, scelte[nome], runs, adesso, accesi, rami)
         righe.append(riga)
         if fermata:
             stato.update(fermata=fermata, avvisato=False)
@@ -233,20 +250,20 @@ def _da_dire(stato: dict, adesso: float) -> str:
 
 
 def passo(cwd: Path, esegui=subprocess.run, applica: bool = False, adesso: float | None = None,
-          avvisa=notifica_mac.manda_ovunque, accesi=programmi) -> list[str]:
+          avvisa=notifica_mac.manda_ovunque, accesi=programmi, rami=rami_veri) -> list[str]:
     """Con applica=False mostra e basta: non scrive e non toglie niente. Con applica=True lavora una volta al giorno."""
     ora = time.time() if adesso is None else adesso
     oggi = time.strftime("%Y%m%d", time.localtime(ora))
     casa = inutili._cartella_runs(cwd, esegui).parent.resolve()
     runs = casa / "runs"
-    if applica and leggi_stato(runs, ora)["giorno"] == oggi:
+    if applica and (ferma_tutto.ferma(runs) or leggi_stato(runs, ora)["giorno"] == oggi):
         return []
-    trovate, vivi = copie(casa, esegui), accesi()
-    if trovate is None or vivi is None:
-        return ["Copie di giri e prove: non riesco a vedere le copie o i programmi accesi, non tolgo niente."]
+    trovate, vivi, veri = copie(casa), accesi(), rami(casa)
+    if trovate is None or vivi is None or veri is None:
+        return ["Copie di giri e prove: non riesco a vedere le copie, i rami o i programmi accesi, non tolgo niente."]
     gruppi: dict[str, dict[str, int]] = {cosa: {} for cosa in ORDINE}
     for nome, voce in trovate.items():
-        gruppi[giudica(casa, nome, voce, vivi, esegui, ora)][nome] = _peso(casa / "work" / nome)
+        gruppi[giudica(casa, nome, voce, vivi, veri, ora)][nome] = _peso(casa / "work" / nome)
     righe = conti(gruppi)
     if not applica:
         return righe
@@ -254,7 +271,7 @@ def passo(cwd: Path, esegui=subprocess.run, applica: bool = False, adesso: float
     stato = leggi_stato(runs, ora)  # contare è lento: la memoria si legge dopo, così vale l'ultima parola di Claude
     stato.update(giorno=oggi, conti=righe)
     if fermi.accesa(stato, ora):
-        righe = righe + _togli_le_prime(casa, stato, scelte, runs, esegui, ora, accesi)
+        righe = righe + _togli_le_prime(casa, stato, scelte, runs, ora, accesi, rami)
     else:  # chi esce dall'elenco resta scritto: si guarda la settimana intera
         stato["elenco"].update(scelte)
     ultima = leggi_stato(runs, ora)

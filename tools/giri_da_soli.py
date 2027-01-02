@@ -580,7 +580,10 @@ def _su_oracle(registro: Path, solo: int | None) -> Giro:
         un_giro(giro, solo)
     if solo is None:  # O32: qui la pulizia della casa è spenta, le copie finite le guarda questo servizio
         from tools import pulizia_copie_finite
-        giro.dette += pulizia_copie_finite.fase(giro.casa, "", True, subprocess.run)
+        try:
+            giro.dette += pulizia_copie_finite.fase(giro.casa, "", True, subprocess.run)
+        except Exception as errore:  # noqa: BLE001 - come in pulizia_tutta: il giro è già fatto e si deve poter leggere
+            giro.di(f"Copie finite di giri e prove: non riuscito: {errore}", guaio=True)
     return giro
 
 

@@ -806,7 +806,10 @@ class Comando(Base):
     def test_un_giro_dal_comando(self):
         self.assertEqual(self.lancia()[0], 0)
         self.assertIn("Copie contate", self.lancia()[1])  # O32
-        self.copie.return_value = []
+        self.copie.side_effect = OSError("git non risponde")  # il giro già fatto si legge lo stesso
+        codice, detto = self.lancia()
+        self.assertEqual((codice, "git non risponde" in detto), (1, True))
+        self.copie.side_effect, self.copie.return_value = None, []
         self.assertIn("Niente da fare", self.lancia()[1])
         self.github.richiesta()
         self.copie.reset_mock()

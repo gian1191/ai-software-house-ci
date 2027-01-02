@@ -1,7 +1,7 @@
-"""Mette il programma dei sì su Cloudflare, collega l'app dei codici e fa una prova (ordine O41, seconda parte).
+"""Mette il programma dei sì su Cloudflare, collega l'app dei codici e fa una prova (ordine O41).
 
 La riga la lancia Titolare, da una copia nuova di `main` (docs/guida/mac-o-oracle.md, tappa 5). Chiede tre chiavi, che si incollano
-senza vederle: Cloudflare, il bot nuovo di Telegram e GitHub in sola lettura. Nessuna finisce su disco, nei registri o sullo schermo.
+senza vederle: GitHub in sola lettura, Cloudflare e il bot nuovo di Telegram. Nessuna finisce su disco, nei registri o sullo schermo.
 
 1. Guarda che ogni chiave sia giusta, e che quella di GitHub non possa scrivere.
 2. Riconosce l'account Telegram di Titolare con un numero che lui scrive al bot.
@@ -10,6 +10,10 @@ senza vederle: Cloudflare, il bot nuovo di Telegram e GitHub in sola lettura. Ne
 5. Fa una prova vera: un codice sbagliato e uno giusto. Il sì della prova si controlla e si butta: in `main` non entra niente.
 
 Si può rilanciare: rifà tutto da capo, e quello di prima non vale più.
+
+Con «cambia» mostra solo il QR di un'app nuova. Funziona solo sul computer che ha acceso il programma, per 5 minuti dopo che Titolare
+ha toccato «Cambia app dei codici» sul bot e scritto un codice giusto. Per questo sul computer resta un foglio, che legge solo il suo
+utente, con l'indirizzo del programma e la parola del computer: da sola non dà nessun sì e non fa vedere nessun QR.
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ import base64
 import contextlib
 import getpass
 import json
+import os
 import secrets
 import sys
 import threading
@@ -35,11 +40,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 if __name__ == "__main__":  # lanciato con «python -I»: la cartella del progetto si aggiunge a mano
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tools import portiere_si as si
+from tools import notifica_esito, portiere_si as si
 from tools.portiere_si_qr import svg
 
 CLOUDFLARE, TELEGRAM, GITHUB = "https://api.cloudflare.com/client/v4", "https://api.telegram.org", "https://api.github.com"
 NOME = "si-per-main"
+FOGLIO = Path.home() / ".config" / NOME / "computer.json"
 MEMORIA = "uno"  # il nome della prima forma della memoria: si crea una volta sola
 # Dopo questa data Cloudflare non mette più da solo la sua libreria `workers`, e servirebbe un programma in più per caricarla.
 DATA = "2026-04-20"
@@ -80,6 +86,8 @@ class Attrezzi:
     apri: Callable[[str], Any] = webbrowser.open
     ora: Callable[[], float] = time.time
     dormi: Callable[[float], None] = time.sleep
+    avvisa: Callable[[str, str], Any] = notifica_esito.manda  # il bot degli avvisi, che non è quello dei sì
+    foglio: Path = FOGLIO
 
 
 # --- le tre chiavi --------------------------------------------------------------------------------------------------
@@ -169,6 +177,13 @@ def riconosci(attrezzi: Attrezzi, bot: Bot) -> str:
 
 def carica(cloudflare: Cloudflare, chiavi: si.Chiavi) -> str:
     """Mette il programma e le sue chiavi su Cloudflare. Risponde con il suo indirizzo."""
+    # L'indirizzo del conto viene prima di tutto: finché manca, Cloudflare rifiuta il programma (403, visto dal vero il 2/1/2027).
+    try:
+        sotto = (cloudflare("GET", f"{cloudflare.conto}/subdomain") or {}).get("subdomain")
+    except Fermo:  # un conto nuovo non ce l'ha ancora
+        sotto = None
+    if not sotto:
+        sotto = cloudflare("PUT", f"{cloudflare.conto}/subdomain", json={"subdomain": f"casa-{secrets.token_hex(5)}"})["subdomain"]
     presenti = {uno.get("id"): uno.get("migration_tag") for uno in cloudflare("GET", f"{cloudflare.conto}/scripts") or []}
     modulo = Path(si.__file__).name
     foglio: dict[str, Any] = {
@@ -181,12 +196,6 @@ def carica(cloudflare: Cloudflare, chiavi: si.Chiavi) -> str:
     cloudflare("PUT", f"{cloudflare.conto}/scripts/{NOME}", files={
         "metadata": (None, json.dumps(foglio), "application/json"),
         modulo: (modulo, Path(si.__file__).read_bytes(), "text/x-python")})
-    try:
-        sotto = (cloudflare("GET", f"{cloudflare.conto}/subdomain") or {}).get("subdomain")
-    except Fermo:  # un conto nuovo non ha ancora il suo indirizzo
-        sotto = None
-    if not sotto:
-        sotto = cloudflare("PUT", f"{cloudflare.conto}/subdomain", json={"subdomain": f"casa-{secrets.token_hex(5)}"})["subdomain"]
     cloudflare("POST", f"{cloudflare.conto}/scripts/{NOME}/subdomain", json={"enabled": True, "previews_enabled": False})
     return f"https://{NOME}.{sotto}.workers.dev"
 
@@ -197,11 +206,12 @@ class Programma:
 
     attrezzi: Attrezzi
     indirizzo: str
-    chiavi: si.Chiavi
+    parola_mac: str
+    parola_portiere: str = ""
 
     def __call__(self, strada: str, dati: dict[str, Any]) -> dict[str, Any] | None:
         """La risposta, oppure None se per adesso non risponde come deve."""
-        parola = self.chiavi.parola_mac if strada == "/app" else self.chiavi.parola_portiere
+        parola = self.parola_mac if strada == "/app" else self.parola_portiere
         try:
             codice, risposta = self.attrezzi.chiedi("POST", self.indirizzo + strada, {"Authorization": f"Bearer {parola}"}, json=dati)
         except Fermo:
@@ -216,6 +226,15 @@ class Programma:
                 return
             self.attrezzi.dormi(5)
         raise Fermo("il programma è su Cloudflare ma non risponde: rilancia la stessa riga fra 10 minuti, e se succede ancora scrivilo a Claude")
+
+
+def ricorda(foglio: Path, programma: Programma) -> None:
+    """Salva come si chiama il programma da questo computer, in un foglio che legge solo questo utente."""
+    foglio.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    provvisorio = foglio.with_name(f"{foglio.name}.{secrets.token_hex(4)}")
+    with open(os.open(provvisorio, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as aperto:
+        json.dump({"indirizzo": programma.indirizzo, "parola": programma.parola_mac}, aperto)
+    provvisorio.replace(foglio)
 
 
 # --- la pagina con il QR --------------------------------------------------------------------------------------------
@@ -289,6 +308,8 @@ class Pagina:
 def collega_app(attrezzi: Attrezzi, programma: Programma) -> None:
     """Il QR sul computer, il primo codice sul bot."""
     dato = programma("/app", {"cosa": "qr"})
+    if dato and dato["stato"] == "accesa":
+        raise Fermo(f"prima tocca «{si.CAMBIA}» sul bot dei sì e scrivi un codice. Poi hai 5 minuti per lanciare questa riga")
     if not dato or dato["stato"] != "qr":
         raise Fermo("il programma non mi ha dato il QR: aspetta 5 minuti e rilancia la stessa riga")
     mostra = Pagina(f"otpauth://totp/Casa:main?secret={dato['segreto']}&issuer=Casa&algorithm=SHA256&digits=6&period=30", dato["riserva"])
@@ -298,13 +319,13 @@ def collega_app(attrezzi: Attrezzi, programma: Programma) -> None:
         fine = attrezzi.ora() + si.PER_IL_QR
         while mostra.stato == "aspetta":
             attrezzi.dormi(3)
-            risposta = (programma("/app", {}) or {}).get("stato", "aspetta")
+            risposta = programma("/app", {}) or {"stato": "aspetta"}
             if mostra.viste > 1:
                 mostra.stato = "scaduta"
                 raise Fermo("la pagina del QR è stata aperta due volte: non scrivere nessun codice al bot, aspetta 5 minuti e rilancia la stessa riga")
-            if risposta == "accesa":
+            if risposta["stato"] == "accesa" and risposta["quale"] == dato["quale"]:  # un'altra app accesa è quella vecchia
                 mostra.stato = "accesa"
-            elif risposta != "aspetta" or attrezzi.ora() >= fine:
+            elif risposta["stato"] != "aspetta" or attrezzi.ora() >= fine:
                 mostra.stato = "scaduta"
                 raise Fermo("il tempo per il QR è finito: butta quello che hai salvato nell'app e rilancia la stessa riga")
         attrezzi.scritto("App collegata. Salva i codici di riserva che vedi nella pagina, poi premi Invio qui: ")
@@ -357,7 +378,8 @@ def accendi(attrezzi: Attrezzi) -> None:
     chiavi = si.Chiavi(bot=bot.chiave, github=github, padrone=padrone, firma=base64.b64encode(privata).decode(),
                        **{nome: secrets.token_urlsafe(32) for nome in ("parola_telegram", "parola_portiere", "parola_mac", "codici")})
     attrezzi.di("\nMetto il programma su Cloudflare. Ci vuole un minuto o due.")
-    programma = Programma(attrezzi, carica(cloudflare, chiavi), chiavi)
+    programma = Programma(attrezzi, carica(cloudflare, chiavi), chiavi.parola_mac, chiavi.parola_portiere)
+    ricorda(attrezzi.foglio, programma)
     programma.sveglia()
     bot("setWebhook", url=programma.indirizzo + "/telegram", secret_token=chiavi.parola_telegram, allowed_updates=["message", "callback_query"],
         drop_pending_updates=True)
@@ -367,10 +389,23 @@ def accendi(attrezzi: Attrezzi) -> None:
                 f"2. Copia a Claude questa riga. Non è segreta:\nchiave pubblica dei sì: {base64.b64encode(pubblica).decode()}")
 
 
-def main(attrezzi: Attrezzi | None = None) -> int:
+def cambia(attrezzi: Attrezzi) -> None:
+    """Il QR di un'app nuova. Il permesso lo dà il programma dei sì, dopo un codice giusto scritto al bot."""
+    try:
+        dati = json.loads(attrezzi.foglio.read_text(encoding="utf-8"))
+        programma = Programma(attrezzi, dati["indirizzo"], dati["parola"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Fermo("questo computer non è quello che ha acceso il bot dei sì: lancia la riga su quello, oppure rifai l'accensione") from None
+    collega_app(attrezzi, programma)
+    attrezzi.avvisa("Riuscito: cambiata l'app dei codici",
+                     "Adesso per i sì vale quella nuova.\nTu: se non l'hai cambiata tu, tocca «Ferma tutto» nell'ufficio")
+    attrezzi.di("\nFatto: adesso vale l'app nuova. Togli quella vecchia dal telefono e butta i codici di riserva di prima.")
+
+
+def main(attrezzi: Attrezzi | None = None, fai: Callable[[Attrezzi], None] | None = None) -> int:
     attrezzi = attrezzi or Attrezzi()
     try:
-        accendi(attrezzi)
+        (fai or accendi)(attrezzi)
     except Fermo as perche:
         attrezzi.di(f"\nMi fermo: {perche}.")
         return 1
@@ -382,4 +417,4 @@ def main(attrezzi: Attrezzi | None = None) -> int:
 
 if __name__ == "__main__":
     with contextlib.suppress(BrokenPipeError):
-        sys.exit(main())
+        sys.exit(main(fai=cambia if sys.argv[1:] == ["cambia"] else None))
