@@ -1388,3 +1388,12 @@ docs/architettura/07-novita-reverse-e-controlli.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/portiere-copia-pubblica.md
 docs/GUIDA_SEMPLICE.md
+# 2/1/2027 · sessione L384, ordine O16b (punto 4) · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»
+tools/render_check.py
+tools/semaforo_richiesta.py
+tools/giri_da_soli.py
+docs/architettura/controlli-pubblici.md
+docs/architettura/03-moduli-tools.md
+docs/architettura/07-novita-reverse-e-controlli.md
+docs/guida/portiere-copia-pubblica.md
+docs/GUIDA_SEMPLICE.md
