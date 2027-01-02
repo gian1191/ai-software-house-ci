@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests.github_dei_giri import ALTRO, COMMIT, INIZIO, SHA, GitHubFinto
-from tools import foglio_fatti, giri_da_soli
+from tools import foglio_fatti, giri_da_soli, semaforo_richiesta
 from tools.controlli_pubblici import ATTESA, Esito
 from tools.verde_per_unire import PRIVATO
 
@@ -175,7 +175,8 @@ class Foglio(unittest.TestCase):
 
     def test_lo_scrive_il_servizio_anche_senza_il_giudizio(self):
         giro = giri_da_soli.Giro(self.github, self.registro, INIZIO + 60, self.fail, lambda: None)
-        giri_da_soli.un_giro(giro)
+        with mock.patch.object(semaforo_richiesta, "aggiorna"):  # ha le sue prove
+            giri_da_soli.un_giro(giro)
         foglio, = self.github.fogli.values()
         self.assertIn("fatti: ", foglio["body"])
         self.assertIn("1: foglio dei fatti aggiornato.", giro.dette)
