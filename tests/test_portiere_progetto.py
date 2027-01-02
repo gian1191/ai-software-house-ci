@@ -290,8 +290,9 @@ class FermaTutto(Scena):
         self.assertEqual(self.punta(), self.sviluppo)
 
     def test_anche_il_controllore_si_ferma(self):
-        self.casa("spento\n", quando=pp.time.time())
-        with contextlib.redirect_stdout(io.StringIO()) as detto, mock.patch.object(pp, "controllore") as risponde:
+        self.casa("spento\n")
+        with contextlib.redirect_stdout(io.StringIO()) as detto, mock.patch.object(pp, "controllore") as risponde, \
+                mock.patch.object(pp.time, "time", return_value=self.adesso):
             self.assertEqual(pp.main(["controllore"], self.cartella), 0)
             self.assertIn("Nessuna risposta: casa ferma", detto.getvalue())
             self.casa(quando=1)
@@ -814,8 +815,9 @@ class Comandi(Scena):
             self.assertIn("sta già lavorando", self.lancia("giro")[1])
 
     def test_gli_altri_comandi(self):
-        self.casa(quando=pp.time.time())
-        self.assertIn("Risposte nuove: 0", self.lancia("controllore")[1])
+        self.casa()
+        with mock.patch.object(pp.time, "time", return_value=self.adesso):
+            self.assertIn("Risposte nuove: 0", self.lancia("controllore")[1])
         self.assertEqual(self.lancia("si", "abc")[0], 1)
         pp.scrivi_json(self.cartella / "posta" / pp.BATTITO, {"finito": INIZIO})
         self.assertNotIn("mai", self.lancia("stato")[1])

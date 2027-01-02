@@ -23,6 +23,7 @@ from tools import portiere_installa as pi
 
 RADICE = Path(__file__).resolve().parent.parent
 MAIN = "d" * 40
+ORA = 1_798_800_000.0  # il primo gennaio 2027: un istante fisso, non l'orologio vero
 UTENTI, GRUPPI = {"root": 0, "mario": 501, "altro": 360}, {"wheel": 0, "suo": 361}
 
 
@@ -274,24 +275,29 @@ class Servizi(Scena):
         self.addCleanup(os.umask, os.umask(0o022))
         runs = self.casa / "Ai-Software-House/runs"
 
+        def copia():
+            pi.corri(["interruttore", str(runs)], self.radice)
+            os.utime(self.mac.dati / portiere_progetto.INTERRUTTORE / ferma_tutto.FILE, (ORA, ORA))  # un'ora fissa: la prova non guarda l'orologio
+
         def detto():
             fuori = io.StringIO()
             with contextlib.redirect_stdout(fuori), contextlib.redirect_stderr(fuori), mock.patch.object(portiere_progetto.resource, "setrlimit"), \
-                    mock.patch.object(portiere_progetto, "_vero", lambda cartella: portiere_progetto.Portiere(cartella, portiere_progetto.time.time())), \
+                    mock.patch.object(portiere_progetto, "_vero", lambda cartella: portiere_progetto.Portiere(cartella, ORA)), \
+                    mock.patch.object(portiere_progetto.time, "time", return_value=ORA), \
                     mock.patch.object(portiere_progetto, "_sviluppo", side_effect=portiere_progetto.Aspetta("ha cominciato")):
                 for servizio in ("giro", "controllore"):
                     pi.corri([servizio], self.radice)
             return fuori.getvalue()
         self.assertEqual(detto().count("manca o è vecchia"), 2)
-        pi.corri(["interruttore", str(runs)], self.radice)  # la casa non c'è: nel dubbio è ferma
+        copia()  # la casa non c'è: nel dubbio è ferma
         self.assertEqual(detto().count("casa ferma"), 2)
         runs.mkdir(parents=True)
         for testo in ("spento 2026-12-31 02:10:00\n", "boh"):
             (runs / ferma_tutto.FILE).write_text(testo, encoding="utf-8")
-            pi.corri(["interruttore", str(runs)], self.radice)
+            copia()
             self.assertEqual(detto().count("casa ferma"), 2, testo)
         (runs / ferma_tutto.FILE).unlink()
-        pi.corri(["interruttore", str(runs)], self.radice)
+        copia()
         self.assertIn("ha cominciato", detto())
         self.assertIn("Risposte nuove", detto())
 

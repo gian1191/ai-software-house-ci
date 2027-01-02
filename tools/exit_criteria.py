@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Tuple
 
-from tools import recinto
+from tools import ambiente_pulito, recinto
 from tools.ambiente_pulito import ambiente
 
 
@@ -70,7 +70,7 @@ def run_exit_criteria(
             output = f"errore nell'esecuzione: {e}"
 
         if exit_code != 0:
-            lines = output.splitlines()
+            lines = ambiente_pulito.copri(output).splitlines()  # S33: mai una password vera nel rapporto
             last_40 = "\n".join(lines[-40:]) if lines else "(nessun output)"
             failed_parts.append(
                 f"Comando fallito: {cmd}\n"

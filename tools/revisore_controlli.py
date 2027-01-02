@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from tools import ramo_base, recinto
+from tools import ambiente_pulito, ramo_base, recinto
 from tools.ambiente_pulito import ambiente
 
 from tools.revisore_sonar_gate import sezione_gate_sonar
@@ -61,7 +61,7 @@ def esegui(comando: list[str], cartella: str, timeout: int = 600, scorta: Path |
     except OSError as e:
         return 1, f"non eseguito: {e}"
 
-    output = (res.stdout or "") + (res.stderr or "")
+    output = ambiente_pulito.copri((res.stdout or "") + (res.stderr or ""))  # S33: mai una password vera
     righe = output.splitlines()
     ultime = "\n".join(righe[-40:]) if righe else ""
     return res.returncode, ultime

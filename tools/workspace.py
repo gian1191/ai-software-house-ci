@@ -1546,6 +1546,7 @@ def run_tests(worktree: Path, command: str | None, timeout: int = 600, tail: int
                 "output": f"Test interrotti dopo {timeout} secondi."}
     # G39b: senza i byte zero che le prove hanno stampato: questo testo va nell'archivio, che li rifiuta (vedi reset_to).
     output = (res.stdout + ("\n" + res.stderr if res.stderr.strip() else "")).replace("\0", "").strip()
+    output = ambiente_pulito.copri(output)  # S33: una prova che cade non scrive una password vera
     report = {"passed": res.returncode == 0, "command": command, "exit_code": res.returncode,
               "output": output[-tail:]}
     if res.returncode != 0:
