@@ -1,3 +1,0 @@
-# S39: i depositi creati dalle prove nascono con questo foglio. Vedi tests/senza_pulizie_di_git.py.
-[maintenance]
-	auto = false

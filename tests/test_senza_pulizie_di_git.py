@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +51,18 @@ class SenzaPulizieTest(unittest.TestCase):
     def test_il_foglio_vale_per_tutte_le_prove(self):
         self.assertEqual(os.environ["GIT_TEMPLATE_DIR"], FOGLIO["GIT_TEMPLATE_DIR"])
         self.assertTrue((Path(FOGLIO["GIT_TEMPLATE_DIR"]) / "config").is_file())
+
+    def test_le_cartelle_di_sempre_ci_sono(self):
+        self.git("init", "-q", "uno")
+        for nome in ("hooks", "info"):
+            self.assertTrue((self.base / "uno" / ".git" / nome).is_dir(), nome)
+
+    def test_la_cartella_del_modello_si_butta_alla_fine(self):
+        fatto = subprocess.run([sys.executable, "-c", "from tests.senza_pulizie_di_git import MODELLO; print(MODELLO, MODELLO.is_dir())"],
+                               cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, check=True)
+        cartella, c_era = fatto.stdout.rsplit(maxsplit=1)
+        self.assertEqual(c_era, "True", fatto.stderr)
+        self.assertFalse(Path(cartella).exists())
 
     def test_i_depositi_creati_dal_programma(self):
         prima = workspace.git_sicuro("fetch")[0]
