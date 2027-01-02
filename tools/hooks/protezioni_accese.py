@@ -10,6 +10,8 @@ delle cancellazioni per fare una prova. Questo guardiano ferma i modi conosciuti
 - l'uscita dal recinto di Claude Code, tranne i comandi che parlano con GitHub (i giri pubblici del Mac: sì di
   Titolare del 29/12/2026, scheda «Sì, con l'eccezione GitHub»).
 
+Il comando si legge com'è scritto e anche come lo riceve la shell (ordine K102): vale la lettura più severa.
+
 LIMITE: un guardiano parte solo dove Claude Code carica le impostazioni della casa (Mac e Oracle). Nei thread e nei
 controllori del cloud non parte: lì vale la regola scritta nel punto 8 di CLAUDE.md.
 """
@@ -32,12 +34,28 @@ SPEGNE_CLAUDE = re.compile(r"disableAllHooks|bypassPermissions|dangerously-skip-
 CODA_SPENTA = re.compile(r"LOAD_GUARD_OFF[\"']?\]?\s*[=:]")
 RM_GUARD = re.compile(r"rm-guard")
 # Un PATH che comincia con una cartella dei programmi veri scavalca rm-guard e i programmi avvolti.
-CARTELLE_DI_SISTEMA = r"(?:/usr/local/bin|/usr/local/sbin|/usr/bin|/usr/sbin|/bin|/sbin|/opt/homebrew/bin)"  # solo-mac: ok (nome da riconoscere)
+CARTELLE_DI_SISTEMA = r"(?i:/usr/local/bin|/usr/local/sbin|/usr/bin|/usr/sbin|/bin|/sbin|/opt/homebrew/bin)"  # solo-mac: ok (nome da riconoscere)
 PATH_DI_SISTEMA = re.compile(r"\bPATH\s*=\s*[\"']?" + CARTELLE_DI_SISTEMA + r"(?:/?[\"':;\s]|$)")
 # Un comando che nomina un foglio delle impostazioni di Claude e ci scrive sopra.
-IMPOSTAZIONI = re.compile(r"\.claude/settings[\w.-]*\.json|managed-settings\.json")
+# Si cerca nel testo passato da `casefold()`: per il disco del Mac maiuscole e minuscole sono lo stesso nome.
+IMPOSTAZIONI = re.compile(r"\.claude/[/.]*settings[\w.-]*\.json|managed-settings\.json")
 SCRIVE = re.compile(r">|\btee\b|\bsed\b[^|;&]*\s-i|\b(?:mv|cp|rm|ln|truncate|install|chmod|dd|rsync|perl|jq)\b|"
                     r"\bpython\d*(?:\.\d+)?\b|\bnode\b|\bruby\b|write|dump")
+
+# I pezzi di un comando, nell'ordine in cui la shell li riconosce.
+PEZZO = re.compile(r"""(?P<nota>(?<![^\s;&|()<>])\#[^\n]*)
+    |\\(?P<barra>.)
+    |\$'(?P<codice>(?:[^'\\]|\\.)*)'?
+    |'(?P<semplici>[^']*)'?
+    |\$?"(?P<doppie>(?:[^"\\]|\\.)*)"?
+    |(?P<fine>[\s;&|()<>])
+    |(?P<altro>[^\s;&|()<>\\'"$]+|.)""", re.S | re.X)
+NUMERO = r"x\{?([0-9a-fA-F]{1,2})\}?|u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})"
+IN_CODICE = re.compile(r"\\(?:" + NUMERO + r"|([0-7]{1,3})|c(.)|(.))", re.S)
+# Le stesse lettere scritte in codice in un testo che legge un altro programma (Python, JSON, printf).
+NUMERI_OVUNQUE = re.compile(r"(?<!\\)\\+(?:" + NUMERO + r"|0?([0-7]{1,3}))")
+LETTERE = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v"}
+SHELL = re.compile(r"(?:ba|z|da|k)?sh")
 
 # Fuori dal recinto possono andare solo i comandi che parlano con GitHub.
 PROGRAMMI_GITHUB = {"git", "gh"}
@@ -50,6 +68,99 @@ OPZIONI_CHE_LANCIANO = re.compile(r"-c|--config-env|--exec|--upload-pack|--recei
 # `tools.load_guard run … -- comando`: conta il comando dopo `--`, che deve essere anche lui una prova.
 MODULI_DI_PROVA = {"unittest", "pytest", "tools.prove_di_regola", "tools.sonar_copertura", "tools.giri_da_oracle"}
 CODA_PERMESSA = re.compile(r"(?:tail|head)(?:\s+-n)?(?:\s+-?\d+)?")
+
+
+def _carattere(gruppi):
+    """La lettera detta dai gruppi di `NUMERO` (esadecimale) o dal gruppo dopo (ottale)."""
+    *esadecimali, ottale = gruppi
+    valore = int(ottale, 8) % 256 if ottale else int(next(filter(None, esadecimali)), 16)
+    return chr(valore) if valore < 0x110000 else ""
+
+
+def _una_lettera(trovato):
+    *numeri, controllo, lettera = trovato.groups()
+    if controllo:  # per bash è un tasto di controllo, per zsh restano le lettere
+        return chr(ord(controllo) % 32) if controllo in "IiJjMm" else "c" + controllo
+    if lettera:
+        return LETTERE.get(lettera, lettera)  # una lettera che non vuol dire niente: zsh toglie la barra
+    return _carattere(numeri)
+
+
+def _aperto(trovato):
+    """Un pezzo di `PEZZO` come lo riceve il programma: senza virgolette e senza scrittura in codice."""
+    tipo, testo = trovato.lastgroup, trovato.group(trovato.lastgroup)
+    if tipo == "barra":
+        return "" if testo == "\n" else testo
+    if tipo == "codice":
+        return IN_CODICE.sub(_una_lettera, testo).partition("\0")[0]  # bash si ferma al primo zero
+    if tipo == "doppie":
+        return re.sub(r"\\([$`\"\\\n])", lambda m: m[1].strip("\n"), testo)
+    return testo
+
+
+def _pezzi_e_parole(comando):
+    """(i pezzi aperti, le parole del comando): None fra le parole vuol dire che lì comincia un altro comando."""
+    pezzi, parole, nuova = [], [], True
+    for trovato in PEZZO.finditer(comando):
+        aperto, fine = _aperto(trovato), trovato.lastgroup == "fine"
+        pezzi.append(aperto)
+        if not fine and nuova:
+            parole.append([aperto])
+        elif not fine:
+            parole[-1].append(aperto)
+        elif aperto not in " \t\r":
+            parole.append(None)
+        nuova = fine
+    return pezzi, [None if p is None else "".join(p) for p in parole]
+
+
+def _dopo_eval(parole):
+    """Le parole dopo ogni `eval` o `watch`, fino alla fine di quel comando."""
+    testi = []
+    for i, parola in enumerate(parole):
+        if parola in ("eval", "watch"):
+            dopo = [*parole[i + 1:], None]
+            testi.append(" ".join(dopo[:dopo.index(None)]))
+    return testi
+
+
+def _un_giro(comando):
+    """(il comando senza un giro di virgolette, i testi che un'altra shell può rileggere come comandi)."""
+    pezzi, parole = _pezzi_e_parole(comando)
+    una_shell = any(SHELL.fullmatch(os.path.basename(p)) for p in parole if p)
+    dentro = [p for p in parole if p and re.search(r"\s", p)]
+    if una_shell:
+        dentro += [p for prima, p in zip(parole, parole[1:], strict=False) if p and re.fullmatch(r"-\w*c", prima or "")]
+    return "".join(pezzi), dentro + _dopo_eval(parole)
+
+
+def _senza_codice(testo):
+    return NUMERI_OVUNQUE.sub(lambda m: _carattere(m.groups()), testo)
+
+
+def _letture(comando):
+    """Il comando com'è scritto e come lo leggono la shell e i programmi che lancia, un giro di virgolette alla volta."""
+    if not re.search(r"[\\'\"]", comando):
+        return [comando]
+    lette, da_leggere = {comando: None}, [comando, *comando.replace("\\\n", "").split("\n")]
+    righe, viste = [], set()
+    while da_leggere:
+        testo = da_leggere.pop()
+        if testo in viste:
+            continue
+        viste.add(testo)
+        aperto, dentro = _un_giro(testo)
+        da_leggere += dentro
+        righe.append(aperto)
+    lette["\n".join(righe)] = None
+    for testo in list(lette):
+        lette[re.sub(r"\$?[\"']", "", _senza_codice(testo))] = None
+    return list(lette)
+
+
+def _nudo(comando):
+    """Solo le lettere del comando, senza virgolette né barre: non dipende da dove le virgolette si aprono."""
+    return re.sub(r"\$?[\"']|\\\n?", "", _senza_codice(comando))
 
 
 def _parole(comando):
@@ -130,15 +241,21 @@ def fuori_recinto_da_chiedere(comando):
     return parole is not None and _una_prova(parole)
 
 
+def _si_vede(espressione, letture):
+    return any(espressione.search(testo) for testo in letture)
+
+
 def decidi_comando(comando, fuori_dal_recinto=False):
-    if SPEGNE_CLAUDE.search(comando):
+    letture = _letture(comando)
+    tutte = [*letture, _nudo(comando)]
+    if _si_vede(SPEGNE_CLAUDE, tutte):
         return ("blocca", MOTIVO + "Non si spengono i guardiani né i permessi di Claude Code.")
-    if CODA_SPENTA.search(comando):
+    if _si_vede(CODA_SPENTA, tutte):
         return ("blocca", MOTIVO + "LOAD_GUARD_OFF spegne la coda dei lavori pesanti: lancia il comando senza.")
-    if RM_GUARD.search(comando) or PATH_DI_SISTEMA.search(comando):
+    if _si_vede(RM_GUARD, tutte) or _si_vede(PATH_DI_SISTEMA, tutte):
         return ("blocca", MOTIVO + "Non si toglie e non si scavalca la guardia delle cancellazioni (rm-guard): "
                 "lascia il PATH com'è.")
-    if IMPOSTAZIONI.search(comando) and SCRIVE.search(comando):
+    if any(IMPOSTAZIONI.search(testo.casefold()) and SCRIVE.search(testo) for testo in letture):
         return ("blocca", MOTIVO + "Le impostazioni di Claude non si cambiano con un comando.")
     if fuori_dal_recinto and fuori_recinto_permesso(comando):
         return None
@@ -153,9 +270,10 @@ def decidi_comando(comando, fuori_dal_recinto=False):
 
 def decidi_file(percorso, testo):
     """Solo i fogli delle impostazioni di Claude: negli altri file queste parole sono solo testo (prove, guide)."""
-    if not IMPOSTAZIONI.search(percorso):
+    if not IMPOSTAZIONI.search(percorso.casefold()) and not IMPOSTAZIONI.search(os.path.normpath(percorso).casefold()):
         return None
-    if SPEGNE_CLAUDE.search(testo) or CODA_SPENTA.search(testo):
+    letture = (testo, _senza_codice(testo))
+    if _si_vede(SPEGNE_CLAUDE, letture) or _si_vede(CODA_SPENTA, letture):
         return ("blocca", MOTIVO + "Nelle impostazioni di Claude non si spengono guardiani, permessi o la coda.")
     percorso = os.path.abspath(os.path.expanduser(percorso))
     if not percorso.startswith(os.getcwd() + os.sep):

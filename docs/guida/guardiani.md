@@ -27,7 +27,7 @@ valgono le regole scritte in `CLAUDE.md`.
 | `land_verde_pubblico` | Ferma la pubblicazione se il comando non dice quali prove lanciare. Quando i controlli pubblici sono accesi, la ferma anche se manca il verde della copia pubblica. |
 | `verde_repo_pubblico` | Ferma l'apertura di una richiesta di unione se nel testo manca la riga «Verde pubblico: True». Guarda solo che la riga ci sia, non se è vera. Non vale se i controlli pubblici sono spenti. |
 | `comandi_distruttivi_hook` | Ferma `git reset --hard`. Chiede prima di `git clean` forzato e dei comandi che chiudono programmi (`kill`, `pkill`, `killall`). Gli altri comandi che cancellano non li guarda. |
-| `protezioni_accese` | Ferma i modi conosciuti di spegnere o scavalcare una protezione. Per far uscire una prova dal recinto chiede il tuo sì. |
+| `protezioni_accese` | Ferma i modi conosciuti di spegnere o scavalcare una protezione, anche quando il comando è scritto in un modo strano. Per far uscire una prova dal recinto chiede il tuo sì. |
 | `dati_privati` | Ferma Claude quando scrive in un file certi dati privati: la cartella vera di un utente, un'email, un indirizzo di rete. Non li riconosce tutti, e non guarda i file scritti da un comando del terminale. |
 | `interruttore_casa` | Ferma Claude se prova a riaccendere la casa dopo «Ferma tutto»: quello lo fai solo tu. Spegnerla può. |
 | `sonar_falsi_positivi` | Ferma i comandi che chiudono una segnalazione di Sonar senza correggere il codice. |
