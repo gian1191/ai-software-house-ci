@@ -738,6 +738,10 @@ class AiutanteFinto:
 
     def __init__(self):
         self.permessi, self.scelta, self.progetti, self.chieste = {"contents": "write", "metadata": "read"}, "selected", [PRIVATO, pp.CASSETTA], []
+        self.chi = pp.AIUTANTE
+
+    def nome(self):
+        return self.chi
 
     def domanda(self, metodo, percorso, permesso="", dati=None):
         self.chieste.append((metodo, percorso, permesso, dati))
@@ -767,7 +771,8 @@ class Comandi(Scena):
         (self.cartella / pp.ACCESO).unlink()
         with mock.patch.object(pp, "_aiutante", return_value=self.aiutante):
             for cambio, perche in (({"permessi": {"contents": "write", "administration": "write"}}, "non sono quelli giusti"),
-                                   ({"scelta": "all"}, "montato su tutti"), ({"progetti": [PRIVATO, pp.CASSETTA, "x/y"]}, "solo il progetto")):
+                                   ({"scelta": "all"}, "montato su tutti"), ({"chi": "altro[bot]"}, "chiamarsi portiere-progetto-gian1191:"),
+                                   ({"progetti": [PRIVATO, pp.CASSETTA, "x/y"]}, "aprire solo ai-software-house e ai-software-house-cassetta")):
                 buoni = dict(vars(self.aiutante))
                 vars(self.aiutante).update(cambio)
                 codice, detto = self.lancia("accendi")
