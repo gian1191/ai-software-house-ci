@@ -27,6 +27,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -1120,21 +1121,34 @@ def project_header(worktree: Path, files: list[dict], selected: list[str]) -> st
     )
 
 
+@functools.lru_cache(maxsize=8192)
+def _letti(nome: str) -> tuple[str, str]:
+    """Il nome in minuscolo, e come lo legge il disco del Mac: lì due modi di scrivere la stessa lettera sono lo stesso file."""
+    piatto = unicodedata.normalize("NFD", unicodedata.normalize("NFD", nome).casefold())
+    return nome.lower(), piatto
+
+
+def _combacia(nome: str, modello: str) -> bool:
+    return fnmatch.fnmatchcase(nome, modello) or fnmatch.fnmatchcase(nome + "/", modello)
+
+
 def check_path(path: str, protected: list[str]) -> str | None:
     """Motivo per cui il percorso non si può toccare, oppure None."""
     p = PurePosixPath(path)
     if p.is_absolute() or ".." in p.parts or not path.strip():
         return f"percorso non ammesso: {path}"
-    if any(parte.lower() == ".git" for parte in p.parts):
+    if any(".git" in _letti(parte) for parte in p.parts):
         # B86: un «.git» più in basso è un secondo deposito, e git ne esegue la configurazione quando la casa salva.
         return f"percorso protetto (.git, a ogni profondità): {path}"
     if path in ECCEZIONI_PROTETTI:
         return None
-    # Sul Mac «TOOLS/x.py» e «tools/x.py» sono lo stesso file: il confronto ignora le maiuscole.
-    basso = path.lower()
+    # Sul Mac «TOOLS/x.py» e «tools/x.py» sono lo stesso file. Basta che combaci una delle due letture del nome:
+    # la seconda può solo fermare qualcosa in più, mai liberare quello che la prima ferma.
+    basso, piatto = _letti(path)
     for pattern in protected:
-        modello = pattern.lower()
-        if fnmatch.fnmatchcase(basso, modello) or fnmatch.fnmatchcase(basso + "/", modello):
+        minuscolo, modello = _letti(pattern)
+        uguali = piatto == basso and modello == minuscolo  # quasi sempre: la seconda lettura non direbbe niente di nuovo
+        if _combacia(basso, minuscolo) or (not uguali and _combacia(piatto, modello)):
             return f"percorso protetto ({pattern}): {path}"
     return None
 
@@ -1999,11 +2013,12 @@ def commit_all(worktree: Path, message: str, protected: list[str] | None = None)
     """
     from tools import uscita_protetta
     ferma_git_annidati(worktree)
-    toccati = uscita_protetta.protetti_toccati(uscita_protetta.cambiati(worktree),
-                                               DEFAULT_PROTECTED + list(protected or []))
-    for frase in uscita_protetta.rimetti(worktree, toccati):
-        log.warning(frase)
-        print(f"   ↩️  {frase}")
+    for _ in range(2):  # sul Mac togliere un nome strano può togliere anche il file vero: il secondo passaggio lo rimette
+        toccati = uscita_protetta.protetti_toccati(uscita_protetta.cambiati(worktree),
+                                                   DEFAULT_PROTECTED + list(protected or []))
+        for frase in uscita_protetta.rimetti(worktree, toccati):
+            log.warning(frase)
+            print(f"   ↩️  {frase}")
     git(worktree, "add", "-A")
     if not git(worktree, "status", "--porcelain").strip():
         return None
