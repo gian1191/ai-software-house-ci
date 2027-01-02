@@ -1414,3 +1414,7 @@ tools/giri_da_soli.py
 docs/architettura/pulizia-un-solo-job.md
 docs/architettura/08-elenco-moduli.md
 docs/guida/rami-su-github-da-soli.md
+# 2/1/2027 · sessione L547, ordine K102 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; file protetto: scheda del 2/1/2027, «Sì, solo per K102»
+# tools/hooks/protezioni_accese.py · permesso chiuso il 2/1/2027: lavoro finito, comprese le correzioni del controllore (sessione L547, ordine K102, stesso sì)
+docs/architettura/03-moduli-tools.md
+docs/guida/guardiani.md

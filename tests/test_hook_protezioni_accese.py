@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.rapporto_tempi import controlla_il_tempo
 from tools.hooks import protezioni_accese as p
 
 RADICE = Path(__file__).resolve().parents[1]
@@ -58,6 +59,74 @@ class ComandiTest(unittest.TestCase):
         ):
             with self.subTest(comando=comando):
                 self.assertIsNone(bash(comando))
+
+
+class ComandiScrittiInCodiceTest(unittest.TestCase):
+    """K102: il comando vale come lo riceve la shell, non solo com'è scritto. Qui si giudica solo il testo."""
+
+    def test_ferma_lo_stesso_comando_scritto_in_un_altro_modo(self):
+        for comando in (
+                r"env $'LOAD_GUARD_OF\u0046=1' python3 x.py",
+                r"env $'LOAD_GUARD_OF\106=1' python3 x.py",
+                r"env $'LOAD\_GUARD\_OFF=1' python3 x.py",
+                r"claude --dangerously-skip-$'\u0070'ermissions -p ciao",
+                r"claude --dangerously-skip-$'\U70'ermissions",
+                r"claude --dangerously-skip-$'\x70\0resto'ermissions",
+                'env LOAD_"GUARD"_OFF=1 python3 x.py',
+                "env LOAD_GUA\\\nRD_OFF=1 python3 x.py",
+                'export "PATH"="/usr"/bin:$PATH',
+                r"export PATH=\/usr/bin:$PATH",
+                r"bash -c $'true\nPATH=/us\x72/bin:$PATH git status'",
+                r"bash -c $'true\cJPATH=/us\x72/bin:$PATH git status'",
+                "export PATH=/USR/BIN:$PATH",
+                r"ls ~/.claude/rm-$'\x67'uard",
+                r"cp x .claude/$'\x73'ettings.json",
+                r"cp x .claude/$'\cIsettings.json' .claude/settings\.json",
+                "cp x '.claude'/settings.json",
+                "cp x .CLAUDE/Settings.json",
+                "cp x .claude/\u017fettings.json",
+                "cp x .claude/./settings.json",
+                r"""bash -c "bash -c 'cp x .claude/settings\\.json'" """,
+                r"bash -c cp\$IFS\.claude/settings\\.json",
+                r"eval cp x '.claude/settings\.json'",
+                r"eval cp x '.claude/settings\.json'; true",
+                "# l'ora\ncp x .claude/settings\\.json",
+                "cat <<E\nl'ora\nE\ncp x .claude/settings\\.json",
+                r"""python3 -c 'import os; os.environ["LOAD_GUARD_OF\x46"] = "1"'""",
+                r"""claude --settings '{"disable\u0041llHooks": true}'""",
+                r"""node -e 'process.env["LOAD_GUARD_OF\u{46}"]=1'""",
+        ):
+            with self.subTest(comando=comando):
+                risposta = bash(comando)
+                self.assertIsNotNone(risposta)
+                self.assertEqual(risposta[0], "blocca")
+                self.assertIn("chiedi a Titolare", risposta[1])
+
+    def test_lingue_vere_emoji_e_ricerche_passano(self):
+        for comando in (
+                "git commit -m \"Per: l'ufficio è più chiaro 🎉👩\u200d💻\"",
+                "echo 'Привет, мир' \"你好\" 'مرحبا' 'नमस्ते' > /tmp/x",
+                r"printf '\u00e8 \x41 \106 \U110000 \n' | tee /tmp/x",
+                r"grep -rn 'claude/settings\.json' docs 2>/dev/null",
+                r"grep -rn 'LOAD_GUARD_OFF\|altro' tools",
+                "sh -c 'ls; eval true'",
+                "echo \"non chiuso",
+                "echo fine\\",
+        ):
+            with self.subTest(comando=comando):
+                self.assertIsNone(bash(comando))
+
+    def test_legge_le_virgolette_come_la_shell(self):
+        parole = [r"$'\x46\u46\106\n\t\'\\'", r"a\ b'c\d'", r'"\$x\q\""', "x'è'\"日\"$\"y\"", r"$'a\0b'c"]
+        vero = subprocess.run(["bash", "-c", "printf '%s|' " + " ".join(parole)], capture_output=True, text=True,
+                              encoding="utf-8", env={**os.environ, "LC_ALL": "C.UTF-8"}, timeout=30, check=True).stdout
+        self.assertEqual("".join(p._un_giro(parola)[0] + "|" for parola in parole), vero)
+
+    def test_un_comando_lunghissimo_si_legge_in_fretta(self):
+        # se il tempo esplode il guardiano arriva agli 8 secondi e ferma tutto nel dubbio
+        for pezzo, misure in (("\\", (5000, 50000)), ("eval ", (300, 3000)), ("$'", (2000, 20000)), ("a 'b c' ", (500, 5000))):
+            with self.subTest(pezzo=pezzo):
+                controlla_il_tempo(self, p.decidi_comando, lambda n, pezzo=pezzo: pezzo * n, misure)
 
 
 class FuoriDalRecintoTest(unittest.TestCase):
@@ -145,6 +214,17 @@ class FileTest(unittest.TestCase):
             with self.subTest(testo=testo):
                 self.assertEqual(self.evento(f"{cartella}/.claude/settings.local.json", content=testo)[0], "blocca")
                 self.assertEqual(self.evento(f"{cartella}/.claude/settings.json", new_string=testo)[0], "blocca")
+
+    def test_impostazioni_che_spengono_scritte_in_un_altro_modo(self):
+        cartella = os.getcwd()
+        spegne = '"disableAllHooks": true'
+        for nome in (".CLAUDE/settings.json", ".claude/\u017fettings.json", ".claude/./settings.json",
+                     ".claude/x/../settings.json"):
+            with self.subTest(nome=ascii(nome)):
+                self.assertEqual(self.evento(f"{cartella}/{nome}", content=spegne)[0], "blocca")
+        for testo in (r'"disable\u0041llHooks": true', r'"LOAD_GUARD_OF\u0046": "1"'):
+            with self.subTest(testo=testo):
+                self.assertEqual(self.evento(f"{cartella}/.claude/settings.json", content=testo)[0], "blocca")
 
     def test_impostazioni_fuori_dal_progetto(self):
         with tempfile.TemporaryDirectory() as casa, mock.patch.dict(os.environ, {"HOME": casa}):
