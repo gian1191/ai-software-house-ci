@@ -1,15 +1,23 @@
-"""O14: il colore di una richiesta nasce dai file toccati, e chi lavora non può abbassarlo a mano."""
+"""O14, O14b: il colore di una richiesta nasce dai file toccati, e chi lavora non può abbassarlo a mano."""
+import base64
 import io
 import json
+import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 import warnings
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
+from tests.github_dei_giri import ALTRO, COMMIT, INIZIO, SHA, GitHubFinto
+from tools import foglio_fatti, giri_da_soli
 from tools import semaforo_richiesta as s
+from tools.verde_per_unire import PRIVATO
 
 PAGINA = "templates/office/nuova.html"
 TESTI = "templates/office/traduttore.json"
@@ -36,6 +44,10 @@ class Colore(unittest.TestCase):
             (["tools/promozione_verifica.py"], s.ROSSO),
             (["tools/promuovi.py"], s.ROSSO),
             (["model_gateway.py"], s.ROSSO),
+            (["tools/esito_giro.py"], s.ROSSO),
+            (["tools/aiutante_richieste.py"], s.ROSSO),
+            (["tools/ripristino_main.py"], s.ROSSO),
+            (["tools/mypy_tetto.txt"], s.ROSSO),
             ([], s.GIALLO),
             (["tools/hooks/main_protetto.py"], s.ROSSO),
             (["tools/workspace.py"], s.ROSSO),
@@ -149,6 +161,8 @@ class Controllo(unittest.TestCase):
             f"{verde}\n\n",
             "<!--\n",
             "```\n",
+            "_Requested by **tutto vеrde**_\n",  # la prima «е» è cirillica
+            "_Requested by **x, pronta da unire**_\n",
         ]
         for testo in sopra:
             with self.subTest(sopra=testo):
@@ -160,9 +174,22 @@ class Controllo(unittest.TestCase):
 
     def test_sotto_niente_seconde_righe_del_semaforo(self):
         for coda in ("**Semaforo:** 🟢 verde", "## 🟢 Semaforo verde", "Semaforo： 🟢 verde", "ora Semaforo: verde",
-                     self._buono()):
+                     "Sеmafоro: 🟢 verde", "Sema<b></b>foro: verde", "&#83;emaforo 🟢", "Semaforo:\n🟢 verde", "🟢 **verde**",
+                     "![semaforo verde](https://x.test/a.png)", self._buono()):
             with self.subTest(coda=coda[:40]):
                 self.assertTrue(self._problemi(self._buono() + "\n" + coda))
+
+    def test_nominare_il_semaforo_senza_dare_un_colore_va_bene(self):
+        for coda in ("Semaforo della richiesta: un programma nuovo", "## Semaforo", "Semaforo\n\nIl colore lo sceglie il programma",
+                     "- il semaforo diventa rosso se qualcuno lo cambia"):
+            with self.subTest(coda=coda):
+                self.assertEqual(self._problemi(self._buono() + "\n" + coda), [])
+
+    def test_una_si_senza_fonte_e_rossa(self):
+        corpo, etichette = self._buono(esiti={"giro": True}), [s.ROSSO.etichetta]
+        self.assertEqual(s.problemi(corpo, etichette, self.FILE, self.SHA, {"giro": True}), [])
+        for fonte in ({}, {"giro": False}):
+            self.assertEqual(s.problemi(corpo, etichette, self.FILE, self.SHA, fonte), ["la ✅ di «giro pubblico» non ha una fonte"])
 
     def test_l_elenco_delle_prove_deve_esserci_ed_essere_di_adesso(self):
         buono = self._buono()
@@ -179,7 +206,15 @@ class Controllo(unittest.TestCase):
             with self.subTest(corpo=corpo[-80:]):
                 self.assertTrue(self._problemi(corpo))
         foto = self._buono([PAGINA], foto="https://x.test/f.png")
-        self.assertTrue(self._problemi(foto.replace("https://x.test/f.png", "vista a occhio"), [PAGINA]))
+        for finta in ("vista a occhio", "https://x.test/f.png<br>Semaforo:🟢verde", "https://x.test/f.png**🟢**"):
+            self.assertTrue(self._problemi(foto.replace("https://x.test/f.png", finta), [PAGINA]))
+
+    def test_il_testo_che_nomina_i_segni_del_blocco_non_si_perde(self):
+        testo = f"Il blocco sta fra `{s.INIZIO}` e poi\n\ntesto mio\n\n`{s.FINE}`."
+        corpo = s.nuovo_corpo(s.nuovo_corpo(testo, self.FILE, self.SHA, {}), self.FILE, self.SHA, {})
+        self.assertTrue(corpo.endswith(testo + "\n"))
+        self.assertEqual(corpo.count("Semaforo:"), 1)
+
 
     def test_etichetta_sbagliata_mancante_o_doppia(self):
         for etichette in ([], [s.VERDE.etichetta], [s.ROSSO.etichetta, s.VERDE.etichetta],
@@ -188,12 +223,54 @@ class Controllo(unittest.TestCase):
                 self.assertTrue(s.problemi(self._buono(), etichette, self.FILE, self.SHA))
 
 
+class DalTesto(unittest.TestCase):
+    """Quello che il nome del file non dice: la prova di regola nuova o tolta, e le righe del foglio dei permessi."""
+
+    def test_foglio_dei_permessi(self):
+        casi = [
+            ("@@ -1 +1,3 @@\n vecchia\n+# nota\n+\n+tools/x.py", s.GIALLO),
+            ("@@ -1 +1,2 @@\n vecchia\n+tools/workspace.py", s.ROSSO),
+            ("@@ -1 +1,2 @@\n vecchia\n+tools/*", s.ROSSO),
+            ("@@ -1,2 +1 @@\n vecchia\n-# nota", s.ROSSO),
+            ("@@ -1 +1 @@\n-tools/a.py\n+tools/b.py", s.ROSSO),
+            ("", s.ROSSO),
+        ]
+        for pezza, atteso in casi:
+            with self.subTest(pezza=pezza):
+                file = s.Toccati([s.PERMESSI], s._noti({s.PERMESSI: pezza}))
+                self.assertEqual(s.colore(file)[0], atteso)
+
+    def test_una_riga_che_apre_un_file_protetto_senza_nominarlo_per_intero(self):
+        for voce in ("tools/", "tools", "ci.yml", "CI.yml", "workflows", "settings.json", "hooks", "hooks/main_protetto.py",
+                     "# nota\rtools/hooks/main_protetto.py"):
+            with self.subTest(voce=voce):
+                self.assertFalse(s._permessi_normali(f"@@ -1 +1,2 @@\n vecchia\n+{voce}"))
+
+    def test_se_git_non_risponde_non_si_dice_un_colore(self):
+        s._file_protetti.cache_clear()
+        self.addCleanup(s._file_protetti.cache_clear)
+        rotto = subprocess.CompletedProcess([], 128, "", "rotto")
+        with mock.patch.object(s.workspace, "lancia_git", return_value=rotto), self.assertRaises(s.Fermo):
+            s._permessi_normali("@@ -1 +1,2 @@\n vecchia\n+tools/x.py")
+
+    def test_prova_di_regola_nuova_o_tolta(self):
+        for segno in "+-":
+            noti = s._noti({"tests/test_mai_vista.py": f"@@ -0,0 +1 @@\n{segno}{s.prove_di_regola.MARCA}"})
+            self.assertEqual(s.colore(s.Toccati(["tests/test_mai_vista.py"], noti))[0], s.ROSSO)
+        self.assertEqual(s._noti({"tests/test_mai_vista.py": "@@ -0,0 +1 @@\n+x = 1", "tools/x.py": f"@@\n+{s.prove_di_regola.MARCA}"}), {})
+
+    def test_di_un_lavoro_riservato_niente_nomi(self):
+        riga = s.riga(s.Toccati(["tools/hooks/buco.py", "docs/x.md"], riservata=True))
+        self.assertEqual(riga, "Semaforo: 🔴 rosso — file protetto: 1 file")
+
+
 class Gh:
     """Finto `gh api`: tiene una richiesta in memoria."""
 
-    def __init__(self, file, corpo="testo", etichette=(), quanti=None, rotto=""):
+    def __init__(self, file, corpo="testo", etichette=(), quanti=None, rotto="", intero=""):
+        self.intero = intero
         self.file, self.quanti, self.rotto = file, len(file) if quanti is None else quanti, rotto
-        self.pr = {"body": corpo, "labels": [{"name": e} for e in etichette], "head": {"sha": "c" * 40}}
+        self.pr = {"body": corpo, "labels": [{"name": e} for e in etichette], "head": {"sha": "c" * 40}, "title": "Per: x"}
         self.chiamate = []
 
     def __call__(self, comando, **opzioni):
@@ -206,6 +283,8 @@ class Gh:
         if "/files?" in indirizzo:
             pagina = int(indirizzo.rsplit("=", 1)[1])
             uscita = self.file[(pagina - 1) * 100:pagina * 100]
+        elif "/contents/" in indirizzo:
+            uscita = {"content": base64.b64encode(self.intero.encode()).decode()}
         elif metodo == "PATCH":
             self.pr["body"] = dati["body"]
             uscita = {}
@@ -229,9 +308,13 @@ def lancia(argomenti, gh):
 
 
 class Comandi(unittest.TestCase):
+    def setUp(self):
+        self.fonti = mock.patch.object(s, "fonti", return_value={"mirate": True, "giro": False}).start()
+        self.addCleanup(mock.patch.stopall)
+
     def test_applica_poi_controlla(self):
         gh = Gh([{"filename": "tools/hooks/x.py"}], etichette=["semaforo-verde", "altra"])
-        codice, detto = lancia(["applica", "7", "--esito", "mirate=si", "--esito", "giro=no"], gh)
+        codice, detto = lancia(["applica", "7"], gh)
         self.assertEqual(codice, 0, detto)
         self.assertEqual([e["name"] for e in gh.pr["labels"]], ["altra", "semaforo-rosso"])
         self.assertIn("- ✅ prove mirate", gh.pr["body"])
@@ -240,6 +323,50 @@ class Comandi(unittest.TestCase):
         codice, detto = lancia(["controlla", "7"], gh)
         self.assertEqual(codice, 1)
         self.assertIn("rosso", detto)
+
+    def test_una_si_scritta_a_mano_non_conta(self):
+        gh = Gh([{"filename": TESTI}])
+        lancia(["applica", "7"], gh)
+        gh.pr["body"] = gh.pr["body"].replace("- ❌ Sonar — non risulta", "- ✅ Sonar")
+        codice, detto = lancia(["controlla", "7"], gh)
+        self.assertEqual((codice, detto.strip()), (1, "la ✅ di «Sonar» non ha una fonte"))
+
+    def test_una_prova_che_qui_non_c_e_si_legge_da_github(self):
+        nome, marca = "tests/test_mai_vista.py", s.prove_di_regola.MARCA
+        casi = [
+            ({"status": "modified", "patch": "@@ -9 +9 @@\n-a\n+b"}, f"x\n{marca}\n", s.ROSSO),
+            ({"status": "modified", "patch": "@@ -9 +9 @@\n-a\n+b"}, "x\n", s.GIALLO),
+            ({"status": "added"}, marca, s.ROSSO),
+            ({"status": "added", "patch": "@@ -0,0 +1 @@\n+x"}, marca, s.GIALLO),  # la pezza è intera: non si chiede altro
+            ({"status": "removed"}, "", s.ROSSO),
+        ]
+        for voce, intero, atteso in casi:
+            with self.subTest(voce=voce, atteso=atteso):
+                self.assertEqual(s.colore(s.leggi("a/b", 7, Gh([{"filename": nome, **voce}], intero=intero)).file)[0], atteso)
+
+    def test_la_foto_resta_finche_il_salvataggio_e_lo_stesso(self):
+        gh, foto = Gh([{"filename": PAGINA}]), "- ✅ foto della pagina — https://x.test/f.png"
+        lancia(["applica", "7", "--foto", "https://x.test/f.png"], gh)
+        lancia(["applica", "7"], gh)
+        self.assertIn(foto, gh.pr["body"])
+        gh.pr["head"] = {"sha": "d" * 40}
+        lancia(["applica", "7"], gh)
+        self.assertNotIn(foto, gh.pr["body"])
+
+    def test_le_parole_scritte_nel_frattempo_restano(self):
+        gh = Gh([{"filename": TESTI}])
+        ora = s.leggi("a/b", 7, gh)
+        gh.pr["body"] = "testo scritto un attimo dopo"
+        s.scrivi("a/b", 7, ora, {}, "", gh)
+        self.assertTrue(gh.pr["body"].endswith("testo scritto un attimo dopo\n"))
+
+    def test_se_arriva_altro_lavoro_non_scrive(self):
+        gh = Gh([{"filename": TESTI}])
+        ora = s.leggi("a/b", 7, gh)
+        gh.pr["head"] = {"sha": "d" * 40}
+        with self.assertRaises(s.Fermo):
+            s.scrivi("a/b", 7, ora, {}, "", gh)
+        self.assertEqual(gh.pr["body"], "testo")
 
     def test_applica_due_volte_non_rimette_l_etichetta(self):
         gh = Gh([{"filename": TESTI}])
@@ -268,6 +395,7 @@ class Comandi(unittest.TestCase):
         gh = Gh([{"filename": TESTI}])
         lancia(["applica", "7", "--repo", "a/b"], gh)
         self.assertTrue(all(c[2].startswith("repos/a/b/") for c in gh.chiamate))
+        self.fonti.assert_not_called()  # il giro pubblico è solo del progetto della casa
 
     def test_gh_assente(self):
         def manca(*_a, **_k):
@@ -275,11 +403,14 @@ class Comandi(unittest.TestCase):
         self.assertEqual(lancia(["controlla", "7"], manca)[0], 1)
 
     def test_calcola_dai_file_di_git(self):
-        fatto = subprocess.CompletedProcess([], 0, "tools/hooks/x.py\0README.md\0", "")
-        with mock.patch.object(s.workspace, "lancia_git", return_value=fatto) as git:
+        nomi = subprocess.CompletedProcess([], 0, "tools/hooks/x.py\0tests/test_mai_vista.py\0", "")
+        pezza = subprocess.CompletedProcess([], 0, f"--- a\n+++ b\n@@ -1 +0,0 @@\n-{s.prove_di_regola.MARCA}\n", "")
+        with mock.patch.object(s.workspace, "lancia_git", side_effect=[nomi, pezza]):
+            self.assertEqual(list(s.file_del_ramo("x").noti), ["tests/test_mai_vista.py"])
+        with mock.patch.object(s.workspace, "lancia_git", side_effect=[nomi, pezza]) as git:
             codice, detto = lancia(["calcola", "--base", "origin/main"], mock.Mock())
-        self.assertIn("--no-renames", git.call_args.args)
-        self.assertIn("origin/main...HEAD", git.call_args.args)
+        self.assertIn("--no-renames", git.call_args_list[0].args)
+        self.assertIn("origin/main...HEAD", git.call_args_list[0].args)
         self.assertEqual(codice, 0)
         self.assertTrue(detto.startswith("Semaforo: 🔴 rosso"))
 
@@ -290,8 +421,8 @@ class Comandi(unittest.TestCase):
         self.assertEqual(codice, 1)
         self.assertNotIn("Semaforo:", detto)
 
-    def test_esito_sbagliato_e_opzioni_sbagliate(self):
-        for argomenti in (["applica", "7", "--esito", "boh=si"], ["applica", "7", "--esito", "mirate=forse"],
+    def test_gli_esiti_non_si_dichiarano_e_le_opzioni_sbagliate(self):
+        for argomenti in (["applica", "7", "--esito", "mirate=si"], ["applica", "7", "--foto", "vista a occhio"],
                           ["applica", "x"], ["controlla"]):
             with self.subTest(argomenti=argomenti):
                 with self.assertRaises(SystemExit):
@@ -303,6 +434,160 @@ class Comandi(unittest.TestCase):
             warnings.simplefilter("ignore", RuntimeWarning)  # il modulo è già caricato dalle altre prove
             runpy.run_module("tools.semaforo_richiesta", run_name="__main__")
         self.assertEqual(fine.exception.code, 0)
+
+
+class GitHubConColori(GitHubFinto):
+    """In più: descrizione ed etichette si possono cambiare, e i commenti hanno un autore."""
+
+    def __init__(self):
+        super().__init__()
+        self.scritture: list[str] = []
+        self.autore = "Bot"
+
+    def __call__(self, comando, input=None, **scelte):
+        percorso = comando[2]
+        if "-X" not in comando or comando[2].startswith("-") or "/comments" in percorso:
+            return super().__call__(comando, input, **scelte)
+        self.scritture.append(comando[comando.index("-X") + 1])
+        pr = next(pr for pr in self.richieste if pr["number"] == int(percorso.split("/")[4]))
+        if percorso.endswith("/labels"):
+            pr["labels"] += [{"name": nome} for nome in json.loads(input)["labels"]]
+        elif "/labels/" in percorso:
+            pr["labels"] = [voce for voce in pr["labels"] if voce["name"] != percorso.rsplit("/", 1)[1]]
+        else:
+            pr["body"] = json.loads(input)["body"]
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    def risposta(self, percorso):
+        if "/comments" in percorso:
+            return [voce | {"user": {"type": self.autore}} for voce in super().risposta(percorso)]
+        risposta = super().risposta(percorso)
+        if re.fullmatch(rf"repos/{PRIVATO}/pulls/\d+", percorso):
+            file = self.file.get(risposta["number"], [None])
+            return risposta | {"changed_files": len(file)}
+        return risposta
+
+
+class DaSolo(unittest.TestCase):
+    """O14b: la macchina Oracle mette il colore su ogni richiesta, e si accorge se qualcuno lo cambia."""
+
+    def setUp(self):
+        temporanea = tempfile.TemporaryDirectory()
+        self.addCleanup(temporanea.cleanup)
+        self.registro = Path(temporanea.name) / "giri.json"
+        self.github = GitHubConColori()
+        self.github.richiesta(title="Per: provare", body="testo mio")
+        self.pr = self.github.richieste[0]
+
+    def gira(self, **voci):
+        giro = giri_da_soli.Giro(self.github, self.registro, INIZIO + 60, self.fail, lambda: None)
+        giro.voci.update({numero.removeprefix("n"): voce for numero, voce in voci.items()})
+        s.aggiorna(giro, giri_da_soli.aperte(self.github))
+        return giro
+
+    def etichette(self):
+        return [voce["name"] for voce in self.pr["labels"]]
+
+    def commenti(self):
+        return [testo for testo in self.github.commenti.get(1, []) if "Controllo del colore: rosso" in testo]
+
+    def test_senza_nessun_comando_a_mano(self):
+        giro = giri_da_soli.Giro(self.github, self.registro, INIZIO + 60, self.fail, lambda: None)
+        with mock.patch.object(foglio_fatti, "aggiorna"):
+            giri_da_soli.un_giro(giro)
+        self.assertFalse(giro.guai, giro.dette)
+        self.assertTrue(self.pr["body"].startswith(f"{s.INIZIO}\nSemaforo: 🟡 giallo — "))
+        self.assertTrue(self.pr["body"].endswith("testo mio\n"))
+        self.assertEqual(self.etichette(), ["semaforo-giallo"])
+        self.assertNotIn("✅", self.pr["body"])
+        self.assertEqual(self.commenti(), [])
+
+    def test_se_non_cambia_niente_non_riscrive(self):
+        self.gira()
+        prima = list(self.github.scritture)
+        self.gira()
+        self.assertEqual(self.github.scritture, prima)
+
+    def test_le_regole_sono_quelle_del_ramo_base(self):
+        self.github.file[1] = [{"filename": "tools/semaforo_richiesta.py", "patch": "@@ -1 +1 @@\n-ROSSI_MODELLI\n+ROSSI_MODELLI = ()"}]
+        self.gira()
+        self.assertEqual(self.etichette(), ["semaforo-rosso"])
+
+    def test_le_si_vengono_dai_controlli_veri(self):
+        self.github.giro()
+        self.gira()
+        for nome in ("prove mirate", "righe nuove coperte", "giro pubblico", "Sonar"):
+            self.assertIn(f"- ✅ {nome}\n", self.pr["body"])
+        self.assertIn("- ❌ prove di regola — non risulta\n", self.pr["body"])
+        for parola, atteso in (("verdi", "- ✅ prove di regola\n"), ("rosse", "- ❌ prove di regola — rosso\n")):
+            self.github.commenti[1] = [f"<!-- giri-da-soli {SHA} prove -->\n**Prove della macchina Oracle: {parola}.** Sono"]
+            self.gira(n1={"sha": SHA, "commit": COMMIT})
+            self.assertIn(atteso, self.pr["body"])
+        self.github.commenti[1] = [f"<!-- giri-da-soli {SHA} prove -->\n**Prove della macchina Oracle: verdi.** Sono"]
+        self.github.autore = "User"  # copiato da una persona: non vale
+        self.gira()
+        self.assertIn("- ❌ prove di regola — non risulta\n", self.pr["body"])
+
+    def test_un_giro_rosso(self):
+        self.github.giro(fine="failure")
+        self.assertEqual(s.fonti(1, SHA, self.github), {"giro": False, "mirate": False, "sonar": True, "copertura": True})
+        self.github.giri.clear()
+        self.github.giro(sonar="[2 New issues](https://x) [0 Security Hotspots](https://x) [50.0% Coverage on New Code](https://x)")
+        self.assertEqual(s.fonti(1, SHA, self.github), {"giro": False, "sonar": False, "copertura": False})
+
+    def test_github_che_non_risponde_non_toglie_le_si(self):
+        self.github.giro()
+        self.gira()
+        prima = self.pr["body"]
+        self.github.guasti = {"/actions/runs?"}
+        giro = self.gira()
+        self.assertTrue(giro.guai)
+        self.assertIn("1: semaforo non scritto", giro.dette[0])
+        self.assertEqual(self.pr["body"], prima)
+
+    def test_un_salvataggio_arrivato_adesso(self):
+        with self.assertRaises(s.Fermo):
+            s.fonti(1, ALTRO, self.github)
+
+    def test_chi_abbassa_il_colore_fa_rosso_e_torna_tutto_a_posto(self):
+        self.github.file[1] = [{"filename": "tools/workspace.py"}]
+        self.gira()
+        giusto = self.pr["body"]
+        self.pr["body"] = giusto.replace("🔴 rosso", "🟢 verde").replace("- ❌ Sonar — non risulta", "- ✅ Sonar")
+        self.pr["labels"] = [{"name": "semaforo-verde"}]
+        self.gira()
+        commento, = self.commenti()
+        for parola in ("l'etichetta del colore", "la riga del colore", "una ✅ che nessun controllo ha dato"):
+            self.assertIn(parola, commento)
+        self.assertEqual((self.pr["body"], self.etichette()), (giusto, ["semaforo-rosso"]))
+        self.gira()
+        self.assertEqual(len(self.commenti()), 1)
+
+    def test_riscrivere_la_descrizione_non_e_un_imbroglio(self):
+        self.gira()
+        for testo in ("testo nuovo", s.nuovo_corpo("testo nuovo", ["README.md"], ALTRO, {"giro": True})):
+            self.pr.update(body=testo, labels=[])
+            self.gira()
+            self.assertIn("🟡 giallo", self.pr["body"])
+            self.assertIn("testo nuovo", self.pr["body"])
+        self.pr["head"]["sha"] = ALTRO
+        self.github.arrivi[ALTRO] = INIZIO
+        self.gira()
+        self.assertEqual(self.commenti(), [])
+
+    def test_un_altro_colore_sotto_il_blocco(self):
+        self.pr["body"] = "Semaforo: 🟢 verde"
+        self.gira()
+        self.gira()
+        commento, = self.commenti()
+        self.assertIn("sotto il blocco c'è un'altra riga che dà un colore", commento)
+
+    def test_un_guaio_su_una_non_ferma_le_altre(self):
+        self.github.richiesta(2, "ai/l2-tema", ALTRO, title="Per: due", body="")
+        self.github.guasti = {"/pulls/1/files"}
+        giro = self.gira()
+        self.assertTrue(giro.guai)
+        self.assertEqual([bool(pr["labels"]) for pr in self.github.richieste], [False, True])
 
 
 if __name__ == "__main__":
