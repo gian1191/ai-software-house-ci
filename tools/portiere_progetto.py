@@ -18,7 +18,7 @@ Un lavoro passa solo se tutto questo è vero. Un dubbio = resta fermo, e si dice
 
 Il lavoro è un dato: non si mette mai su disco come progetto e non se ne esegue niente. Git parte senza ganci. Il deposito
 qui è «nudo», cioè senza i file fuori. Il controllore è un modello: può solo fermare, non toglie nessuno degli altri no.
-Senza il foglio `acceso` non si muove niente. Pagina: docs/architettura/avvio-servizi.md, «Il portiere del progetto».
+Senza il foglio `acceso`, o con «Ferma tutto» premuto, non si muove niente. Pagina: docs/architettura/avvio-servizi.md, «Il portiere del progetto».
 """
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ from urllib.parse import quote
 from tools import (
     controlli_pubblici,
     esito_giro,
+    ferma_tutto,
     notifica_mac,
     promuovi,
     pubblico_giro,
@@ -58,7 +59,7 @@ from tools import (
     workspace,
 )
 from tools.allinea_copia import leggi_json, scrivi_json
-from tools.giri_da_oracle import Aiutante, NonPronto
+from tools.giri_da_oracle import Aiutante, NonPronto, con_una_chiave_vera, leggi_fagotto
 from tools.verde_per_unire import BASE, COPIA, PRIVATO, NonLetto
 
 CARTELLA = Path("/var/lib/portiere-progetto")
@@ -67,6 +68,7 @@ CONSEGNA = re.compile(r"refs/heads/consegna/([^/]+)/(.+)")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 ACCESO, REGISTRO, BATTITO, CASA_VERA = "acceso", "registro.json", "battito.json", "casa-vera.txt"
 CHIAVE, NUMERO = "portiere.pem", "portiere.txt"
+INTERRUTTORE = "interruttore"  # la copia di «Ferma tutto», rifatta ogni pochi minuti da chi può leggerlo (tools/portiere_installa.py)
 PERMESSI = {"contents": "write"}
 FIRMA = ("-c", "user.name=portiere-del-progetto", "-c", "user.email=portiere@example.invalid")
 
@@ -75,16 +77,18 @@ SCARICO = 500 * 1024 * 1024  # un file più grande di così, mentre git scarica,
 CONSEGNE = 20  # rami guardati in un giro
 OGGETTI = 5000  # pezzi nuovi in un lavoro solo
 TESTO = 600_000  # lettere di differenze che il controllore può leggere
-GIORNO = 86400
+GIORNO, ORA = 86400, 3600
+FRESCO = 900  # secondi: una copia dell'interruttore più vecchia non dice come sta la casa adesso
 RICORDATE = 200  # lavori ricordati nel registro
 SI_GRANDE = 64_000  # byte di una risposta del controllore
 IMMAGINI = re.compile(r"(?i)\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf)")
 STRANI = {"120000": "un collegamento a un altro file", "160000": "un deposito dentro il deposito"}
 
 # Il portiere e ciò che usa per decidere: chi li cambia cambia le regole con cui viene giudicato.
-DEL_PORTIERE = ["tools/portiere_progetto.py", "tests/test_portiere_progetto.py", "agenti/controllore.md", ".gitmodules", "*/.gitmodules",
+DEL_PORTIERE = ["tools/portiere_progetto.py", "tests/test_portiere_progetto.py", "tools/portiere_installa.py", "tests/test_portiere_installa.py",
+                "agenti/controllore.md", ".gitmodules", "*/.gitmodules",
                 *(f"tools/{nome}.py" for nome in (
-                    "allinea_copia", "controlli_pubblici", "esito_giro", "giri_da_oracle", "notifica_mac", "promuovi", "pubblico_giro",
+                    "allinea_copia", "controlli_pubblici", "esito_giro", "ferma_tutto", "giri_da_oracle", "notifica_mac", "promuovi", "pubblico_giro",
                     "pubblico_scanner", "riferimento_git", "spezzatore", "uscita_protetta", "verde_per_unire", "workspace"))]
 
 OPUS, SONNET = "claude-opus-5-6", "claude-sonnet-5-6"
@@ -305,6 +309,16 @@ def _casi(portiere: Portiere, oggetto: str, percorso: str, elenchi: Elenchi) -> 
     return {f"{categoria} {impronta}" for categoria, _, _, _, impronta in trovati}
 
 
+def _un_pezzo(portiere: Portiere, sviluppo: str, oggetto: str, percorso: str, elenchi: Elenchi, fagotto: dict[str, Any]) -> str:
+    """Che cosa c'è di vietato in un pezzo nuovo, o niente. Ciò che in `sviluppo` c'era già in quel file non conta."""
+    if con_una_chiave_vera([(percorso, portiere.leggi("cat-file", "blob", oggetto))], fagotto):
+        return "una chiave vera del Mac"
+    prima = portiere.git("rev-parse", "--verify", "--quiet", f"{sviluppo}:{percorso}")
+    noti = _casi(portiere, prima.stdout.decode().strip(), percorso, elenchi) if prima.returncode == 0 else set()
+    casi = sorted(_casi(portiere, oggetto, percorso, elenchi) - noti)
+    return f"un segreto o un dato privato ({casi[0].split()[0]})" if casi else ""
+
+
 def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
     """Guarda ogni pezzo nuovo della storia: un segreto scritto e poi tolto entrerebbe lo stesso nel progetto."""
     elenchi: Elenchi = (pubblico_giro.parole_private(), pubblico_giro.ammessi(), pubblico_giro.personali())
@@ -314,7 +328,8 @@ def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
                            sha, f"^{sviluppo}").split()
     if len(righe) > OGGETTI:
         raise Blocco(f"ha più di {OGGETTI} pezzi nuovi: è troppo grande per controllarlo")
-    nuovi = set(righe)
+    nuovi, fagotto = set(righe), leggi_fagotto(portiere.cartella)
+    elenchi[2].update(dict.fromkeys(fagotto["dati"], "dato-del-mac"))  # questo utente non può leggerli da solo
     for commit in portiere.testo("rev-list", f"{sviluppo}..{sha}").split():
         scheda = portiere.leggi("cat-file", "commit", commit).decode("utf-8", "replace")
         # Il nome e l'indirizzo di chi salva ci sono in ogni salvataggio, e il deposito è privato: qui si cercano solo i segreti.
@@ -326,11 +341,8 @@ def _segreti(portiere: Portiere, sviluppo: str, sha: str) -> None:
             if oggetto not in nuovi:
                 continue
             nuovi.discard(oggetto)
-            prima = portiere.git("rev-parse", "--verify", "--quiet", f"{sviluppo}:{percorso}")
-            noti = _casi(portiere, prima.stdout.decode().strip(), percorso, elenchi) if prima.returncode == 0 else set()
-            if casi := _casi(portiere, oggetto, percorso, elenchi) - noti:
-                tipo = sorted(casi)[0].split()[0]
-                raise Blocco(f"in {esito_giro.pulita(percorso)} c'è un segreto o un dato privato ({tipo}), nel salvataggio {commit[:8]}")
+            if motivo := _un_pezzo(portiere, sviluppo, oggetto, percorso, elenchi, fagotto):
+                raise Blocco(f"in {esito_giro.pulita(percorso)} c'è {motivo}, nel salvataggio {commit[:8]}")
     if nuovi:
         raise Aspetta("non ho potuto leggere tutti i pezzi del lavoro")
 
@@ -525,6 +537,20 @@ def controllore(posta: Path, chiedi: Callable[[str, str], str | None] = chiedi_a
     return fatte
 
 
+# --- «Ferma tutto» -----------------------------------------------------------------------------------------------------
+
+def casa_ferma(cartella: Path, adesso: float) -> str:
+    """Perché la casa è ferma, o niente se è accesa. `Aspetta` se non si sa: la copia manca o è vecchia."""
+    copia = cartella / INTERRUTTORE
+    try:
+        vecchia = adesso - (copia / ferma_tutto.FILE).stat().st_mtime > FRESCO
+    except OSError:
+        vecchia = True
+    if vecchia:
+        raise Aspetta("non so se hai premuto «Ferma tutto»: la copia dell'interruttore manca o è vecchia")
+    return ferma_tutto.motivo(copia)
+
+
 # --- portare il lavoro ----------------------------------------------------------------------------------------------
 
 def _controlla(portiere: Portiere, lavoro: Lavoro, sviluppo: str, chiave: str) -> str:
@@ -551,6 +577,8 @@ def _porta(portiere: Portiere, lavoro: Lavoro, sviluppo: str, link: str) -> None
     unione = portiere.testo(*FIRMA, "commit-tree", f"{lavoro.sha}^{{tree}}", "-p", sviluppo, "-p", lavoro.sha, "-m", messaggio)
     if not (portiere.cartella / ACCESO).is_file():
         raise Aspetta("il portiere è stato spento proprio adesso")
+    if fermo := casa_ferma(portiere.cartella, portiere.adesso):
+        raise Aspetta(fermo)
     with portiere.permesso(PRIVATO, "write") as chiave:
         portiere.leggi("push", "--quiet", portiere.indirizzi[PRIVATO], f"{unione}:refs/heads/{BASE}", chiave=chiave)
 
@@ -575,10 +603,35 @@ def _ferma(portiere: Portiere, lavoro: Lavoro, perche: Aspetta | Blocco) -> None
     portiere.di(titolo, f"{lavoro.nome}: {perche}.")
 
 
+def _fermo(portiere: Portiere, errore: Exception) -> str:
+    """Non si può lavorare: l'avviso parte una volta sola, finché non si ripara."""
+    if not portiere.registro.get("muto"):
+        portiere.registro["muto"] = True
+        portiere.di("Portiere: fermo", f"{errore}. Non passa niente finché non si ripara.")
+    return f"Non posso lavorare: {errore}."
+
+
+def _non_si_lavora(portiere: Portiere) -> str:
+    """Perché questo giro non comincia nemmeno, o niente. Se l'interruttore non si legge da più di un'ora, lo dice a Titolare."""
+    if not (portiere.cartella / ACCESO).is_file():
+        return "Il portiere è spento: resta tutto fermo."
+    try:
+        fermo = casa_ferma(portiere.cartella, portiere.adesso)
+    except Aspetta as errore:  # dopo un riavvio la copia può arrivare un attimo dopo di noi: non è ancora un guasto
+        if portiere.adesso - portiere.registro.setdefault("cieco", portiere.adesso) < ORA:
+            portiere.salva()
+            return f"Non posso lavorare: {errore}."
+        detto = _fermo(portiere, errore)
+        portiere.manda()
+        return detto
+    portiere.registro.pop("cieco", None)
+    return f"Resta tutto fermo: {fermo}." if fermo else ""
+
+
 def un_giro(portiere: Portiere) -> list[str]:
     """Le righe di com'è andata. Porta al massimo un lavoro: dopo, `sviluppo` è diverso e gli altri si riguardano."""
-    if not (portiere.cartella / ACCESO).is_file():
-        return ["Il portiere è spento: resta tutto fermo."]
+    if perche_no := _non_si_lavora(portiere):
+        return [perche_no]
     righe: list[str] = []
     try:
         sviluppo = _sviluppo(portiere)
@@ -599,10 +652,7 @@ def un_giro(portiere: Portiere) -> list[str]:
                     righe.append(f"{lavoro.nome}: fermo, un controllo non risponde ({type(errore).__name__})")
         portiere.registro.pop("muto", None)
     except (Aspetta, NonPronto) as errore:
-        righe.append(f"Non posso lavorare: {errore}.")
-        if not portiere.registro.get("muto"):
-            portiere.registro["muto"] = True
-            portiere.di("Portiere: fermo", f"{errore}. Non passa niente finché non si ripara.")
+        righe.append(_fermo(portiere, errore))
     portiere.manda()
     scrivi_json(portiere.posta / BATTITO, {"finito": portiere.adesso})
     return righe
@@ -685,6 +735,12 @@ def _da_solo(cartella: Path) -> Iterator[bool]:
         yield True
 
 
+def _risposte(cartella: Path) -> str:
+    if fermo := casa_ferma(cartella, time.time()):
+        return f"Nessuna risposta: {fermo}."
+    return f"Risposte nuove: {controllore(cartella / 'posta')}."
+
+
 def _azione(argv: list[str], cartella: Path) -> str:
     acceso = cartella / ACCESO
     if argv == ["giro"]:
@@ -696,7 +752,7 @@ def _azione(argv: list[str], cartella: Path) -> str:
             resource.setrlimit(resource.RLIMIT_FSIZE, (SCARICO, SCARICO))  # vale anche per i git che partono da qui
             return "\n".join(un_giro(_vero(cartella))) or "Nella cassetta non c'è niente."
     if argv == ["controllore"]:
-        return f"Risposte nuove: {controllore(cartella / 'posta')}."
+        return _risposte(cartella)
     if len(argv) == 2 and argv[0] == "si" and _COMMIT.fullmatch(argv[1]):
         (cartella / "si").mkdir(mode=0o700, exist_ok=True)
         (cartella / "si" / argv[1]).touch()
@@ -718,7 +774,7 @@ def _azione(argv: list[str], cartella: Path) -> str:
 def main(argv: list[str] | None = None, cartella: Path = CARTELLA) -> int:
     try:
         print(_azione(sys.argv[1:] if argv is None else argv, cartella))
-    except (NonPronto, OSError) as errore:
+    except (NonPronto, Aspetta, OSError) as errore:
         print(f"NON FATTO: {errore}", file=sys.stderr)
         return 1
     return 0

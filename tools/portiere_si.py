@@ -61,6 +61,7 @@ CARTELLE = 200  # cartelle diverse lette per sapere quali file cambiano
 # tools/portiere_progetto.py), e a qualcuno in più: lo controlla tests/test_portiere_si.py.
 PROTETTI = re.compile(
     r"[^/]+(?<!\.md)|(.*/)?(\.git|__init__\.[^/]*)(/.*)?|(.*/)?\.git(attributes|modules)|.*\.(so|pyc|plist\.esempio)"
+    r"|tests/test_portiere_installa\.py"
     r"|(\.github|\.claude|skills|agenti|tools/hooks|tools/git-hooks|templates/progetto_nuovo)/.*"
     r"|tools/[^/]*\.sh|tools/(portiere|promozione|revision|revisore|sonar|test_mirati)[^/]*"
     r"|tests/(test_office_ux_nonperdita|test_portiere_progetto|test_portiere_si[^/]*)\.py|tests/prove_di_regola_tolte\.txt"
