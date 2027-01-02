@@ -984,6 +984,131 @@ class TestUnioniSulPosto(ComeLaShell):
         self.liberi([comando for comando in self.UNISCONO if "$X" not in comando], rami=("ai/x", "sviluppo"))
 
 
+class TestUnPrincipaleNonSiCambiaAMano(ComeLaShell):
+    """G102: stando su un ramo principale non lo si cambia a mano in nessun altro modo, e da fuori nemmeno (scelta di Titolare). Aggiornarlo
+    con la sua copia di GitHub, o annullare un lavoro a metà, resta libero."""
+
+    SUL_POSTO = ("git cherry-pick a1", "git cherry-pick --continue", "git cherry-pick -n a1", "git cherry-pick", "git revert HEAD", "git revert --no-edit HEAD", "git am a.patch",
+                 "git am < a.patch", "git am --skip", "git rebase ai/y", "git rebase -i HEAD~2", "git rebase --onto ai/y HEAD~1", "git rebase --onto=ai/y HEAD~1",
+                 "git rebase --continue", "git rebase -Xours ai/y", "git rebase -X ours ai/y", "git rebase -x true origin/main", "git rebase --root", "git rebase -",
+                 "git reset --hard ai/y", "git reset --soft HEAD~1", "git reset --keep ai/y", "git reset ai/y", "git reset -q ai/y --", "git reset ai/y $X", "git reset $X",
+                 "git subtree add --prefix=a ai/y", "git subtree merge -P a ai/y", "git subtree split -P a --rejoin", "git filter-branch HEAD", "git history reword HEAD",
+                 "git branch -u origin/ai/y", "git branch -uorigin/ai/y", "git branch -qu origin/ai/y", "git branch --set-upstream-to=origin/ai/y",
+                 "git branch --set-upstream-to origin/ai/y", "git branch --set-u=ai/y", "git push -u origin HEAD:ai/z", "git push --set-upstream origin @:ai/z",
+                 "git -c a.b=c cherry-pick a1", "B=ai/y; git reset --soft $B")
+    SUL_POSTO_LIBERI = ("git cherry-pick --abort", "git revert --quit", "git am --abort", "git am --show-current-patch", "git rebase", "git rebase origin/main", "git rebase -q origin/main",
+                        "git rebase --autostash @{u}", "git rebase --abort", "git rebase ai/y ai/x", "git rebase - ai/x", "git reset", "git reset -q", "git reset HEAD", "git reset HEAD a.md",
+                        "git reset -- a.md", "git reset ./a.md", "git reset docs/", "git reset .", "git reset ai/y -- a.md", "git reset --keep origin/main", "git reset --soft @{u}",
+                        "git subtree split -P a", "git branch -u origin/main", "git branch --set-upstream-to=origin/main", "git branch --unset-upstream", "git branch ai/n",
+                        "git push origin HEAD:ai/z", "git push -u origin ai/z", "git push -u origin ai/z:ai/z")
+    DA_FUORI = ("git rebase ai/y main", "git rebase ai/y refs/heads/main", "git rebase --onto ai/y - main", "git rebase --root main", "git rebase -q --empty drop ai/y master",
+                "git fetch . HEAD:main", "git fetch . +ai/y:main", "git fetch origin ai/y:refs/heads/main", "git fetch -u -j 2 origin ai/y:heads/main", "git fetch ../a main:main",
+                "git fetch origin main:master", "git fetch ../a 'refs/heads/*:refs/heads/*'", "git fetch origin 'refs/heads/ai/*:refs/heads/*'", "git fetch --stdin origin",
+                "git fetch --refmap=ai/y:main origin ai/y", "git fetch --refmap ai/y:main origin ai/y", "git fetch origin ai/y:refs/remotes/origin/main",
+                "git fetch . ai/y:remotes/origin/main", "git fetch origin ai/y:origin/main", "git fetch origin ai/y:refs/tags/origin/main", "git pull origin ai/y:main",
+                "git branch -u origin/ai/y main", "git branch main -u origin/ai/y", "git branch --set-upstream-to=ai/y main", "git push -u origin main:ai/z",
+                "git push . ai/y:refs/tags/origin/main", "git branch origin/main ai/y", "git branch -c ai/y origin/main", "git branch refs/remotes/origin/main ai/y",
+                "git branch Origin/Main ai/y", "git tag origin/main ai/y", "git tag -a -m x origin/main ai/y", "git tag -am x origin/main", "git checkout -b origin/main",
+                "git checkout -qborigin/main ai/y", "git switch -c origin/master", "git switch --create=origin/cartella-condivisa", "git worktree add -b origin/main ../a ai/y",
+                "git worktree add -B main ../a ai/y", "git worktree add -fBmain ../a", "git filter-branch -f -- --all", "git filter-branch a main", "git filter-repo --all",
+                "git subtree split -P a -b main", "git subtree split -P a --branch=main", "gh pr checkout 5 -b main", "gh pr checkout 5 --branch=master", "gh co 5 -b main",
+                "R=main; git fetch . ai/y:$R", "sh -c 'git fetch . ai/y:main'")
+    DA_FUORI_LIBERI = ("git fetch", "git fetch origin", "git fetch origin main", "git fetch origin main:main", "git fetch origin +refs/heads/main:refs/remotes/origin/main",
+                       "git fetch origin '+refs/heads/*:refs/remotes/origin/*'", "git fetch origin 'refs/heads/*:refs/heads/*'", "git fetch . origin/main:main",
+                       "git fetch origin main:cartella-condivisa", "git fetch origin main:ai/n", "git fetch --refmap= origin main", "git fetch -q --depth 5 origin $X",
+                       "git rebase origin/main main", "git rebase origin/main ai/x", "git rebase --onto main ai/y ai/x", "git branch -u origin/main main", "git branch -u origin/ai/y ai/y",
+                       "git branch ai/n origin/main", "git branch --contains origin/main", "git branch -a --list origin/main", "git tag v1 origin/main", "git tag -l origin/main",
+                       "git tag -m origin/main v1", "git checkout -b ai/n origin/main", "git switch -c ai/n origin/main", "git checkout origin/main", "git log origin/main",
+                       "git worktree add -b ai/n ../a origin/main", "git worktree add -B main ../a origin/main", "git worktree add ../a main", "git subtree split -P a -b ai/n",
+                       "gh pr checkout 5 -b ai/n", "gh pr checkout 5", "gh co 5")
+
+    def test_su_un_principale_si_ferma(self):
+        self.fermati(self.SUL_POSTO, mp.MOTIVO_MAIN, rami=("main", "master", "cartella-condivisa"))
+        for comando in self.SUL_POSTO:
+            with self.subTest(comando=comando):
+                self.assertIsNotNone(mp.decidi(f"cd principale; {comando}", "ai/x", ramo_di))
+                self.assertIsNotNone(mp.decidi(f"git checkout main && {comando}", "ai/x"))
+
+    def test_sugli_altri_rami_non_cambia_niente(self):
+        self.liberi([comando for comando in self.SUL_POSTO if "$X" not in comando], rami=("ai/x", "sviluppo"))
+
+    def test_aggiornare_e_annullare_restano_liberi(self):
+        self.liberi(self.SUL_POSTO_LIBERI, rami=("main", "ai/x", "sviluppo"))
+        self.liberi(("git rebase origin/main", "git rebase origin/cartella-condivisa", "git reset --keep origin/main", "git branch -u origin/main"), rami=("cartella-condivisa",))
+
+    def test_da_fuori_si_ferma_ovunque(self):
+        self.fermati(self.DA_FUORI, rami=("main", "ai/x", "sviluppo", ""))
+
+    def test_da_fuori_resta_libero(self):
+        self.liberi(self.DA_FUORI_LIBERI, rami=("main", "ai/x", "sviluppo", ""))
+
+    def test_su_main_far_seguire_un_altro_ramo(self):
+        """`git fetch --set-upstream origin ai/y`: dopo, `git pull` prende da `ai/y`."""
+        ferme = ("git fetch --set-upstream origin ai/y", "git fetch --set-up origin ai/y", "git fetch --set-upstream ../a main", "git fetch --set-upstream origin main ai/y",
+                 "git pull --set-upstream origin ai/y")
+        self.fermati(ferme, mp.MOTIVO_MAIN, rami=("main", "master", "cartella-condivisa"))
+        self.fermati([f"git checkout main && {comando} && git pull" for comando in ferme], rami=("ai/x",))
+        self.liberi(ferme, rami=("ai/x", "sviluppo"))
+        self.liberi(("git fetch --set-upstream origin main", "git fetch --set-upstream origin refs/heads/main", "git fetch --set-upstream origin"), rami=("main", "cartella-condivisa"))
+
+    def test_su_main_opzioni_con_il_valore_staccato(self):
+        """Un'opzione accorciata, o un nome che può non essere niente, non nasconde il ramo; `split` conta solo se è il comando."""
+        self.fermati(("git rebase ai/y $X", "git rebase ai/y $(ls)", "git rebase --exe true ai/y", "git rebase --ont ai/y HEAD~1", "git rebase --emp drop ai/y",
+                      "git rebase --strategy-o ours ai/y", "git rebase --whitesp fix ai/y", "git rebase -i origin/main", "git rebase -i",
+                      "git subtree add -P split ai/y", "git subtree add --prefix split ai/y", "git subtree merge -m split -P a ai/y",
+                      *(f"git subtree {opzione} split add -P a ai/y" for opzione in ("-P", "--prefix", "-m", "--message", "-b", "--branch")), "git subtree split -P docs --rej"),
+                     mp.MOTIVO_MAIN, rami=("main", "master", "cartella-condivisa"))
+        self.liberi(("git rebase --exe true ai/y ai/x", "git subtree split -P split", "git subtree -P a split"), rami=("main", "ai/x"))
+
+    def test_da_fuori_con_le_opzioni_staccate(self):
+        self.fermati(("git rebase --ro --onto ai/y main", "git rebase --exe true ai/y main", "git rebase ai/y Main",
+                      "git fetch --refma ai/y:main origin ai/y", "git fetch --refma=ai/y:main origin ai/y", "git fetch ../a origin/main:main",
+                      "git branch --sort refname origin/main ai/y", "git branch --format x origin/main ai/y", "git branch --sort refname -u ai/y main",
+                      "git branch -u origin/main -u ai/y main", "git branch -u ai/y -u origin/main main", "git branch -u ai/y Main",
+                      *(f"git tag {opzione} x origin/main ai/y" for opzione in ("-F", "-u", "--file", "--local-user", "--cleanup", "--clean", "--trailer", "--sort", "--format", "--mess")),
+                      "git tag -m -l origin/main ai/y", "git tag --local-user=x origin/main ai/y", "git branch --sort -push origin/main ai/y", "git branch --set-upstream -u ai/y main",
+                      "git filter-branch -- --branches", "gh pr checkout 5 -b origin/main", "gh co 5 --branch origin/main"))
+        self.liberi(("git fetch --refmap refs/heads/main:refs/remotes/origin/main origin main", "git branch --sort refname ai/n origin/main", "git branch --sort refname --list origin/main",
+                     "git branch --sort refname -u origin/main main", "git tag --sort refname -l origin/main", "git tag --sort -creatordate --list origin/main", "git branch --sort -committerdate -a",
+                     "git tag --mess x v1 origin/main"))
+
+    def test_da_fuori_un_ramo_riscritto_con_le_opzioni_staccate(self):
+        """Il valore di `--sort` non è il nome del ramo che si scrive."""
+        self.fermati([comando.replace("main", ramo) for ramo in ("main", "sviluppo", "origin/main") for comando in
+                      ("git branch -C ai/y main --sort refname", "git branch -c ai/y main --format x", "git branch --sort refname -f main ai/y", "git branch -f --sort refname main ai/y",
+                       "git branch --force --form x main ai/y", "git branch -M ai/y main --sort refname")])
+        self.liberi(("git branch -c ai/y ai/n --sort refname", "git branch --sort refname -f ai/n origin/main", "git branch -m ai/y ai/n"))
+
+    def test_da_fuori_una_cartella_nuova(self):
+        """Conta da dove parte il ramo, non l'ultima parola scritta."""
+        self.fermati(("git worktree add -B main origin/main", "git worktree add -B main refs/remotes/origin/main", "git worktree add -Bmaster origin/master",
+                      "git worktree add -B main ../a", "git worktree add -B main ../a --lock --reason origin/main", "git worktree add --lock --reason x -B main origin/main"))
+        self.liberi(("git worktree add -B main ../a origin/main --lock", "git worktree add --lock --reason x -B main ../a origin/main", "git worktree add -b main ../a ai/y",
+                     "git worktree add -B ai/n ../a ai/y"))
+
+    def test_da_fuori_un_nome_scritto_a_mano(self):
+        self.fermati(("git update-ref refs/tags/origin/main ai/y", "git update-ref -m x refs/tags/origin/main ai/y", "git update-ref refs/origin/main ai/y",
+                      "git update-ref refs/heads/origin/main ai/y", "git symbolic-ref refs/tags/origin/main refs/heads/ai/y", "git symbolic-ref -m x refs/origin/main refs/heads/ai/y"))
+        self.liberi(("git symbolic-ref HEAD", "git symbolic-ref --short HEAD"))
+
+    def test_in_una_cartella_che_non_si_legge(self):
+        self.assertEqual(mp.decidi("cd $X; git cherry-pick a1", "ai/x", ramo_di), ("blocca", mp.MOTIVO_CARTELLA))
+        self.assertIsNone(mp.decidi("cd $X; git reset -q; git rebase --abort", "ai/x", ramo_di))
+
+    def test_un_conto_di_soli_numeri(self):
+        self.liberi(('echo "$(( (1 + 2) * 3 ))"', "echo $(( (1 + 2) * 3 )); git status", "X=$(( (10 - 4) / 2 % 3 ))"))
+        self.fermati(('echo "$(( (git commit) * 3 ))"', "echo $(( (1 + $X) * 3 ))", "echo $( (1 + 2) * 3 )", "echo $(( (1 + 2) * 3 ) )"))
+
+    def test_un_testo_finto_lunghissimo_si_ferma_subito(self):
+        for pezzo in ("f(){ ", "f(){ ls; ", "f(){ (ls); ", "f() ( ", "[[ =~ "):
+            testo = pezzo * (20_000 // len(pezzo))
+            with self.subTest(pezzo=pezzo):
+                self.assertEqual(mp.decidi(testo, "ai/x"), ("blocca", mp.MOTIVO_CHIARO))
+                self.assertGreater(mp._RILETTURE[0], mp._TETTO_RILETTURE)
+                self.assertLess(mp._RILETTURE[0], 2 * mp._TETTO_RILETTURE)  # si è fermato appena passato il tetto
+        self.liberi(("f(){ ls; }; " * 100 + "f",), rami=("ai/x",))
+
+
 class TestUnPassoDopoLAltro(ConLeCartelle):
     """G105: un passo del comando cambia il ramo, o il deposito, dove lavorano i passi dopo."""
 
@@ -1120,6 +1245,16 @@ class TestUnPassoDopoLAltro(ConLeCartelle):
         self.tutti_fermi([prima + self.SALVA for prima in (
             "git checkout --track -B main origin/main; ", "git checkout main && git switch -d && git switch - && ",
             "cd .git && echo 'ref: refs/heads/main' > h && mv h HEAD; cd ..; ", "b=ai/y; read b <<< main; git checkout $b; ")])
+
+    def test_le_ultime_tre_note_sul_ritorno(self):
+        """G102: un ramo tolto in un modo che non si segue, un cambio in fila fra parentesi, `set` con più parole."""
+        self.rami.add("ai/z")
+        vai = " && git checkout main && git checkout ai/z && " + self.SALVA
+        self.tutti_fermi([passo + vai for passo in ("git -C . branch -D ai/z", "git push . :ai/z", "git push --delete . ai/z", "git fetch -p")])
+        self.tutti_fermi([prima + self.SALVA for prima in ("git switch main | (git pull -q) && git switch -c ai/n && ", "(git fetch -q) | git switch main && git switch -c ai/n && ",
+                                                           "(git fetch -q; ls) | git switch main && git switch -c ai/n && ", "(git pull -q; true) | git switch main && git switch -c ai/n && ",
+                                                           "set -e +e; git checkout main; git checkout -b ai/n; ", "set -euo posix; git checkout main; git checkout -b ai/n; ")])
+        self.tutti_liberi(("git push origin ai/x" + vai, "git fetch origin" + vai, "set -euo pipefail; git checkout main; git checkout -b ai/n; " + self.SALVA))
 
     def test_un_apice_che_non_si_chiude(self):
         self.tutti_fermi(("git checkout main && git checkout -b ai/n && git commit -m x; echo l'a", "cp -r ../principale/.git .; git commit -m x; echo l'a"))

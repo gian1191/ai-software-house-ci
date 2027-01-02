@@ -422,7 +422,7 @@ awk '{print}' merge 5
 git merge
 gh zz merge 5
 zz $A $B origin ai/x
-git -C "$R" fetch origin "+refs/heads/altro:refs/heads/main"
+git -C "$R" fetch origin "+refs/heads/altro:refs/heads/ai/y"
 X=$(cat f); git --git-dir="$X" origin HEAD:main
 zz $A docs/$X merge 5
 zz $A $B merge di due rami

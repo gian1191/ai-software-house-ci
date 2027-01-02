@@ -443,7 +443,12 @@ def _base_su_protetto(resto):
 def _rami_scritti(argomenti):
     """K71: i rami che `git branch -f/-c/-C/-m/-M` scrive. `-f` scrive il primo nome (il secondo è da dove parte),
     `-c` l'ultimo (copia: quello di partenza resta com'è). `-m` sposta: il ramo di partenza sparisce, quindi contano
-    tutti e due i nomi. Con un nome solo, `-c` e `-m` partono dal ramo corrente e scrivono quel nome."""
+    tutti e due i nomi. Con un nome solo, `-c` e `-m` partono dal ramo corrente e scrivono quel nome.
+    G102: si legge anche senza i valori staccati delle opzioni (`-C ai/y main --sort refname`), e contano tutte e due le letture."""
+    return [*_rami_scritti_letti(argomenti), *_rami_scritti_letti(_senza_valori(argomenti, _RAMO_CON_VALORE))]
+
+
+def _rami_scritti_letti(argomenti):
     nomi = [p for p in argomenti if not p.startswith("-")]
 
     def con(intera, minimo, lettere):
@@ -1389,6 +1394,202 @@ def _unisce_sul_posto(resto, ramo):
     return "--continue" in resto or not suoi.issuperset(nomi)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# G102: gli altri modi di cambiare a mano un ramo principale sul computer (scelta di Titolare). Vale la regola delle unioni:
+# aggiornarlo con la sua copia di GitHub, o annullare un lavoro a metà, resta libero.
+# ---------------------------------------------------------------------------------------------------------------
+_RISCRIVONO = {"cherry-pick", "revert", "am", "subtree", "filter-branch", "filter-repo", "history", "replay", "citool", "quiltimport"}
+_ANNULLANO = {"--abort", "--quit", "--show-current-patch"}
+_SENZA_EFFETTO = {"-q", "--quiet", "-v", "--verbose", "--stat", "--no-stat", "-n", "--autostash", "--no-autostash"}  # di `git rebase`
+_REBASE_CON_VALORE = {"--onto", "-X", "-s", "-x", "--exec", "--strategy", "--strategy-option", "--empty", "--whitespace"}
+_PRENDE_CON_VALORE = {"-j", "--jobs", "--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-o", "--server-option", "--upload-pack",
+                      "--negotiation-tip", "--filter", "-X", "-s", "--strategy", "--strategy-option"}
+_RAMO_CON_VALORE = {"-u", "--set-upstream-to", "--sort", "--format"}
+_TAG_CON_VALORE = {"-m", "-F", "-u", "--message", "--file", "--local-user", "--cleanup", "--trailer", "--sort", "--format"}
+_NON_E_UN_RAMO = re.compile(r"\..*|.*/\..*|.*/")  # `.`, `./a.md`, `docs/`: git non accetta un ramo con quel nome
+_ELENCA_I_RAMI = re.compile(r"-[abce-km-tv-zA-CE-Z]*[ldDu].*|--(?:(?:no-)?(?:con|mer)|p|l|d|set|uns|ed|sh).*")
+
+
+def _copie_di(ramo):
+    """I modi di scrivere la copia di GitHub di un ramo principale. `cartella-condivisa` segue `origin/main`."""
+    suoi = {ramo, "main"} if ramo == "cartella-condivisa" else {ramo}
+    return {f"{dove}{suo}" for suo in suoi for dove in ("origin/", "refs/remotes/origin/")}
+
+
+def _senza_valori(argomenti, con_valore):
+    """Le parole, senza il valore staccato di un'opzione (`-m testo`, anche `-am testo`, `--mess testo`). Il vecchio `--set-upstream` di
+    `git branch` è un'opzione intera, senza valore."""
+    lettere = "".join(opzione[1] for opzione in con_valore if len(opzione) == 2)
+    restano, salta = [], False
+    for parola in argomenti:
+        if not salta:
+            restano.append(parola)
+        accorciata = len(parola) > 3 and parola.startswith("--") and parola != "--set-upstream" and any(opzione.startswith(parola) for opzione in con_valore)
+        salta = not salta and (parola in con_valore or accorciata or re.fullmatch(f"-(?:(?![{lettere}])[a-zA-Z])*[{lettere}]", parola) is not None)
+    return restano
+
+
+def _nomi_senza_valori(argomenti, con_valore):
+    """Le parole che non sono opzioni né il valore staccato di un'opzione. `-` è il ramo di prima."""
+    return [parola for parola in _senza_valori(argomenti, con_valore) if parola == "-" or not parola.startswith("-")]
+
+
+def _un_principale(nome):
+    """Il ramo principale che si chiama così (`main`, `heads/main`, `refs/heads/Main`), o None."""
+    corto = re.sub(r"^(?:refs/)?heads/", "", nome.lower())
+    return corto if corto in PROTETTI else None
+
+
+def _finge_una_copia(nome):
+    """Un ramo o un'etichetta che si chiama come la copia di GitHub di un ramo principale: git prenderebbe quello al suo posto."""
+    corto = re.sub(r"^(?:refs/)?(?:heads|tags)/", "", nome.lower())
+    return re.sub(r"^(?:refs/)?(?:remotes/)?origin/", "", corto) in PROTETTI and "origin/" in corto
+
+
+def _riscrive_sul_posto(resto, ramo):
+    """Stando su un ramo principale: un comando che lo riscrive, lo sposta o ci mette un lavoro di altri."""
+    sotto, *argomenti = resto
+    if sotto in _RISCRIVONO:
+        ordine = _nomi_senza_valori(argomenti, {"-P", "--prefix", "-m", "--message", "-b", "--branch"})[:1]
+        solo_divide = sotto == "subtree" and ordine == ["split"] and not any(parola.startswith("--rej") for parola in argomenti)
+        return not solo_divide and not (argomenti and _ANNULLANO.issuperset(argomenti))
+    if sotto == "rebase":
+        nomi = _nomi_senza_valori(argomenti, _REBASE_CON_VALORE)
+        nomi = [nome for nome in nomi if not _NON_SI_LEGGE.match(nome)]  # `$X` può non essere niente
+        return len(nomi) < 2 and not _aggiorna_con_rebase(argomenti, ramo)  # con due nomi lavora sul secondo: `_cambia_da_fuori`
+    return sotto == "reset" and _sposta_con_reset(argomenti, ramo)
+
+
+def _aggiorna_con_rebase(argomenti, ramo):
+    """`git rebase`, `git rebase origin/main`: come `git pull --rebase`. O solo annulla."""
+    return _ANNULLANO.issuperset(argomenti) or _SENZA_EFFETTO.union(_copie_di(ramo), {"@{u}", "@{upstream}", ramo}).issuperset(argomenti)
+
+
+def _sposta_con_reset(argomenti, ramo):
+    """`git reset ai/y` porta il ramo in un altro punto. Con dei file (`git reset HEAD a.md`, `git reset -- a.md`) no. Un nome solo può
+    essere un file o un ramo: nel dubbio è un ramo."""
+    taglio = argomenti.index("--") if "--" in argomenti else len(argomenti)
+    nomi = [parola for parola in argomenti[:taglio] if not parola.startswith("-")]
+    file = [parola for parola in (*nomi[1:], *argomenti[taglio + 1:]) if not _NON_SI_LEGGE.match(parola)]  # `$X` può non essere niente
+    restano = {"HEAD", "@", "@{u}", "@{upstream}", *_copie_di(ramo)}
+    return not file and any(nome not in restano and not _NON_E_UN_RAMO.fullmatch(nome) for nome in nomi)
+
+
+def _cambia_da_fuori(resto, ramo):
+    """Un comando che nomina un ramo principale e lo cambia, o fa credere a git che un altro ramo sia la sua copia."""
+    sotto, *argomenti = resto
+    giudica = _DA_FUORI.get(sotto)
+    return giudica is not None and giudica(argomenti, ramo or "")
+
+
+def _rebase_da_fuori(argomenti, _ramo):
+    """`git rebase x main` lavora su main, da dovunque parta. Con `--root` non c'è il primo nome."""
+    nomi = _nomi_senza_valori(argomenti, _REBASE_CON_VALORE)
+    return any(_un_principale(nome) and not _aggiorna_con_rebase(argomenti, nome) for nome in nomi[not any(parola.startswith("--ro") for parola in argomenti):])
+
+
+def _prende_da_fuori(argomenti, ramo):
+    """`git fetch . ai/y:main`, `git pull origin ai/y:main`, `git fetch origin ai/y:refs/remotes/origin/main`."""
+    if any(parola.startswith("--std") for parola in argomenti):
+        return True
+    deposito, *coppie = _nomi_senza_valori(argomenti, _PRENDE_CON_VALORE | {"--refmap"}) or [""]
+    coppie += [prossima for parola, prossima in zip(argomenti, argomenti[1:]) if parola.startswith("--refm") and "=" not in parola]
+    coppie += [parola.partition("=")[2] for parola in argomenti if parola.startswith("--refm") and "=" in parola]
+    if ramo in PROTETTI and any(parola.startswith("--set-u") for parola in argomenti):  # dopo, `git pull` prende da lì
+        suoi = {copia.removeprefix("origin/") for copia in _copie_di(ramo)}
+        if deposito != "origin" or not suoi.issuperset(coppia.removeprefix("refs/heads/") for coppia in coppie):
+            return True
+    return any(":" in coppia and _scrive_un_principale(deposito, *coppia.removeprefix("+").split(":", 1)) for coppia in coppie)
+
+
+def _scrive_un_principale(deposito, da, verso):
+    """La coppia `da:verso` cambia un ramo principale, o la sua copia, con qualcosa che non è lui."""
+    if _finge_una_copia(verso) and not re.match(r"(?:refs/)?remotes/", verso.lower()):
+        return True
+    intero = verso.lower() if verso.startswith("refs/") else f"refs/{verso.lower()}" if re.match(r"(?:heads|remotes)/", verso) else f"refs/heads/{verso.lower()}"
+    for ramo in PROTETTI:
+        if not any(fnmatch.fnmatchcase(f"{dove}{ramo}", intero) for dove in ("refs/heads/", "refs/remotes/origin/")):
+            continue
+        nudo = re.sub(r"^refs/(?:heads|remotes/origin)/", "", intero)
+        suoi = {nudo, "main"} if nudo == "cartella-condivisa" else {nudo}
+        if not ((deposito == "origin" and da.removeprefix("refs/heads/") in suoi) or (deposito == "." and da in _copie_di(ramo))):
+            return True
+    return False
+
+
+def _rami_da_fuori(argomenti, ramo):
+    """`git branch -u origin/ai/y` (dopo, `git pull` prende da lì) e `git branch origin/main ai/y`."""
+    nomi, libere = _nomi_senza_valori(argomenti, _RAMO_CON_VALORE), _senza_valori(argomenti, _RAMO_CON_VALORE)
+    copie = []
+    for parola, prossima in zip(argomenti, (*argomenti[1:], "")):
+        segue = re.fullmatch(r"-[a-zA-Z]*u(.*)|--set-u[a-z-]*(?:=(.*))?", parola)
+        if segue:
+            copie.append(segue[1] or segue[2] or prossima)
+    di = _un_principale((nomi or [ramo])[0])
+    if copie and di is not None and not _copie_di(di).issuperset(copie):
+        return True
+    return not any(map(_ELENCA_I_RAMI.fullmatch, libere)) and any(map(_finge_una_copia, (*nomi[:1], *_rami_scritti(argomenti))))
+
+
+def _etichetta_da_fuori(argomenti, _ramo):
+    """`git tag origin/main ai/y`."""
+    elenca = any(re.fullmatch(r"-[ldv].*|--(?:(?:no-)?(?:con|mer)|p|li|d|v).*", parola) for parola in _senza_valori(argomenti, _TAG_CON_VALORE))
+    return not elenca and any(map(_finge_una_copia, _nomi_senza_valori(argomenti, _TAG_CON_VALORE)[:1]))
+
+
+def _nome_da_fuori(argomenti, _ramo):
+    """`git update-ref refs/tags/origin/main ai/y`, e lo stesso con `symbolic-ref`."""
+    return any(map(_finge_una_copia, _nomi_senza_valori(argomenti, {"-m"})[:1]))
+
+
+def _crea_da_fuori(argomenti, _ramo):
+    """`git checkout -b origin/main`, `git switch -c origin/main`."""
+    return any(map(_finge_una_copia, _ramo_creato(argomenti)))
+
+
+def _cartella_da_fuori(argomenti, _ramo):
+    """`git worktree add -B main ../wt ai/y` fa ricominciare main da un'altra parte."""
+    da = "".join(_nomi_senza_valori(argomenti, {"-b", "-B", "--reason"})[2:3])  # dopo `add` e la cartella
+    for parola, prossima in zip(argomenti, (*argomenti[1:], "")):
+        crea = re.fullmatch(r"-[a-zA-Z]*([bB])(.*)", parola)
+        nome = (crea[2] or prossima) if crea else ""
+        if _finge_una_copia(nome) or (crea and crea[1] == "B" and _un_principale(nome) and da not in _copie_di(_un_principale(nome))):
+            return True
+    return False
+
+
+def _invia_e_segue(argomenti, ramo):
+    """`git push -u origin HEAD:ai/y` stando su main: l'invio è permesso, ma dopo main segue `ai/y`."""
+    coppie = [parola.removeprefix("+").split(":", 1) for parola in argomenti if ":" in parola and not parola.startswith("-")]
+    if any(_finge_una_copia(verso) for _, verso in coppie):
+        return True
+    segue = any(re.fullmatch(r"-[a-tv-zA-Z]*u[a-zA-Z]*|--set-u.*", parola) for parola in argomenti)
+    return segue and any(_un_principale(ramo if da in ("HEAD", "@") else da) and not _un_principale(verso) for da, verso in coppie)
+
+
+def _storia_da_fuori(argomenti, _ramo):
+    """`git filter-branch`, `git filter-repo`: tutti i rami insieme, o un ramo principale per nome."""
+    return any(parola in ("--all", "--branches") or _un_principale(parola) for parola in argomenti)
+
+
+def _divide_da_fuori(argomenti, _ramo):
+    """`git subtree split -b main`."""
+    return any(_un_principale(re.sub(r"^(?:-b|--branch=)", "", parola)) for parola in argomenti)
+
+
+_DA_FUORI = {"rebase": _rebase_da_fuori, "fetch": _prende_da_fuori, "pull": _prende_da_fuori, "branch": _rami_da_fuori, "tag": _etichetta_da_fuori,
+             "checkout": _crea_da_fuori, "switch": _crea_da_fuori, "worktree": _cartella_da_fuori, "push": _invia_e_segue,
+             "filter-branch": _storia_da_fuori, "filter-repo": _storia_da_fuori, "subtree": _divide_da_fuori,
+             "update-ref": _nome_da_fuori, "symbolic-ref": _nome_da_fuori}
+
+
+def _gh_scarica_in_un_principale(parole):
+    """`gh pr checkout 5 -b main` mette quel lavoro in main."""
+    dopo = 3 if parole[:3] == ["gh", "pr", "checkout"] else 2 if parole[:2] == ["gh", "co"] else 0  # `gh co`: la scorciatoia di serie
+    scelti = _valori_delle_opzioni(parole[dopo:] if dopo else [], ("--branch",), "b", "")
+    return any(_un_principale(nome) or _finge_una_copia(nome) for nome in scelti)
+
+
 def _ramo_detto_a_git(argomenti, ramo, ramo_di):
     """Il ramo dove lavora git con le sue opzioni: `git -C cartella …`. G101: ogni `-C` parte da quello prima, e vale anche
     `--git-dir`."""
@@ -1542,7 +1743,7 @@ _FUORI_ORDINE = re.compile(r"(?<![\w./-])(?:for|while|until|select|repeat|foreac
                            r"(?<![&<>])&(?![&>])")
 
 
-_DIPENDONO_DAL_RAMO = {"commit", "merge", "pull", "push"}
+_DIPENDONO_DAL_RAMO = {"commit", "merge", "pull", "push", "branch", "rebase", "reset", "fetch", *_RISCRIVONO}
 
 
 class _Passi:
@@ -1571,7 +1772,7 @@ class _Passi:
         sotto = "".join(_opzioni_e_resto_di_git(parole[1:])[:1]).lower() if parole[0] == "git" else ""
         if sotto in _CHI_SPOSTA and _rifa_un_principale(parole):
             return ("blocca", MOTIVO_BASE)
-        porta = None if sotto in _DIPENDONO_DAL_RAMO else _dove_porta(parole)
+        porta = None if sotto in _DIPENDONO_DAL_RAMO.difference(_CHI_SPOSTA) else _dove_porta(parole)
         if porta:
             self.rami.add(porta)
             self.in_tutto[0].add(porta)
@@ -1697,7 +1898,7 @@ class _PassiSemplici:
         if re.search(r"(?<!&)&(?!&)", segmento["poi"]) or (parole and self._non_si_segue(parole, segmento)):
             return False
         if not parole:
-            return not segmento["scritture"]
+            return not segmento["scritture"] and not self._un_gruppo_nella_fila(segno, segmento["poi"])
         poi = segmento["poi"].strip("\n")
         self._segui_la_catena(segno, parole, poi)
         di_sicuro = segno in ("", ";") and poi in ("", ";", "&&")  # parte sempre, e nella shell di qui
@@ -1706,11 +1907,16 @@ class _PassiSemplici:
         if self._mentre_un_altro_lavora(segno, parole):
             return False
         if parole[0] == "set":
-            self.si_ferma = parole[1:2] in (["-e"], ["-eu"], ["-euo"]) and not self.aperti and di_sicuro
+            self.si_ferma = parole[1:] in (["-e"], ["-eu"], ["-euo", "pipefail"]) and not self.aperti and di_sicuro
             return self.si_ferma
         if self._assegna(parole, di_sicuro):
             return True
         return self._di_git(parole, segmento, segno) if parole[0] in ("git", "gh") else self._di_un_altro(parole)
+
+    @staticmethod
+    def _un_gruppo_nella_fila(segno, poi):
+        """G102: un gruppo fra parentesi unito da `|` ad altri comandi: partono insieme, e non si segue."""
+        return ("(" in poi and "|" in segno) or (")" in segno and poi in ("|", "|&"))
 
     def _mentre_un_altro_lavora(self, segno, parole):
         """`git switch main | git pull`: non si sa chi arriva prima. Con `| tail -1` non cambia niente."""
@@ -1755,6 +1961,8 @@ class _PassiSemplici:
             return False
         if parole[1] in ("branch", "update-ref"):
             self.toccati.update(parola.removeprefix("refs/heads/") for parola in parole[2:])
+        if parole[1].startswith("-") or (parole[1] in ("push", "fetch") and any(":" in parola or parola.startswith("-") for parola in parole[2:])):
+            self.toccati.add("$")  # G102: può aver tolto un ramo, e non si sa quale
         # stando sul ramo principale: solo comandi scritti per esteso, che lì sono permessi
         fermo = self.sul_principale is True and (parole[1].startswith("-") or (parole[0] == "git" and parole[1] not in _GIT_NOTI)
                                                  or _segmento.__wrapped__(parole, "main", None))
@@ -1882,7 +2090,7 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_TUTTI)
     if _pr_da_protetto(parole, _ramo_certo(ramo)):
         return ("blocca", MOTIVO_PR)
-    if _gh_unisce(parole):
+    if _gh_unisce(parole) or _gh_scarica_in_un_principale(parole):
         return ("blocca", MOTIVO_MAIN)
     if _espone_il_progetto(parole):  # G77
         return ("blocca", MOTIVO_PUBBLICO)
@@ -1920,8 +2128,10 @@ def _segmento(parole, ramo, ramo_di):
         return ("blocca", MOTIVO_CANCELLA)
     if _base_su_protetto(resto):
         return ("blocca", MOTIVO_BASE)
-    if ramo in PROTETTI and (resto[0] == "commit" or _unisce_sul_posto(resto, ramo)):
+    if ramo in PROTETTI and (resto[0] == "commit" or _unisce_sul_posto(resto, ramo) or _riscrive_sul_posto(resto, ramo)):
         return ("blocca", _motivo_del_ramo(ramo))
+    if _cambia_da_fuori(resto, ramo):  # G102: su qualunque ramo ci si trovi
+        return ("blocca", MOTIVO_MAIN)
     if resto[0] != "push":
         return None
     opzioni = [p for p in resto[1:] if p.startswith("-")]
@@ -6049,6 +6259,7 @@ def _scrive_la_tabella(parole, i, stato):
         return True
     if not (re.fullmatch(r"\w*\[.*", parola) or re.fullmatch(_TABELLE, parola)):
         return False
+    _conta_le_riletture(len(parole))
     if {"read", "vared"}.intersection(prima):
         return True
     return any(re.fullmatch(r"-[a-z]*v|-A", p) for p in prima) and any(_che_file(p, stato) != _NO for p in dopo)
@@ -7159,8 +7370,13 @@ def _fino_all_apice_aperto(testo):
     return testo[:next((m.start() for m in _APICE_APERTO.finditer(testo) if m.group(1)), len(testo))]
 
 
+_SOLO_NUMERI = re.compile(r"[\d \t()+*/%-]*")  # G102: in un conto così non c'è niente che possa diventare un comando
+
+
 def _senza_conto(interno, stato):
     """G80c: di un conto restano solo i comandi che ha dentro: `i=$(($i + 1))` non lancia il valore di `$i`."""
+    if isinstance(interno, _Conto) and _SOLO_NUMERI.fullmatch(interno):
+        return ""
     if "posti" not in stato or not isinstance(interno, _Conto):
         return interno
     return " ".join(f"$({pezzo})" for pezzo in _annidati(interno, _chiusura_della_shell)[1])
@@ -7220,7 +7436,16 @@ def _anche_dopo_un_cd(dentro, passati, stato, profondita):
 # duemila. Oltre, nel dubbio fermo
 _TETTO_PEZZI = 8_000
 _GIUDICATI = [0]  # si conta da capo a ogni `_giudizi`
+_RILETTURE = [0]  # G102: quante volte si rileggono gli stessi pezzi per trovare dove finisce una funzione, o chi scrive in una tabella
+_TETTO_RILETTURE = 150_000
 _CORPI_RILETTI = [0]  # G80f: lo stesso conto, per i corpi delle funzioni riletti dopo un `cd`
+
+
+def _conta_le_riletture(quante):
+    """G102: un testo finto lunghissimo non deve tenere occupato il guardiano: oltre il tetto, nel dubbio, fermo."""
+    _RILETTURE[0] += quante
+    if _RILETTURE[0] > _TETTO_RILETTURE:
+        raise _TroppoLungo
 
 
 def _tonde_aperte(aperte, segno):
@@ -7279,6 +7504,7 @@ def _dal_corpo_in_poi(segmenti, i):
 def _corpo_di_funzione(segmenti, i, incerta):
     """G80f: i pezzi della funzione che si apre al pezzo `i`: fino alla graffa o alla parentesi che la chiude o, se non si sa,
     fino in fondo."""
+    _conta_le_riletture(len(segmenti) - i)
     corpo, davanti = _dal_corpo_in_poi(segmenti, i)
     if incerta:
         return corpo
@@ -7530,7 +7756,7 @@ def _giudizi(comando, ramo_corrente, ramo_di, dove):
 
 def _un_giudizio_per_volta(comando, ramo_corrente, ramo_di, dove):
     """Le letture di `_giudizi`, nel loro ordine."""
-    _GIUDICATI[0] = _CORPI_RILETTI[0] = 0
+    _GIUDICATI[0] = _CORPI_RILETTI[0] = _RILETTURE[0] = 0
     _PASSI.comincia(comando, dove)
     incollato = _righe_incollate(comando)
     testi = dict.fromkeys((comando, incollato, *_righe_da_incollare(comando)))
