@@ -151,7 +151,7 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
             return f"promozione NON fatta, main resta com'è: {motivo}"
 
     def scrivi_main() -> str:
-        corto = _git(["rev-parse", "--short", sviluppo]).strip()
+        corto = _git(["rev-parse", sviluppo]).strip()  # intero: il programma dei sì non si fida di un pezzo (O41)
         messaggio = promozione_elenco.messaggio_commit(corto, entrate)
         if fermo := ferma_tutto.motivo():  # O15: fermata mentre si facevano i controlli
             raise RuntimeError(fermo)
