@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from tools import cerca_chiavi, ferma_tutto, notifica_esito, notifica_mac, programmi_voluti, servizi_elenco, sistema, workspace
+from tools import cerca_chiavi, ferma_tutto, notifica_esito, notifica_mac, programmi_voluti, servizi_elenco, si_per_main, sistema, workspace
 
 RADICE = Path(__file__).resolve().parent.parent
 RAMI = ("main", "cartella-condivisa")  # il secondo segue main con un nome suo (tools/session_sync.sh)
@@ -93,12 +93,29 @@ def testa_di_main(casa: Path) -> str:
     return _testa(casa, "origin/main")
 
 
+def _serve_il_si(casa: Path, arrivo: str) -> None:
+    """O53: se il sì è obbligatorio, `Fermo` quando la versione nuova non ha quello di Titolare."""
+    try:
+        if (pubblica := si_per_main.chiave()) is None:
+            return
+        git = si_per_main.git_di(lambda *parole: _git(casa, *parole))
+        git("fetch", "--quiet", "origin", "+refs/heads/sviluppo:refs/remotes/origin/sviluppo")  # lì c'è la versione firmata
+        si_per_main.controlla_arrivo(git, _testa(casa), arrivo, pubblica)
+    except si_per_main.NonLeggo as errore:
+        raise Fermo("rete", f"non riesco a controllare il sì di Titolare per il main nuovo: {errore}") from None
+    except si_per_main.NonVale as errore:
+        raise Fermo("firma", f"in main c'è una versione che non uso ({arrivo[:8]}): {errore}. Tengo quella di prima") from None
+
+
 def aggiorna_codice(casa: Path) -> str:
     """Porta la copia a `main` e dice a che punto è. `Fermo` se non si può: la copia resta com'era."""
     if _git(casa, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main").returncode:
         raise Fermo("rete", "non riesco a leggere le novità da GitHub")
     _ferma_se_non_si_puo(casa)
-    if _testa(casa) != _testa(casa, "origin/main") and _git(casa, "merge", "--ff-only", "--quiet", "origin/main").returncode:
+    arrivo = testa_di_main(casa)
+    if _testa(casa) != arrivo:
+        _serve_il_si(casa, arrivo)
+    if _testa(casa) != arrivo and _git(casa, "merge", "--ff-only", "--quiet", arrivo).returncode:  # proprio la versione controllata
         raise Fermo("unione", "git non riesce ad andare avanti (forse un file non salvato sta al posto di uno nuovo)")
     return _testa(casa)
 
@@ -202,6 +219,8 @@ def avvisa(causa: str, testo: str, registri: Path, invia=None) -> bool:
 def _codice(casa: Path, stato: dict, adesso: float, esegui) -> str | None:
     """Allinea codice e librerie e aggiorna `stato`. Dice il problema, se c'è."""
     try:
+        if os.path.lexists(si_per_main.FOGLIO):  # la firma si legge con una libreria: se l'ultima volta è rimasta a metà, prima lei
+            stato["librerie"] = aggiorna_librerie(casa, stato.get("librerie"), esegui)
         stato["testa"] = aggiorna_codice(casa)
         stato["librerie"] = aggiorna_librerie(casa, stato.get("librerie"), esegui)
     except Fermo as fermo:

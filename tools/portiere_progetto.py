@@ -70,6 +70,7 @@ ACCESO, REGISTRO, BATTITO, CASA_VERA = "acceso", "registro.json", "battito.json"
 CHIAVE, NUMERO = "portiere.pem", "portiere.txt"
 INTERRUTTORE = "interruttore"  # la copia di «Ferma tutto», rifatta ogni pochi minuti da chi può leggerlo (tools/portiere_installa.py)
 PERMESSI = {"contents": "write"}
+AIUTANTE = "portiere-progetto-gian1191[bot]"  # il nome con cui GitHub firma ciò che porta: lo cerca tools/allarme_rami_casa.py
 FIRMA = ("-c", "user.name=portiere-del-progetto", "-c", "user.email=portiere@example.invalid")
 
 ATTESA_GIT = 600
@@ -130,6 +131,13 @@ class Lavoro:
         return f"{esito_giro.pulita(self.ramo, 80)} ({self.sha[:8]})"
 
 
+def con_la_chiave(chiave: str) -> dict[str, str]:
+    """Le voci d'ambiente che danno la chiave a un solo comando di git, e solo verso GitHub."""
+    scritta = base64.b64encode(f"x-access-token:{chiave}".encode()).decode()
+    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {scritta}"}
+
+
 def _telegram(titolo: str, testo: str) -> bool:
     return notifica_mac._solo_telegram(titolo, testo, subprocess.run, {}) == "telegram"
 
@@ -188,9 +196,7 @@ class Portiere:
         voci = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_CEILING_DIRECTORIES": str(self.cartella)}  # mai un deposito che sta più in su
         if chiave:
-            scritta = base64.b64encode(f"x-access-token:{chiave}".encode()).decode()
-            voci |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
-                     "GIT_CONFIG_VALUE_0": f"Authorization: Basic {scritta}"}
+            voci |= con_la_chiave(chiave)
         try:
             return workspace.lancia_git(self.deposito, *argomenti, voci=voci, timeout=ATTESA_GIT, **opzioni)
         except (OSError, subprocess.SubprocessError, workspace.WorkspaceError) as errore:
@@ -672,16 +678,16 @@ def _aiutante(cartella: Path) -> Aiutante:
 
 def _posto(aiutante: Aiutante, progetto: str) -> dict[str, Any]:
     return aiutante._json(aiutante.domanda("GET", f"repos/{progetto}/installation"), 200,
-                          altrimenti=f"l'aiutante del portiere non è montato su {progetto}")
+                          altrimenti=f"l'aiutante non è montato su {progetto}")
 
 
 @contextlib.contextmanager
-def _permesso(aiutante: Aiutante, progetto: str, cosa: str) -> Iterator[str]:
+def _permesso(aiutante: Aiutante, progetto: str, cosa: str, **altri: str) -> Iterator[str]:
     """Un permesso per un progetto solo, che si butta appena finito (al massimo dura un'ora)."""
-    dati = {"repositories": [progetto.split("/")[1]], "permissions": {"contents": cosa}}
+    dati = {"repositories": [progetto.split("/")[1]], "permissions": {"contents": cosa, **altri}}
     dove = _posto(aiutante, progetto)["id"]
     nuovo = aiutante._json(aiutante.domanda("POST", f"app/installations/{dove}/access_tokens", dati=dati), 201,
-                           altrimenti="GitHub non dà il permesso al portiere")["token"]
+                           altrimenti="GitHub non dà il permesso all'aiutante")["token"]
     try:
         yield nuovo
     finally:
@@ -689,20 +695,25 @@ def _permesso(aiutante: Aiutante, progetto: str, cosa: str) -> Iterator[str]:
             aiutante.domanda("DELETE", "installation/token", nuovo)
 
 
-def prova(aiutante: Aiutante) -> None:
-    """`NonPronto`, con il motivo, se l'aiutante può più o meno del dovuto, o se apre altri progetti."""
-    for progetto in (PRIVATO, CASSETTA):
+def prova(aiutante: Aiutante, nome: str = AIUTANTE, progetti: tuple[str, ...] = (PRIVATO, CASSETTA),
+          permessi: dict[str, str] = PERMESSI) -> None:
+    """`NonPronto`, con il motivo, se l'aiutante può più o meno del dovuto, se apre altri progetti o se ha un altro nome."""
+    if aiutante.nome() != nome:
+        raise NonPronto(f"l'aiutante deve chiamarsi {nome.removesuffix('[bot]')}: dal nome si riconosce ciò che scrive")
+    soli = " e ".join(progetto.split("/")[1] for progetto in progetti)
+    for progetto in progetti:
         posto = _posto(aiutante, progetto)
         ha = {voce: valore for voce, valore in posto["permissions"].items() if voce != "metadata"}
-        if ha != PERMESSI:
-            raise NonPronto("i permessi dell'aiutante del portiere non sono quelli giusti: deve avere solo «Contents: read and write»")
+        if ha != permessi:
+            giusti = " e ".join(f"«{voce.capitalize()}: read and write»" for voce in permessi)
+            raise NonPronto(f"i permessi dell'aiutante non sono quelli giusti: deve avere solo {giusti}")
         if posto.get("repository_selection") != "selected":
-            raise NonPronto("l'aiutante del portiere è montato su tutti i progetti: scegli solo il progetto e la cassetta")
+            raise NonPronto(f"l'aiutante è montato su tutti i progetti: scegli solo {soli}")
     intero = aiutante._json(aiutante.domanda("POST", f"app/installations/{posto['id']}/access_tokens"), 201, altrimenti="GitHub non dà il permesso")["token"]
     visti = aiutante._json(aiutante.domanda("GET", "installation/repositories", intero), 200, altrimenti="non vedo dove è montato l'aiutante")
     aiutante.domanda("DELETE", "installation/token", intero)
-    if {progetto["full_name"] for progetto in visti["repositories"]} != {PRIVATO, CASSETTA}:
-        raise NonPronto("l'aiutante del portiere deve aprire solo il progetto e la cassetta")
+    if {progetto["full_name"] for progetto in visti["repositories"]} != set(progetti):
+        raise NonPronto(f"l'aiutante deve aprire solo {soli}")
 
 
 def _vero(cartella: Path) -> Portiere:

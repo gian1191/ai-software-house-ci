@@ -17,6 +17,17 @@ def _casa_accesa_nelle_prove() -> None:
 _casa_accesa_nelle_prove()
 
 
+def _senza_il_si_vero() -> None:
+    """O53: le prove non guardano se su questo computer il sì per main è obbligatorio davvero, solo i fogli finti."""
+    from pathlib import Path
+
+    from tools import si_per_main
+    si_per_main.FOGLIO = Path("/foglio-che-non-c-e")
+
+
+_senza_il_si_vero()
+
+
 def _senza_portachiavi_vero() -> None:
     """O51: le prove non chiedono biglietti al portachiavi vero di questo computer (Oracle), solo a quelli finti."""
     from tools import portachiavi

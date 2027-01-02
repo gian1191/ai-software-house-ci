@@ -8,6 +8,9 @@ Uso:
     python -m tools.promuovi --pubblica --verifica-pubblica  test e Sonar si leggono dal repo copia pubblico
                                         (tools/promozione_pubblica.py), non dalle Actions del repo privato
 
+Quando il sì di Titolare è obbligatorio (tools/si_per_main.py, O53) i controlli restano tutti, ma questo programma non scrive in
+main: lascia detto quale versione è pronta, e la porta solo il portiere del progetto, con il sì.
+
 Copertura e sicurezza non devono peggiorare (tools/sonar_copertura.py): il controllo vale anche con --senza-prove e
 --senza-ci. Si scavalca solo con --accetto-peggioramento, che lo dice a voce alta e lo scrive in runs/promozioni-forzate.log.
 """
@@ -68,6 +71,10 @@ def _git(args: list[str], env: dict | None = None, input_: str | None = None) ->
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
+
+
+def _git_lettore(*parole: str) -> str:
+    return _git(list(parole))
 
 
 def albero_filtrato(sviluppo: str, manifesto_da: str | None = None) -> str:
@@ -137,15 +144,20 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
     riassunto = differenze[-1].strip() if differenze else "?"
     if not pubblica:
         return f"da promuovere: {riassunto} (usa --pubblica per scrivere in main)"
-    from tools import promozione_elenco
+    from tools import promozione_elenco, si_per_main  # qui dentro: si_per_main usa le regole di questo file
+    con_il_si = si_per_main.chiave() is not None  # O53; `NonLeggo`, che è un RuntimeError, se è acceso ma rotto
+    if con_il_si and si_per_main.gia_pronta(sviluppo, main):
+        return si_per_main.ASPETTA
     entrate.extend(promozione_elenco.modifiche(sviluppo, main))  # prima del push: dopo, l'«ultima promozione» è questa
-    controlli = (
+    controlli = [
         ("Controlli di GitHub su sviluppo", None if ci is None else lambda: ci(_git(["rev-parse", sviluppo]).strip())),
         ("Analisi Sonar di sviluppo (copertura e sicurezza)",
          None if blocco is None else lambda: blocco(_git(["rev-parse", sviluppo]).strip())),
         ("Prove sui file da promuovere", None if verifica is None else lambda: verifica(albero)),
         ("Prova sull'iPhone finto (pagine dell'ufficio)", lambda: manca_iphone.motivo(sviluppo, main, git=_git)),  # O49
-    )
+    ]
+    if con_il_si:
+        controlli.append(("Le richieste nominate sono vere (GitHub)", lambda: si_per_main.richieste_finte(_git_lettore, sviluppo, main)))
     for nome, funzione in controlli:
         if motivo := passi(nome, funzione):
             return f"promozione NON fatta, main resta com'è: {motivo}"
@@ -155,11 +167,16 @@ def _promuovi(sviluppo: str, main: str, pubblica: bool, verifica, ci, blocco, pa
         messaggio = promozione_elenco.messaggio_commit(corto, entrate)
         if fermo := ferma_tutto.motivo():  # O15: fermata mentre si facevano i controlli
             raise RuntimeError(fermo)
+        if con_il_si or si_per_main.chiave() is not None:  # O53: anche se è stato acceso durante i controlli. In main scrive il portiere
+            si_per_main.consegna(sviluppo, main)
+            return ""
         nuovo = _git(["commit-tree", albero, "-p", main, "-m", messaggio]).strip()
         _git(["push", "origin", f"{nuovo}:refs/heads/main"])
         return nuovo
 
     commit = passi("Scrittura in main", scrivi_main, controllo=False)
+    if not commit:
+        return f"{si_per_main.ASPETTA} ({riassunto})"
     return f"promosso in main: {commit[:8]} ({riassunto})"
 
 

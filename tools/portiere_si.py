@@ -64,9 +64,9 @@ PROTETTI = re.compile(
     r"|tests/test_portiere_installa\.py"
     r"|(\.github|\.claude|skills|agenti|tools/hooks|tools/git-hooks|templates/progetto_nuovo)/.*"
     r"|tools/[^/]*\.sh|tools/(portiere|promozione|revision|revisore|sonar|test_mirati)[^/]*"
-    r"|tests/(test_office_ux_nonperdita|test_portiere_progetto|test_portiere_si[^/]*)\.py|tests/prove_di_regola_tolte\.txt"
+    r"|tests/(test_office_ux_nonperdita|test_portiere_progetto|test_portiere_si[^/]*|test_si_per_main)\.py|tests/prove_di_regola_tolte\.txt"
     r"|tools/(" + "|".join("""
-    allinea_copia ambiente_pulito avviso_attesa cache_controlli ci_attesa ci_verde comandi_distruttivi_regola
+    allinea_copia ambiente_pulito avviso_attesa cache_controlli cartella_neutra ci_attesa ci_verde comandi_distruttivi_regola
     controlli_pubblici controllo_utf8 copertura_js copertura_prove copertura_righe_nuove copertura_shell copia_accesa
     dati_privati doc_costanti doc_obbligatoria doc_prima_della_pr esito_giro exit_criteria ferma_tutto fila_precedenza
     fila_scadenze file_nuovo_sessione file_vietati fix_con_prova giri_da_oracle land_automatico land_checks land_senza_rifare
@@ -75,7 +75,7 @@ PROTETTI = re.compile(
     pacchetti_difetti percorsi percorsi_ordini percorso_sicuro pr_aperte pr_solo_vuoti produzione_manifesto project_config
     promuovi prove_di_regola prove_senza_suite pubblico_giro pubblico_scanner push_unico qa_verdetto rami_locali rami_protetti
     ramo_base ramo_cervello ramo_in_main recinto ricrea_cartella_lavoro riferimento_git riscrittura_sicura
-    risposta_file_intero safe_shell scarico_pacchetti sistema sovrascrivibile spazio_disco spezzatore stima_coda
+    risposta_file_intero safe_shell scarico_pacchetti si_per_main sistema sovrascrivibile spazio_disco spezzatore stima_coda
     sync_skills_globali telegram_notifica telegram_testi tetto_pr titoli_pubblici unione_giudizio uscita_protetta usi_simboli
     verde_per_unire verde_pubblico_prova workspace
     """.split()) + r")\.[^/]*", re.DOTALL)

@@ -31,6 +31,11 @@ _AVVISO = "è solo un avviso o un riordino, lanciato a parte: se fallisce o tace
 _MISURA = "è una misura che si legge e basta: non ferma e non lascia passare niente"
 _NUMERO = "si legge come testo per confrontare un numero, non si esegue"
 ECCEZIONI: dict[tuple[str, str], str] = {
+    # O53: la parte protetta è quella che decide se un main si può usare. Questi arrivano solo da un main che l'ha passata.
+    ("tools/allinea_copia.py", "tools/cerca_chiavi.py"): "cerca chiavi nei file della copia: non decide quale main si usa",
+    ("tools/allinea_copia.py", "tools/programmi_voluti.py"): "dice quali programmi sono vecchi: non decide quale main si usa",
+    ("tools/allinea_copia.py", "tools/servizi_elenco.py"): "elenco dei servizi da trovare spenti: non decide quale main si usa",
+    ("tools/cartella_neutra.py", "tools/fila_appesi.py"): "dice se un ordine è ancora al lavoro: può solo far aspettare l'aggiornamento",
     (".claude/settings.json", "tools/pulizia_automatica.py"): "è il permesso di lanciare le pulizie, non un guardiano",
     (".github/workflows/ci.yml", "tools/copertura_classifica.py"): _MISURA,
     (".github/workflows/mutazioni.yml", "tools/mutazioni_pubbliche.py"): _MISURA,

@@ -70,6 +70,8 @@ DEFAULT_PROTECTED = [".git/*", ".github/*", "sonar-project.properties", "house-c
                      "tools/modelli_ammessi.json", "tools/modelli_ammessi.py",
                      # O41: il programma che riconosce il sì di Titolare per main, e chi lo installa.
                      "tools/portiere_si*.py", "tests/test_portiere_si*.py",
+                     # O53: chi decide se un main ha quel sì, e chi lo riceve su Mac e Oracle.
+                     "tools/si_per_main.py", "tests/test_si_per_main.py", "tools/cartella_neutra.py", "tools/allinea_copia.py",
                      # K95h: da questo esempio nasce il foglio dei progetti che non ne hanno uno.
                      "house-config.example.json",
                      # K98a: da questi nascono le impostazioni di Claude e i controlli dei progetti nuovi, e i lavori del Mac.
