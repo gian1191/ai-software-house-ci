@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.senza_pulizie_di_git import FOGLIO
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "hooks"))
 import main_protetto as mp  # noqa: E402
 
@@ -564,7 +566,7 @@ class GitVero(unittest.TestCase):
         self.casa.mkdir()
         tolte = {k for k in os.environ if k.startswith("GIT_") or k == "XDG_CONFIG_HOME"}
         self.env = {**{k: v for k, v in os.environ.items() if k not in tolte}, "HOME": str(self.casa),
-                    "XDG_CONFIG_HOME": str(self.casa / ".config"), "GIT_CONFIG_NOSYSTEM": "1"}
+                    "XDG_CONFIG_HOME": str(self.casa / ".config"), "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO}
         self.env.setdefault("SHELL", "/bin/sh")  # nel recinto manca, e una delle forme la usa
 
     def archivio(self, nome):

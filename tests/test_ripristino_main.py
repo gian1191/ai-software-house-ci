@@ -19,6 +19,7 @@ from unittest import mock
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from tests.senza_pulizie_di_git import FOGLIO, nei_depositi_del_programma
 from tools import ferma_tutto, portiere_progetto, portiere_si
 from tools import registro_catena as rc
 from tools import ripristino_main as rm
@@ -34,6 +35,7 @@ class Scena(unittest.TestCase):
     def setUp(self):
         dove = tempfile.TemporaryDirectory()
         self.addCleanup(dove.cleanup)
+        nei_depositi_del_programma(self)
         self.radice = Path(dove.name).resolve()
         self.progetto, self.lavoro, self.cartella = (self.radice / nome for nome in ("progetto.git", "lavoro", "guardia"))
         self.portiere, self.runs = self.radice / "portiere", self.radice / "runs"
@@ -56,7 +58,7 @@ class Scena(unittest.TestCase):
 
     # --- attrezzi
     def git(self, dove, *argomenti):
-        ambiente = {"PATH": os.environ["PATH"], "HOME": str(self.radice), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        ambiente = {"PATH": os.environ["PATH"], "HOME": str(self.radice), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO}
         fatto = subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "core.hooksPath=/dev/null", *argomenti],
                                cwd=dove, env=ambiente, capture_output=True, text=True, check=True)
         return fatto.stdout.strip()

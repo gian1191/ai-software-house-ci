@@ -19,6 +19,7 @@ from unittest import mock
 
 from tests.fagotto_finto import VERA, fagotto
 from tests.github_dei_giri import INIZIO, GitHubFinto
+from tests.senza_pulizie_di_git import FOGLIO, nei_depositi_del_programma
 from tools import portiere_progetto as pp
 from tools import pubblico_giro, verde_per_unire, workspace
 from tools.giri_da_oracle import NonPronto
@@ -61,6 +62,7 @@ class Scena(unittest.TestCase):
     def setUp(self):
         dove = tempfile.TemporaryDirectory()
         self.addCleanup(dove.cleanup)
+        nei_depositi_del_programma(self)
         self.radice = Path(dove.name).resolve()
         elenchi = self.radice / "elenchi"
         elenchi.mkdir()
@@ -89,7 +91,7 @@ class Scena(unittest.TestCase):
 
     # --- attrezzi
     def git(self, dove, *argomenti):
-        ambiente = {"PATH": os.environ["PATH"], "HOME": str(self.radice), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        ambiente = {"PATH": os.environ["PATH"], "HOME": str(self.radice), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO}
         fatto = subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "core.hooksPath=/dev/null", *argomenti],
                                cwd=dove, env=ambiente, capture_output=True, text=True, check=True)
         return fatto.stdout.strip()

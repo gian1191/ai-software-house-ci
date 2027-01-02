@@ -18,6 +18,7 @@ import threading
 from pathlib import Path
 from unittest import mock
 
+from tests.senza_pulizie_di_git import FOGLIO
 from tests.test_git_annidato import Cantiere, _git, _premessa_possibile
 from tests.test_shell_prove import RADICE
 from tools import (archivio_lavoro, controlli_qui, doc_obbligatoria, file_vietati, land_checks, project_config, pulizia_sessioni_archivia,
@@ -87,7 +88,7 @@ class ConUnaSpia(Cantiere):
             (finti / nome).chmod(0o755)
         puliti = {nome: valore for nome, valore in os.environ.items() if not nome.startswith(("GIT_", "SSH_ASKPASS"))}
         ambiente = mock.patch.dict(os.environ, {**puliti, "PATH": f"{finti}{os.pathsep}{os.environ['PATH']}", "GIT_TERMINAL_PROMPT": "0",
-                                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}, clear=True)
+                                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **FOGLIO}, clear=True)
         ambiente.start()
         self.addCleanup(ambiente.stop)
         (self.progetto / ".git/info").mkdir(exist_ok=True)
@@ -392,7 +393,8 @@ class UnendoTest(ConUnaSpia):
         self.voce("include.path", str(self.lavoro / "arriva.cfg"))
         # Quale pulizia, e quando, lo diciamo noi: dalla versione 2.54 git ne sceglie un'altra («geometric»), che qui non chiama
         # il programma. In più git la fa in sottofondo: l'unione finirebbe prima, e la spia si guarderebbe troppo presto.
-        for nome, valore in (("maintenance.strategy", "gc"), ("maintenance.autoDetach", "false"), ("gc.autoDetach", "false")):
+        # Qui le pulizie servono: si riaccendono (S39 le spegne in tutti i depositi delle prove).
+        for nome, valore in (("maintenance.auto", "true"), ("maintenance.strategy", "gc"), ("maintenance.autoDetach", "false"), ("gc.autoDetach", "false")):
             self.voce(nome, valore)
         foglio = self.base / "arriva.cfg"
         for nome, valore in CASI["pulizia"][0].items():

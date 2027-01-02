@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.nel_recinto import serve_fuori_dal_recinto
+from tests.senza_pulizie_di_git import FOGLIO
 from tools import recinto, safe_shell, revisore_controlli, scarico_pacchetti, workspace
 from tools.exit_criteria import run_exit_criteria
 
@@ -2110,7 +2111,7 @@ class RifinitureNelRecintoVeroTest(unittest.TestCase):
 def _git_prova(cartella, *argomenti):
     git = ["git", "-c", "user.name=prova", "-c", "user.email=prova@esempio.it", "-c", "commit.gpgsign=false"]
     senza_git = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run([*git, "-C", str(cartella), *argomenti], check=True, capture_output=True, timeout=60, env=senza_git)
+    subprocess.run([*git, "-C", str(cartella), *argomenti], check=True, capture_output=True, timeout=60, env={**senza_git, **FOGLIO})
 
 
 def casa_con_copia(radice: Path) -> tuple[Path, Path]:
