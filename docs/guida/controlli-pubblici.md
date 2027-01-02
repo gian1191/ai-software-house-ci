@@ -13,3 +13,12 @@ Se il lavoro si scontra con modifiche già entrate nel ramo base (un conflitto),
 Sonar controlla quanta parte del codice nuovo è stata provata. Però non conta mai i file delle prove: per un lavoro che cambia solo quelli scrive 0%, anche se è tutto a posto.
 
 Adesso quelle righe le conta la casa, nello stesso giro su GitHub. Ogni riga nuova deve essere partita davvero. Se ne manca anche una sola, il giro è rosso e dice quale riga è. Una prova saltata conta come riga mancante.
+
+## Le password non finiscono nei registri
+
+Quando una prova cade, scrive che cosa ha trovato. Se ha trovato una password vera, la password finirebbe scritta nel registro.
+
+Adesso ci sono due difese:
+
+1. Le prove partono senza le password vere: non le possono vedere.
+2. Prima di scrivere un registro, un avviso o una richiesta, la casa copre le password. Al loro posto vedi `********`. Il resto della riga resta, così l'errore si capisce ancora.

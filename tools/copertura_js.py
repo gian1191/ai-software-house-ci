@@ -82,9 +82,9 @@ def misura(radice: Path = RADICE) -> dict[str, dict[int, int]]:
         # Node gira fuori dal recinto: niente memoria dei programmi già letti (K62, G14).
         esito = subprocess.run(["node", "--test", "--experimental-test-coverage", "--test-reporter=lcov",
                                 f"--test-reporter-destination={destinazione}", *prove], cwd=radice, capture_output=True,
-                               text=True, check=False, env=ambiente_pulito.per_node(os.environ))
+                               text=True, check=False, env=ambiente_pulito.per_node(ambiente_pulito.per_prove()))
         if esito.returncode != 0:
-            raise RuntimeError("una prova JavaScript è rossa:\n" + (esito.stdout + esito.stderr)[-1500:])
+            raise RuntimeError("una prova JavaScript è rossa:\n" + ambiente_pulito.copri(esito.stdout + esito.stderr)[-1500:])
         return leggi_lcov(destinazione.read_text(encoding="utf-8")) if destinazione.exists() else {}
 
 
