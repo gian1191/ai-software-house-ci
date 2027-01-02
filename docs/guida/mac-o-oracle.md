@@ -369,6 +369,10 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
   «elementi in background» nuovi: sono questi. Il pulsante «Ferma tutto» ferma anche il portiere. **Resta spento**: come si entra in `main` e in `sviluppo` non cambia.
 - **I comandi dopo:** `sudo /opt/portiere/portiere stato` dice come sta. Al posto di `stato` puoi scrivere `chiavi` (le metti
   tu, non si vedono), `accendi`, `spegni`, `togli`. Con le unioni da sole accese (ordine O37) `accendi` dice di no.
+- **La consegna da Oracle è scritta** (2 gennaio). Oracle avrà una chiave fissa che apre **solo** la cassetta: l'hai scelto tu, così
+  consegna anche a Mac spento. Chi prendesse Oracle arriverebbe alla cassetta, non al progetto. La chiave la crei tu, mai in chat.
+- **L'allarme dei rami** sa riconoscere i lavori portati dal portiere. Guarda chi li ha spinti, scritto da GitHub: un titolo
+  copiato non basta.
 - **Manca:** le chiavi, le prove da Oracle e il voto del controllo di sicurezza. Solo dopo lo accendi tu.
 - **Il tuo sì, come funzionerà:** un bot fatto solo per questo ti scrive che cosa entra. Guardi il **numero corto**: deve
   essere uguale a quello scritto su GitHub. Tocchi il tasto e scrivi il codice a 6 cifre della tua app, entro 5 minuti.
