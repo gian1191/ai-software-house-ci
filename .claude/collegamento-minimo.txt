@@ -1346,6 +1346,12 @@ tools/promozione_pr.py
 # tools/telegram_notifica.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L469, ordine S32)
 docs/architettura/notifica-mac-prove.md
 docs/GUIDA_SEMPLICE.md
+# 1/1/2027 · sessione L522, ordine O42 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per la riga 4 di CLAUDE.md il suo sì è dell'1/1/2027 («Sì, solo per questo caso», scheda nel thread)
+tools/registro_catena.py
+tools/ripristino_main.py
+docs/architettura/08-elenco-moduli.md
+docs/architettura/avvio-servizi.md
+docs/guida/mac-o-oracle.md
 # 1/1/2027 · sessione L521b, ordine O41 (parte 2) · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; per i file protetti il suo sì è dell'1/1/2027 («Sì, solo per questo lavoro», scheda nel thread)
 # tools/workspace.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L521b, ordine O41)
 # tools/promuovi.py · permesso chiuso il 1/1/2027: lavoro finito (sessione L521b, ordine O41)
@@ -1357,5 +1363,10 @@ docs/guida/mac-o-oracle.md
 docs/GUIDA_SEMPLICE.md
 # 1/1/2027 · sessione L531, ordine G107 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; sì al file protetto con la scheda dell'1/1/2027, solo per questo lavoro
 # tools/hooks/main_protetto.py · permesso chiuso il 1/1/2027
+docs/architettura/03-moduli-tools.md
+docs/guida/hook-di-controllo.md
+# 2/1/2027 · sessione L484, ordine G102 · Titolare il 7/12/2026: «crea le sessioni per effettuare questi ordini tu senza passare dalla casa»; sì al file protetto con la scheda del 2/1/2027, «Sì, tutti, solo per questo lavoro»
+# tools/hooks/main_protetto.py · permesso chiuso il 2/1/2027: lavoro finito (sessione L484, ordine G102)
+# tools/hooks/main_protetto.py · riaperto e richiuso il 2/1/2027 per le correzioni del controllore (sessione L484, ordine G102, stesso sì)
 docs/architettura/03-moduli-tools.md
 docs/guida/hook-di-controllo.md

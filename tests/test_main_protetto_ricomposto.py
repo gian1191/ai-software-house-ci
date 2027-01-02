@@ -75,7 +75,7 @@ class TestDentroUnAltroComando(Base):
         for forma in (f"git {{{P},}} origin HEAD:main", f"{{git,{P}}} origin HEAD:main"):
             self.fermati((f"sh -c '{forma}'", f"bash -c \"{forma}\"", f"eval '{forma}'", f"watch {forma}",
                           f"echo '{forma}' > p.sh && bash p.sh", f"echo '{forma}' | bash",
-                          f"git rebase --exec '{forma}' HEAD~1"), (*SOTTO, *NOME, mp.MOTIVO_RETE))
+                          f"git rebase --exec '{forma}' HEAD~1"), (*SOTTO, *NOME, mp.MOTIVO_RETE, mp.MOTIVO_MAIN))
 
     def test_le_forme_dentro_un_codice_in_riga(self):
         # qui le vede solo la rete di sicurezza, prima di togliere le graffe
@@ -182,7 +182,7 @@ class TestDollaroEApiciInversiDentroUnAltroComando(Base):
                       f"gh pr mer{B}{B}ge 5 --merge"):
             self.fermati((f"sh -c '{forma}'", f"eval '{forma}'", f"echo '{forma}' | bash",
                           f"echo '{forma}' > p.sh && bash p.sh", f"git rebase --exec '{forma}' HEAD~1"),
-                         (*SOTTO_O_CHIARO, mp.MOTIVO_RETE, mp.MOTIVO_RETE_MAIN))
+                         (*SOTTO_O_CHIARO, mp.MOTIVO_RETE, mp.MOTIVO_RETE_MAIN, mp.MOTIVO_MAIN))
 
     def test_solo_la_rete_di_sicurezza(self):
         forme = [f for forme in TABELLA.values() for f in forme]

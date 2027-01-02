@@ -387,6 +387,13 @@ pubblici, la prova di unione, il comando «questo computer è pronto?». Non si 
 - **Se perdi il telefono, o pensi che qualcuno abbia il bot:** apri Telegram sul computer con il tuo account, cerca `@BotFather`, scrivi `/revoke` e scegli il bot:
   la sua chiave vecchia non vale più. Poi rilancia la riga qui sopra: rifà tutto, e l'app e i codici di prima non valgono più.
 - **Su Oracle** il programma che accende funziona uguale, ma non va usato lì: le chiavi dei sì devono stare lontane da Oracle.
+- **Il diario dei sì:** il portiere scrive che cosa è entrato e chi ha detto sì. Ogni riga è legata a quella prima, come gli anelli di
+  una catena. Se qualcuno cambia o toglie una riga si vede, e il comando dice quale. Se il diario è rotto non entra più niente.
+- **Il rimedio da solo:** se in `main` c'è una versione senza il tuo sì, un programma rimette l'ultima che hai approvato e ti avvisa.
+  Lo fa **una volta sola**. Se succede ancora non rimette niente: ti avvisa e spegne tutto. I lavori restano salvati.
+  Solo tu puoi azzerare il conto e riaccendere. Se non è sicuro, non tocca niente e ti chiede.
+- **Il diario e il rimedio, a che punto sono:** il 1 gennaio i programmi sono pronti e provati con un progetto finto. Sono **spenti**.
+  Prima si accendono solo gli avvisi. Il rimedio vero lo accendi tu, dopo una prova fatta insieme.
 - **Che cosa non promette:** il portiere ha la chiave più forte, quindi va protetto più di tutto. Il tuo sì dice che sei tu,
   non che il codice è buono. Il controllore è un modello e può sbagliare: per questo può solo dire «no», e gli altri
   controlli restano.

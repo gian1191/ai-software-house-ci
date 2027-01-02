@@ -6,7 +6,7 @@ Più thread lavorano in contemporanea su questo repo. Per non calpestarsi:
 2. **Ogni thread ha il suo worktree e il suo ramo**: `tools/session_sync.sh start <tema>` crea `work/<tema>` (ramo `ai/<tema>`) dal ramo base (oggi `sviluppo`) e stampa il percorso. Lavora e fai commit solo lì.
 3. **Per consegnare**: una sessione non pubblica mai da sola. Spinge il suo ramo `ai/<tema>` e apre una richiesta di unione (PR) in bozza verso il ramo base (oggi `sviluppo`, deciso da `runs/ramo-base.txt`; se il file manca, `main`). La rilegge il controllore e decide Titolare; in `main` la porta solo la promozione della casa. La cartella condivisa la muove solo la promozione.
    `tools/session_sync.sh land <tema>` è solo della casa (ordine G50): lanciato da una sessione di Claude, o sul ramo di una sessione (`ai/<Lnn>-…`), si ferma subito con «le sessioni consegnano con una richiesta verso sviluppo». La casa lo lancia dalla sua cartella (`~/Ai-Software-House`): prende un lock, fa rebase sul ramo base, lancia le prove e spinge solo in fast-forward; senza `SONAR_TOKEN` non pubblica.
-4. **Mai `push --force`** su `main`, mai commit diretti su `main`.
+4. **Mai `push --force`** su `main`, mai commit diretti su `main`. Una sola eccezione (Titolare, 1/1/2027): il programma `tools/ripristino_main.py`, quando lo accende lui, può rimettere in `main` l'ultima versione approvata da lui, con un salvataggio nuovo e mai forzando. Non vale per le sessioni, gli agenti e gli altri programmi.
 5. A richiesta unita: `tools/session_sync.sh finish <tema>`. Per vedere lo stato di tutti: `tools/session_sync.sh status`.
 6. Prima di finire il turno niente modifiche non committate: o commit + push del ramo, o lo dici esplicitamente.
 
