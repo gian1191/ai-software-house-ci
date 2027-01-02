@@ -52,6 +52,8 @@ class Mondo(unittest.TestCase):
         self.avvisi: list[tuple[str, str]] = []
         self.rotti: set[str] = set()  # comandi git che falliscono, per parola chiave
         self.parte = True  # la notifica parte?
+        self.storia: object = []  # chi ha spinto in sviluppo, come lo scrive GitHub
+        self.chieste_storie: list[str] = []
 
     def commit(self, titolo, ramo=None):
         if ramo:
@@ -101,6 +103,9 @@ class Mondo(unittest.TestCase):
         self.risposte[sha] = json.dumps([{"number": 7, "merged_at": "2026-12-22T00:00:00Z", "base": {"ref": ramo}}])
 
     def esegui(self, argomenti, **opzioni):
+        if argomenti[0] == "gh" and "/activity?" in argomenti[2]:
+            self.chieste_storie.append(argomenti[2])
+            return subprocess.CompletedProcess(argomenti, 1 if self.storia is None else 0, json.dumps(self.storia), "")
         if argomenti[0] == "gh":
             sha = argomenti[2].split("/")[-2]
             risposta = self.risposte.get(sha, "[]")
@@ -124,6 +129,84 @@ class Mondo(unittest.TestCase):
 
     def scritto(self):
         return "\n".join(testo for _, testo in self.avvisi)
+
+
+class DalPortiere(Mondo):
+    """O38: le unioni del portiere del progetto non hanno una richiesta. Le riconosce da chi le ha spinte, non dal titolo."""
+
+    def setUp(self):
+        super().setUp()
+        self.lavoro("tools/prima.py")
+        self.giro()
+        self.prima = git(self.scrive, "rev-parse", "sviluppo")
+        git(self.scrive, "checkout", "-q", "-b", "ai/l1-tema")
+        self.scrivi_file("tools/nuovo.py", "x = 2\n")
+        self.commit("un pezzo")
+        self.consegnato = self.commit("un altro pezzo")
+        self.unione = self.unisci(self.consegnato)
+        self.storia = [self.invio()]
+
+    def unisci(self, file_di):
+        sha = git(self.scrive, "commit-tree", f"{file_di}^{{tree}}", "-p", self.prima, "-p", self.consegnato,
+                  "-m", "Unisce il lavoro ai/l1-tema dalla cassetta\n\nGiro pubblico verde")
+        self.spingi(f"{sha}:refs/heads/sviluppo")
+        return sha
+
+    def invio(self, **cambi):
+        return {"before": self.prima, "after": self.unione, "activity_type": "push", "actor": {"login": ar.PORTIERE}} | cambi
+
+    def test_tace_su_tutto_il_lavoro(self):
+        self.giro()
+        self.assertEqual(self.avvisi, [])
+        self.assertEqual(self.chieste_storie, ["repos/io/progetto/activity?ref=refs/heads/sviluppo&per_page=100"])
+
+    def test_il_titolo_copiato_da_un_altro_suona(self):
+        for cambio in ({"actor": {"login": "gian1191"}}, {"actor": None}, {"activity_type": "force_push"}, {"before": "a" * 40}):
+            with self.subTest(cambio):
+                self.storia = [self.invio(**cambio)]
+                avvisi = ar.controlla_ramo(self.casa, "sviluppo", self.prima, "io/progetto", esegui=self.esegui)[1]
+                self.assertEqual(len(avvisi), 3)
+                self.assertTrue(all(chiave.startswith("commit:sviluppo:") for chiave, _ in avvisi), avvisi)
+
+    def test_file_diversi_da_quelli_consegnati_suonano(self):
+        git(self.scrive, "push", "-q", "-f", "origin", f"{self.prima}:refs/heads/sviluppo")
+        self.unione = self.unisci(self.prima)
+        self.storia = [self.invio()]
+        self.giro()
+        self.assertIn(f"{self.unione[:8]}", self.scritto())
+        self.assertIn("scrittura diretta su sviluppo", self.avvisi[0][0])
+
+    def test_un_commit_diretto_sopra_suona_da_solo(self):
+        git(self.scrive, "checkout", "-q", self.unione)
+        diretto = self.commit("a mano")
+        self.spingi("HEAD:refs/heads/sviluppo")
+        self.giro()
+        self.assertEqual(self.avvisi[0][1].count("commit "), 1)
+        self.assertIn(diretto[:8], self.scritto())
+
+    def test_se_github_non_dice_chi_e_stato_e_un_dubbio(self):
+        for storia in (None, [], {"message": "no"}, [{"after": self.unione}], ["x"]):
+            with self.subTest(storia):
+                self.storia = storia
+                avvisi = ar.controlla_ramo(self.casa, "sviluppo", self.prima, "io/progetto", esegui=self.esegui)[1]
+                self.assertEqual(len(avvisi), 3)
+                self.assertTrue(all(chiave.startswith("dubbio:sviluppo:") for chiave, _ in avvisi), avvisi)
+
+    def test_in_main_non_vale(self):
+        self.spingi(f"{self.unione}:refs/heads/main")
+        main = git(self.scrive, "merge-base", self.unione, "main")
+        avvisi = ar.controlla_ramo(self.casa, "main", main, "io/progetto", esegui=self.esegui)[1]
+        self.assertTrue(avvisi)
+        self.assertEqual(self.chieste_storie, [])
+
+    def test_il_nome_e_il_titolo_sono_quelli_del_portiere(self):
+        from tools import portiere_progetto
+        self.assertEqual(ar.PORTIERE, portiere_progetto.AIUTANTE)
+        scritti = []
+        portiere = mock.Mock(testo=lambda *parole: scritti.append(parole[-1]) or "a" * 40, cartella=Path(self._tmp.name) / "spento")
+        with self.assertRaises(portiere_progetto.Aspetta):
+            portiere_progetto._porta(portiere, portiere_progetto.Lavoro("sviluppo", "ai/l1-tema", "b" * 40), "c" * 40, "link")
+        self.assertTrue(ar.DAL_PORTIERE.fullmatch(scritti[0].splitlines()[0]))
 
 
 class Campanello(Mondo):
