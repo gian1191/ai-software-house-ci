@@ -41,9 +41,13 @@ NON_RISPONDE = "rami fermi su GitHub: git o gh non rispondono, non tolgo niente"
 
 def leggi_stato(runs: Path, adesso: float) -> dict:
     """La memoria della pulizia. Se manca o è rovinata si riparte da capo, cioè da 7 giorni di solo elenco."""
-    nuovo = {"inizio": float(adesso), "visti": {}, "elenco": {}, "guardato": False, "fermata": "", "avvisato": False}
+    return leggi_memoria(runs, STATO, {"inizio": float(adesso), "visti": {}, "elenco": {}, "guardato": False, "fermata": "", "avvisato": False})
+
+
+def leggi_memoria(runs: Path, nome: str, nuovo: dict) -> dict:
+    """La memoria scritta in `nome`, o `nuovo` se manca o non ha la sua forma. Serve anche alle copie finite (O32)."""
     try:
-        letto = json.loads((runs / STATO).read_text(encoding="utf-8"))
+        letto = json.loads((runs / nome).read_text(encoding="utf-8"))
         if {chiave: type(letto[chiave]) for chiave in nuovo} == {chiave: type(valore) for chiave, valore in nuovo.items()}:
             return letto
     except (OSError, ValueError, KeyError, TypeError):
@@ -51,11 +55,11 @@ def leggi_stato(runs: Path, adesso: float) -> dict:
     return nuovo
 
 
-def salva_stato(runs: Path, stato: dict) -> None:
+def salva_stato(runs: Path, stato: dict, nome: str = STATO) -> None:
     runs.mkdir(exist_ok=True)
-    provvisorio = runs / f"{STATO}.nuovo"
+    provvisorio = runs / f"{nome}.nuovo"
     provvisorio.write_text(json.dumps(stato, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(provvisorio, runs / STATO)
+    os.replace(provvisorio, runs / nome)
 
 
 def impronta(stato: dict) -> str:
@@ -126,10 +130,10 @@ def _come_rifarlo(ramo: str, sha: str, tag: str) -> str:
     return f"{prendi} && git push origin {sha}:refs/heads/{ramo}"
 
 
-def _scrivi_registro(runs: Path, riga: str) -> bool:
+def _scrivi_registro(runs: Path, riga: str, nome: str = REGISTRO) -> bool:
     """Falso se la riga non è arrivata sul disco: allora non si cancella. Questo registro non si accorcia mai."""
     try:
-        with open(runs / REGISTRO, "a", encoding="utf-8") as registro:
+        with open(runs / nome, "a", encoding="utf-8") as registro:
             registro.write(riga + "\n")
             registro.flush()
             os.fsync(registro.fileno())
@@ -237,6 +241,21 @@ def _mostra(stato: dict, adesso: float) -> list[str]:
     return [*righe, *fermata, f"La pulizia è {come}. Impronta dell'elenco: {impronta(stato)}"]
 
 
+def rispondi(argv: list[str], stato: dict, ora: float, uso: str | None) -> tuple[int, str]:
+    """Segna nella memoria «guardato» o «sbagliato». (come uscire, che cosa dire); con 0 la memoria va salvata."""
+    if len(argv) != 2 or argv[0] not in ("guardato", "sbagliato") or not argv[1].strip():
+        return 2, uso or ""
+    if argv[0] == "sbagliato":
+        stato.update(guardato=False, fermata=argv[1].strip(), avvisato=False)
+        return 0, "Resta solo l'elenco. Dillo a Titolare."
+    if not settimana_finita(stato, ora):
+        return 1, "I 7 giorni di solo elenco non sono ancora finiti: non accendo niente."
+    if argv[1] != impronta(stato):
+        return 1, "L'elenco è cambiato da quando l'hai guardato: riguardalo."
+    stato.update(guardato=True, fermata="", avvisato=False)
+    return 0, "Accesa: dal prossimo giro toglie da sola. Dillo a Titolare."
+
+
 def main(argv: list[str], cwd: Path | None = None, adesso: float | None = None) -> int:
     ora = time.time() if adesso is None else adesso
     runs = inutili._cartella_runs(cwd or Path.cwd())
@@ -244,24 +263,11 @@ def main(argv: list[str], cwd: Path | None = None, adesso: float | None = None) 
     if not argv:
         print("\n".join(_mostra(stato, ora)))
         return 0
-    if len(argv) != 2 or argv[0] not in ("guardato", "sbagliato") or not argv[1].strip():
-        print(__doc__)
-        return 2
-    if argv[0] == "sbagliato":
-        stato.update(guardato=False, fermata=argv[1].strip(), avvisato=False)
-        frase = "Resta solo l'elenco. Dillo a Titolare."
-    elif not settimana_finita(stato, ora):
-        print("I 7 giorni di solo elenco non sono ancora finiti: non accendo niente.")
-        return 1
-    elif argv[1] != impronta(stato):
-        print("L'elenco è cambiato da quando l'hai guardato: riguardalo.")
-        return 1
-    else:
-        stato.update(guardato=True, fermata="", avvisato=False)
-        frase = "Accesa: dal prossimo giro toglie da sola. Dillo a Titolare."
-    salva_stato(runs, stato)
+    esito, frase = rispondi(argv, stato, ora, __doc__)
+    if esito == 0:
+        salva_stato(runs, stato)
     print(frase)
-    return 0
+    return esito
 
 
 if __name__ == "__main__":

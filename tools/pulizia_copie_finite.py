@@ -13,7 +13,6 @@ mai con la forza. Se git rifiuta si ferma, avvisa e torna al solo elenco. Nel du
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -46,21 +45,8 @@ ORDINE = (DA_TOGLIERE, NON_SALVATI, SENZA_RAMO, RECENTE, ACCESA, LUCCHETTO, NON_
 
 def leggi_stato(runs: Path, adesso: float) -> dict:
     """Se la memoria manca o è rovinata si riparte da capo, cioè da 7 giorni di solo elenco."""
-    nuovo = {"inizio": float(adesso), "giorno": "", "elenco": {}, "conti": [], "guardato": False, "fermata": "", "avvisato": False}
-    try:
-        letto = json.loads((runs / STATO).read_text(encoding="utf-8"))
-        if {chiave: type(letto[chiave]) for chiave in nuovo} == {chiave: type(valore) for chiave, valore in nuovo.items()}:
-            return letto
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return nuovo
-
-
-def salva_stato(runs: Path, stato: dict) -> None:
-    runs.mkdir(exist_ok=True)
-    provvisorio = runs / f"{STATO}.nuovo"
-    provvisorio.write_text(json.dumps(stato, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(provvisorio, runs / STATO)
+    return fermi.leggi_memoria(runs, STATO, {"inizio": float(adesso), "giorno": "", "elenco": {}, "conti": [], "guardato": False,
+                                             "fermata": "", "avvisato": False})
 
 
 # --- quali copie --------------------------------------------------------------------------------------------------
@@ -194,18 +180,6 @@ def conti(gruppi: dict[str, dict[str, int]]) -> list[str]:
 
 # --- togliere -----------------------------------------------------------------------------------------------------
 
-def _scrivi_registro(runs: Path, riga: str) -> bool:
-    """Falso se la riga non è arrivata sul disco: allora non si toglie."""
-    try:
-        with open(runs / REGISTRO, "a", encoding="utf-8") as registro:
-            registro.write(riga + "\n")
-            registro.flush()
-            os.fsync(registro.fileno())
-        return True
-    except OSError:
-        return False
-
-
 def togli(casa: Path, nome: str, sha: str, runs: Path, adesso: float, accesi=programmi, rami=rami_veri) -> tuple[str, str]:
     """(riga per il registro della pulizia, perché fermarsi: vuoto se si può andare avanti). Ricontrolla tutto un attimo prima."""
     resta = f"Non tolgo la copia work/{nome}: "
@@ -214,7 +188,7 @@ def togli(casa: Path, nome: str, sha: str, runs: Path, adesso: float, accesi=pro
             or giudica(casa, nome, voce, vivi, veri, adesso) != DA_TOGLIERE:
         return resta + "è cambiata nel frattempo.", ""
     quando = time.strftime("%Y-%m-%d %H:%M:%S")
-    if not _scrivi_registro(runs, f"{quando} | {nome} | {sha} | per rifarla: git worktree add --detach work/{nome} {sha}"):
+    if not fermi._scrivi_registro(runs, f"{quando} | {nome} | {sha} | per rifarla: git worktree add --detach work/{nome} {sha}", REGISTRO):
         return resta + "non riesco a scrivere il registro.", "non riesco a scrivere il registro delle copie tolte"
     try:
         tolta = _git(casa, "worktree", "remove", str(casa / "work" / nome)).returncode == 0
@@ -279,7 +253,7 @@ def passo(cwd: Path, esegui=subprocess.run, applica: bool = False, adesso: float
         stato.update(guardato=False, fermata=ultima["fermata"], avvisato=False)
     if (frase := _da_dire(stato, ora)) and not stato["avvisato"]:
         stato["avvisato"] = avvisa("Copie finite di giri e prove", frase) != "nessuno"
-    salva_stato(runs, stato)
+    fermi.salva_stato(runs, stato, STATO)
     return righe
 
 
@@ -309,24 +283,12 @@ def main(argv: list[str], cwd: Path | None = None, adesso: float | None = None) 
     if not argv:
         print("\n".join(_mostra(stato, ora)))
         return 0
-    if len(argv) != 2 or argv[0] not in ("guardato", "sbagliato") or not argv[1].strip():
-        print(__doc__)
-        return 2
-    if argv[0] == "sbagliato":
-        stato.update(guardato=False, fermata=argv[1].strip(), avvisato=False)
-        frase = "Resta solo l'elenco. Dillo a Titolare."
-    elif not fermi.settimana_finita(stato, ora):
-        print("I 7 giorni di solo elenco non sono ancora finiti: non accendo niente.")
-        return 1
-    elif argv[1] != fermi.impronta(stato):
-        print("L'elenco è cambiato da quando l'hai guardato: riguardalo.")
-        return 1
-    else:
-        stato.update(guardato=True, fermata="", avvisato=False, giorno="")
-        frase = "Accesa: dal prossimo giro toglie da sola. Dillo a Titolare."
-    salva_stato(runs, stato)
+    esito, frase = fermi.rispondi(argv, stato, ora, __doc__)
+    if esito == 0:
+        stato["giorno"] = ""  # il prossimo giro lavora anche se oggi ha già contato
+        fermi.salva_stato(runs, stato, STATO)
     print(frase)
-    return 0
+    return esito
 
 
 if __name__ == "__main__":
