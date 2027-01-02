@@ -234,6 +234,25 @@ class Chiavi(Base):
         self.passo()
         self.assertIn("runs/a.log", self.su_oracle())
 
+    def test_visto_accetta_il_nome_scritto_nell_avviso(self):
+        self.scrivi("runs/.provvisorie/specchio-n8n/1.json", json.dumps({"nodes": [{"apiKey": "un-" + "esempio-lungo"}], "connections": {}}))
+        self.scrivi(".claude/skills/mia/SKILL.md", DEBOLE, self.utente_mac)
+        self.scrivi("ai-software-house-office.log", FINTA, self.registri_mac)
+        avviso = "".join(self.passo())
+        self.assertIn("«registri/ai-software-house-office.log»", avviso)
+        with mock.patch.object(Path, "home", return_value=self.utente_mac), \
+                mock.patch.object(sc.sistema, "cartella_registri", return_value=self.registri_mac):
+            for nome in ("n8n/1.json", "skill/mia/SKILL.md", "registri/ai-software-house-office.log"):
+                uscita = io.StringIO()
+                self.assertEqual(sc._visto(self.mac, nome, uscita), 0, nome)
+                self.assertIn(" chiavi finte", uscita.getvalue(), nome)
+            for nome in ("n8n/2.json", "n8n/../../../fuori.json"):
+                self.assertEqual(sc._visto(self.mac, nome, io.StringIO()), 1, nome)
+        self.passo()
+        self.assertEqual(self.su_oracle(), ["runs/.dal-mac/n8n/1.json", "runs/.dal-mac/registri/ai-software-house-office.log",
+                                            f"runs/{allinea_copia.VISTI}"])
+        self.assertEqual(self.su_oracle(self.utente_oracle), [".claude/skills/mia/SKILL.md"])
+
     def test_una_chiave_vera_non_si_puo_segnare_come_vista(self):
         self.scrivi("runs/a.log", VERA)
         uscita = io.StringIO()
@@ -305,6 +324,7 @@ class Chiavi(Base):
                        "const k = '" + "-".join(("Ab1x", "KdEf", "QwZr", "Tyu7")) + "';",
                        "const k = '" + "-".join(("Ab1x", "9KdE", "QwZr", "7Tyu")) + "';", "const k = 'Estate" + "2026b!';",
                        "const k = 'kQwErTyUi" + "OpAsDfGh';", "const k = 'zxcvbnmsdf" + "ghjklqwrtp';",
+                       "const k = 'xK9m" + "Pq2w';", "const k = 'qhaevkiqbu" + "azokawtifo';",
                        f"headers['X-Api-Key'] = '{VERA}'", f"const h = {{Authorization: 'Bearer {VERA}'}}", f"let chiaveSegreta = `{VERA}`"):
             with self.subTest(codice=codice):
                 self.assertTrue(self.nel_nodo(jsCode=codice))
@@ -319,7 +339,9 @@ class Chiavi(Base):
                        "h['Content-Type'] = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'", "'2026-12-28T03:05:00.000Z'",
                        "const s = '<td style=\"background:#f4f7fa;color:#0b7a4b\">';", "t.replace(/[\\u0000-\\u001F\\u007F]/g, '')",
                        "'a%20b%3A00%3A00%2B02'", "const esa = '0123456789abcdef';", "const token = $json.access_token;", "scrivi('mario2.rossi" + "@" + "esempio1.it')",
-                       "const f = 'data:image/png;base64,iVBORw0KGgo" + "a1B2" * 9 + "';", "XMLHttpRequest; genericCredentialType", "const f = 'utf8ToBase64';"):
+                       "const f = 'data:image/png;base64,iVBORw0KGgo" + "a1B2" * 9 + "';", "XMLHttpRequest; genericCredentialType", "const f = 'utf8ToBase64';",
+                       "const r = dati.isUserReelFeedURL;", "const a = 'abcdefghijklmnopqrstuvwxyz';", "const s = 'KOSTENVORANSCHLAG';",
+                       "const t = 'MongoDB3';"):
             with self.subTest(codice=codice):
                 self.assertEqual(self.nel_nodo(jsCode=codice), set())
         self.assertEqual(self.nel_nodo(documento=SENZA_FORMA), set())  # fuori dal codice un identificativo resta quello che è
@@ -489,6 +511,62 @@ class FoglioCambiato(Base):
                     self.chiavi = {VERA}
                     self.assertIn(detto, "".join(self.passo()))
                     self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+
+    def una_copia_vecchia_mentre_un_altro_ferma(self) -> Path:
+        """Su Oracle due file con la chiave. Sul Mac il primo è stato pulito, il secondo no: lo specchio sta fermo."""
+        altro = self.scrivi("runs/z.log", VERA)
+        self.scrivi("runs/.provvisorie/specchio-n8n/1.json", "{}")
+        self.passo()
+        self.file.write_text("pulito ora", encoding="utf-8")
+        self.chiavi = {VERA}
+        avviso = "".join(self.passo())
+        self.assertIn("in un file già copiato c'è una chiave: «runs/z.log»", avviso)
+        self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+        self.assertIn("ci sono ancora altre copie vecchie", avviso)  # e l'avviso non dice che è tutto a posto
+        self.assertEqual(self.ricordo()["riguarda"], ["runs/a.log", "runs/z.log"])
+        return altro
+
+    def test_una_copia_vecchia_si_svuota_anche_se_il_file_pulito_diventa_dubbio(self):
+        altro = self.una_copia_vecchia_mentre_un_altro_ferma()
+        self.file.write_text(DEBOLE, encoding="utf-8")
+        altro.write_text("a posto", encoding="utf-8")
+        self.assertIn("1 file non copiati", "".join(self.passo(ORA + 600)))
+        self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+        self.assertEqual(self.ricordo()["riguarda"], [])
+
+    def test_una_copia_vecchia_si_svuota_anche_se_lo_specchio_e_ancora_fermo(self):
+        self.una_copia_vecchia_mentre_un_altro_ferma()
+        self.file.write_text(DEBOLE, encoding="utf-8")
+        self.assertNotIn("altre copie vecchie", "".join(self.passo(ORA + 600)))
+        self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+
+    def test_una_copia_vecchia_si_cambia_appena_lo_specchio_riparte(self):
+        altro = self.una_copia_vecchia_mentre_un_altro_ferma()
+        altro.write_text("a posto", encoding="utf-8")
+        self.assertIn("2 file copiati, ne mancano 0", "".join(self.passo(ORA + 600)))
+        self.assertEqual(self.copia.read_text(encoding="utf-8"), "pulito ora")
+        self.assertEqual(self.ricordo()["riguarda"], [])
+
+    def test_una_copia_vecchia_che_oracle_non_cambia_resta_da_riguardare(self):
+        altro = self.una_copia_vecchia_mentre_un_altro_ferma()
+        altro.write_text("a posto", encoding="utf-8")
+        self.assertIn("Oracle non riesce a scrivere 1 file", "".join(self.con_il_posto_occupato()))
+        self.assertEqual(self.ricordo()["riguarda"], ["runs/a.log"])
+        self.file.write_text(DEBOLE, encoding="utf-8")
+        self.passo(ORA + 600)
+        self.assertEqual(self.copia.read_bytes(), sc.SVUOTATO)
+
+    def test_un_file_lasciato_qui_e_poi_pulito_senza_cambiare_riparte(self):
+        """La copia di prima ha la chiave, e il file non cambia: cambia solo quello che lo specchio sa riconoscere."""
+        self.passo()
+        self.file.write_text(DEBOLE, encoding="utf-8")
+        self.passo()
+        self.assertIn(VERA, self.copia.read_text(encoding="utf-8"))
+        self.scrivi("runs/.provvisorie/specchio-n8n/1.json", "{}")
+        self.chiavi = {VERA}
+        with mock.patch.object(sc, "_guarda", return_value=True), mock.patch.object(sc, "ricevi", return_value={}):
+            self.passo()
+        self.assertEqual((self.ricordo()["riguarda"], len(self.ricordo()["file"]["runs/a.log"])), ([], 2))
 
     def test_un_file_che_non_puo_essere_partito_non_ferma_gli_altri(self):
         self.scrivi("runs/dati.db", "x")  # con quel nome non parte mai, e Oracle non prenderebbe nemmeno il foglio vuoto

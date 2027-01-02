@@ -3,6 +3,7 @@
     python -m tools.specchio_casa stato            il clone è aggiornato? (vale sui due computer)
     python -m tools.specchio_casa prova            sul Mac: conta che cosa partirebbe, senza mandare niente
     python -m tools.specchio_casa visto <file>     sul Mac: Titolare ha guardato il file, la chiave è finta
+                                                   (il percorso, o il nome scritto nell'avviso e nel registro)
     python -m tools.specchio_casa porta            sulla macchina: la sola porta aperta alla chiave SSH dello specchio
 
 Lo lancia la pulizia della casa del Mac (tools/pulizia_tutta.py), a ogni giro. È spento finché non c'è
@@ -223,39 +224,59 @@ def _come_sta(rel: str, file: Path, veri: set[str], visti: set[str]) -> str:
         return "chiave"
 
 
+def _finche_c_e_tempo(nomi: list[str], scade: float) -> Iterator[str]:
+    for nome in nomi:
+        if time.monotonic() > scade:
+            return
+        yield nome
+
+
+def _ancora_da_mandare(rel: str, segno: list[int], ricordo: dict) -> bool:
+    """Vero se di questo file pulito sulla macchina c'è ancora la versione di prima."""
+    if rel not in ricordo or ricordo[rel] == segno:
+        return False
+    if len(ricordo[rel]) > 2:  # era rimasto qui: con il segno a zero sembra nuovo, e parte
+        ricordo[rel] = [0, 0, *ricordo[rel][2:]]
+    return True
+
+
 def _riguarda(tutti: dict[str, Path], resto: set[str], ricordo: dict, veri: set[str], visti: set[str], esito: Giro, viaggio, scade: float) -> None:
     """Riguarda i file già partiti e svuota sulla macchina la copia di quelli che non dovevano partire. `Chiave` se uno ne ha una.
 
     Un file con una chiave resta in `resto`: lo specchio sta fermo finché la chiave non va via da lì. Se non è più in `ricordo`
-    la sua copia è già vuota, e quando torna pulito riparte."""
+    la sua copia è già vuota, e quando torna pulito riparte. Un file pulito ma cambiato resta in `resto` finché la versione
+    nuova non è arrivata (lo toglie `manda`): fino ad allora sulla macchina c'è quella di prima, che nessuno ha riguardato."""
     resto &= set(tutti)  # di un file tolto dal Mac qui non c'è più niente da guardare
-    con_chiave, da_svuotare = [], {}
-    for rel in sorted(resto):
-        if time.monotonic() > scade:
-            break
+    con_chiave, da_svuotare, in_partenza = [], {}, 0
+    for rel in _finche_c_e_tempo(sorted(resto), scade):
         try:
             segno, come = _segno(tutti[rel]), _come_sta(rel, tutti[rel], veri, visti)
         except OSError:
             continue
         if come == "chiave":
             con_chiave.append(rel)
+        elif come == "pulito" and _ancora_da_mandare(rel, segno, ricordo):
+            in_partenza += 1
         elif come == "pulito" or rel not in ricordo:  # se non è in `ricordo` ci pensa il giro dei file nuovi
             resto.discard(rel)
         if come != "pulito" and rel in ricordo:
             da_svuotare[rel] = segno
     errore = _svuota(da_svuotare, con_chiave, resto, ricordo, esito, viaggio)
-    esito.mancano += len(resto) - len(con_chiave)
+    esito.mancano += len(resto) - len(con_chiave) - in_partenza  # quelli in partenza li conta il giro dei file nuovi
     if con_chiave:
-        raise Chiave(_gia_copiati(con_chiave, sum(rel in ricordo for rel in con_chiave)))
+        raise Chiave(_gia_copiati(con_chiave, sum(rel in ricordo for rel in con_chiave), len(resto) > len(con_chiave)))
     if errore:
         raise errore
 
 
-def _gia_copiati(con_chiave: list[str], ancora: int) -> str:
+def _gia_copiati(con_chiave: list[str], ancora: int, altri: bool) -> str:
+    """La frase dell'avviso. `altri`: ci sono altre copie non ancora riguardate o sostituite. Senza dire quante: un numero che
+    cambia a ogni giro farebbe partire ogni volta un avviso nuovo."""
     nomi = ", ".join(f"«{rel}»" for rel in con_chiave[:3])
     quanti = "un file già copiato" if len(con_chiave) == 1 else f"{len(con_chiave)} file già copiati"
-    fatto = f"Copie su Oracle ancora da svuotare: {ancora}, riprovo a ogni giro" if ancora else "Le copie su Oracle le ho già svuotate"
-    return f"in {quanti} c'è una chiave: {nomi}. {fatto}"
+    fatto = f"Copie su Oracle ancora da svuotare: {ancora}, riprovo a ogni giro" if ancora else "Queste copie su Oracle le ho già svuotate"
+    vecchie = ". Su Oracle ci sono ancora altre copie vecchie, da ricontrollare o da cambiare" if altri else ""
+    return f"in {quanti} c'è una chiave: {nomi}. {fatto}{vecchie}"
 
 
 def _svuota(da_svuotare: dict[str, list[int]], con_chiave: list[str], resto: set[str], ricordo: dict, esito: Giro, viaggio) -> OSError | None:
@@ -307,6 +328,7 @@ def manda(casa: Path, utente: Path, registri: Path, viaggio, tempo: float = TEMP
             respinti = set(viaggio(pacco(lotto)).get("rifiutati") or ())
             presi = {rel: segno for rel, segno, _, _ in lotto if rel not in respinti}
             ricordo.update(presi)
+            resto -= set(presi)  # la copia di prima non c'è più
             esito.mandati += len(presi)
             esito.rifiutati += [rel for rel, *_ in lotto if rel in respinti]  # non si ricordano: si riprova a ogni giro
     finally:  # quello che è arrivato è arrivato, anche se il viaggio dopo cade
@@ -627,10 +649,12 @@ def _prova(casa: Path, utente: Path, registri: Path, uscita) -> int:
 
 
 def _visto(casa: Path, nome: str, uscita) -> int:
-    """Segna come finte le chiavi viste in un file. Il valore non si scrive: solo la sua impronta."""
+    """Segna come finte le chiavi viste in un file. Il valore non si scrive: solo la sua impronta.
+
+    `nome` è il percorso del file, oppure il nome che scrivono il registro e gli avvisi (`n8n/1.json`, `skill/mia/SKILL.md`)."""
     try:
-        file = percorso_sicuro.dentro(nome)
-        casi, leggibile = cerca_chiavi.nei_dati(file.name, file.read_bytes(), _chiavi_del_mac(casa, Path.home()),
+        file = da_mandare(casa, Path.home(), sistema.cartella_registri()).get(nome) or percorso_sicuro.dentro(nome)
+        casi, leggibile = cerca_chiavi.nei_dati(nome if nome.startswith("n8n/") else file.name, file.read_bytes(), _chiavi_del_mac(casa, Path.home()),
                                                 allinea_copia.visti(casa))
     except (OSError, ValueError, Chiave):
         print("Non riesco a leggere quel file.", file=uscita)
