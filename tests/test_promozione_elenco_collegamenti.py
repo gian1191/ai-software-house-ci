@@ -53,8 +53,10 @@ class CommitConElenco(unittest.TestCase):
                 return "altro\n"
             if args[0] == "diff":
                 return " 1 file changed\n"
-            if args[:2] == ["rev-parse", "--short"]:
-                return "ab12cd34\n"
+            if args == ["rev-parse", "ab12cd34" * 5]:
+                return args[1] + "\n"
+            if args[0] == "rev-parse":
+                return "ab12cd34" * 5 + "\n"
             if args[0] == "commit-tree":
                 return "c0ffee00\n"
             return ""
@@ -63,7 +65,7 @@ class CommitConElenco(unittest.TestCase):
                 mock.patch("tools.promozione_elenco.modifiche", return_value=["X (#623)"]):
             promuovi.promuovi(pubblica=True)
         commit = [a for a in visti if a[0] == "commit-tree"][0]
-        self.assertTrue(commit[commit.index("-m") + 1].startswith("Promozione da sviluppo ab12cd34: PR 623"))
+        self.assertTrue(commit[commit.index("-m") + 1].startswith(f"Promozione da sviluppo {'ab12cd34' * 5}: PR 623"))
 
 
 if __name__ == "__main__":
