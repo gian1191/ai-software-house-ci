@@ -182,6 +182,10 @@ Poi mette il **semaforo** in cima alla richiesta: 🟢 verde, 🟡 giallo o 🔴
 cambiati. Sotto c'è l'elenco dei controlli: ✅ solo se un controllo vero lo ha detto, se no ❌. Se qualcuno cambia a mano il
 colore o una ✅, il programmino lo scrive in un commento e rimette tutto a posto. Il colore aiuta a capire: non decide se unire.
 
+Se il lavoro tocca una pagina, nell'elenco c'è anche **«Clic a caso»**. Un robot tocca i pulsanti dell'ufficio a caso, su
+dati finti, e guarda se qualcosa si rompe. Parte da solo dopo il giro verde. Gira solo sulla macchina Oracle, perché la copia
+pubblica non ha un browser. Se non ha potuto provare, o non ha finito i 120 gesti, non scrive mai ✅.
+
 Le frasi `verde della copia pubblica: sì` e `Sonar: 0 segnalazioni nuove` ci sono solo se sono vere. Se non è sicuro
 scrive «non so», mai «verde».
 

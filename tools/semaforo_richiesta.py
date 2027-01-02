@@ -9,6 +9,7 @@ chi lavora non lo sceglie. Il semaforo non cambia le regole per unire: le fa ved
 
 Parte da solo: il servizio dei giri della macchina Oracle (tools/giri_da_soli.py) chiama `aggiorna` ogni 10 minuti. Il
 programma e le regole sono quelli della cartella della casa, cioè di `main`: mai quelli della richiesta.
+Se la richiesta tocca una pagina c'è anche la riga «Clic a caso» (O16b): il robot gira sulla macchina Oracle, dopo il giro verde.
 Le ✅ si leggono alla fonte (`fonti`): il giro pubblico, Sonar, il commento della macchina Oracle. Nessuno le può
 dichiarare, e una ✅ senza fonte fa rosso `controlla`. Se qualcuno cambia a mano colore, ✅ o etichetta, `aggiorna` lo
 scrive in un commento e rimette tutto a posto. Della foto la fonte è il suo indirizzo: la mette chi l'ha fatta, con `--foto`.
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote
 
-from tools import controlli_pubblici, esito_giro, prove_di_regola, riferimento_git, titoli_pubblici, verde_per_unire, workspace
+from tools import controlli_pubblici, esito_giro, prove_di_regola, render_check, riferimento_git, titoli_pubblici, verde_per_unire, workspace
 from tools.allinea_copia import leggi_json, scrivi_json
 from tools.hooks import usa_la_casa
 from tools.verde_per_unire import PRIVATO, NonLetto
@@ -191,6 +192,9 @@ def riga(file: list[str]) -> str:
 INIZIO, FINE = "<!-- semaforo:inizio -->", "<!-- semaforo:fine -->"
 PROVE = (("mirate", "prove mirate"), ("regola", "prove di regola"), ("copertura", "righe nuove coperte"),
          ("giro", "giro pubblico"), ("sonar", "Sonar"))
+# Solo per le richieste che toccano una pagina. Il numero è fisso: se il robot ne fa di meno la ✅ non c'è.
+CLIC_ROSSO = "Clic a caso: rosso."
+CLIC = ("clic", f"Clic a caso: {render_check.GESTI_UFFICIO} gesti, 0 errori")
 # Sopra al semaforo possono stare solo queste due righe di firma, scritte esattamente così.
 FIRME = (
     re.compile(r"<!-- claude-projects-attribution: \{[^<>{}!]{0,200}\} -->"),
@@ -212,21 +216,26 @@ _NON_E_UNA_FIRMA = re.compile(r"semaforo|verde|giallo|rosso|pronta|approvat")
 def _voce(nome: str, esito: bool | None) -> str:
     if esito:
         return f"- ✅ {nome}"
-    return f"- ❌ {nome} — {'rosso' if esito is False else 'non risulta'}"
+    return f"- ❌ {nome.partition(':')[0]} — {'rosso' if esito is False else 'non risulta'}"
+
+
+def _prove_per(file: list[str]) -> tuple[tuple[str, str], ...]:
+    """Le prove che questa richiesta deve mostrare."""
+    return (*PROVE, CLIC) if tocca_pagine(file) else PROVE
 
 
 def _intestazione(salvataggio: str) -> str:
     return f"Prove sul salvataggio {salvataggio[:7]} (esiti letti dal programma, nessuno li dichiara):"
 
 
-def _tocca_pagine(file: list[str]) -> bool:
+def tocca_pagine(file: list[str]) -> bool:
     return any(_combacia(f.lower(), PAGINE_MODELLI) for f in file)
 
 
 def blocco(file: list[str], salvataggio: str, esiti: dict[str, bool], foto: str = "") -> str:
     righe = [INIZIO, riga(file), "", _intestazione(salvataggio)]
-    righe += [_voce(nome, esiti.get(chiave)) for chiave, nome in PROVE]
-    if _tocca_pagine(file):
+    righe += [_voce(nome, esiti.get(chiave)) for chiave, nome in _prove_per(file)]
+    if tocca_pagine(file):
         righe.append(f"- ✅ {FOTO} — {foto}" if foto else f"- ❌ {FOTO} — manca")
     return "\n".join([*righe, FINE])
 
@@ -280,7 +289,7 @@ def _problemi_corpo(corpo: str, file: list[str], salvataggio: str) -> list[str]:
     testa = [INIZIO, riga(file), "", _intestazione(salvataggio)]
     if righe[:2] != testa[:2]:
         return [f"il corpo deve cominciare con il blocco del semaforo e la riga «{testa[1]}»"]
-    nomi = [nome for _chiave, nome in PROVE] + ([FOTO] if _tocca_pagine(file) else [])
+    nomi = [nome for _chiave, nome in _prove_per(file)] + ([FOTO] if tocca_pagine(file) else [])
     voci = righe[len(testa):len(testa) + len(nomi)]
     chiusura = len(testa) + len(nomi)
     intero = righe[:len(testa)] == testa and righe[chiusura:chiusura + 1] == [FINE] \
@@ -296,7 +305,7 @@ def _dette_si(corpo: str) -> set[str]:
     """Le prove con la ✅ nel blocco (la foto no: la sua fonte è l'indirizzo)."""
     trovato = BLOCCO.search((corpo or "").replace("\r\n", "\n"))
     righe = trovato[0].split("\n") if trovato else []
-    return {chiave for chiave, nome in PROVE if _voce(nome, True) in righe}
+    return {chiave for chiave, nome in (*PROVE, CLIC) if _voce(nome, True) in righe}
 
 
 def _del_semaforo(etichette: list[str]) -> list[str]:
@@ -310,7 +319,7 @@ def problemi(corpo: str, etichette: list[str], file: list[str], salvataggio: str
     tinta = colore(file)[0]
     trovati = _problemi_corpo(corpo, file, salvataggio)
     if esiti is not None:
-        trovati += [f"la ✅ di «{nome}» non ha una fonte" for chiave, nome in PROVE if chiave in _dette_si(corpo) and not esiti.get(chiave)]
+        trovati += [f"la ✅ di «{nome}» non ha una fonte" for chiave, nome in (*PROVE, CLIC) if chiave in _dette_si(corpo) and not esiti.get(chiave)]
     presenti = _del_semaforo(etichette)
     if presenti != [tinta.etichetta]:
         trovati.append(f"l'etichetta deve essere solo «{tinta.etichetta}», ora: {', '.join(presenti) or 'nessuna'}")
@@ -386,17 +395,18 @@ def _noti(pezze: dict[str, str]) -> dict[str, tuple[Colore, str]]:
     return {nome: giudizio for nome, pezza in pezze.items() if (giudizio := dal_testo(nome, pezza))}
 
 
-def _prove_della_macchina(numero: int, salvataggio: str, esegui) -> bool | None:
-    """Le prove che GitHub non fa, dal commento che la macchina Oracle scrive dopo un giro verde (O25).
+def _prove_della_macchina(numero: int, salvataggio: str, esegui) -> dict[str, bool]:
+    """Le prove che GitHub non fa, dal commento che la macchina Oracle scrive dopo un giro verde (O25, O16b).
 
     Conta solo il commento di un programma: scritto a mano non vale. Quelle del Mac le scrive un utente: non risultano."""
     for voce in esito_giro._elenco(esegui, f"repos/{PRIVATO}/issues/{numero}/comments?per_page=100"):
         testo = str(voce.get("body"))
         if testo.startswith(f"<!-- giri-da-soli {salvataggio} prove -->") and (voce.get("user") or {}).get("type") == "Bot":
-            for parola, esito in (("verdi", True), ("rosse", False)):
-                if f"\n**Prove della macchina Oracle: {parola}.**" in testo:
-                    return esito
-    return None
+            # se ci fossero tutte e due le frasi vale il rosso, che viene dopo
+            frasi = (("regola", True, "Prove della macchina Oracle: verdi."), ("regola", False, "Prove della macchina Oracle: rosse."),
+                     ("clic", True, f"{CLIC[1]}."), ("clic", False, CLIC_ROSSO))
+            return {chiave: esito for chiave, esito, frase in frasi if f"\n**{frase}**" in testo}
+    return {}
 
 
 def fonti(numero: int, salvataggio: str, esegui, commit: str | None = None) -> dict[str, bool]:
@@ -409,7 +419,7 @@ def fonti(numero: int, salvataggio: str, esegui, commit: str | None = None) -> d
     lettura = esito_giro.leggi(chiesta, commit, esegui)
     if not lettura.letto:
         raise Fermo(lettura.frase)  # se GitHub non risponde non si tolgono le ✅ di prima
-    esiti: dict[str, bool | None] = {"regola": _prove_della_macchina(numero, salvataggio, esegui)}
+    esiti: dict[str, bool | None] = {**_prove_della_macchina(numero, salvataggio, esegui)}
     if lettura.stato in (esito_giro.VERDE, esito_giro.ROSSO):
         verde, voto = lettura.stato == esito_giro.VERDE, lettura.voto
         coperte = voto is not None and (voto.copertura is None or voto.copertura >= controlli_pubblici.COPERTURA_NUOVA_MINIMA)

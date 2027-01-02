@@ -109,6 +109,12 @@ class Corpo(unittest.TestCase):
         self.assertIn("- ✅ foto della pagina — https://x.test/f.png", corpo)
         self.assertIn("- ❌ foto della pagina — manca", s.nuovo_corpo("", [PAGINA], "a", {}))
 
+    def test_la_riga_del_clic_a_caso_solo_con_una_pagina(self):
+        self.assertNotIn("Clic a caso", s.nuovo_corpo("", ["README.md"], "a", {"clic": True}))
+        for esito, atteso in ((True, "- ✅ Clic a caso: 120 gesti, 0 errori\n"), (False, "- ❌ Clic a caso — rosso\n"),
+                              (None, "- ❌ Clic a caso — non risulta\n")):
+            self.assertIn(atteso, s.nuovo_corpo("", [PAGINA], "a", {"clic": esito}))
+
     def test_segni_girati_non_rompono(self):
         corpo = s.nuovo_corpo(f"{s.FINE}\n{s.INIZIO}\ntesto", [TESTI], "a", {})
         self.assertTrue(corpo.startswith(s.INIZIO))
@@ -188,6 +194,11 @@ class Controllo(unittest.TestCase):
     def test_una_si_senza_fonte_e_rossa(self):
         corpo, etichette = self._buono(esiti={"giro": True}), [s.ROSSO.etichetta]
         self.assertEqual(s.problemi(corpo, etichette, self.FILE, self.SHA, {"giro": True}), [])
+        corpo_pagina, giallo = self._buono([PAGINA], esiti={"clic": True}), [s.GIALLO.etichetta]
+        self.assertEqual(s.problemi(corpo_pagina, giallo, [PAGINA], self.SHA, {"clic": True}), [])
+        self.assertEqual(s.problemi(corpo_pagina, giallo, [PAGINA], self.SHA, {}),
+                         ["la ✅ di «Clic a caso: 120 gesti, 0 errori» non ha una fonte"])
+        self.assertTrue(s.problemi(corpo_pagina.replace("120 gesti", "3 gesti"), giallo, [PAGINA], self.SHA))
         for fonte in ({}, {"giro": False}):
             self.assertEqual(s.problemi(corpo, etichette, self.FILE, self.SHA, fonte), ["la ✅ di «giro pubblico» non ha una fonte"])
 
@@ -537,7 +548,12 @@ class DaSolo(unittest.TestCase):
             self.github.commenti[1] = [f"<!-- giri-da-soli {SHA} prove -->\n**Prove della macchina Oracle: {parola}.** Sono"]
             self.gira(n1={"sha": SHA, "commit": COMMIT})
             self.assertIn(atteso, self.pr["body"])
-        self.github.commenti[1] = [f"<!-- giri-da-soli {SHA} prove -->\n**Prove della macchina Oracle: verdi.** Sono"]
+        self.github.file[1] = [{"filename": PAGINA}]  # la riga del robot compare da sola quando la richiesta tocca una pagina
+        for frase, atteso in (("120 gesti, 0 errori.", "- ✅ Clic a caso: 120 gesti, 0 errori\n"), ("rosso.", "- ❌ Clic a caso — rosso\n"),
+                              ("non provato.", "- ❌ Clic a caso — non risulta\n")):
+            self.github.commenti[1] = [f"<!-- giri-da-soli {SHA} prove -->\n**Prove della macchina Oracle: verdi.** Sono\n\n**Clic a caso: {frase}** x"]
+            self.gira(n1={"sha": SHA, "commit": COMMIT})
+            self.assertIn(atteso, self.pr["body"])
         self.github.autore = "User"  # copiato da una persona: non vale
         self.gira()
         self.assertIn("- ❌ prove di regola — non risulta\n", self.pr["body"])
