@@ -12,6 +12,8 @@ import types
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -27,7 +29,8 @@ PULSANTE = """<!DOCTYPE html><html><head><meta name="viewport" content="width=de
 class Finto:
     """Un browser finto: gira ovunque e fa da pagina, contesto e browser insieme."""
 
-    def __init__(self, controlli=None, guasti=None, al_gesto=None):
+    def __init__(self, controlli=None, guasti=None, al_gesto=None, toccabile=True):
+        self.toccabile, self.frames = toccabile, [self]
         self.controlli = controlli if controlli is not None else [{"tipo": "button", "nome": "Salva"}]
         self.guasti = guasti or []
         self.al_gesto = al_gesto
@@ -49,7 +52,7 @@ class Finto:
         self.avvio = script
 
     def route_web_socket(self, _schema, gestore):
-        gestore(types.SimpleNamespace(close=lambda: None))
+        gestore(types.SimpleNamespace())  # la presa non si chiude: con Playwright 1.64 il robot si bloccava
 
     def on(self, evento, gestore):
         self.ascolti[evento] = gestore
@@ -65,6 +68,8 @@ class Finto:
             return self.controlli
         if script == rc.GUASTI_SCRIPT:
             return self.guasti.pop(0) if self.guasti else []
+        if script == rc.TOCCABILE_SCRIPT:
+            return self.toccabile
         return None
 
     def locator(self, _selettore):
@@ -183,7 +188,7 @@ class ConBrowserFinto(unittest.TestCase):
         self.assertEqual((accettati, chiusi), ([1], [1]))
 
     def test_guasti_visti_nella_pagina(self):
-        esito = prova(Finto(guasti=[["la pagina è bianca"]]), gesti=1)
+        esito = prova(Finto(guasti=[["un testo esce dallo schermo"]]), gesti=1)
         self.assertIn("apertura", esito["errori"][0])
 
     def test_le_richieste_non_escono_e_i_comandi_sono_finti(self):
@@ -208,6 +213,20 @@ class ConBrowserFinto(unittest.TestCase):
         esito = prova(Finto(al_gesto=rifiuta), gesti=2)
         self.assertTrue(esito["ok"])
         self.assertIn("non riuscito", esito["storia"][0])
+
+    def test_coperto_o_bloccato_si_passa_oltre_senza_aspettare(self):
+        for tipo in ("button", "number", "select"):
+            finto = Finto([{"tipo": tipo, "nome": "x"}], toccabile=False)
+            esito = prova(finto, gesti=1, seme=2)
+            self.assertIn("non riuscito", esito["storia"][0])
+            self.assertEqual(finto.fatti, [])
+
+    def test_se_ogni_tocco_va_a_vuoto_non_e_mai_verde(self):
+        coperta = prova(Finto(toccabile=False), gesti=12)
+        self.assertEqual(coperta["gesti"], 12)
+        self.assertIn("nessun pulsante si lascia toccare", " ".join(coperta["errori"]))
+        self.assertTrue(prova(Finto(toccabile=False), gesti=rc.TOCCHI_A_VUOTO - 1)["ok"])  # troppo pochi per dirlo
+        self.assertTrue(prova(Finto(), gesti=12)["ok"])
 
     def test_nessun_controllo_si_ferma(self):
         esito = prova(Finto([]))
@@ -272,8 +291,11 @@ class ToccaDiPiu(unittest.TestCase):
 
     def test_nascosta_solo_un_attimo_non_e_un_guasto(self):
         self.assertTrue(prova(Finto(guasti=[[rc.NASCOSTA]]), gesti=1)["ok"])
-        ancora = prova(Finto(guasti=[[rc.NASCOSTA], [rc.NASCOSTA]]), gesti=1)
+        self.assertTrue(prova(Finto(guasti=[[rc.BIANCA]] * 3), gesti=1)["ok"])  # una pagina che compare con calma
+        finto = Finto(guasti=[[rc.NASCOSTA]] * 6)
+        ancora = prova(finto, gesti=1)
         self.assertIn(rc.NASCOSTA, ancora["errori"][0])
+        self.assertEqual(finto.guasti, [])  # quattro sguardi, poi lo sa già e non aspetta più
 
 
 class OrologioEAttese(unittest.TestCase):
@@ -287,7 +309,9 @@ class OrologioEAttese(unittest.TestCase):
                 raise RuntimeError("la pagina sta cambiando")
             fatti.append((script, valore))
             return next(stati, None) if script == rc.FILI_SCRIPT else None
-        return types.SimpleNamespace(evaluate=evaluate, wait_for_timeout=lambda _ms: None), fatti
+        finta = types.SimpleNamespace(evaluate=evaluate, wait_for_timeout=lambda _ms: None)
+        finta.frames = [finta]
+        return finta, fatti
 
     def guardati(self, fatti):
         return sum(script == rc.FILI_SCRIPT for script, _ in fatti)
@@ -297,6 +321,14 @@ class OrologioEAttese(unittest.TestCase):
         rc._Guardiano("http://127.0.0.1:1/").calma(pagina)
         self.assertIn(rc.PASSO_OROLOGIO, [valore for _, valore in fatti])
         self.assertEqual(self.guardati(fatti), 2)  # senza risposte attese basta uno sguardo prima e uno dopo
+
+    def test_un_riquadro_non_ancora_caricato_non_si_aspetta(self):
+        pagina, _ = self.pagina()
+        pigro, pronto = mock.Mock(url=""), mock.Mock(url="about:srcdoc")
+        pagina.frames += [pigro, pronto]
+        rc._Guardiano("http://127.0.0.1:1/").calma(pagina)
+        pigro.evaluate.assert_not_called()  # non risponderebbe mai
+        pronto.evaluate.assert_called_once()
 
     def test_il_filo_si_aspetta_finche_non_tace(self):
         # aperto e muto, poi due notizie, poi niente di nuovo
@@ -346,6 +378,19 @@ class OrologioEAttese(unittest.TestCase):
         dorme.assert_called_once_with(0.05)
 
 
+class CartellaDeiBrowser(unittest.TestCase):
+    def test_la_cartella_di_playwright_e_nient_altro(self):
+        with tempfile.TemporaryDirectory() as d:
+            programma = Path(d) / "browser" / "chromium-1" / "chrome-linux" / "chrome"
+            finto = types.SimpleNamespace(executable_path=str(programma))
+            with playwright_finto(finto):
+                sys.modules["playwright.sync_api"].sync_playwright = lambda: contextlib.nullcontext(types.SimpleNamespace(chromium=finto))
+                self.assertIsNone(rc.cartella_dei_browser())
+                programma.parent.mkdir(parents=True)
+                programma.touch()
+                self.assertEqual(rc.cartella_dei_browser(), Path(d) / "browser")
+
+
 class ServerDellaPagina(unittest.TestCase):
     def setUp(self):
         cartella = tempfile.TemporaryDirectory()
@@ -387,6 +432,14 @@ class ServerDellaPagina(unittest.TestCase):
             urllib.request.urlopen(pagina, timeout=2)  # finita la prova il server è spento
 
 
+    def test_una_pagina_piu_in_basso_usa_i_file_sopra_di_lei(self):
+        with rc.pagina_servita(self.sito / "con" / "index.html", self.sito) as pagina:
+            self.assertTrue(pagina.endswith("/con/index.html"))
+            self.assertEqual(self.chiedi(pagina)[0], 200)
+            self.assertEqual(self.chiedi(pagina.replace("con/index.html", "dati.json"))[0], 200)
+            self.assertEqual(self.chiedi(pagina.replace("con/index.html", ".env"))[0], 404)
+
+
 class Comando(unittest.TestCase):
     def lancia(self, argomenti, ok=True):
         esito = {"ok": ok, "riga": "Clic a caso: prova", "errori": ["guasto"] if ok is False else []}
@@ -406,6 +459,18 @@ class Comando(unittest.TestCase):
             self.assertRegex(finto.call_args.args[0], r"^http://127\.0\.0\.1:\d+/index\.html$")
             self.assertEqual(finto.call_args.kwargs["seme"], 4)
             self.assertEqual(finto.call_args.kwargs["altre"], ())
+
+    def test_la_cartella_del_sito(self):
+        with tempfile.TemporaryDirectory() as d:
+            pagina = Path(d) / "pagine" / "index.html"
+            pagina.parent.mkdir()
+            pagina.write_text("<p>ciao</p>")
+            _, _, finto = self.lancia(["clic", str(pagina), "--radice", d])
+            self.assertRegex(finto.call_args.args[0], r"/pagine/index\.html$")
+            codice, testo, finto = self.lancia(["clic", str(pagina), "--radice", str(pagina.parent / "altra")])
+        self.assertEqual(codice, 3)
+        self.assertIn("non sta nella cartella del sito", testo)
+        finto.assert_not_called()
 
     def test_pagina_che_non_c_e_non_provato(self):
         codice, testo, finto = self.lancia(["clic", "/non/c-e/index.html"])
@@ -469,6 +534,26 @@ class Esterno(BaseHTTPRequestHandler):
         pass
 
 
+def insieme(*lavori):
+    """I lavori nello stesso momento, ognuno con il suo browser: sul Mac queste prove una alla volta erano troppo lunghe."""
+    with ThreadPoolExecutor(4) as posti:
+        return [fatto.result() for fatto in [posti.submit(lavoro) for lavoro in lavori]]
+
+
+class Computer(threading.local):
+    """Quante volte è rallentato il computer, per il solo lavoro che lo chiede."""
+
+    volte = 1
+
+
+def rallenta(computer, collega=rc._Guardiano.collega):
+    """Il robot di sempre, su un computer più lento."""
+    def piano(guardiano, contesto, pagina):
+        collega(guardiano, contesto, pagina)
+        contesto.new_cdp_session(pagina).send("Emulation.setCPUThrottlingRate", {"rate": computer.volte})
+    return mock.patch.object(rc._Guardiano, "collega", piano)
+
+
 @unittest.skipUnless(rc.c_e_un_browser(), rc.MANCA_BROWSER)
 class ConBrowserVero(unittest.TestCase):
     def prova_pagina(self, azione, **k):
@@ -478,13 +563,23 @@ class ConBrowserVero(unittest.TestCase):
             return rc.clic_a_caso(pagina.as_uri(), seme=5, gesti=12, **k)
 
     def test_pulsante_rotto_rosso_e_sano_verde(self):
-        rotto = self.prova_pagina("throw new Error('rotto apposta')")
+        rotto, sano, ancora = insieme(*(partial(self.prova_pagina, azione) for azione in (
+            "throw new Error('rotto apposta')", "this.blur()", "this.blur()")))
         self.assertFalse(rotto["ok"])
         self.assertIn("rotto apposta", rotto["errori"][0])
         self.assertIn("Salva", rotto["errori"][0])
-        sano = self.prova_pagina("this.blur()")
         self.assertTrue(sano["ok"], sano["errori"])
-        self.assertEqual(sano["storia"], self.prova_pagina("this.blur()")["storia"])
+        self.assertEqual(sano["storia"], ancora["storia"])
+
+    def test_pagine_di_un_giro_solo(self):
+        """Se una è rossa, il suo nome è nell'errore."""
+        insieme(self.quello_che_si_tocca_davvero_non_passa_per_coperto,
+                self.computer_lento_stessa_storia,
+                self.dati_chiesti_fuori_che_rompono_la_pagina_sono_un_errore,
+                self.un_collegamento_verso_fuori_non_blocca_i_tocchi_dopo,
+                self.testo_fuori_dallo_schermo,
+                self.un_tocco_che_nasconde_tutto_e_rosso,
+                self.un_velo_trasparente_su_tutto_e_rosso)
 
     def test_niente_esce_verso_la_rete(self):
         Esterno.colpi = []
@@ -498,18 +593,17 @@ class ConBrowserVero(unittest.TestCase):
         self.assertEqual(Esterno.colpi, [])
         self.assertGreater(esito["richieste_fermate"], 0)
 
-    def storia(self, indirizzo, lento, **k):
-        """I gesti di un giro, con il computer rallentato `lento` volte."""
-        collega = rc._Guardiano.collega
+    def veloce_e_lento(self, prova, lento=4):
+        """Gli esiti dello stesso giro su un computer normale e su uno rallentato `lento` volte."""
+        computer = Computer()
 
-        def piano(guardiano, contesto, pagina):
-            collega(guardiano, contesto, pagina)
-            contesto.new_cdp_session(pagina).send("Emulation.setCPUThrottlingRate", {"rate": lento})
-        with mock.patch.object(rc._Guardiano, "collega", piano):
-            esito = rc.clic_a_caso(indirizzo, **k)
-        self.assertTrue(esito["ok"], esito["errori"])
-        self.ultimo = esito
-        return esito["storia"]
+        def giro(volte):
+            computer.volte = volte
+            return prova()
+        with rallenta(computer):
+            esiti = insieme(lambda: giro(1), lambda: giro(lento))
+        self.assertEqual(esiti[0]["storia"], esiti[1]["storia"])
+        return esiti
 
     def test_pulsanti_che_cambiano_con_l_orologio_stessa_storia(self):
         # ogni 0,3 secondi compare un pulsante e ne sparisce un altro: senza fermare l'orologio la storia cambia
@@ -522,27 +616,26 @@ class ConBrowserVero(unittest.TestCase):
             pagina.write_text(PULSANTE.format(azione="this.blur()") +
                               '<button id="via">Via</button><button id="tardi" hidden>Tardi</button>' + cambia,
                               encoding="utf-8")
-            veloce, lenta = (self.storia(pagina.as_uri(), lento, seme=1, gesti=15) for lento in (1, 4))
-        self.assertEqual(veloce, lenta)
+            for esito in self.veloce_e_lento(lambda: rc.clic_a_caso(pagina.as_uri(), seme=1, gesti=15)):
+                self.assertTrue(esito["ok"], esito["errori"])
 
     def test_ufficio_stessa_storia_anche_lento_e_rilancia_solo_per_finta(self):
-        storie = []
-        with mock.patch("tools.rilancio.rilancia", side_effect=AssertionError("comando vero")) as vero:
-            for lento in (1, 4):  # con il seme 2 «Rilanciata ✓» cambiava a seconda della velocità
-                with rc.ufficio_finto() as indirizzo:
-                    storie.append(self.storia(indirizzo, lento, seme=2, gesti=20, altre=("/git",)))
+        # con il seme 2 «Rilanciata ✓» cambiava a seconda della velocità
+        with mock.patch("tools.rilancio.rilancia", side_effect=AssertionError("comando vero")) as vero, rc.ufficio_finto() as indirizzo:
+            esiti = self.veloce_e_lento(lambda: rc.clic_a_caso(indirizzo, seme=2, gesti=20, altre=("/git",)))
         vero.assert_not_called()
-        self.assertEqual(storie[0], storie[1])
-        self.assertGreater(self.ultimo["rilanci_finti"], 0)
+        for esito in esiti:
+            self.assertTrue(esito["ok"], esito["errori"])
+            self.assertGreater(esito["rilanci_finti"], 0)
 
-    def test_dati_chiesti_fuori_che_rompono_la_pagina_sono_un_errore(self):
+    def dati_chiesti_fuori_che_rompono_la_pagina_sono_un_errore(self):
         pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1><script>'
                   "const r = new XMLHttpRequest(); r.open('GET', 'https://example.invalid/dati');"
                   "r.onerror = () => { throw new Error('rotta senza i dati') }; r.send();</script>")
         esito = self.prova_cartella(pagina, gesti=1)
         self.assertIn("rotta senza i dati", " ".join(esito["errori"]))
 
-    def test_un_collegamento_verso_fuori_non_blocca_i_tocchi_dopo(self):
+    def un_collegamento_verso_fuori_non_blocca_i_tocchi_dopo(self):
         with tempfile.TemporaryDirectory() as d:
             pagina = Path(d) / "index.html"
             pagina.write_text(PULSANTE.format(azione="this.blur()") + '<a href="https://example.invalid/x">Fuori</a>',
@@ -553,9 +646,9 @@ class ConBrowserVero(unittest.TestCase):
         # un valore che il campo non accetta può non riuscire: un tocco no
         self.assertEqual([g for g in esito["storia"] if g.startswith("tocco") and "non riuscito" in g], [])
 
-    def test_computer_lento_stessa_storia(self):
-        # ogni tocco risponde dopo quasi un secondo, come su un Mac carico: il gesto è fatto, non «non riuscito»
-        lenta = ("this.blur()", "<script>addEventListener('pointerdown',()=>{const f=performance.now()+900;"
+    def computer_lento_stessa_storia(self):
+        # ogni tocco risponde dopo più di mezzo secondo, come su un Mac carico: il gesto è fatto, non «non riuscito»
+        lenta = ("this.blur()", "<script>addEventListener('pointerdown',()=>{const f=performance.now()+700;"
                                 "while(performance.now()<f){}},true)</script>")
         with tempfile.TemporaryDirectory() as d:
             pagina = Path(d) / "index.html"
@@ -594,7 +687,7 @@ class ConBrowserVero(unittest.TestCase):
         self.assertGreater(esito["gesti"], 0)
         self.assertEqual(Esterno.colpi, [])
 
-    def test_testo_fuori_dallo_schermo(self):
+    def testo_fuori_dallo_schermo(self):
         esito = self.prova_pagina("document.querySelector('h1').style.cssText='white-space:nowrap;margin-left:370px'")
         self.assertIn("esce dallo schermo", " ".join(esito["errori"]))
 
@@ -609,30 +702,121 @@ class ConBrowserVero(unittest.TestCase):
         pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>Lista</h1><p></p>'
                   '<script type="module" src="giro.js"></script>')
         giro = "const d = await (await fetch('dati.json')).json(); document.querySelector('p').textContent = d.nome;"
-        sana = self.prova_cartella(pagina, giro_js=giro, dati_json='{"nome": "pane"}')
+        sana, rotta = insieme(*(partial(self.prova_cartella, pagina, giro_js=giro, dati_json=dati)
+                                for dati in ('{"nome": "pane"}', '{"nome": ')))
         self.assertTrue(sana["ok"], sana["errori"])
-        rotta = self.prova_cartella(pagina, giro_js=giro, dati_json='{"nome": ')
         self.assertFalse(rotta["ok"])
         self.assertIn("JSON", rotta["errori"][0])
 
-    def test_un_tocco_che_nasconde_tutto_e_rosso(self):
+    def un_velo_trasparente_su_tutto_e_rosso(self):
+        pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1><button>Uno</button><button>Due</button>'
+                  '<div style="position:fixed;inset:0"></div>')
+        self.assertIn("nessun pulsante si lascia toccare", " ".join(self.prova_cartella(pagina, gesti=12)["errori"]))
+
+    def un_tocco_che_nasconde_tutto_e_rosso(self):
         testa = '<!DOCTYPE html><meta name="viewport" content="width=device-width">'
         nascondi = "document.body.style.display='none'"
         # un giro intero del robot: tocca, la pagina sparisce, lui lo dice
-        esito = self.prova_cartella(f'{testa}<h1>x</h1><button onclick="{nascondi}">Via</button>', gesti=2)
+        esito = self.prova_cartella(f'{testa}<h1>x</h1><button onclick="{nascondi}">Via</button>', gesti=1)
         self.assertIn(rc.NASCOSTA, " ".join(esito["errori"]))
-        # gli altri modi di sparire: basta lo sguardo del robot, con un browser solo
+
+    def test_che_cosa_vede_lo_sguardo(self):
+        """Tutti i modi di sparire, e le pagine sane che ci somigliano: basta lo sguardo del robot, con un browser solo."""
         from playwright.sync_api import sync_playwright
+        testa = '<!DOCTYPE html><meta name="viewport" content="width=device-width">'
+        velo = "const v=document.createElement('div');v.style.cssText='position:fixed;inset:0;background:{}';document.body.append(v)"
+        sparite = ("document.body.style.display='none'", "document.documentElement.style.opacity=0",
+                   "document.body.style.visibility='hidden'", "document.querySelector('main').hidden=true",
+                   "document.querySelector('main').style.cssText='height:0;overflow:hidden'",
+                   "document.querySelector('main').style.cssText='position:absolute;left:-9999px'",
+                   "document.querySelector('main').style.cssText='position:absolute;top:-9999px'",
+                   "document.body.style.overflowX='hidden';document.querySelector('main').style.transform='translateX(100vw)'",
+                   velo.format("#fff"))
+        sane = ("<div style='position:fixed;inset:0;background:#dde'></div><form style='position:fixed;left:30%;top:30%;width:15%;height:15%'>"
+                "<input style='width:90%'></form>",  # uno sfondo pieno, e davanti un riquadro piccolo fra un punto e l'altro dello sguardo
+                "<div style='display:contents'>solo testo</div>",
+                "<div style='height:0;overflow:hidden'><p style='position:absolute'>esce dal contenitore</p></div>",
+                "<div style='height:0;overflow:hidden'><p style='position:fixed;top:0'>fisso</p></div>",
+                "<p>sotto</p><div style='position:fixed;inset:0;background:#fff'><h2>una finestra piena</h2></div>",
+                "<p>sotto</p><div style='position:fixed;inset:0;background:rgba(0,0,0,.5)'></div>",
+                "<p>sotto</p><div style='position:fixed;inset:0;opacity:.2'><i style='position:fixed;inset:0;background:#fff'></i></div>",
+                "<p>sotto</p><div style='position:fixed;inset:0;background:#fff;clip-path:inset(0 0 50% 0)'></div>")
         with sync_playwright() as p:
             browser = rc.apri_browser(p)
             pagina = browser.new_page()
-            for azione in (nascondi, "document.documentElement.style.opacity=0",
-                           "document.body.style.visibility='hidden'", "document.querySelector('main').hidden=true"):
+            for azione in sparite:
                 pagina.set_content(f"{testa}<main><h1>x</h1><button>Via</button></main>")
                 self.assertEqual(pagina.evaluate(rc.GUASTI_SCRIPT), [], azione)
                 pagina.evaluate(f"() => {{ {azione} }}")
                 self.assertRegex(" ".join(pagina.evaluate(rc.GUASTI_SCRIPT)), "nascosta|bianca", azione)
+            for corpo in sane:
+                pagina.set_content(testa + corpo)
+                self.assertEqual(pagina.evaluate(rc.GUASTI_SCRIPT), [], corpo)
             browser.close()
+
+    def test_pagina_quasi_tutta_coperta_fa_tutti_i_gesti_e_trova_il_rotto(self):
+        coperti = "".join(f"<button>Coperto {n}</button>" for n in range(20))
+        pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1>'
+                  f'<div style="position:relative">{coperti}<input readonly><select></select><button aria-disabled="true">Fermo</button>'
+                  '<div style="position:absolute;inset:0;z-index:2"></div></div>'
+                  '<button onclick="throw new Error(\'rotto apposta\')">Rotto</button>')
+        from playwright.sync_api import Locator
+        chiesti = []  # su chi il robot chiede davvero un gesto al browser: lì, se è coperto, aspetterebbe a vuoto
+
+        def spia(vero):
+            def gesto(locator, *a, **k):
+                chiesti.append(str(locator))
+                return vero(locator, *a, **k)
+            return gesto
+
+        with contextlib.ExitStack() as spie:
+            for nome in ("click", "fill", "select_option"):
+                spie.enter_context(mock.patch.object(Locator, nome, spia(getattr(Locator, nome))))
+            for esito in self.veloce_e_lento(lambda: self.prova_cartella(pagina, gesti=40), lento=6):
+                self.assertEqual(esito["gesti"], 40)
+                self.assertIn("rotto apposta", " ".join(esito["errori"]))
+        self.assertTrue(chiesti)
+        # i primi 23 comandi (da 0 a 22) sono coperti o bloccati: si saltano subito. Resta solo l'ultimo, il rotto
+        self.assertEqual([c for c in chiesti if "nth=23" not in c], [])
+
+    def quello_che_si_tocca_davvero_non_passa_per_coperto(self):
+        pagina = ('<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1>'
+                  # il primo sta sotto una striscia fissa finché non si scorre; il secondo sotto un velo che se ne va in mezzo secondo
+                  '<div style="position:fixed;top:0;left:0;right:0;height:60px;background:#eee">Striscia</div>'
+                  '<a href="#a">un collegamento <b>su più pezzi</b></a><label><input type="checkbox">Spunta</label>'
+                  '<div style="height:1500px"></div><button>In fondo</button>'
+                  '<style>@keyframes via{to{visibility:hidden}}#velo{position:fixed;inset:0;animation:via .5s forwards}</style>'
+                  '<script>addEventListener("click",()=>{const v=document.createElement("div");v.id="velo";'
+                  'document.getElementById("velo")?.remove();document.body.append(v)})</script>')
+        esito = self.prova_cartella(pagina, gesti=6)
+        self.assertEqual([g for g in esito["storia"] if "non riuscito" in g], [])
+        self.assertTrue(esito["ok"], esito["errori"])
+
+    def test_gli_errori_che_arrivano_tardi_sono_rossi(self):
+        testa = '<!DOCTYPE html><meta name="viewport" content="width=device-width"><h1>x</h1>'
+        dopo = "const da=performance.now();(function giro(){{if(performance.now()-da>{}) throw new Error('tardi');requestAnimationFrame(giro)}})()"
+        casi = {"dopo l'ultimo gesto": f'<button onclick="{dopo.format(700)}">Via</button>',
+                "senza gesti": f"<script>{dopo.format(900)}</script>",
+                "timer scritto a parole": "<script>setTimeout(\"throw new Error('tardi')\", 300)</script>",
+                "timer in un riquadro": "<iframe srcdoc=\"<p>y</p><script>setTimeout(()=>{throw new Error('tardi')},300)</script>\"></iframe>"}
+        esiti = insieme(*(partial(self.prova_cartella, testa + corpo, gesti=1) for corpo in casi.values()))
+        for caso, esito in zip(casi, esiti, strict=True):
+            with self.subTest(caso):
+                self.assertIn("tardi", " ".join(esito["errori"]))
+
+    def test_dissolvenze_riquadri_e_collegamenti_sempre_aperti_non_sono_guasti(self):
+        testa = '<!DOCTYPE html><meta name="viewport" content="width=device-width">'
+        casi = {"fra due schermate": '<main><h1>x</h1><button onclick="const m=document.querySelector(\'main\');'
+                                     "m.animate([{opacity:0},{opacity:0}],900)\">Via</button></main>",
+                "compare con calma": "<main><h1>x</h1></main><script>document.querySelector('main').animate([{opacity:0},{opacity:0}],1900)</script>",
+                "riquadri pigri": '<h1>x</h1><button>Via</button><iframe loading="lazy" hidden src="https://example.invalid/"></iframe>'
+                                  '<div style="height:9000px"></div><iframe loading="lazy" src="https://example.invalid/"></iframe>',
+                "riquadro senza programmi": '<h1>x</h1><iframe sandbox srcdoc="<p>y</p>"></iframe><iframe src="https://example.invalid/"></iframe>',
+                "presa sempre aperta": '<h1>x</h1><script>new WebSocket("wss://example.invalid/filo")</script><button>Via</button>'}
+        esiti = insieme(*(partial(self.prova_cartella, testa + corpo, gesti=2) for corpo in casi.values()))
+        for caso, esito in zip(casi, esiti, strict=True):
+            with self.subTest(caso):
+                self.assertTrue(esito["ok"], esito["errori"] or esito["riga"])
 
 
 if __name__ == "__main__":

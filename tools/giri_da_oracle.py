@@ -321,8 +321,8 @@ def _chiave_scaricata(scaricati: Path) -> str:
     return fogli[-1].read_text(encoding="utf-8")
 
 
-def prepara(numero: str, scaricati: Path) -> str:
-    """Il fagotto da mandare, con la chiave dell'aiutante appena scaricata."""
+def fagotto_del_mac(numero: str) -> dict[str, Any]:
+    """Elenchi, nome della cartella e impronte delle chiavi di questo Mac. Serve a Oracle e al portiere del progetto (O38)."""
     if len(pubblico_giro.parole_private()) < pubblico_giro.MINIMO_PAROLE:
         raise NonPronto(f"qui manca l'elenco delle parole private ({pubblico_giro.FILE_PAROLE}): lancia questa riga sul Mac")
     valori = scanner.valori_del_mac(pubblico_giro.PRIVATO)
@@ -334,8 +334,12 @@ def prepara(numero: str, scaricati: Path) -> str:
                "sale": sale.hex(), "impronte": sorted(f"{len(valore)}:{_impronta(sale, valore)}" for valore in portate)}
     print(f"Chiavi del Mac: {len(portate)} viaggiano come impronta, {len(chiavi) - len(portate)} troppo corte restano solo sul Mac.",
           file=sys.stderr)
-    _apri(json.dumps(fagotto))
-    return json.dumps(fagotto | {"chiave": _chiave_scaricata(scaricati)}, ensure_ascii=False)
+    return _apri(json.dumps(fagotto))
+
+
+def prepara(numero: str, scaricati: Path) -> str:
+    """Il fagotto da mandare, con la chiave dell'aiutante appena scaricata."""
+    return json.dumps(fagotto_del_mac(numero) | {"chiave": _chiave_scaricata(scaricati)}, ensure_ascii=False)
 
 
 def ricevi(testo: str, cartella: Path, chiedi=requests.request) -> None:

@@ -11,7 +11,8 @@ allarme, soli rami casa/…) e qui non se ne scavalca nessuna. A ogni giro:
 2. se un salvataggio nuovo ha già un giro verde lanciato da altri (Mac, una sessione), usa quello e non lo rifà (O25);
 3. se l'allarme tace, lancia i giri delle altre richieste aperte con un salvataggio nuovo. Un attimo prima, se il ramo è
    indietro e non ci sono scontri, lo porta alla pari con sviluppo (tools/rami_alla_pari.py, O31);
-4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25).
+4. dove il giro è verde fa le poche prove che GitHub non fa (SOLO_QUI) e scrive quali, in un secondo commento (O25). Se il
+   lavoro tocca una pagina, qui il robot «clicca a caso» prova anche l'ufficio finto: la copia pubblica non ha il browser (O16b).
 Prima di tutto tiene aggiornato, su ogni richiesta aperta, il foglio dei fatti per il controllore (tools/foglio_fatti.py, O28)
 e il colore in cima alla descrizione (tools/semaforo_richiesta.py, O14b).
 Non parte e non scrive l'esito: senza la «pronta» di quel salvataggio. Non parte: con l'allarme acceso; con già 3 giri insieme;
@@ -28,6 +29,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,6 +50,7 @@ from tools import (
     promuovi,
     pubblico_giro,
     recinto,
+    render_check,
     riferimento_git,
     sistema,
     verde_per_unire,
@@ -81,6 +84,8 @@ SOLO_QUI = {
         "i pezzi che vanno solo sul Mac non aumentano",
     "tests.test_chiedi_cervello.RamoVeroTest.test_nel_ramo_vero_niente_programmi": "nel ramo del secondo cervello ci sono solo dati",
 }
+LIMITE_CLIC = 5 * 60  # secondi per i gesti del robot: sulla macchina Oracle bastano uno o due minuti
+_CLIC = re.compile(r"^Clic a caso: (\d+) gesti, (\d+) errori", re.MULTILINE)
 _PROVA = re.compile(r"^\w+ \(([\w.]+)\)")
 
 
@@ -449,17 +454,51 @@ def _racconta(uscita: str, verdi: bool, link: str) -> str:
     return "\n".join([*righe, "", f"Tutte le altre prove le ho saltate: sono già verdi su GitHub ({link})."])
 
 
-def nel_recinto(cartella: Path, moduli: list[str], limite: int = LIMITE_PROVE) -> subprocess.CompletedProcess[str]:
-    """Quelle prove, chiuse nel recinto, con l'ambiente pulito e senza chiavi."""
-    with recinto.chiuso([sys.executable, "-m", "unittest", "-v", *moduli], cartella) as dentro:
-        return subprocess.run(dentro.argv, cwd=cartella, env=ambiente_pulito.ambiente(dentro.casa_finta), check=False,
+def _chiuso(cartella: Path, comando: list[str], limite: int, browser: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Un comando di Python nel recinto, con l'ambiente pulito e senza chiavi. Con `browser` si vede anche, in sola lettura,
+    la cartella dei browser di Playwright: passa dal PATH, la porta che il recinto ha per gli strumenti."""
+    scelte = {"percorso": os.pathsep.join((os.environ.get("PATH", ""), str(browser)))} if browser else {}
+    with recinto.chiuso([sys.executable, "-m", *comando], cartella, **scelte) as dentro:
+        ambiente = ambiente_pulito.ambiente(dentro.casa_finta) | ({"PLAYWRIGHT_BROWSERS_PATH": str(browser)} if browser else {})
+        return subprocess.run(dentro.argv, cwd=cartella, env=ambiente, check=False,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=limite)
 
 
+def nel_recinto(cartella: Path, moduli: list[str], limite: int = LIMITE_PROVE) -> subprocess.CompletedProcess[str]:
+    """Quelle prove, chiuse nel recinto."""
+    return _chiuso(cartella, ["unittest", "-v", *moduli], limite)
+
+
+def _clic_a_caso(cartella: Path) -> list[str]:
+    """O16b: il robot sull'ufficio finto, con il codice di questo lavoro. Le righe per la richiesta; nessuna se non tocca pagine.
+
+    Un guaio del robot non rifà le altre prove e non diventa mai un verde: si scrive «non provato» con il perché."""
+    from tools import semaforo_richiesta  # qui dentro: quel modulo usa questo
+    cambiati = verde_per_unire._git_riuscito(cartella, "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD").split("\0")
+    if not semaforo_richiesta.tocca_pagine(cambiati):
+        return []
+    browser = render_check.cartella_dei_browser()
+    if browser is None:
+        return ["", f"**Clic a caso: non provato.** Qui {render_check.MANCA_BROWSER}."]
+    try:
+        fatto = _chiuso(cartella, ["tools.render_check", "clic", "--ufficio", "--secondi", str(LIMITE_CLIC)], 2 * LIMITE_CLIC, browser)
+    except (recinto.RecintoMancante, OSError, subprocess.SubprocessError) as errore:
+        return ["", f"**Clic a caso: non provato.** {esito_giro.pulita(errore, 300)}"]
+    conto = _CLIC.search(fatto.stdout)
+    if fatto.returncode == 1 and conto:
+        guasti = [riga[4:] for riga in fatto.stdout.splitlines() if riga.startswith("  - ")][:esito_giro.MASSIMO]
+        return ["", f"**{semaforo_richiesta.CLIC_ROSSO}** Il robot ha toccato l'ufficio finto e qualcosa si è rotto:", "",
+                *(f"- {esito_giro.pulita(guasto, 300)}" for guasto in guasti)]
+    if fatto.returncode == 0 and conto and conto.groups() == (str(render_check.GESTI_UFFICIO), "0"):
+        return ["", f"**{semaforo_richiesta.CLIC[1]}.** Il robot ha toccato a caso l'ufficio finto {MACCHINA}."]
+    return ["", f"**Clic a caso: non provato.** {f'Solo {conto[1]} gesti nel tempo che ha.' if conto else 'Il browser non è partito.'}"]
+
+
 def _prova_qui(giro: Giro, numero: int, voce: dict[str, Any]) -> tuple[bool, str]:
-    """Lancia solo SOLO_QUI: vero se sono verdi, e il testo per la richiesta."""
-    fatto = nel_recinto(_copia_unita(giro.casa, numero, voce), list(SOLO_QUI))
-    return fatto.returncode == 0, _racconta(fatto.stdout, fatto.returncode == 0, voce["link"])
+    """Lancia solo SOLO_QUI, e il robot se serve: vero se le prove sono verdi, e il testo per la richiesta."""
+    cartella = _copia_unita(giro.casa, numero, voce)
+    fatto = nel_recinto(cartella, list(SOLO_QUI))
+    return fatto.returncode == 0, "\n".join([_racconta(fatto.stdout, fatto.returncode == 0, voce["link"]), *_clic_a_caso(cartella)])
 
 
 def _prove_di_una(giro: Giro, numero: int, voce: dict[str, Any]) -> None:
