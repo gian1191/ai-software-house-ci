@@ -30,6 +30,7 @@ CON_UNA_PROVA_LORO = {
     "tools/unioni_automatiche.sh": "tests/test_ferma_tutto.py",
     "tools/porta_issue.py": "tests/test_ferma_tutto.py",
     "tools/unisci_pronte.py": "tests/test_unisci_pronte.py",
+    "tools/portiere_installa.py": "tests/test_portiere_installa.py",
     "tools/apri_sessioni.py": "tests/test_apri_sessioni.py",
     "tools/allinea_copia.py": "tests/test_allinea_copia.py",
     "tools/pulizia_tutta.py": "tests/test_ferma_tutto_programmi.py",

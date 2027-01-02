@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from tests import test_recinto_linux as trl
+from tests.fagotto_finto import CASA_MAC, SALE, VERA, fagotto
 from tests.nel_recinto import serve_fuori_dal_recinto
 from tests.test_pubblico_giro import Banco, git
 from tests.test_recinto import PERCHE_SALTO_LINUX, SU_LINUX
@@ -31,9 +32,6 @@ from tools import giri_da_oracle as gdo
 from tools import pubblico_giro as giro
 
 PERMESSO = "gh" + "s_" + "aB3dE5fG7h" * 4
-VERA = "Zq7mW2xK9" + "pLr4TbN8vC"  # una chiave del Mac senza una forma conosciuta
-SALE = b"s" * 32
-CASA_MAC = "/Us" + "ers/mario"
 ALBERO = "a" * 40
 SALVATAGGIO = "b" * 40
 RAMO = "refs/heads/casa/claude-x"
@@ -41,13 +39,6 @@ _VERA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = _VERA.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
 LANCIA_GIT = gdo.workspace.lancia_git
 CHIAVE_FINTA = "aiutante.finta"  # nel recinto del Mac un file .pem non si legge, nemmeno se è finto
-
-
-def fagotto(**cambi) -> str:
-    pezzi = {"quando": 1_800_000_000, "casa": CASA_MAC, "aiutante": "123", "dati": ["computer-di-mario"],
-             "sale": SALE.hex(), "impronte": [f"{len(VERA)}:{gdo._impronta(SALE, VERA)}"],
-             "elenchi": {"parole-private.txt": "Parolafinta\tUtente\nretefinta\trete", "privati.txt": "", "ammessi.txt": ""}}
-    return json.dumps(pezzi | cambi)
 
 
 class GitHubFinto:

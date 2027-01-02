@@ -9,7 +9,7 @@ Un punto già messo dietro una scelta di sistema si segna con il commento `# sol
 
 Totale: 42 file.
 
-- `model_gateway.py`: righe 362
+- `model_gateway.py`: righe 417
 - `scripts/check_ios_simulator.py`: righe 4, 24, 26, 37, 39, 66, 69, 70, 76
 - `start_house.py`: righe 36
 - `tools/avvio_servizi.py`: righe 37
@@ -17,7 +17,7 @@ Totale: 42 file.
 - `tools/controllo_canale_notifiche.py`: righe 1, 3, 26, 27, 28, 67
 - `tools/fila_non_partiti.py`: righe 63, 68
 - `tools/freno_generatori.py`: righe 55, 57
-- `tools/hooks/copertura_notte.py`: righe 127, 134, 137, 138
+- `tools/hooks/copertura_notte.py`: righe 131, 138, 141, 142
 - `tools/hooks/main_protetto.py`: righe 8294
 - `tools/hooks/performance.py`: righe 18
 - `tools/hooks/script_pubblicazione.py`: righe 4, 8, 25
@@ -28,7 +28,7 @@ Totale: 42 file.
 - `tools/land_automatico.py`: righe 17, 292
 - `tools/limite_claude_giro.py`: righe 23
 - `tools/load_guard.py`: righe 102, 106
-- `tools/mutazioni_critici.py`: righe 52, 300, 313, 314
+- `tools/mutazioni_critici.py`: righe 52, 302, 315, 316
 - `tools/non_rompere.py`: righe 82
 - `tools/notifica_cliccabile.py`: righe 3, 5, 6, 9, 34, 35, 100, 101, 154, 155, 165, 166, 187, 199
 - `tools/notifica_esito.py`: righe 26
